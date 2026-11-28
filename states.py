@@ -1,0 +1,19 @@
+from aiogram.fsm.state import State, StatesGroup
+
+
+class AddAccountPhoneState(StatesGroup):
+    waiting_phone = State()
+    waiting_code = State()
+    waiting_2fa = State()
+
+
+class AddAccountFilesState(StatesGroup):
+    waiting_files = State()
+
+
+class AddAccountTdataState(StatesGroup):
+    waiting_zip = State()
+
+
+class DatabaseUploadState(StatesGroup):
+    waiting_zip = State()
