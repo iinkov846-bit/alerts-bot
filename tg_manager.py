@@ -130,19 +130,33 @@ def extract_api_params(meta: Optional[dict[str, Any]] = None) -> dict[str, Any]:
 
 def build_client(session_path: Path, meta: Optional[dict[str, Any]] = None) -> TelegramClient:
     params = extract_api_params(meta)
-    return TelegramClient(
+    client = TelegramClient(
         str(session_path),
-        params["app_id"],
-        params["app_hash"],
-        device_model=params["device"],
-        system_version=params["sdk"],
-        app_version=params["app_version"],
-        lang_code=params["lang_code"],
-        system_lang_code=params["system_lang_code"],
+        int(params["app_id"]),
+        str(params["app_hash"]),
+        device_model=str(params["device"]),
+        system_version=str(params["sdk"]),
+        app_version=str(params["app_version"]),
+        lang_code=str(params["lang_code"]),
+        system_lang_code=str(params["system_lang_code"]),
         connection_retries=2,
         request_retries=2,
         timeout=15,
     )
+    client.api_id = int(params["app_id"])
+    client.api_hash = str(params["app_hash"])
+    init_req = getattr(client, "_init_request", None)
+    if init_req is not None:
+        init_req.api_id = int(params["app_id"])
+        init_req.device_model = str(init_req.device_model or params["device"])
+        init_req.system_version = str(init_req.system_version or params["sdk"])
+        init_req.app_version = str(init_req.app_version or params["app_version"])
+        init_req.system_lang_code = str(
+            init_req.system_lang_code or params["system_lang_code"]
+        )
+        init_req.lang_pack = str(getattr(init_req, "lang_pack", "") or "")
+        init_req.lang_code = str(init_req.lang_code or params["lang_code"])
+    return client
 
 
 def normalize_phone(raw: str) -> str:
@@ -550,4 +564,3 @@ class TgManager:
                 return f"❌ Ошибка Telegram API при сбросе сессий: {exc}"
             finally:
                 await client.disconnect()
-

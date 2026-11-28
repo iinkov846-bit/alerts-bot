@@ -602,6 +602,7 @@ async def cb_acc_code(callback: CallbackQuery) -> None:
                 "Свежих кодов авторизации от сервисного аккаунта <code>777000</code> не найдено."
             )
     except Exception as exc:
+        logger.exception("Error fetching login code for account %s", account_id)
         text = f"❌ <b>Ошибка получения кода:</b>\n{html.escape(str(exc))}"
 
     await safe_edit_or_send(
@@ -679,6 +680,7 @@ async def cb_acc_reset(callback: CallbackQuery) -> None:
             session_path, acc, lock_key=f"{user_id}:{account_id}"
         )
     except Exception as exc:
+        logger.exception("Error resetting sessions for account %s", account_id)
         result_text = f"❌ Ошибка при сбросе сессий: {html.escape(str(exc))}"
 
     await safe_edit_or_send(
@@ -886,6 +888,7 @@ async def handle_phone_input(message: Message, state: FSMContext) -> None:
         )
         return
     except Exception as exc:
+        logger.exception("Error in send_phone_code for user %s", message.from_user.id)
         await wait_msg.edit_text(
             f"❌ Ошибка соединения с Telegram: {html.escape(str(exc))}",
             reply_markup=cancel_kb("add"),
@@ -945,6 +948,7 @@ async def handle_code_input(message: Message, state: FSMContext) -> None:
         )
         return
     except Exception as exc:
+        logger.exception("Error in sign_in_with_code for user %s", message.from_user.id)
         await wait_msg.edit_text(
             f"❌ Ошибка авторизации: {html.escape(str(exc))}",
             reply_markup=cancel_kb("add"),
@@ -991,6 +995,7 @@ async def handle_2fa_input(message: Message, state: FSMContext) -> None:
         )
         return
     except Exception as exc:
+        logger.exception("Error in sign_in_with_2fa for user %s", message.from_user.id)
         await wait_msg.edit_text(
             f"❌ Ошибка проверки 2FA: {html.escape(str(exc))}",
             reply_markup=cancel_kb("add"),
@@ -1247,6 +1252,7 @@ async def handle_tdata_zip_upload(
         )
         await _finalize_account_save(message, state, wait_msg, actual_session, profile)
     except Exception as exc:
+        logger.exception("Error importing tdata zip for user %s", message.from_user.id)
         await cleanup_fsm_work_dir(state)
         await state.clear()
         await wait_msg.edit_text(
