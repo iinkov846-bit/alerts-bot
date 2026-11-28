@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+build/
+dist/
+*.egg-info/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Local Bot Data & Sessions
+data/
+tmp/
+*.session
+*.session-journal
+*.session-wal
+*.session-shm
+backup_data_*.zip
+
+# Node / Build artifacts
+node_modules/
+coverage/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
