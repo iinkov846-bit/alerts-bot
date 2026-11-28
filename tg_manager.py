@@ -14,12 +14,12 @@ from telethon import TelegramClient
 from telethon.errors import (
     AuthKeyUnregisteredError,
     FloodWaitError,
-    FreshResetAuthorizationsForbiddenError,
     PasswordHashInvalidError,
     PhoneCodeExpiredError,
     PhoneCodeInvalidError,
     PhoneNumberBannedError,
     PhoneNumberInvalidError,
+    RPCError,
     SessionPasswordNeededError,
     UserDeactivatedBanError,
 )
@@ -539,12 +539,15 @@ class TgManager:
                     raise ValueError("Сессия не авторизована. Сброс невозможен.")
                 await client(ResetAuthorizationsRequest())
                 return "✅ Все остальные активные сессии успешно завершены! Осталась только текущая сессия бота."
-            except FreshResetAuthorizationsForbiddenError:
-                return (
-                    "⚠️ Telegram запрещает сброс других устройств в течение первых 24 часов "
-                    "после входа с новой сессии. Попробуйте позже."
-                )
             except FloodWaitError as exc:
                 return f"⚠️ Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+            except RPCError as exc:
+                if "FRESH_RESET_AUTHOR" in str(exc).upper():
+                    return (
+                        "⚠️ Telegram запрещает сброс других устройств в течение первых 24 часов "
+                        "после входа с новой сессии. Попробуйте позже."
+                    )
+                return f"❌ Ошибка Telegram API при сбросе сессий: {exc}"
             finally:
                 await client.disconnect()
+
