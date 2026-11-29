@@ -7,7 +7,7 @@ import re
 import shutil
 import struct
 import zipfile
-from datetime import timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -34,6 +34,7 @@ from telethon.sessions import SQLiteSession
 from telethon.tl.functions.account import (
     CancelPasswordEmailRequest,
     ConfirmPasswordEmailRequest,
+    GetAuthorizationsRequest,
     GetPasswordRequest,
     GetTmpPasswordRequest,
     ResendPasswordEmailRequest,
@@ -923,6 +924,24 @@ class TgManager:
         except Exception:
             return "⚠️ Не удалось проверить"
 
+    @staticmethod
+    def _format_session_age(date_created: Optional[datetime]) -> str:
+        if date_created is None:
+            return "неизвестно"
+        if date_created.tzinfo is None:
+            date_created = date_created.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        total_seconds = max(0, int((now - date_created).total_seconds()))
+        days = total_seconds // 86400
+        hours = (total_seconds % 86400) // 3600
+        minutes = (total_seconds % 3600) // 60
+        created_str = date_created.strftime("%d.%m.%Y %H:%M UTC")
+        if days > 0:
+            return f"{days} дн. {hours} ч. (с {created_str})"
+        if hours > 0:
+            return f"{hours} ч. {minutes} мин. (с {created_str})"
+        return f"{minutes} мин. (с {created_str})"
+
     async def check_account_status(
         self,
         session_path: Path,
@@ -945,6 +964,8 @@ class TgManager:
                         "has_recovery": None,
                         "email_unconfirmed_pattern": "",
                         "spamblock_status": "⚪ Недоступно",
+                        "sessions_count": None,
+                        "session_age_text": "неизвестно",
                     }
                 me = await client.get_me()
                 if me is None:
@@ -956,6 +977,8 @@ class TgManager:
                         "has_recovery": None,
                         "email_unconfirmed_pattern": "",
                         "spamblock_status": "⚪ Недоступно",
+                        "sessions_count": None,
+                        "session_age_text": "неизвестно",
                     }
 
                 has_password: Optional[bool] = None
@@ -968,6 +991,22 @@ class TgManager:
                     email_pattern = str(
                         getattr(pwd, "email_unconfirmed_pattern", None) or ""
                     )
+                except Exception:
+                    pass
+
+                sessions_count: Optional[int] = None
+                session_age_text = "неизвестно"
+                try:
+                    auths_res = await client(GetAuthorizationsRequest())
+                    auths = list(getattr(auths_res, "authorizations", []) or [])
+                    sessions_count = len(auths)
+                    current_auth = next(
+                        (a for a in auths if getattr(a, "current", False)), None
+                    )
+                    if current_auth is not None:
+                        session_age_text = self._format_session_age(
+                            getattr(current_auth, "date_created", None)
+                        )
                 except Exception:
                     pass
 
@@ -993,6 +1032,8 @@ class TgManager:
                     "has_recovery": has_recovery,
                     "email_unconfirmed_pattern": email_pattern,
                     "spamblock_status": spamblock_status,
+                    "sessions_count": sessions_count,
+                    "session_age_text": session_age_text,
                 }
             except UserDeactivatedBanError:
                 return {
@@ -1003,6 +1044,8 @@ class TgManager:
                     "has_recovery": None,
                     "email_unconfirmed_pattern": "",
                     "spamblock_status": "⛔ Заблокирован",
+                    "sessions_count": None,
+                    "session_age_text": "неизвестно",
                 }
             except AuthKeyUnregisteredError:
                 return {
@@ -1013,6 +1056,8 @@ class TgManager:
                     "has_recovery": None,
                     "email_unconfirmed_pattern": "",
                     "spamblock_status": "⚪ Недоступно",
+                    "sessions_count": None,
+                    "session_age_text": "неизвестно",
                 }
             except Exception as exc:
                 return {
@@ -1023,7 +1068,53 @@ class TgManager:
                     "has_recovery": None,
                     "email_unconfirmed_pattern": "",
                     "spamblock_status": "⚪ Недоступно",
+                    "sessions_count": None,
+                    "session_age_text": "неизвестно",
                 }
+            finally:
+                await client.disconnect()
+
+    async def get_account_sessions(
+        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    ) -> list[dict[str, Any]]:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                auths_res = await client(GetAuthorizationsRequest())
+                auths = list(getattr(auths_res, "authorizations", []) or [])
+                items: list[dict[str, Any]] = []
+                for a in auths:
+                    dc = getattr(a, "date_created", None)
+                    da = getattr(a, "date_active", None)
+                    if dc is not None and dc.tzinfo is None:
+                        dc = dc.replace(tzinfo=timezone.utc)
+                    if da is not None and da.tzinfo is None:
+                        da = da.replace(tzinfo=timezone.utc)
+                    items.append(
+                        {
+                            "current": bool(getattr(a, "current", False)),
+                            "device_model": str(getattr(a, "device_model", "") or "Неизвестно"),
+                            "platform": str(getattr(a, "platform", "") or ""),
+                            "system_version": str(getattr(a, "system_version", "") or ""),
+                            "app_name": str(getattr(a, "app_name", "") or "Telegram"),
+                            "app_version": str(getattr(a, "app_version", "") or ""),
+                            "ip": str(getattr(a, "ip", "") or ""),
+                            "country": str(getattr(a, "country", "") or ""),
+                            "region": str(getattr(a, "region", "") or ""),
+                            "date_created": dc.strftime("%d.%m.%Y %H:%M UTC") if dc else "неизвестно",
+                            "date_active": da.strftime("%d.%m.%Y %H:%M UTC") if da else "неизвестно",
+                            "age_text": self._format_session_age(dc),
+                            "_sort_active": da.timestamp() if da else 0.0,
+                        }
+                    )
+                items.sort(
+                    key=lambda x: (0 if x["current"] else 1, -float(x["_sort_active"]))
+                )
+                return items
             finally:
                 await client.disconnect()
 

@@ -135,9 +135,15 @@ def account_card_kb(
     )
     builder.row(
         InlineKeyboardButton(
-            text="🛡 Сбросить все сессии",
-            callback_data=f"acc:reset:{account_id}:{page}",
+            text="📱 Список сессий",
+            callback_data=f"acc:sessions:{account_id}:{page}",
         ),
+        InlineKeyboardButton(
+            text="🛡 Сбросить все сессии",
+            callback_data=f"acc:reset_ask:{account_id}:{page}",
+        ),
+    )
+    builder.row(
         InlineKeyboardButton(
             text="🧹 Удалить все чаты",
             callback_data=f"acc:clearchats_ask:{account_id}:{page}",
@@ -208,6 +214,43 @@ def clear_chats_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
         InlineKeyboardButton(
             text="❌ Нет, отмена", callback_data=f"acc:view:{account_id}:{page}"
         )
+    )
+    return builder.as_markup()
+
+
+def sessions_list_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🛡 Завершить все остальные сессии",
+            callback_data=f"acc:reset_ask:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 Назад", callback_data=f"acc:view:{account_id}:{page}"
+        ),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def reset_sessions_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="✅ Да, завершить все остальные",
+            callback_data=f"acc:reset_yes:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 Назад к сессиям",
+            callback_data=f"acc:sessions:{account_id}:{page}",
+        ),
+        InlineKeyboardButton(
+            text="❌ Отмена", callback_data=f"acc:view:{account_id}:{page}"
+        ),
     )
     return builder.as_markup()
 

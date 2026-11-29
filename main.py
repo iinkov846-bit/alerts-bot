@@ -38,6 +38,8 @@ from keyboards import (
     empty_accounts_kb,
     main_menu_kb,
     new_password_kb,
+    reset_sessions_confirm_kb,
+    sessions_list_kb,
     skip_hint_kb,
     use_saved_pwd_kb,
 )
@@ -234,6 +236,11 @@ async def show_account_card_cb(
     spamblock_text = html.escape(
         str(status_info.get("spamblock_status") or "⚪ Не проверялось")
     )
+    sessions_count = status_info.get("sessions_count")
+    sessions_count_str = str(sessions_count) if sessions_count is not None else "неизвестно"
+    session_age_str = html.escape(
+        str(status_info.get("session_age_text") or "неизвестно")
+    )
 
     has_password = status_info.get("has_password")
     has_recovery = status_info.get("has_recovery")
@@ -263,6 +270,8 @@ async def show_account_card_cb(
         f"• <b>Юзернейм:</b> {username_str}\n"
         f"• <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n"
         f"• <b>Статус сессии:</b> {status_text}\n"
+        f"• <b>Активные сессии:</b> {sessions_count_str}\n"
+        f"• <b>Сессия бота активна:</b> {session_age_str}\n"
         f"• <b>СпамБлок:</b> {spamblock_text}\n"
         f"• {pwd_line}\n"
         f"• {email_line}\n\n"
@@ -702,8 +711,112 @@ async def cb_acc_phone(callback: CallbackQuery) -> None:
     )
 
 
-@router.callback_query(F.data.startswith("acc:reset:"))
-async def cb_acc_reset(callback: CallbackQuery) -> None:
+@router.callback_query(F.data.startswith("acc:sessions:"))
+async def cb_acc_sessions(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Загружаю список сессий...")
+
+    try:
+        sessions = await tg_manager.get_account_sessions(
+            session_path, acc, lock_key=f"{user_id}:{account_id}"
+        )
+    except Exception as exc:
+        logger.exception("Error loading sessions for account %s", account_id)
+        await safe_edit_or_send(
+            callback,
+            f"❌ <b>Ошибка получения списка сессий:</b>\n{html.escape(str(exc))}",
+            reply_markup=back_to_account_kb(account_id, page),
+        )
+        return
+
+    if not sessions:
+        text = "📱 <b>Список сессий</b>\n\nАктивных сессий не найдено."
+    else:
+        lines = [f"📱 <b>Активные сессии ({len(sessions)}):</b>\n"]
+        for idx, s in enumerate(sessions, start=1):
+            marker = " <b>( Ваша )</b>" if s["current"] else ""
+            icon = "🟢" if s["current"] else "🔹"
+            device = html.escape(s["device_model"])
+            app_info = html.escape(
+                f"{s['app_name']} {s['app_version']}".strip()
+            )
+            platform_info = html.escape(
+                " ".join(x for x in (s["platform"], s["system_version"]) if x)
+            )
+            loc_parts = [x for x in (s["country"], s["region"]) if x]
+            loc_str = html.escape(", ".join(loc_parts)) if loc_parts else "—"
+            ip_str = html.escape(s["ip"]) if s["ip"] else "—"
+            age_str = html.escape(s["age_text"])
+
+            block = (
+                f"{idx}. {icon} <b>{device}</b>{marker}\n"
+                f"   📲 {app_info}"
+                + (f" ({platform_info})" if platform_info else "")
+                + f"\n   🌍 {loc_str} | IP: <code>{ip_str}</code>\n"
+                + f"   🕒 Активна: {age_str}"
+            )
+            if sum(len(x) for x in lines) + len(block) > 3700:
+                remaining = len(sessions) - (idx - 1)
+                lines.append(f"\n<i>…и ещё {remaining} сесс.</i>")
+                break
+            lines.append(block)
+        text = "\n\n".join(lines)
+
+    await safe_edit_or_send(
+        callback,
+        text,
+        reply_markup=sessions_list_kb(account_id, page),
+    )
+
+
+@router.callback_query(
+    F.data.startswith("acc:reset:") | F.data.startswith("acc:reset_ask:")
+)
+async def cb_acc_reset_ask(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "🛡 <b>Завершение всех остальных сессий</b>\n\n"
+        "⚠️ Все активные сессии на этом аккаунте будут завершены, кроме <b>Вашей</b> (то есть сессии бота).\n\n"
+        "Вы уверены, что хотите продолжить?",
+        reply_markup=reset_sessions_confirm_kb(account_id, page),
+    )
+
+
+@router.callback_query(F.data.startswith("acc:reset_yes:"))
+async def cb_acc_reset_yes(callback: CallbackQuery) -> None:
     lic = await check_user_access_cb(callback)
     if lic is None:
         return
