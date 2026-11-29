@@ -1,8 +1,11 @@
 import asyncio
+import hashlib
 import json
+import logging
 import os
 import re
 import shutil
+import struct
 import zipfile
 from datetime import timezone
 from pathlib import Path
@@ -13,6 +16,7 @@ from opentele.exception import OpenTeleException
 from opentele.td import TDesktop
 from opentele.tl import TelegramClient as OpenTeleClient
 from telethon import TelegramClient
+from telethon.crypto import AES as TelethonAES, AuthKey
 from telethon.errors import (
     AuthKeyUnregisteredError,
     FloodWaitError,
@@ -26,6 +30,7 @@ from telethon.errors import (
     UserDeactivatedBanError,
 )
 from telethon.password import compute_check
+from telethon.sessions import SQLiteSession
 from telethon.tl.functions.account import (
     CancelPasswordEmailRequest,
     ConfirmPasswordEmailRequest,
@@ -39,6 +44,16 @@ from telethon.tl.functions.contacts import UnblockRequest
 from telethon.tl.functions.messages import DeleteHistoryRequest
 from telethon.tl.types import User
 from telethon.tl.types.account import PasswordInputSettings
+
+logger = logging.getLogger("tg_account_manager")
+
+_PRODUCTION_DC_HOSTS: dict[int, tuple[str, int]] = {
+    1: ("149.154.175.53", 443),
+    2: ("149.154.167.51", 443),
+    3: ("149.154.175.100", 443),
+    4: ("149.154.167.91", 443),
+    5: ("91.108.56.130", 443),
+}
 
 
 WORD_TO_DIGIT = {
@@ -420,40 +435,272 @@ class TgManager:
                     raise ValueError("Архив содержит небезопасный путь.")
             zf.extractall(extract_dir)
 
-        tdata_dir: Optional[Path] = None
-        for root, dirs, _ in os.walk(extract_dir):
-            for d in dirs:
-                if d.lower() == "tdata":
-                    tdata_dir = Path(root) / d
-                    break
-            if tdata_dir is not None:
-                break
+    @staticmethod
+    def _find_tdata_dir(extract_dir: Path) -> Path:
+        key_names = {"key_datas", "key_data", "key_data0", "key_data1"}
+        hex16_re = re.compile(r"^[0-9A-Fa-f]{16}[s01]?$")
 
-        if tdata_dir is None:
-            if (extract_dir / "key_datas").exists() or (extract_dir / "key_data").exists():
-                tdata_dir = extract_dir
-            else:
-                raise ValueError(
-                    "В архиве не найдена папка tdata. Проверьте структуру архива."
+        candidates: list[tuple[int, Path]] = []
+        named_tdata: list[Path] = []
+
+        for root, dirs, files in os.walk(extract_dir):
+            dirs[:] = [d for d in dirs if d != "__MACOSX" and not d.startswith(".")]
+            root_path = Path(root)
+            if root_path.name.lower() == "tdata":
+                named_tdata.append(root_path)
+
+            file_set = {f.lower() for f in files}
+            if file_set & key_names:
+                score = 0
+                if "key_datas" in file_set:
+                    score += 3
+                if root_path.name.lower() == "tdata":
+                    score += 5
+                has_hex_entry = any(hex16_re.match(name) for name in files) or any(
+                    hex16_re.match(d) for d in dirs
                 )
+                if has_hex_entry:
+                    score += 10
+                candidates.append((score, root_path))
+
+        if candidates:
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            return candidates[0][1]
+
+        if named_tdata:
+            return named_tdata[0]
+
+        raise ValueError(
+            "В архиве не найдена папка tdata (отсутствует key_datas). Проверьте структуру архива."
+        )
+
+    @staticmethod
+    def _read_tdf_payload(path: Path) -> bytes:
+        raw = path.read_bytes()
+        if len(raw) < 24 or raw[:4] != b"TDF$":
+            raise ValueError(f"Файл {path.name} не является корректным TDF-файлом.")
+        version = struct.unpack_from("<I", raw, 4)[0]
+        payload = raw[8:-16]
+        checksum = raw[-16:]
+        expected = hashlib.md5(
+            payload + struct.pack("<II", len(payload), version) + b"TDF$"
+        ).digest()
+        if checksum != expected:
+            raise ValueError(f"Повреждена контрольная сумма файла {path.name}.")
+        return payload
+
+    @staticmethod
+    def _read_qt_bytes(buf: bytes, pos: int) -> tuple[bytes, int]:
+        if pos + 4 > len(buf):
+            raise ValueError("Неожиданный конец данных TDF (QByteArray len).")
+        length = struct.unpack_from(">I", buf, pos)[0]
+        pos += 4
+        if length == 0xFFFFFFFF:
+            return b"", pos
+        if pos + length > len(buf):
+            raise ValueError("Неожиданный конец данных TDF (QByteArray body).")
+        return buf[pos : pos + length], pos + length
+
+    @staticmethod
+    def _decrypt_tdf_local(encrypted: bytes, key: bytes) -> bytes:
+        if len(encrypted) < 32 or len(key) < 136:
+            raise ValueError("Недостаточная длина зашифрованного блока tdata.")
+        encrypted_key = encrypted[:16]
+        ciphertext = encrypted[16:]
+        if len(ciphertext) % 16 != 0:
+            raise ValueError("Некорректный размер блока AES-IGE.")
+
+        sha1 = lambda b: hashlib.sha1(b).digest()
+        sha1_a = sha1(encrypted_key + key[8:40])
+        sha1_b = sha1(key[40:56] + encrypted_key + key[56:72])
+        sha1_c = sha1(key[72:104] + encrypted_key)
+        sha1_d = sha1(encrypted_key + key[104:136])
+
+        aes_key = sha1_a[:8] + sha1_b[8:20] + sha1_c[4:16]
+        aes_iv = sha1_a[8:20] + sha1_b[:8] + sha1_c[16:20] + sha1_d[:8]
+
+        decrypted = TelethonAES.decrypt_ige(ciphertext, aes_key, aes_iv)
+        if sha1(decrypted)[:16] != encrypted_key:
+            raise ValueError("Ошибка расшифровки tdata (возможно, установлен локальный пароль).")
+
+        data_len = int.from_bytes(decrypted[:4], "little")
+        if data_len < 4 or data_len > len(decrypted):
+            raise ValueError("Некорректная длина расшифрованного блока tdata.")
+        return decrypted[4:data_len]
+
+    @staticmethod
+    def _parse_mtp_auth_blob(blob: bytes) -> Optional[tuple[int, int, bytes]]:
+        if len(blob) < 272:
+            return None
+        pos = 0
+        legacy_uid, legacy_dc = struct.unpack_from(">ii", blob, pos)
+        pos += 8
+        if legacy_uid == -1 and legacy_dc == -1:
+            if pos + 12 > len(blob):
+                return None
+            user_id, main_dc_id = struct.unpack_from(">qi", blob, pos)
+            pos += 12
+        else:
+            user_id, main_dc_id = legacy_uid, legacy_dc
+
+        if user_id <= 0 or main_dc_id not in _PRODUCTION_DC_HOSTS:
+            return None
+        if pos + 4 > len(blob):
+            return None
+        keys_count = struct.unpack_from(">i", blob, pos)[0]
+        pos += 4
+        if not (1 <= keys_count <= 16):
+            return None
+        if pos + keys_count * 260 > len(blob):
+            return None
+
+        keys_map: dict[int, bytes] = {}
+        for _ in range(keys_count):
+            dc_id = struct.unpack_from(">i", blob, pos)[0]
+            pos += 4
+            key_data = blob[pos : pos + 256]
+            pos += 256
+            if len(key_data) == 256 and any(key_data):
+                keys_map[dc_id] = key_data
+
+        auth_key = keys_map.get(main_dc_id)
+        if not auth_key:
+            return None
+        return int(user_id), int(main_dc_id), auth_key
+
+    @classmethod
+    def _extract_tdata_auth_fallback(cls, tdata_dir: Path) -> tuple[int, int, bytes]:
+        key_candidates = [
+            tdata_dir / "key_datas",
+            tdata_dir / "key_data",
+            tdata_dir / "key_data1",
+            tdata_dir / "key_data0",
+        ]
+        key_payload: Optional[bytes] = None
+        for kp in key_candidates:
+            if kp.is_file():
+                try:
+                    key_payload = cls._read_tdf_payload(kp)
+                    break
+                except ValueError:
+                    continue
+        if key_payload is None:
+            raise ValueError(
+                "В папке tdata отсутствует корректный файл key_datas."
+            )
+
+        pos = 0
+        salt, pos = cls._read_qt_bytes(key_payload, pos)
+        key_encrypted, pos = cls._read_qt_bytes(key_payload, pos)
+        info_encrypted, pos = cls._read_qt_bytes(key_payload, pos)
+
+        pass_hash = hashlib.sha512(salt + b"" + salt).digest()
+        pass_key = hashlib.pbkdf2_hmac("sha512", pass_hash, salt, 1, 256)
 
         try:
-            tdesk = TDesktop(str(tdata_dir))
-            if not tdesk.isLoaded():
-                raise ValueError(
-                    "Не удалось загрузить tdata (возможно, папка повреждена или защищена локальным паролем)."
-                )
-        except (Exception, OpenTeleException) as exc:
-            if isinstance(exc, ValueError):
-                raise
-            msg = str(exc)
-            if "No account has been loaded" in msg:
-                raise ValueError(
-                    "Не удалось загрузить аккаунт из tdata: в архиве нет активной сессии, "
-                    "папка tdata повреждена или защищена локальным код-паролем."
-                ) from exc
-            raise ValueError(f"Ошибка разбора tdata: {msg}") from exc
+            local_key = cls._decrypt_tdf_local(key_encrypted, pass_key)
+        except ValueError as exc:
+            raise ValueError(
+                "Папка tdata защищена локальным код-паролем (passcode) или файл key_datas поврежден."
+            ) from exc
 
+        account_indices: list[int] = []
+        try:
+            info_plain = cls._decrypt_tdf_local(info_encrypted, local_key)
+            if len(info_plain) >= 4:
+                count = struct.unpack_from(">i", info_plain, 0)[0]
+                if 1 <= count <= 16 and len(info_plain) >= 4 + count * 4:
+                    account_indices = list(
+                        struct.unpack_from(f">{count}i", info_plain, 4)
+                    )
+        except Exception:
+            account_indices = []
+
+        if not account_indices:
+            account_indices = [0]
+
+        def data_name_key(index: int) -> str:
+            name = "data" if index == 0 else f"data#{index + 1}"
+            digest = hashlib.md5(name.encode("utf-8")).digest()[:8]
+            return "".join(f"{b & 0x0F:X}{(b >> 4) & 0x0F:X}" for b in digest)
+
+        stems: list[str] = [data_name_key(idx) for idx in account_indices]
+        hex_file_re = re.compile(r"^([0-9A-Fa-f]{16})[s01]?$")
+        for item in sorted(tdata_dir.iterdir()):
+            if item.is_file():
+                m = hex_file_re.match(item.name)
+                if m:
+                    stem = m.group(1).upper()
+                    if stem not in stems:
+                        stems.append(stem)
+
+        for stem in stems:
+            for suffix in ("s", "", "1", "0"):
+                acc_file = tdata_dir / f"{stem}{suffix}"
+                if not acc_file.is_file():
+                    continue
+                try:
+                    acc_payload = cls._read_tdf_payload(acc_file)
+                    enc_block, _ = cls._read_qt_bytes(acc_payload, 0)
+                    plain = cls._decrypt_tdf_local(enc_block, local_key)
+                except Exception:
+                    continue
+
+                # 1. Прямая проверка первого блока (dbiMtpAuthorization = 75)
+                if len(plain) >= 8 and struct.unpack_from(">I", plain, 0)[0] == 75:
+                    try:
+                        blob, _ = cls._read_qt_bytes(plain, 4)
+                        parsed = cls._parse_mtp_auth_blob(blob)
+                        if parsed is not None:
+                            return parsed
+                    except Exception:
+                        pass
+
+                # 2. Поиск блока dbiMtpAuthorization (0x0000004B) в потоке,
+                #    если перед ним есть новые или нестандартные dbi-блоки
+                marker = b"\x00\x00\x00\x4b"
+                search_from = 0
+                while True:
+                    idx = plain.find(marker, search_from)
+                    if idx == -1 or idx + 8 > len(plain):
+                        break
+                    blob_len = struct.unpack_from(">I", plain, idx + 4)[0]
+                    if 272 <= blob_len <= len(plain) - (idx + 8):
+                        candidate = plain[idx + 8 : idx + 8 + blob_len]
+                        parsed = cls._parse_mtp_auth_blob(candidate)
+                        if parsed is not None:
+                            return parsed
+                    search_from = idx + 1
+
+        raise ValueError(
+            "Не удалось загрузить аккаунт из tdata: в архиве нет активной сессии, "
+            "папка tdata повреждена или защищена локальным код-паролем."
+        )
+
+    async def convert_tdata_zip_to_session(
+        self, zip_path: Path, work_dir: Path, out_session_path: Path
+    ) -> dict[str, Any]:
+        if not zipfile.is_zipfile(zip_path):
+            raise ValueError("Отправленный файл не является корректным ZIP-архивом.")
+
+        extract_dir = work_dir / "extracted"
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir, ignore_errors=True)
+        extract_dir.mkdir(parents=True, exist_ok=True)
+
+        extract_resolved = extract_dir.resolve()
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            total_size = 0
+            for member in zf.infolist():
+                total_size += member.file_size
+                if total_size > 512 * 1024 * 1024:
+                    raise ValueError("Размер распакованного архива превышает 512 МБ.")
+                target = (extract_dir / member.filename).resolve()
+                if target != extract_resolved and extract_resolved not in target.parents:
+                    raise ValueError("Архив содержит небезопасный путь.")
+            zf.extractall(extract_dir)
+
+        tdata_dir = self._find_tdata_dir(extract_dir)
         api = API.TelegramDesktop.Generate()
         api_params = {
             "app_id": int(api.api_id),
@@ -466,14 +713,36 @@ class TgManager:
             "lang_pack": str(getattr(api, "lang_pack", "tdesktop")),
         }
 
+        client: Optional[TelegramClient] = None
+        opentele_error: Optional[BaseException] = None
+
         try:
-            client = await tdesk.ToTelethon(
-                session=str(out_session_path),
-                flag=UseCurrentSession,
-                api=api,
-            )
+            tdesk = TDesktop(str(tdata_dir))
+            if tdesk.isLoaded():
+                client = await tdesk.ToTelethon(
+                    session=str(out_session_path),
+                    flag=UseCurrentSession,
+                    api=api,
+                )
         except (Exception, OpenTeleException) as exc:
-            raise ValueError(f"Ошибка конвертации tdata в сессию: {exc}") from exc
+            opentele_error = exc
+
+        if client is None:
+            entries = sorted(p.name for p in tdata_dir.iterdir())[:30]
+            logger.warning(
+                "opentele TDesktop failed (%s); using native tdata fallback on %s (files=%s)",
+                opentele_error,
+                tdata_dir,
+                entries,
+            )
+            _, main_dc_id, auth_key_bytes = self._extract_tdata_auth_fallback(tdata_dir)
+            ip, port = _PRODUCTION_DC_HOSTS.get(main_dc_id, _PRODUCTION_DC_HOSTS[2])
+            session = SQLiteSession(str(out_session_path))
+            session.set_dc(main_dc_id, ip, port)
+            session.auth_key = AuthKey(data=auth_key_bytes)
+            session.save()
+            session.close()
+            client = build_client(out_session_path, api_params)
 
         try:
             await client.connect()
