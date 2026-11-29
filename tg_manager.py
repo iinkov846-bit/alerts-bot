@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import io
 import json
 import logging
 import os
@@ -9,8 +10,9 @@ import struct
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 
+import qrcode
 from opentele.api import API, UseCurrentSession
 from opentele.exception import OpenTeleException
 from opentele.td import TDesktop
@@ -294,6 +296,21 @@ def _extract_code_from_text(text: str, strict: bool = True) -> Optional[str]:
     return None
 
 
+def generate_qr_png_bytes(url: str) -> bytes:
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=10,
+        border=4,
+    )
+    qr.add_data(url)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="black", back_color="white").convert("RGB")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 class TgManager:
     def __init__(self, lock_manager: AccountLockManager) -> None:
         self.lock_manager = lock_manager
@@ -380,6 +397,75 @@ class TgManager:
                 raise ValueError("Не удалось получить данные аккаунта после ввода 2FA.")
             profile = build_profile_metadata(me, api_meta, two_fa=password)
             return {"status": "ok", "profile": profile}
+        finally:
+            await client.disconnect()
+
+    async def qr_login_flow(
+        self,
+        temp_session_path: Path,
+        api_meta: dict[str, Any],
+        on_qr_url: Callable[[str, int, int], Awaitable[None]],
+        max_attempts: int = 5,
+        step_timeout: int = 25,
+    ) -> dict[str, Any]:
+        client = build_client(temp_session_path, api_meta)
+        try:
+            await client.connect()
+            try:
+                qr_login = await client.qr_login()
+            except FloodWaitError as exc:
+                raise ValueError(
+                    f"Слишком много попыток входа. Повторите через {exc.seconds} сек."
+                ) from exc
+            except RPCError as exc:
+                raise ValueError(
+                    f"Ошибка Telegram API при создании QR-кода: {exc}"
+                ) from exc
+
+            for attempt in range(1, max_attempts + 1):
+                await on_qr_url(qr_login.url, attempt, max_attempts)
+                try:
+                    user = await qr_login.wait(timeout=step_timeout)
+                except asyncio.TimeoutError:
+                    if attempt >= max_attempts:
+                        return {"status": "expired"}
+                    try:
+                        await qr_login.recreate()
+                    except FloodWaitError as exc:
+                        raise ValueError(
+                            f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+                        ) from exc
+                    except RPCError as exc:
+                        raise ValueError(
+                            f"Ошибка обновления QR-кода: {exc}"
+                        ) from exc
+                    continue
+                except SessionPasswordNeededError:
+                    try:
+                        client.session.save()
+                    except Exception:
+                        pass
+                    return {"status": "2fa_required"}
+                except FloodWaitError as exc:
+                    raise ValueError(
+                        f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+                    ) from exc
+                except RPCError as exc:
+                    raise ValueError(
+                        f"Ошибка авторизации по QR-коду: {exc}"
+                    ) from exc
+
+                me = await client.get_me()
+                if me is None:
+                    me = user
+                if me is None:
+                    raise ValueError(
+                        "Не удалось получить данные аккаунта после QR-входа."
+                    )
+                profile = build_profile_metadata(me, api_meta, two_fa=None)
+                return {"status": "ok", "profile": profile}
+
+            return {"status": "expired"}
         finally:
             await client.disconnect()
 

@@ -7,6 +7,11 @@ class AddAccountPhoneState(StatesGroup):
     waiting_2fa = State()
 
 
+class AddAccountQrState(StatesGroup):
+    waiting_scan = State()
+    waiting_2fa = State()
+
+
 class AddAccountFilesState(StatesGroup):
     waiting_files = State()
 

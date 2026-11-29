@@ -23,6 +23,11 @@ def add_method_kb() -> InlineKeyboardMarkup:
     )
     builder.row(
         InlineKeyboardButton(
+            text="📷 Вход по QR-коду", callback_data="add:qr"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
             text="📄 Загрузка .session + .json", callback_data="add:files"
         )
     )
@@ -138,12 +143,6 @@ def account_card_kb(
             text="📱 Список сессий",
             callback_data=f"acc:sessions:{account_id}:{page}",
         ),
-        InlineKeyboardButton(
-            text="🛡 Сбросить все сессии",
-            callback_data=f"acc:reset_ask:{account_id}:{page}",
-        ),
-    )
-    builder.row(
         InlineKeyboardButton(
             text="🧹 Удалить все чаты",
             callback_data=f"acc:clearchats_ask:{account_id}:{page}",

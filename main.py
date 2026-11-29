@@ -15,9 +15,11 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
+    BufferedInputFile,
     CallbackQuery,
     FSInputFile,
     InlineKeyboardMarkup,
+    InputMediaPhoto,
     Message,
 )
 
@@ -48,6 +50,7 @@ from states import (
     AccountPasswordState,
     AddAccountFilesState,
     AddAccountPhoneState,
+    AddAccountQrState,
     AddAccountTdataState,
     DatabaseUploadState,
 )
@@ -55,6 +58,8 @@ from storage import LocalStorage
 from tg_manager import (
     AccountLockManager,
     TgManager,
+    generate_desktop_api_dict,
+    generate_qr_png_bytes,
     normalize_phone,
     parse_login_code,
     validate_email_syntax,
@@ -73,6 +78,7 @@ storage: LocalStorage
 lock_manager: AccountLockManager
 tg_manager: TgManager
 upload_locks: dict[int, asyncio.Lock] = {}
+qr_tasks: dict[int, asyncio.Task] = {}
 
 
 def get_upload_lock(user_id: int) -> asyncio.Lock:
@@ -81,6 +87,12 @@ def get_upload_lock(user_id: int) -> asyncio.Lock:
         lock = asyncio.Lock()
         upload_locks[user_id] = lock
     return lock
+
+
+def cancel_qr_task(user_id: int) -> None:
+    task = qr_tasks.pop(user_id, None)
+    if task is not None and not task.done():
+        task.cancel()
 
 
 async def cleanup_fsm_work_dir(state: FSMContext) -> None:
@@ -108,6 +120,11 @@ async def safe_edit_or_send(
             err_lower = str(exc).lower()
             if "message is not modified" in err_lower:
                 return
+    elif msg.photo:
+        try:
+            await msg.delete()
+        except Exception:
+            pass
     await msg.answer(text=text, reply_markup=reply_markup)
 
 
@@ -472,6 +489,7 @@ async def cmd_database(message: Message, state: FSMContext) -> None:
                 zip_path.unlink(missing_ok=True)
         return
 
+    cancel_qr_task(message.from_user.id)
     await cleanup_fsm_work_dir(state)
     await state.clear()
     await state.set_state(DatabaseUploadState.waiting_zip)
@@ -544,6 +562,8 @@ async def handle_database_upload_invalid(message: Message) -> None:
 
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext) -> None:
+    if message.from_user:
+        cancel_qr_task(message.from_user.id)
     await cleanup_fsm_work_dir(state)
     await state.clear()
     lic = await check_user_access_msg(message)
@@ -559,6 +579,8 @@ async def cb_noop(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "menu:main")
 async def cb_menu_main(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.from_user:
+        cancel_qr_task(callback.from_user.id)
     await cleanup_fsm_work_dir(state)
     await state.clear()
     lic = await check_user_access_cb(callback)
@@ -571,6 +593,8 @@ async def cb_menu_main(callback: CallbackQuery, state: FSMContext) -> None:
 @router.callback_query(F.data.startswith("flow:cancel:"))
 async def cb_flow_cancel(callback: CallbackQuery, state: FSMContext) -> None:
     target = callback.data.split(":", 2)[2]
+    if callback.from_user:
+        cancel_qr_task(callback.from_user.id)
     await cleanup_fsm_work_dir(state)
     await state.clear()
     lic = await check_user_access_cb(callback)
@@ -590,6 +614,8 @@ async def cb_flow_cancel(callback: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith("menu:list:"))
 async def cb_menu_list(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.from_user:
+        cancel_qr_task(callback.from_user.id)
     await cleanup_fsm_work_dir(state)
     await state.clear()
     lic = await check_user_access_cb(callback)
@@ -605,6 +631,8 @@ async def cb_menu_list(callback: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith("acc:view:"))
 async def cb_acc_view(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.from_user:
+        cancel_qr_task(callback.from_user.id)
     await cleanup_fsm_work_dir(state)
     await state.clear()
     lic = await check_user_access_cb(callback)
@@ -1894,7 +1922,7 @@ async def cb_acc_del_yes(callback: CallbackQuery) -> None:
 
 
 # ==============================================================================
-# СЦЕНАРИЙ: ДОБАВЛЕНИЕ АККАУНТА (ПРОВЕРКА ЛИМИТА + 3 СПОСОБА)
+# СЦЕНАРИЙ: ДОБАВЛЕНИЕ АККАУНТА (ПРОВЕРКА ЛИМИТА + 4 СПОСОБА)
 # ==============================================================================
 
 
@@ -1921,6 +1949,8 @@ async def show_add_method_menu(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "menu:add")
 async def cb_menu_add(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.from_user:
+        cancel_qr_task(callback.from_user.id)
     await cleanup_fsm_work_dir(state)
     await state.clear()
     lic = await check_user_access_cb(callback)
@@ -1946,6 +1976,7 @@ async def cb_add_phone(callback: CallbackQuery, state: FSMContext) -> None:
         await show_add_method_menu(callback)
         return
 
+    cancel_qr_task(callback.from_user.id)
     await cleanup_fsm_work_dir(state)
     work_dir = cfg.tmp_dir / f"phone_{callback.from_user.id}_{uuid.uuid4().hex}"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -2116,15 +2147,16 @@ async def handle_2fa_input(message: Message, state: FSMContext) -> None:
     await _finalize_account_save(message, state, wait_msg, temp_session, res["profile"])
 
 
-async def _finalize_account_save(
-    message: Message,
+async def _save_account_and_reply(
+    bot: Bot,
+    chat_id: int,
+    user_id: int,
+    username: Optional[str],
     state: FSMContext,
-    wait_msg: Message,
     temp_session: Path,
     profile: dict[str, Any],
+    wait_msg: Optional[Message] = None,
 ) -> None:
-    user_id = message.from_user.id
-    username = message.from_user.username
     allowed, current, limit = await storage.can_add_account(user_id, username)
     account_id = str(profile["user_id"])
     already_exists = storage.get_account(user_id, account_id) is not None
@@ -2133,11 +2165,14 @@ async def _finalize_account_save(
         limit_val = limit if limit is not None else 0
         await cleanup_fsm_work_dir(state)
         await state.clear()
-        await wait_msg.edit_text(
+        err_text = (
             f"⚠️ <b>Достигнут лимит аккаунтов ({current}/{limit_val}).</b>\n"
-            "Аккаунт не сохранен.",
-            reply_markup=back_to_menu_kb(),
+            "Аккаунт не сохранен."
         )
+        if wait_msg is not None:
+            await wait_msg.edit_text(err_text, reply_markup=back_to_menu_kb())
+        else:
+            await bot.send_message(chat_id, err_text, reply_markup=back_to_menu_kb())
         return
 
     lock = lock_manager.get_lock(f"{user_id}:{account_id}")
@@ -2150,15 +2185,268 @@ async def _finalize_account_save(
     first_name = html.escape(str(profile.get("first_name") or "Без имени"))
     uname = profile.get("username")
     uname_str = f" (@{html.escape(uname)})" if uname else ""
-    await wait_msg.edit_text(
+    ok_text = (
         "✅ <b>Аккаунт успешно добавлен!</b>\n\n"
         f"👤 {first_name}{uname_str}\n"
-        f"🆔 ID: <code>{account_id}</code>",
-        reply_markup=back_to_account_kb(account_id, 0),
+        f"🆔 ID: <code>{account_id}</code>"
+    )
+    if wait_msg is not None:
+        await wait_msg.edit_text(ok_text, reply_markup=back_to_account_kb(account_id, 0))
+    else:
+        await bot.send_message(
+            chat_id, ok_text, reply_markup=back_to_account_kb(account_id, 0)
+        )
+
+
+async def _finalize_account_save(
+    message: Message,
+    state: FSMContext,
+    wait_msg: Message,
+    temp_session: Path,
+    profile: dict[str, Any],
+) -> None:
+    await _save_account_and_reply(
+        bot=message.bot,
+        chat_id=message.chat.id,
+        user_id=message.from_user.id,
+        username=message.from_user.username,
+        state=state,
+        temp_session=temp_session,
+        profile=profile,
+        wait_msg=wait_msg,
     )
 
 
-# --- Способ 2: Загрузка .session + .json ---
+# --- Способ 2: Вход по QR-коду ---
+
+
+@router.callback_query(F.data == "add:qr")
+async def cb_add_qr(callback: CallbackQuery, state: FSMContext, bot: Bot) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    username = callback.from_user.username
+    allowed, _, _ = await storage.can_add_account(user_id, username)
+    if not allowed:
+        await callback.answer("Достигнут лимит аккаунтов.", show_alert=True)
+        await show_add_method_menu(callback)
+        return
+
+    if callback.message is None:
+        await callback.answer()
+        return
+
+    cancel_qr_task(user_id)
+    await cleanup_fsm_work_dir(state)
+
+    work_dir = cfg.tmp_dir / f"qr_{user_id}_{uuid.uuid4().hex}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    temp_session = work_dir / "login.session"
+    api_meta = generate_desktop_api_dict()
+    qr_token = uuid.uuid4().hex
+    chat_id = callback.message.chat.id
+
+    await state.set_state(AddAccountQrState.waiting_scan)
+    await state.update_data(
+        work_dir=str(work_dir),
+        temp_session=str(temp_session),
+        api_meta=api_meta,
+        qr_token=qr_token,
+    )
+    await callback.answer()
+
+    status_msg: Optional[Message] = callback.message
+    if status_msg.text is not None:
+        try:
+            await status_msg.edit_text("⏳ Генерирую QR-код для входа...")
+        except TelegramBadRequest:
+            pass
+    else:
+        status_msg = await bot.send_message(
+            chat_id, "⏳ Генерирую QR-код для входа..."
+        )
+
+    async def _run_qr() -> None:
+        qr_message: Optional[Message] = None
+        current_task = asyncio.current_task()
+        try:
+            async def on_qr_url(url: str, attempt: int, max_attempts: int) -> None:
+                nonlocal qr_message, status_msg
+                cur_state = await state.get_state()
+                cur_data = await state.get_data()
+                if (
+                    cur_state != AddAccountQrState.waiting_scan.state
+                    or cur_data.get("qr_token") != qr_token
+                ):
+                    raise asyncio.CancelledError()
+
+                png_bytes = await asyncio.to_thread(generate_qr_png_bytes, url)
+                caption = (
+                    "📷 <b>Вход по QR-коду</b>\n\n"
+                    "1. Откройте Telegram на телефоне\n"
+                    "2. Перейдите: <b>Настройки → Устройства → Подключить устройство</b>\n"
+                    "3. Наведите камеру на этот QR-код\n\n"
+                    f"🔄 Код обновляется автоматически (попытка {attempt}/{max_attempts})."
+                )
+                photo = BufferedInputFile(png_bytes, filename="telegram_qr.png")
+                if qr_message is None:
+                    qr_message = await bot.send_photo(
+                        chat_id=chat_id,
+                        photo=photo,
+                        caption=caption,
+                        reply_markup=cancel_kb("add"),
+                    )
+                    if status_msg is not None:
+                        try:
+                            await status_msg.delete()
+                        except Exception:
+                            pass
+                        status_msg = None
+                else:
+                    try:
+                        await qr_message.edit_media(
+                            media=InputMediaPhoto(media=photo, caption=caption),
+                            reply_markup=cancel_kb("add"),
+                        )
+                    except TelegramBadRequest as exc:
+                        if "message is not modified" not in str(exc).lower():
+                            raise
+
+            res = await tg_manager.qr_login_flow(
+                temp_session_path=temp_session,
+                api_meta=api_meta,
+                on_qr_url=on_qr_url,
+            )
+
+            cur_state = await state.get_state()
+            cur_data = await state.get_data()
+            if (
+                cur_state != AddAccountQrState.waiting_scan.state
+                or cur_data.get("qr_token") != qr_token
+            ):
+                return
+
+            if qr_message is not None:
+                try:
+                    await qr_message.delete()
+                except Exception:
+                    pass
+                qr_message = None
+
+            if res["status"] == "2fa_required":
+                await state.set_state(AddAccountQrState.waiting_2fa)
+                await bot.send_message(
+                    chat_id,
+                    "🔐 На аккаунте включена двухфакторная аутентификация (2FA).\n\n"
+                    "Введите облачный пароль:",
+                    reply_markup=cancel_kb("add"),
+                )
+                return
+
+            if res["status"] == "expired":
+                await cleanup_fsm_work_dir(state)
+                await state.clear()
+                await bot.send_message(
+                    chat_id,
+                    "⌛ <b>Время ожидания сканирования QR-кода истекло.</b>\n\n"
+                    "Выберите способ входа:",
+                    reply_markup=add_method_kb(),
+                )
+                return
+
+            await _save_account_and_reply(
+                bot=bot,
+                chat_id=chat_id,
+                user_id=user_id,
+                username=username,
+                state=state,
+                temp_session=temp_session,
+                profile=res["profile"],
+            )
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            logger.exception("Error in qr_login_flow for user %s", user_id)
+            cur_state = await state.get_state()
+            cur_data = await state.get_data()
+            if (
+                cur_state == AddAccountQrState.waiting_scan.state
+                and cur_data.get("qr_token") == qr_token
+            ):
+                if qr_message is not None:
+                    try:
+                        await qr_message.delete()
+                    except Exception:
+                        pass
+                if status_msg is not None:
+                    try:
+                        await status_msg.delete()
+                    except Exception:
+                        pass
+                await cleanup_fsm_work_dir(state)
+                await state.clear()
+                await bot.send_message(
+                    chat_id,
+                    f"❌ <b>Ошибка входа по QR-коду:</b>\n{html.escape(str(exc))}",
+                    reply_markup=back_to_menu_kb(),
+                )
+        finally:
+            if qr_tasks.get(user_id) is current_task:
+                qr_tasks.pop(user_id, None)
+
+    task = asyncio.create_task(_run_qr())
+    qr_tasks[user_id] = task
+
+
+@router.message(AddAccountQrState.waiting_scan)
+async def handle_qr_waiting_scan_text(message: Message) -> None:
+    await message.answer(
+        "📷 Отсканируйте отправленный выше QR-код в приложении Telegram "
+        "(<b>Настройки → Устройства → Подключить устройство</b>) или нажмите «Отмена».",
+        reply_markup=cancel_kb("add"),
+    )
+
+
+@router.message(AddAccountQrState.waiting_2fa)
+async def handle_qr_2fa_input(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        return
+
+    if not message.text:
+        await message.answer(
+            "⚠️ Отправьте пароль 2FA текстом.", reply_markup=cancel_kb("add")
+        )
+        return
+
+    password = message.text.strip()
+    data = await state.get_data()
+    temp_session = Path(data["temp_session"])
+    api_meta = data["api_meta"]
+
+    wait_msg = await message.answer("⏳ Проверяю пароль 2FA...")
+    try:
+        res = await tg_manager.sign_in_with_2fa(temp_session, api_meta, password)
+    except ValueError as exc:
+        await wait_msg.edit_text(
+            f"❌ {html.escape(str(exc))}", reply_markup=cancel_kb("add")
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error in qr sign_in_with_2fa for user %s", message.from_user.id)
+        await wait_msg.edit_text(
+            f"❌ Ошибка проверки 2FA: {html.escape(str(exc))}",
+            reply_markup=cancel_kb("add"),
+        )
+        return
+
+    await _finalize_account_save(message, state, wait_msg, temp_session, res["profile"])
+
+
+# --- Способ 3: Загрузка .session + .json ---
 
 
 @router.callback_query(F.data == "add:files")
@@ -2174,6 +2462,7 @@ async def cb_add_files(callback: CallbackQuery, state: FSMContext) -> None:
         await show_add_method_menu(callback)
         return
 
+    cancel_qr_task(callback.from_user.id)
     await cleanup_fsm_work_dir(state)
     work_dir = cfg.tmp_dir / f"files_{callback.from_user.id}_{uuid.uuid4().hex}"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -2288,7 +2577,7 @@ async def handle_session_json_invalid(message: Message) -> None:
     )
 
 
-# --- Способ 3: Загрузка архива tdata (.zip) ---
+# --- Способ 4: Загрузка архива tdata (.zip) ---
 
 
 @router.callback_query(F.data == "add:tdata")
@@ -2304,6 +2593,7 @@ async def cb_add_tdata(callback: CallbackQuery, state: FSMContext) -> None:
         await show_add_method_menu(callback)
         return
 
+    cancel_qr_task(callback.from_user.id)
     await cleanup_fsm_work_dir(state)
     work_dir = cfg.tmp_dir / f"tdata_{callback.from_user.id}_{uuid.uuid4().hex}"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -2406,6 +2696,8 @@ async def main() -> None:
         await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot)
     finally:
+        for uid in list(qr_tasks.keys()):
+            cancel_qr_task(uid)
         await bot.session.close()
 
 
