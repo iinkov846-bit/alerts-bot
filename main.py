@@ -30,11 +30,13 @@ from keyboards import (
     back_to_menu_kb,
     cancel_kb,
     cancel_to_account_kb,
+    confirm_remove_pwd_kb,
     delete_confirm_kb,
     email_code_kb,
     email_need_pwd_kb,
     empty_accounts_kb,
     main_menu_kb,
+    new_password_kb,
     skip_hint_kb,
     use_saved_pwd_kb,
 )
@@ -211,7 +213,9 @@ async def show_account_card_cb(
 
     session_path, _ = storage.get_account_paths(user_id, account_id)
     lock_key = f"{user_id}:{account_id}"
-    status_info = await tg_manager.check_account_status(session_path, acc, lock_key)
+    status_info = await tg_manager.check_account_status(
+        session_path, acc, lock_key, include_spamblock=True
+    )
     if status_info.get("updates"):
         updated = storage.update_account_metadata(
             user_id, account_id, status_info["updates"]
@@ -226,6 +230,9 @@ async def show_account_card_cb(
     username_str = f"@{html.escape(str(username))}" if username else "<i>отсутствует</i>"
     tg_id = acc.get("user_id") or account_id
     status_text = html.escape(status_info["status_text"])
+    spamblock_text = html.escape(
+        str(status_info.get("spamblock_status") or "⚪ Не проверялось")
+    )
 
     has_password = status_info.get("has_password")
     has_recovery = status_info.get("has_recovery")
@@ -255,6 +262,7 @@ async def show_account_card_cb(
         f"• <b>Юзернейм:</b> {username_str}\n"
         f"• <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n"
         f"• <b>Статус сессии:</b> {status_text}\n"
+        f"• <b>СпамБлок:</b> {spamblock_text}\n"
         f"• {pwd_line}\n"
         f"• {email_line}\n\n"
         "Выберите действие:"
@@ -953,8 +961,8 @@ async def cb_acc_pwd_use_saved(callback: CallbackQuery, state: FSMContext) -> No
         callback,
         "🔐 <b>Смена пароля 2FA (Шаг 2/3)</b>\n\n"
         "✅ Текущий пароль подтверждён.\n"
-        "Теперь введите <b>новый облачный пароль</b>:",
-        reply_markup=cancel_to_account_kb(account_id, page),
+        "Введите <b>новый облачный пароль</b> или нажмите «🗑 Удалить пароль», чтобы полностью отключить 2FA:",
+        reply_markup=new_password_kb(account_id, page, has_password=True),
     )
 
 
@@ -1010,8 +1018,117 @@ async def handle_acc_pwd_current(message: Message, state: FSMContext) -> None:
     await wait_msg.edit_text(
         "🔐 <b>Смена пароля 2FA (Шаг 2/3)</b>\n\n"
         "✅ Текущий пароль подтверждён.\n"
-        "Теперь введите <b>новый облачный пароль</b>:",
-        reply_markup=cancel_to_account_kb(account_id, page),
+        "Введите <b>новый облачный пароль</b> или нажмите «🗑 Удалить пароль», чтобы полностью отключить 2FA:",
+        reply_markup=new_password_kb(account_id, page, has_password=True),
+    )
+
+
+@router.callback_query(
+    AccountPasswordState.waiting_new_password, F.data == "acc:pwd_remove_ask"
+)
+async def cb_acc_pwd_remove_ask(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    data = await state.get_data()
+    account_id = data["account_id"]
+    page = data["page"]
+    if not data.get("has_password") or not data.get("current_password"):
+        await callback.answer("На аккаунте не подтверждён текущий пароль.", show_alert=True)
+        return
+
+    await state.set_state(AccountPasswordState.confirm_remove)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "🗑 <b>Удаление облачного пароля (2FA)</b>\n\n"
+        "Вы уверены, что хотите полностью отключить двухфакторную аутентификацию (2FA) на этом аккаунте?",
+        reply_markup=confirm_remove_pwd_kb(account_id, page),
+    )
+
+
+@router.callback_query(
+    AccountPasswordState.confirm_remove, F.data == "acc:pwd_remove_back"
+)
+async def cb_acc_pwd_remove_back(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    data = await state.get_data()
+    account_id = data["account_id"]
+    page = data["page"]
+
+    await state.set_state(AccountPasswordState.waiting_new_password)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "🔐 <b>Смена пароля 2FA (Шаг 2/3)</b>\n\n"
+        "Введите <b>новый облачный пароль</b> или нажмите «🗑 Удалить пароль», чтобы полностью отключить 2FA:",
+        reply_markup=new_password_kb(account_id, page, has_password=True),
+    )
+
+
+@router.callback_query(
+    AccountPasswordState.confirm_remove, F.data == "acc:pwd_remove_yes"
+)
+async def cb_acc_pwd_remove_yes(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    data = await state.get_data()
+    account_id = data["account_id"]
+    page = data["page"]
+    current_password = data.get("current_password")
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await state.clear()
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    if not current_password:
+        await state.clear()
+        await callback.answer("Сессия смены пароля устарела.", show_alert=True)
+        await show_account_card_cb(callback, user_id, account_id, page)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Удаляю облачный пароль...")
+
+    try:
+        await tg_manager.remove_2fa_password(
+            session_path=session_path,
+            meta=acc,
+            lock_key=f"{user_id}:{account_id}",
+            current_password=current_password,
+        )
+    except ValueError as exc:
+        await state.clear()
+        await safe_edit_or_send(
+            callback,
+            f"❌ {html.escape(str(exc))}",
+            reply_markup=back_to_account_kb(account_id, page),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error removing 2FA password for %s", account_id)
+        await state.clear()
+        await safe_edit_or_send(
+            callback,
+            f"❌ Ошибка при удалении пароля: {html.escape(str(exc))}",
+            reply_markup=back_to_account_kb(account_id, page),
+        )
+        return
+
+    storage.update_account_metadata(user_id, account_id, {"twoFA": None})
+    await state.clear()
+    await safe_edit_or_send(
+        callback,
+        "✅ <b>Облачный пароль (2FA) успешно удалён!</b>\n\n"
+        "🔓 Двухфакторная аутентификация на аккаунте отключена.",
+        reply_markup=back_to_account_kb(account_id, page),
     )
 
 
@@ -1030,7 +1147,7 @@ async def handle_acc_pwd_new(message: Message, state: FSMContext) -> None:
     if not message.text or not message.text.strip():
         await message.answer(
             "⚠️ Введите новый пароль текстом (пароль не может быть пустым).",
-            reply_markup=cancel_to_account_kb(account_id, page),
+            reply_markup=new_password_kb(account_id, page, has_password=has_password),
         )
         return
 

@@ -246,6 +246,44 @@ def skip_hint_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
+def new_password_kb(
+    account_id: str, page: int, has_password: bool
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    if has_password:
+        builder.row(
+            InlineKeyboardButton(
+                text="🗑 Удалить пароль", callback_data="acc:pwd_remove_ask"
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Отмена", callback_data=f"acc:view:{account_id}:{page}"
+        )
+    )
+    return builder.as_markup()
+
+
+def confirm_remove_pwd_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="✅ Да, удалить пароль", callback_data="acc:pwd_remove_yes"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 Ввести новый пароль", callback_data="acc:pwd_remove_back"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Отмена", callback_data=f"acc:view:{account_id}:{page}"
+        )
+    )
+    return builder.as_markup()
+
+
 def email_need_pwd_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(

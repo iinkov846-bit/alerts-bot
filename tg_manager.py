@@ -35,6 +35,7 @@ from telethon.tl.functions.account import (
     UpdatePasswordSettingsRequest,
 )
 from telethon.tl.functions.auth import ResetAuthorizationsRequest
+from telethon.tl.functions.contacts import UnblockRequest
 from telethon.tl.types.account import PasswordInputSettings
 
 
@@ -540,8 +541,123 @@ class TgManager:
                         zf.write(full_path, arcname=str(rel_path))
             return out_zip_path
 
+    @staticmethod
+    def _parse_spambot_reply(text: str) -> str:
+        raw = (text or "").strip()
+        if not raw:
+            return "⚠️ Пустой ответ от @SpamBot"
+        low = raw.lower()
+
+        if (
+            "свободен от" in low
+            or "ограничений нет" in low
+            or "нет ограничений" in low
+            or "no limits are currently applied" in low
+            or "free as a bird" in low
+        ):
+            return "🟢 Чист (без ограничений)"
+
+        if "заморожен" in low or "frozen" in low:
+            return "❄️ Аккаунт заморожен"
+
+        is_temp = any(
+            kw in low
+            for kw in (
+                "временно",
+                "автоматически сняты",
+                "будут сняты",
+                "temporarily",
+                "automatically removed",
+                "automatically lifted",
+                "automatically released",
+                "will be lifted",
+            )
+        )
+        date_match = re.search(
+            r"(?:сняты|до|released on|removed on|lifted on|until)\s+([^\n.]+?UTC|[^\n.]+?\d{4}(?:,\s*\d{1,2}:\d{2})?)",
+            raw,
+            flags=re.IGNORECASE,
+        )
+        if is_temp or date_match:
+            if date_match:
+                until_str = date_match.group(1).strip()
+                return f"🟡 Временный спамблок (до {until_str})"
+            return "🟡 Временный спамблок"
+
+        if any(
+            kw in low
+            for kw in (
+                "ограничен",
+                "жалоб",
+                "модератор",
+                "спам",
+                "прекращена",
+                "limited",
+                "spam",
+                "complaints",
+                "moderators",
+                "violated",
+                "blocked",
+            )
+        ):
+            return "🔴 Вечный спамблок"
+
+        snippet = re.sub(r"\s+", " ", raw)
+        if len(snippet) > 60:
+            snippet = snippet[:57] + "..."
+        return f"⚠️ {snippet}"
+
+    async def _check_spamblock(self, client: TelegramClient) -> str:
+        try:
+            spambot = await client.get_input_entity("SpamBot")
+            try:
+                sent = await client.send_message(spambot, "/start")
+            except RPCError as exc:
+                msg_upper = str(exc).upper()
+                if (
+                    "YOU_BLOCKED_USER" in msg_upper
+                    or type(exc).__name__ == "YouBlockedUserError"
+                ):
+                    await client(UnblockRequest(id=spambot))
+                    sent = await client.send_message(spambot, "/start")
+                else:
+                    raise
+
+            reply_msg = None
+            for _ in range(7):
+                await asyncio.sleep(0.5)
+                msgs = await client.get_messages(spambot, limit=3)
+                for m in msgs:
+                    if not getattr(m, "out", False) and m.id > sent.id:
+                        reply_msg = m
+                        break
+                if reply_msg is not None:
+                    break
+
+            if reply_msg is None:
+                return "⚠️ Нет ответа от @SpamBot"
+
+            status = self._parse_spambot_reply(reply_msg.message or "")
+            try:
+                await client.delete_messages(spambot, [sent.id, reply_msg.id])
+            except Exception:
+                pass
+            return status
+        except FloodWaitError as exc:
+            return f"⚠️ FloodWait ({exc.seconds} сек.)"
+        except RPCError as exc:
+            if "FROZEN" in str(exc).upper():
+                return "❄️ Аккаунт заморожен"
+            return f"⚠️ Ошибка проверки ({type(exc).__name__})"
+        except Exception:
+            return "⚠️ Не удалось проверить"
+
     async def check_account_status(
-        self, session_path: Path, meta: dict[str, Any], lock_key: str
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        include_spamblock: bool = False,
     ) -> dict[str, Any]:
         lock = self.lock_manager.get_lock(lock_key)
         async with lock:
@@ -557,6 +673,7 @@ class TgManager:
                         "has_password": None,
                         "has_recovery": None,
                         "email_unconfirmed_pattern": "",
+                        "spamblock_status": "⚪ Недоступно",
                     }
                 me = await client.get_me()
                 if me is None:
@@ -567,6 +684,7 @@ class TgManager:
                         "has_password": None,
                         "has_recovery": None,
                         "email_unconfirmed_pattern": "",
+                        "spamblock_status": "⚪ Недоступно",
                     }
 
                 has_password: Optional[bool] = None
@@ -581,6 +699,12 @@ class TgManager:
                     )
                 except Exception:
                     pass
+
+                spamblock_status = (
+                    await self._check_spamblock(client)
+                    if include_spamblock
+                    else "⚪ Не проверялось"
+                )
 
                 phone_raw = getattr(me, "phone", None) or ""
                 updates = {
@@ -597,6 +721,7 @@ class TgManager:
                     "has_password": has_password,
                     "has_recovery": has_recovery,
                     "email_unconfirmed_pattern": email_pattern,
+                    "spamblock_status": spamblock_status,
                 }
             except UserDeactivatedBanError:
                 return {
@@ -606,6 +731,7 @@ class TgManager:
                     "has_password": None,
                     "has_recovery": None,
                     "email_unconfirmed_pattern": "",
+                    "spamblock_status": "⛔ Заблокирован",
                 }
             except AuthKeyUnregisteredError:
                 return {
@@ -615,6 +741,7 @@ class TgManager:
                     "has_password": None,
                     "has_recovery": None,
                     "email_unconfirmed_pattern": "",
+                    "spamblock_status": "⚪ Недоступно",
                 }
             except Exception as exc:
                 return {
@@ -624,6 +751,7 @@ class TgManager:
                     "has_password": None,
                     "has_recovery": None,
                     "email_unconfirmed_pattern": "",
+                    "spamblock_status": "⚪ Недоступно",
                 }
             finally:
                 await client.disconnect()
@@ -716,6 +844,41 @@ class TgManager:
                     if "PASSWORD_HASH_INVALID" in msg_upper:
                         raise ValueError("Неверный текущий пароль 2FA.") from exc
                     raise ValueError(f"Ошибка Telegram API при смене пароля: {exc}") from exc
+            finally:
+                await client.disconnect()
+
+    async def remove_2fa_password(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        current_password: str,
+    ) -> None:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                try:
+                    await client.edit_2fa(
+                        current_password=current_password,
+                        new_password=None,
+                    )
+                except PasswordHashInvalidError as exc:
+                    raise ValueError("Неверный текущий пароль 2FA.") from exc
+                except FloodWaitError as exc:
+                    raise ValueError(
+                        f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+                    ) from exc
+                except RPCError as exc:
+                    msg_upper = str(exc).upper()
+                    if "PASSWORD_HASH_INVALID" in msg_upper:
+                        raise ValueError("Неверный текущий пароль 2FA.") from exc
+                    raise ValueError(
+                        f"Ошибка Telegram API при удалении пароля: {exc}"
+                    ) from exc
             finally:
                 await client.disconnect()
 

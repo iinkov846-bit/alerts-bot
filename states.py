@@ -23,6 +23,7 @@ class AccountPasswordState(StatesGroup):
     waiting_current_password = State()
     waiting_new_password = State()
     waiting_hint = State()
+    confirm_remove = State()
 
 
 class AccountEmailState(StatesGroup):
