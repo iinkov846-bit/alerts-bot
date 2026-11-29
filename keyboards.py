@@ -1,5 +1,5 @@
 import math
-from typing import Any
+from typing import Any, Optional
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -118,7 +118,12 @@ def accounts_list_kb(
     return builder.as_markup()
 
 
-def account_card_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+def account_card_kb(
+    account_id: str,
+    page: int,
+    has_password: Optional[bool] = None,
+    has_recovery_email: Optional[bool] = None,
+) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(
@@ -134,11 +139,27 @@ def account_card_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
             callback_data=f"acc:reset:{account_id}:{page}",
         )
     )
+
+    pwd_text = "🔐 Сменить пароль" if has_password else "🔐 Установить пароль"
+    email_text = "📧 Сменить почту" if has_recovery_email else "📧 Привязать почту"
     builder.row(
         InlineKeyboardButton(
-            text="📦 Получить .session + .json",
+            text=pwd_text, callback_data=f"acc:pwd:{account_id}:{page}"
+        ),
+        InlineKeyboardButton(
+            text=email_text, callback_data=f"acc:email:{account_id}:{page}"
+        ),
+    )
+
+    builder.row(
+        InlineKeyboardButton(
+            text="📦 .session + .json",
             callback_data=f"acc:export:{account_id}:{page}",
-        )
+        ),
+        InlineKeyboardButton(
+            text="📁 Скачать tdata",
+            callback_data=f"acc:tdata:{account_id}:{page}",
+        ),
     )
     builder.row(
         InlineKeyboardButton(
@@ -178,5 +199,79 @@ def back_to_account_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
             text="🔙 Назад к аккаунту", callback_data=f"acc:view:{account_id}:{page}"
         ),
         InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def cancel_to_account_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Отмена", callback_data=f"acc:view:{account_id}:{page}"
+        )
+    )
+    return builder.as_markup()
+
+
+def use_saved_pwd_kb(
+    account_id: str, page: int, flow: str
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🔑 Использовать сохранённый пароль",
+            callback_data=f"acc:saved_pwd:{flow}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Отмена", callback_data=f"acc:view:{account_id}:{page}"
+        )
+    )
+    return builder.as_markup()
+
+
+def skip_hint_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="⏭ Без подсказки", callback_data="acc:pwd_skip_hint"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Отмена", callback_data=f"acc:view:{account_id}:{page}"
+        )
+    )
+    return builder.as_markup()
+
+
+def email_need_pwd_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🔐 Установить пароль 2FA",
+            callback_data=f"acc:pwd:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 Назад к аккаунту", callback_data=f"acc:view:{account_id}:{page}"
+        )
+    )
+    return builder.as_markup()
+
+
+def email_code_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🔄 Отправить код повторно", callback_data="acc:email_resend"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Отмена", callback_data=f"acc:email_cancel:{account_id}:{page}"
+        )
     )
     return builder.as_markup()

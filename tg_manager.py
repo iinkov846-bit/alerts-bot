@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 from opentele.api import API, UseCurrentSession
+from opentele.exception import OpenTeleException
 from opentele.td import TDesktop
+from opentele.tl import TelegramClient as OpenTeleClient
 from telethon import TelegramClient
 from telethon.errors import (
     AuthKeyUnregisteredError,
@@ -23,7 +25,17 @@ from telethon.errors import (
     SessionPasswordNeededError,
     UserDeactivatedBanError,
 )
+from telethon.password import compute_check
+from telethon.tl.functions.account import (
+    CancelPasswordEmailRequest,
+    ConfirmPasswordEmailRequest,
+    GetPasswordRequest,
+    GetTmpPasswordRequest,
+    ResendPasswordEmailRequest,
+    UpdatePasswordSettingsRequest,
+)
 from telethon.tl.functions.auth import ResetAuthorizationsRequest
+from telethon.tl.types.account import PasswordInputSettings
 
 
 WORD_TO_DIGIT = {
@@ -128,6 +140,22 @@ def extract_api_params(meta: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     }
 
 
+def _sanitize_client_types(client: TelegramClient, params: dict[str, Any]) -> None:
+    client.api_id = int(params["app_id"])
+    client.api_hash = str(params["app_hash"])
+    init_req = getattr(client, "_init_request", None)
+    if init_req is not None:
+        init_req.api_id = int(params["app_id"])
+        init_req.device_model = str(init_req.device_model or params["device"])
+        init_req.system_version = str(init_req.system_version or params["sdk"])
+        init_req.app_version = str(init_req.app_version or params["app_version"])
+        init_req.system_lang_code = str(
+            init_req.system_lang_code or params["system_lang_code"]
+        )
+        init_req.lang_pack = str(getattr(init_req, "lang_pack", "") or "")
+        init_req.lang_code = str(init_req.lang_code or params["lang_code"])
+
+
 def build_client(session_path: Path, meta: Optional[dict[str, Any]] = None) -> TelegramClient:
     params = extract_api_params(meta)
     client = TelegramClient(
@@ -143,19 +171,7 @@ def build_client(session_path: Path, meta: Optional[dict[str, Any]] = None) -> T
         request_retries=2,
         timeout=15,
     )
-    client.api_id = int(params["app_id"])
-    client.api_hash = str(params["app_hash"])
-    init_req = getattr(client, "_init_request", None)
-    if init_req is not None:
-        init_req.api_id = int(params["app_id"])
-        init_req.device_model = str(init_req.device_model or params["device"])
-        init_req.system_version = str(init_req.system_version or params["sdk"])
-        init_req.app_version = str(init_req.app_version or params["app_version"])
-        init_req.system_lang_code = str(
-            init_req.system_lang_code or params["system_lang_code"]
-        )
-        init_req.lang_pack = str(getattr(init_req, "lang_pack", "") or "")
-        init_req.lang_code = str(init_req.lang_code or params["lang_code"])
+    _sanitize_client_types(client, params)
     return client
 
 
@@ -189,7 +205,6 @@ def parse_login_code(raw: str) -> str:
         elif token.isdigit():
             digits.extend(list(token))
         else:
-            # Пробуем вытащить цифры из смешанного токена (например "код123")
             found = re.findall(r"\d", token)
             if found:
                 digits.extend(found)
@@ -200,6 +215,13 @@ def parse_login_code(raw: str) -> str:
             "Не удалось распознать код подтверждения. Введите цифры (например: 1 2 3 4 5 или «один два три четыре пять»)."
         )
     return code
+
+
+def validate_email_syntax(raw: str) -> str:
+    email = raw.strip()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        raise ValueError("Некорректный формат почты. Пример: user@example.com")
+    return email
 
 
 def build_profile_metadata(
@@ -262,7 +284,7 @@ class TgManager:
         client = build_client(temp_session_path, api_meta)
         try:
             await client.connect()
-            sent = await client.send_code_request(phone)
+            sent = await client.send_code_request(str(phone))
             return {
                 "phone_code_hash": sent.phone_code_hash,
                 "api_meta": api_meta,
@@ -291,9 +313,9 @@ class TgManager:
             await client.connect()
             try:
                 await client.sign_in(
-                    phone=phone,
-                    code=code,
-                    phone_code_hash=phone_code_hash,
+                    phone=str(phone),
+                    code=str(code),
+                    phone_code_hash=str(phone_code_hash),
                 )
             except SessionPasswordNeededError:
                 return {"status": "2fa_required"}
@@ -405,7 +427,6 @@ class TgManager:
                 break
 
         if tdata_dir is None:
-            # На случай если пользователь упаковал содержимое самой папки tdata без родительской директории
             if (extract_dir / "key_datas").exists() or (extract_dir / "key_data").exists():
                 tdata_dir = extract_dir
             else:
@@ -419,10 +440,16 @@ class TgManager:
                 raise ValueError(
                     "Не удалось загрузить tdata (возможно, папка повреждена или защищена локальным паролем)."
                 )
-        except Exception as exc:
+        except (Exception, OpenTeleException) as exc:
             if isinstance(exc, ValueError):
                 raise
-            raise ValueError(f"Ошибка разбора tdata: {exc}") from exc
+            msg = str(exc)
+            if "No account has been loaded" in msg:
+                raise ValueError(
+                    "Не удалось загрузить аккаунт из tdata: в архиве нет активной сессии, "
+                    "папка tdata повреждена или защищена локальным код-паролем."
+                ) from exc
+            raise ValueError(f"Ошибка разбора tdata: {msg}") from exc
 
         api = API.TelegramDesktop.Generate()
         api_params = {
@@ -436,11 +463,15 @@ class TgManager:
             "lang_pack": str(getattr(api, "lang_pack", "tdesktop")),
         }
 
-        client = await tdesk.ToTelethon(
-            session=str(out_session_path),
-            flag=UseCurrentSession,
-            api=api,
-        )
+        try:
+            client = await tdesk.ToTelethon(
+                session=str(out_session_path),
+                flag=UseCurrentSession,
+                api=api,
+            )
+        except (Exception, OpenTeleException) as exc:
+            raise ValueError(f"Ошибка конвертации tdata в сессию: {exc}") from exc
+
         try:
             await client.connect()
             if not await client.is_user_authorized():
@@ -453,6 +484,61 @@ class TgManager:
             raise ValueError("Сессия из tdata недействительна или аккаунт заблокирован.") from exc
         finally:
             await client.disconnect()
+
+    async def export_session_to_tdata_zip(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        work_dir: Path,
+        out_zip_path: Path,
+        lock_key: str,
+    ) -> Path:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            params = extract_api_params(meta)
+            client = OpenTeleClient(
+                str(session_path),
+                int(params["app_id"]),
+                str(params["app_hash"]),
+                device_model=str(params["device"]),
+                system_version=str(params["sdk"]),
+                app_version=str(params["app_version"]),
+                lang_code=str(params["lang_code"]),
+                system_lang_code=str(params["system_lang_code"]),
+                connection_retries=2,
+                request_retries=2,
+                timeout=15,
+            )
+            _sanitize_client_types(client, params)
+
+            tdata_dir = work_dir / "tdata"
+            tdata_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError(
+                        "Сессия не авторизована. Невозможно конвертировать в tdata."
+                    )
+                tdesk = await client.ToTDesktop(flag=UseCurrentSession)
+                tdesk.SaveTData(str(tdata_dir))
+            except (Exception, OpenTeleException) as exc:
+                if isinstance(exc, ValueError):
+                    raise
+                raise ValueError(f"Ошибка конвертации в tdata: {exc}") from exc
+            finally:
+                await client.disconnect()
+
+            out_zip_path.parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(
+                out_zip_path, "w", compression=zipfile.ZIP_DEFLATED
+            ) as zf:
+                for root, _, files in os.walk(tdata_dir):
+                    root_path = Path(root)
+                    for fname in files:
+                        full_path = root_path / fname
+                        rel_path = Path("tdata") / full_path.relative_to(tdata_dir)
+                        zf.write(full_path, arcname=str(rel_path))
+            return out_zip_path
 
     async def check_account_status(
         self, session_path: Path, meta: dict[str, Any], lock_key: str
@@ -468,6 +554,9 @@ class TgManager:
                         "active": False,
                         "status_text": "🔴 Невалидна (разлогинена)",
                         "updates": {},
+                        "has_password": None,
+                        "has_recovery": None,
+                        "email_unconfirmed_pattern": "",
                     }
                 me = await client.get_me()
                 if me is None:
@@ -475,7 +564,24 @@ class TgManager:
                         "active": False,
                         "status_text": "⚠️ Не удалось получить профиль",
                         "updates": {},
+                        "has_password": None,
+                        "has_recovery": None,
+                        "email_unconfirmed_pattern": "",
                     }
+
+                has_password: Optional[bool] = None
+                has_recovery: Optional[bool] = None
+                email_pattern = ""
+                try:
+                    pwd = await client(GetPasswordRequest())
+                    has_password = bool(getattr(pwd, "has_password", False))
+                    has_recovery = bool(getattr(pwd, "has_recovery", False))
+                    email_pattern = str(
+                        getattr(pwd, "email_unconfirmed_pattern", None) or ""
+                    )
+                except Exception:
+                    pass
+
                 phone_raw = getattr(me, "phone", None) or ""
                 updates = {
                     "user_id": int(me.id),
@@ -488,25 +594,252 @@ class TgManager:
                     "active": True,
                     "status_text": "🟢 Активна",
                     "updates": updates,
+                    "has_password": has_password,
+                    "has_recovery": has_recovery,
+                    "email_unconfirmed_pattern": email_pattern,
                 }
             except UserDeactivatedBanError:
                 return {
                     "active": False,
                     "status_text": "⛔ Аккаунт заблокирован",
                     "updates": {},
+                    "has_password": None,
+                    "has_recovery": None,
+                    "email_unconfirmed_pattern": "",
                 }
             except AuthKeyUnregisteredError:
                 return {
                     "active": False,
                     "status_text": "🔴 Сессия завершена",
                     "updates": {},
+                    "has_password": None,
+                    "has_recovery": None,
+                    "email_unconfirmed_pattern": "",
                 }
             except Exception as exc:
                 return {
                     "active": False,
                     "status_text": f"⚠️ Ошибка проверки: {type(exc).__name__}",
                     "updates": {},
+                    "has_password": None,
+                    "has_recovery": None,
+                    "email_unconfirmed_pattern": "",
                 }
+            finally:
+                await client.disconnect()
+
+    async def get_password_state(
+        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    ) -> dict[str, Any]:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                pwd = await client(GetPasswordRequest())
+                return {
+                    "has_password": bool(getattr(pwd, "has_password", False)),
+                    "has_recovery": bool(getattr(pwd, "has_recovery", False)),
+                    "hint": str(getattr(pwd, "hint", None) or ""),
+                    "email_unconfirmed_pattern": str(
+                        getattr(pwd, "email_unconfirmed_pattern", None) or ""
+                    ),
+                }
+            finally:
+                await client.disconnect()
+
+    async def verify_current_2fa_password(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        current_password: str,
+    ) -> None:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                pwd = await client(GetPasswordRequest())
+                if not getattr(pwd, "has_password", False):
+                    return
+                try:
+                    srp = compute_check(pwd, current_password)
+                    await client(GetTmpPasswordRequest(password=srp, period=60))
+                except PasswordHashInvalidError as exc:
+                    raise ValueError("Неверный текущий пароль 2FA. Попробуйте ещё раз.") from exc
+                except FloodWaitError as exc:
+                    raise ValueError(
+                        f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+                    ) from exc
+                except RPCError as exc:
+                    if "PASSWORD_HASH_INVALID" in str(exc).upper():
+                        raise ValueError("Неверный текущий пароль 2FA. Попробуйте ещё раз.") from exc
+                    raise ValueError(f"Ошибка проверки пароля: {exc}") from exc
+            finally:
+                await client.disconnect()
+
+    async def set_or_change_2fa_password(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        current_password: Optional[str],
+        new_password: str,
+        hint: str = "",
+    ) -> None:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                try:
+                    await client.edit_2fa(
+                        current_password=current_password,
+                        new_password=new_password,
+                        hint=hint,
+                    )
+                except PasswordHashInvalidError as exc:
+                    raise ValueError("Неверный текущий пароль 2FA.") from exc
+                except FloodWaitError as exc:
+                    raise ValueError(
+                        f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+                    ) from exc
+                except RPCError as exc:
+                    msg_upper = str(exc).upper()
+                    if "PASSWORD_HASH_INVALID" in msg_upper:
+                        raise ValueError("Неверный текущий пароль 2FA.") from exc
+                    raise ValueError(f"Ошибка Telegram API при смене пароля: {exc}") from exc
+            finally:
+                await client.disconnect()
+
+    async def request_password_email_change(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        current_password: str,
+        new_email: str,
+    ) -> dict[str, str]:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                pwd = await client(GetPasswordRequest())
+                if not getattr(pwd, "has_password", False):
+                    raise ValueError(
+                        "На аккаунте не установлен облачный пароль (2FA). Сначала установите пароль."
+                    )
+                try:
+                    check = compute_check(pwd, current_password)
+                    await client(
+                        UpdatePasswordSettingsRequest(
+                            password=check,
+                            new_settings=PasswordInputSettings(email=new_email),
+                        )
+                    )
+                    return {"status": "confirmed"}
+                except PasswordHashInvalidError as exc:
+                    raise ValueError("Неверный текущий пароль 2FA.") from exc
+                except FloodWaitError as exc:
+                    raise ValueError(
+                        f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+                    ) from exc
+                except RPCError as exc:
+                    msg_upper = str(exc).upper()
+                    if (
+                        "EMAIL_UNCONFIRMED" in msg_upper
+                        or type(exc).__name__ == "EmailUnconfirmedError"
+                    ):
+                        return {"status": "code_sent"}
+                    if "EMAIL_INVALID" in msg_upper:
+                        raise ValueError(
+                            "Некорректный email-адрес. Проверьте почту и попробуйте снова."
+                        ) from exc
+                    if "EMAIL_NOT_ALLOWED" in msg_upper:
+                        raise ValueError(
+                            "Этот почтовый домен не принимается Telegram. Используйте другую почту."
+                        ) from exc
+                    if "PASSWORD_HASH_INVALID" in msg_upper:
+                        raise ValueError("Неверный текущий пароль 2FA.") from exc
+                    raise ValueError(f"Ошибка привязки почты: {exc}") from exc
+            finally:
+                await client.disconnect()
+
+    async def confirm_password_email(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        code: str,
+    ) -> None:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                try:
+                    await client(ConfirmPasswordEmailRequest(code=code.strip()))
+                except FloodWaitError as exc:
+                    raise ValueError(
+                        f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+                    ) from exc
+                except RPCError as exc:
+                    msg_upper = str(exc).upper()
+                    if "CODE_INVALID" in msg_upper:
+                        raise ValueError("Неверный код подтверждения из письма. Попробуйте ещё раз.") from exc
+                    if "EMAIL_HASH_EXPIRED" in msg_upper:
+                        raise ValueError(
+                            "Срок действия кода истёк. Начните привязку почты заново."
+                        ) from exc
+                    raise ValueError(f"Ошибка подтверждения почты: {exc}") from exc
+            finally:
+                await client.disconnect()
+
+    async def resend_password_email(
+        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    ) -> None:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                try:
+                    await client(ResendPasswordEmailRequest())
+                except FloodWaitError as exc:
+                    raise ValueError(
+                        f"Повторная отправка доступна через {exc.seconds} сек."
+                    ) from exc
+                except RPCError as exc:
+                    raise ValueError(f"Не удалось переотправить код: {exc}") from exc
+            finally:
+                await client.disconnect()
+
+    async def cancel_password_email(
+        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    ) -> None:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if await client.is_user_authorized():
+                    await client(CancelPasswordEmailRequest())
+            except Exception:
+                pass
             finally:
                 await client.disconnect()
 
@@ -556,11 +889,9 @@ class TgManager:
             except FloodWaitError as exc:
                 return f"⚠️ Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
             except RPCError as exc:
-                if "FRESH_RESET_AUTHOR" in str(exc).upper():
-                    return (
-                        "⚠️ Telegram запрещает сброс других устройств в течение первых 24 часов "
-                        "после входа с новой сессии. Попробуйте позже."
-                    )
+                msg_upper = str(exc).upper()
+                if "FRESH_RESET_AUTHOR" in msg_upper or "TOO NEW" in msg_upper:
+                    return "❌ Ошибка! Ваша сессия слишком свежая."
                 return f"❌ Ошибка Telegram API при сбросе сессий: {exc}"
             finally:
                 await client.disconnect()

@@ -29,11 +29,18 @@ from keyboards import (
     back_to_account_kb,
     back_to_menu_kb,
     cancel_kb,
+    cancel_to_account_kb,
     delete_confirm_kb,
+    email_code_kb,
+    email_need_pwd_kb,
     empty_accounts_kb,
     main_menu_kb,
+    skip_hint_kb,
+    use_saved_pwd_kb,
 )
 from states import (
+    AccountEmailState,
+    AccountPasswordState,
     AddAccountFilesState,
     AddAccountPhoneState,
     AddAccountTdataState,
@@ -45,6 +52,7 @@ from tg_manager import (
     TgManager,
     normalize_phone,
     parse_login_code,
+    validate_email_syntax,
 )
 
 logging.basicConfig(
@@ -55,7 +63,6 @@ logger = logging.getLogger("tg_account_manager")
 
 router = Router()
 
-# Инициализируются в main()
 cfg: Config
 storage: LocalStorage
 lock_manager: AccountLockManager
@@ -96,7 +103,6 @@ async def safe_edit_or_send(
             err_lower = str(exc).lower()
             if "message is not modified" in err_lower:
                 return
-            # Если сообщение нельзя отредактировать, отправляем новое ниже
     await msg.answer(text=text, reply_markup=reply_markup)
 
 
@@ -221,16 +227,47 @@ async def show_account_card_cb(
     tg_id = acc.get("user_id") or account_id
     status_text = html.escape(status_info["status_text"])
 
+    has_password = status_info.get("has_password")
+    has_recovery = status_info.get("has_recovery")
+    email_pattern = status_info.get("email_unconfirmed_pattern") or ""
+
+    if has_password is True:
+        pwd_line = "🔐 <b>Пароль (2FA):</b> установлен"
+    elif has_password is False:
+        pwd_line = "🔓 <b>Пароль (2FA):</b> не установлен"
+    else:
+        pwd_line = "🔐 <b>Пароль (2FA):</b> неизвестно"
+
+    if has_recovery is True:
+        saved_email = acc.get("email")
+        email_suffix = f" ({html.escape(str(saved_email))})" if saved_email else ""
+        email_line = f"📧 <b>Почта восстановления:</b> привязана{email_suffix}"
+    elif email_pattern:
+        email_line = f"📧 <b>Почта восстановления:</b> ожидает кода ({html.escape(email_pattern)})"
+    elif has_recovery is False:
+        email_line = "📧 <b>Почта восстановления:</b> не привязана"
+    else:
+        email_line = "📧 <b>Почта восстановления:</b> неизвестно"
+
     text = (
         "👤 <b>Карточка аккаунта</b>\n\n"
         f"• <b>Имя:</b> {full_name}\n"
         f"• <b>Юзернейм:</b> {username_str}\n"
         f"• <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n"
-        f"• <b>Статус сессии:</b> {status_text}\n\n"
+        f"• <b>Статус сессии:</b> {status_text}\n"
+        f"• {pwd_line}\n"
+        f"• {email_line}\n\n"
         "Выберите действие:"
     )
     await safe_edit_or_send(
-        callback, text, reply_markup=account_card_kb(account_id, page)
+        callback,
+        text,
+        reply_markup=account_card_kb(
+            account_id,
+            page,
+            has_password=has_password,
+            has_recovery_email=has_recovery,
+        ),
     )
 
 
@@ -417,7 +454,6 @@ async def cmd_database(message: Message, state: FSMContext) -> None:
                 zip_path.unlink(missing_ok=True)
         return
 
-    # /database upload
     await cleanup_fsm_work_dir(state)
     await state.clear()
     await state.set_state(DatabaseUploadState.waiting_zip)
@@ -535,7 +571,9 @@ async def cb_flow_cancel(callback: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.callback_query(F.data.startswith("menu:list:"))
-async def cb_menu_list(callback: CallbackQuery) -> None:
+async def cb_menu_list(callback: CallbackQuery, state: FSMContext) -> None:
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
     lic = await check_user_access_cb(callback)
     if lic is None:
         return
@@ -548,7 +586,9 @@ async def cb_menu_list(callback: CallbackQuery) -> None:
 
 
 @router.callback_query(F.data.startswith("acc:view:"))
-async def cb_acc_view(callback: CallbackQuery) -> None:
+async def cb_acc_view(callback: CallbackQuery, state: FSMContext) -> None:
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
     lic = await check_user_access_cb(callback)
     if lic is None:
         return
@@ -630,7 +670,6 @@ async def cb_acc_phone(callback: CallbackQuery) -> None:
 
     phone = str(acc.get("phone") or "").strip()
     if not phone:
-        # Пробуем подтянуть номер из Telegram, если он отсутствовал в JSON
         session_path, _ = storage.get_account_paths(user_id, account_id)
         status_info = await tg_manager.check_account_status(
             session_path, acc, lock_key=f"{user_id}:{account_id}"
@@ -732,6 +771,764 @@ async def cb_acc_export(callback: CallbackQuery) -> None:
         )
 
 
+@router.callback_query(F.data.startswith("acc:tdata:"))
+async def cb_acc_tdata_export(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    if not session_path.exists():
+        await callback.answer("Файл сессии не найден.", show_alert=True)
+        return
+
+    await callback.answer("Конвертирую сессию в tdata...")
+    work_dir = cfg.tmp_dir / f"export_tdata_{user_id}_{uuid.uuid4().hex}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    raw_phone = str(acc.get("phone") or "").strip().lstrip("+")
+    file_stem = raw_phone if raw_phone else str(account_id)
+    zip_path = work_dir / f"{file_stem}_tdata.zip"
+
+    try:
+        await tg_manager.export_session_to_tdata_zip(
+            session_path=session_path,
+            meta=acc,
+            work_dir=work_dir,
+            out_zip_path=zip_path,
+            lock_key=f"{user_id}:{account_id}",
+        )
+        await callback.message.answer_document(
+            document=FSInputFile(zip_path, filename=zip_path.name),
+            caption=f"📁 Архив <b>tdata</b> аккаунта <code>{html.escape(file_stem)}</code>",
+            reply_markup=back_to_account_kb(account_id, page),
+        )
+    except Exception as exc:
+        logger.exception("Error exporting tdata for account %s", account_id)
+        await safe_edit_or_send(
+            callback,
+            f"❌ <b>Ошибка выгрузки tdata:</b>\n{html.escape(str(exc))}",
+            reply_markup=back_to_account_kb(account_id, page),
+        )
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+# ==============================================================================
+# УПРАВЛЕНИЕ ПАРОЛЕМ 2FA (УСТАНОВКА / СМЕНА)
+# ==============================================================================
+
+
+@router.callback_query(F.data.startswith("acc:pwd:"))
+async def cb_acc_password_start(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Проверяю настройки 2FA...")
+
+    try:
+        pwd_state = await tg_manager.get_password_state(
+            session_path, acc, lock_key=f"{user_id}:{account_id}"
+        )
+    except Exception as exc:
+        logger.exception("Error reading password state for account %s", account_id)
+        await safe_edit_or_send(
+            callback,
+            f"❌ <b>Ошибка проверки 2FA:</b>\n{html.escape(str(exc))}",
+            reply_markup=back_to_account_kb(account_id, page),
+        )
+        return
+
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    has_password = pwd_state["has_password"]
+    saved_twofa = str(acc.get("twoFA") or "").strip()
+
+    await state.update_data(
+        account_id=account_id,
+        page=page,
+        has_password=has_password,
+        current_password=None,
+        new_password=None,
+    )
+
+    if has_password:
+        await state.set_state(AccountPasswordState.waiting_current_password)
+        hint_info = (
+            f"\n💡 Подсказка на аккаунте: <code>{html.escape(pwd_state['hint'])}</code>"
+            if pwd_state.get("hint")
+            else ""
+        )
+        kb = (
+            use_saved_pwd_kb(account_id, page, flow="pwd")
+            if saved_twofa
+            else cancel_to_account_kb(account_id, page)
+        )
+        await safe_edit_or_send(
+            callback,
+            "🔐 <b>Смена пароля 2FA (Шаг 1/3)</b>\n\n"
+            f"На аккаунте уже установлен облачный пароль.{hint_info}\n\n"
+            "Введите <b>текущий пароль</b> (или используйте сохранённый в JSON, если он есть):",
+            reply_markup=kb,
+        )
+    else:
+        await state.set_state(AccountPasswordState.waiting_new_password)
+        await safe_edit_or_send(
+            callback,
+            "🔐 <b>Установка пароля 2FA (Шаг 1/2)</b>\n\n"
+            "Введите <b>новый облачный пароль</b> для этого аккаунта:",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+
+
+@router.callback_query(
+    AccountPasswordState.waiting_current_password, F.data == "acc:saved_pwd:pwd"
+)
+async def cb_acc_pwd_use_saved(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    data = await state.get_data()
+    account_id = data["account_id"]
+    page = data["page"]
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None or not acc.get("twoFA"):
+        await callback.answer("Сохранённый пароль не найден.", show_alert=True)
+        return
+
+    current_password = str(acc["twoFA"])
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Проверяю сохранённый пароль...")
+
+    try:
+        await tg_manager.verify_current_2fa_password(
+            session_path, acc, f"{user_id}:{account_id}", current_password
+        )
+    except ValueError as exc:
+        await safe_edit_or_send(
+            callback,
+            f"❌ {html.escape(str(exc))}\n\nВведите текущий пароль вручную:",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error verifying saved password for %s", account_id)
+        await safe_edit_or_send(
+            callback,
+            f"❌ Ошибка проверки пароля: {html.escape(str(exc))}",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+
+    await state.update_data(current_password=current_password)
+    await state.set_state(AccountPasswordState.waiting_new_password)
+    await safe_edit_or_send(
+        callback,
+        "🔐 <b>Смена пароля 2FA (Шаг 2/3)</b>\n\n"
+        "✅ Текущий пароль подтверждён.\n"
+        "Теперь введите <b>новый облачный пароль</b>:",
+        reply_markup=cancel_to_account_kb(account_id, page),
+    )
+
+
+@router.message(AccountPasswordState.waiting_current_password)
+async def handle_acc_pwd_current(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+
+    data = await state.get_data()
+    account_id = data["account_id"]
+    page = data["page"]
+    user_id = message.from_user.id
+
+    if not message.text:
+        await message.answer(
+            "⚠️ Введите текущий пароль текстом.",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+
+    current_password = message.text.strip()
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await state.clear()
+        await message.answer("❌ Аккаунт не найден.", reply_markup=back_to_menu_kb())
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    wait_msg = await message.answer("⏳ Проверяю текущий пароль...")
+
+    try:
+        await tg_manager.verify_current_2fa_password(
+            session_path, acc, f"{user_id}:{account_id}", current_password
+        )
+    except ValueError as exc:
+        await wait_msg.edit_text(
+            f"❌ {html.escape(str(exc))}",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error verifying current password for %s", account_id)
+        await wait_msg.edit_text(
+            f"❌ Ошибка проверки пароля: {html.escape(str(exc))}",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+
+    await state.update_data(current_password=current_password)
+    await state.set_state(AccountPasswordState.waiting_new_password)
+    await wait_msg.edit_text(
+        "🔐 <b>Смена пароля 2FA (Шаг 2/3)</b>\n\n"
+        "✅ Текущий пароль подтверждён.\n"
+        "Теперь введите <b>новый облачный пароль</b>:",
+        reply_markup=cancel_to_account_kb(account_id, page),
+    )
+
+
+@router.message(AccountPasswordState.waiting_new_password)
+async def handle_acc_pwd_new(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+
+    data = await state.get_data()
+    account_id = data["account_id"]
+    page = data["page"]
+    has_password = bool(data.get("has_password"))
+
+    if not message.text or not message.text.strip():
+        await message.answer(
+            "⚠️ Введите новый пароль текстом (пароль не может быть пустым).",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+
+    new_password = message.text.strip()
+    await state.update_data(new_password=new_password)
+    await state.set_state(AccountPasswordState.waiting_hint)
+
+    step_label = "Шаг 3/3" if has_password else "Шаг 2/2"
+    await message.answer(
+        f"🔐 <b>Пароль 2FA ({step_label})</b>\n\n"
+        "Введите <b>подсказку для пароля</b> или нажмите кнопку «⏭ Без подсказки»:",
+        reply_markup=skip_hint_kb(account_id, page),
+    )
+
+
+async def _apply_new_2fa_password(
+    user_id: int,
+    state: FSMContext,
+    hint: str,
+) -> tuple[bool, str, str, int]:
+    data = await state.get_data()
+    account_id = data["account_id"]
+    page = data["page"]
+    has_password = bool(data.get("has_password"))
+    current_password = data.get("current_password") if has_password else None
+    new_password = data["new_password"]
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await state.clear()
+        return False, "❌ Аккаунт не найден.", account_id, page
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    try:
+        await tg_manager.set_or_change_2fa_password(
+            session_path=session_path,
+            meta=acc,
+            lock_key=f"{user_id}:{account_id}",
+            current_password=current_password,
+            new_password=new_password,
+            hint=hint,
+        )
+    except ValueError as exc:
+        return False, f"❌ {html.escape(str(exc))}", account_id, page
+    except Exception as exc:
+        logger.exception("Error setting 2FA password for %s", account_id)
+        return (
+            False,
+            f"❌ Ошибка при установке пароля: {html.escape(str(exc))}",
+            account_id,
+            page,
+        )
+
+    storage.update_account_metadata(user_id, account_id, {"twoFA": new_password})
+    await state.clear()
+    action_text = "успешно изменён" if has_password else "успешно установлен"
+    hint_text = html.escape(hint) if hint else "<i>без подсказки</i>"
+    return (
+        True,
+        f"✅ <b>Облачный пароль 2FA {action_text}!</b>\n\n"
+        f"🔑 Новый пароль: <code>{html.escape(new_password)}</code>\n"
+        f"💡 Подсказка: {hint_text}",
+        account_id,
+        page,
+    )
+
+
+@router.callback_query(AccountPasswordState.waiting_hint, F.data == "acc:pwd_skip_hint")
+async def cb_acc_pwd_skip_hint(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    await callback.answer("Применяю новый пароль...")
+    _, result_text, account_id, page = await _apply_new_2fa_password(
+        callback.from_user.id, state, hint=""
+    )
+    await safe_edit_or_send(
+        callback, result_text, reply_markup=back_to_account_kb(account_id, page)
+    )
+
+
+@router.message(AccountPasswordState.waiting_hint)
+async def handle_acc_pwd_hint(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+
+    data = await state.get_data()
+    account_id = data["account_id"]
+    page = data["page"]
+
+    if not message.text:
+        await message.answer(
+            "⚠️ Введите подсказку текстом или нажмите «⏭ Без подсказки».",
+            reply_markup=skip_hint_kb(account_id, page),
+        )
+        return
+
+    hint = message.text.strip()
+    if hint == data.get("new_password"):
+        await message.answer(
+            "⚠️ Подсказка не должна совпадать с самим паролем. Введите другую подсказку или нажмите «⏭ Без подсказки».",
+            reply_markup=skip_hint_kb(account_id, page),
+        )
+        return
+
+    wait_msg = await message.answer("⏳ Сохраняю облачный пароль...")
+    _, result_text, account_id, page = await _apply_new_2fa_password(
+        message.from_user.id, state, hint=hint
+    )
+    await wait_msg.edit_text(
+        result_text, reply_markup=back_to_account_kb(account_id, page)
+    )
+
+
+# ==============================================================================
+# УПРАВЛЕНИЕ ПОЧТОЙ ВОССТАНОВЛЕНИЯ (ПРИВЯЗКА / СМЕНА)
+# ==============================================================================
+
+
+@router.callback_query(F.data.startswith("acc:email:"))
+async def cb_acc_email_start(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Проверяю статус 2FA и почты...")
+
+    try:
+        pwd_state = await tg_manager.get_password_state(
+            session_path, acc, lock_key=f"{user_id}:{account_id}"
+        )
+    except Exception as exc:
+        logger.exception("Error reading password state for email on %s", account_id)
+        await safe_edit_or_send(
+            callback,
+            f"❌ <b>Ошибка проверки настроек:</b>\n{html.escape(str(exc))}",
+            reply_markup=back_to_account_kb(account_id, page),
+        )
+        return
+
+    if not pwd_state["has_password"]:
+        await safe_edit_or_send(
+            callback,
+            "📧 <b>Привязка почты восстановления</b>\n\n"
+            "⚠️ В Telegram почта восстановления привязывается только при наличии облачного пароля (2FA).\n"
+            "Сначала установите пароль 2FA, а затем привяжите почту.",
+            reply_markup=email_need_pwd_kb(account_id, page),
+        )
+        return
+
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    has_recovery = pwd_state["has_recovery"]
+    saved_twofa = str(acc.get("twoFA") or "").strip()
+
+    await state.update_data(
+        account_id=account_id,
+        page=page,
+        has_recovery=has_recovery,
+        current_password=None,
+        new_email=None,
+    )
+    await state.set_state(AccountEmailState.waiting_current_password)
+
+    title = "Смена почты восстановления" if has_recovery else "Привязка почты восстановления"
+    kb = (
+        use_saved_pwd_kb(account_id, page, flow="email")
+        if saved_twofa
+        else cancel_to_account_kb(account_id, page)
+    )
+    await safe_edit_or_send(
+        callback,
+        f"📧 <b>{title} (Шаг 1/3)</b>\n\n"
+        "Для изменения настроек безопасности введите <b>текущий пароль 2FA</b> аккаунта:",
+        reply_markup=kb,
+    )
+
+
+@router.callback_query(
+    AccountEmailState.waiting_current_password, F.data == "acc:saved_pwd:email"
+)
+async def cb_acc_email_use_saved(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    data = await state.get_data()
+    account_id = data["account_id"]
+    page = data["page"]
+    has_recovery = bool(data.get("has_recovery"))
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None or not acc.get("twoFA"):
+        await callback.answer("Сохранённый пароль не найден.", show_alert=True)
+        return
+
+    current_password = str(acc["twoFA"])
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Проверяю сохранённый пароль...")
+
+    try:
+        await tg_manager.verify_current_2fa_password(
+            session_path, acc, f"{user_id}:{account_id}", current_password
+        )
+    except ValueError as exc:
+        await safe_edit_or_send(
+            callback,
+            f"❌ {html.escape(str(exc))}\n\nВведите текущий пароль 2FA вручную:",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error verifying saved password for email on %s", account_id)
+        await safe_edit_or_send(
+            callback,
+            f"❌ Ошибка проверки пароля: {html.escape(str(exc))}",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+
+    await state.update_data(current_password=current_password)
+    await state.set_state(AccountEmailState.waiting_new_email)
+    title = "Смена почты восстановления" if has_recovery else "Привязка почты восстановления"
+    await safe_edit_or_send(
+        callback,
+        f"📧 <b>{title} (Шаг 2/3)</b>\n\n"
+        "✅ Пароль подтверждён.\n"
+        "Введите <b>новый email-адрес</b> (например: <code>name@gmail.com</code>):",
+        reply_markup=cancel_to_account_kb(account_id, page),
+    )
+
+
+@router.message(AccountEmailState.waiting_current_password)
+async def handle_acc_email_current_pwd(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+
+    data = await state.get_data()
+    account_id = data["account_id"]
+    page = data["page"]
+    has_recovery = bool(data.get("has_recovery"))
+    user_id = message.from_user.id
+
+    if not message.text:
+        await message.answer(
+            "⚠️ Введите текущий пароль 2FA текстом.",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+
+    current_password = message.text.strip()
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await state.clear()
+        await message.answer("❌ Аккаунт не найден.", reply_markup=back_to_menu_kb())
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    wait_msg = await message.answer("⏳ Проверяю пароль 2FA...")
+
+    try:
+        await tg_manager.verify_current_2fa_password(
+            session_path, acc, f"{user_id}:{account_id}", current_password
+        )
+    except ValueError as exc:
+        await wait_msg.edit_text(
+            f"❌ {html.escape(str(exc))}",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error verifying password for email on %s", account_id)
+        await wait_msg.edit_text(
+            f"❌ Ошибка проверки пароля: {html.escape(str(exc))}",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+
+    await state.update_data(current_password=current_password)
+    await state.set_state(AccountEmailState.waiting_new_email)
+    title = "Смена почты восстановления" if has_recovery else "Привязка почты восстановления"
+    await wait_msg.edit_text(
+        f"📧 <b>{title} (Шаг 2/3)</b>\n\n"
+        "✅ Пароль подтверждён.\n"
+        "Введите <b>новый email-адрес</b> (например: <code>name@gmail.com</code>):",
+        reply_markup=cancel_to_account_kb(account_id, page),
+    )
+
+
+@router.message(AccountEmailState.waiting_new_email)
+async def handle_acc_email_new(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+
+    data = await state.get_data()
+    account_id = data["account_id"]
+    page = data["page"]
+    has_recovery = bool(data.get("has_recovery"))
+    current_password = data["current_password"]
+    user_id = message.from_user.id
+
+    if not message.text:
+        await message.answer(
+            "⚠️ Введите email-адрес текстом.",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+
+    try:
+        new_email = validate_email_syntax(message.text)
+    except ValueError as exc:
+        await message.answer(
+            f"⚠️ {html.escape(str(exc))}",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await state.clear()
+        await message.answer("❌ Аккаунт не найден.", reply_markup=back_to_menu_kb())
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    wait_msg = await message.answer("⏳ Отправляю код подтверждения на почту...")
+
+    try:
+        res = await tg_manager.request_password_email_change(
+            session_path=session_path,
+            meta=acc,
+            lock_key=f"{user_id}:{account_id}",
+            current_password=current_password,
+            new_email=new_email,
+        )
+    except ValueError as exc:
+        await wait_msg.edit_text(
+            f"❌ {html.escape(str(exc))}",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error requesting email change on %s", account_id)
+        await wait_msg.edit_text(
+            f"❌ Ошибка привязки почты: {html.escape(str(exc))}",
+            reply_markup=cancel_to_account_kb(account_id, page),
+        )
+        return
+
+    if res["status"] == "confirmed":
+        storage.update_account_metadata(user_id, account_id, {"email": new_email})
+        await state.clear()
+        await wait_msg.edit_text(
+            f"✅ <b>Почта восстановления успешно сохранена!</b>\n\n"
+            f"📧 Email: <code>{html.escape(new_email)}</code>",
+            reply_markup=back_to_account_kb(account_id, page),
+        )
+        return
+
+    await state.update_data(new_email=new_email)
+    await state.set_state(AccountEmailState.waiting_email_code)
+    title = "Смена почты восстановления" if has_recovery else "Привязка почты восстановления"
+    await wait_msg.edit_text(
+        f"📧 <b>{title} (Шаг 3/3)</b>\n\n"
+        f"📩 Код подтверждения отправлен на <code>{html.escape(new_email)}</code>.\n"
+        "Введите <b>код из письма</b>:",
+        reply_markup=email_code_kb(account_id, page),
+    )
+
+
+@router.callback_query(AccountEmailState.waiting_email_code, F.data == "acc:email_resend")
+async def cb_acc_email_resend(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    data = await state.get_data()
+    account_id = data["account_id"]
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    try:
+        await tg_manager.resend_password_email(
+            session_path, acc, f"{user_id}:{account_id}"
+        )
+        await callback.answer("🔄 Код повторно отправлен на почту!", show_alert=True)
+    except Exception as exc:
+        await callback.answer(f"⚠️ {exc}", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("acc:email_cancel:"))
+async def cb_acc_email_cancel(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is not None:
+        session_path, _ = storage.get_account_paths(user_id, account_id)
+        await tg_manager.cancel_password_email(
+            session_path, acc, f"{user_id}:{account_id}"
+        )
+
+    await state.clear()
+    await callback.answer("Привязка почты отменена.")
+    await show_account_card_cb(callback, user_id, account_id, page)
+
+
+@router.message(AccountEmailState.waiting_email_code)
+async def handle_acc_email_code(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+
+    data = await state.get_data()
+    account_id = data["account_id"]
+    page = data["page"]
+    new_email = data["new_email"]
+    user_id = message.from_user.id
+
+    if not message.text or not message.text.strip():
+        await message.answer(
+            "⚠️ Введите код подтверждения из письма.",
+            reply_markup=email_code_kb(account_id, page),
+        )
+        return
+
+    code = message.text.strip()
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await state.clear()
+        await message.answer("❌ Аккаунт не найден.", reply_markup=back_to_menu_kb())
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    wait_msg = await message.answer("⏳ Подтверждаю код...")
+
+    try:
+        await tg_manager.confirm_password_email(
+            session_path, acc, f"{user_id}:{account_id}", code
+        )
+    except ValueError as exc:
+        await wait_msg.edit_text(
+            f"❌ {html.escape(str(exc))}",
+            reply_markup=email_code_kb(account_id, page),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error confirming email on %s", account_id)
+        await wait_msg.edit_text(
+            f"❌ Ошибка подтверждения почты: {html.escape(str(exc))}",
+            reply_markup=email_code_kb(account_id, page),
+        )
+        return
+
+    storage.update_account_metadata(user_id, account_id, {"email": new_email})
+    await state.clear()
+    await wait_msg.edit_text(
+        "✅ <b>Почта восстановления успешно привязана!</b>\n\n"
+        f"📧 Email: <code>{html.escape(new_email)}</code>",
+        reply_markup=back_to_account_kb(account_id, page),
+    )
+
+
+# ==============================================================================
+# УДАЛЕНИЕ АККАУНТА
+# ==============================================================================
+
+
 @router.callback_query(F.data.startswith("acc:del_ask:"))
 async def cb_acc_del_ask(callback: CallbackQuery) -> None:
     lic = await check_user_access_cb(callback)
@@ -827,7 +1624,7 @@ async def cb_add_phone(callback: CallbackQuery, state: FSMContext) -> None:
     lic = await check_user_access_cb(callback)
     if lic is None:
         return
-    allowed, current, limit = await storage.can_add_account(
+    allowed, _, _ = await storage.can_add_account(
         callback.from_user.id, callback.from_user.username
     )
     if not allowed:
@@ -1148,7 +1945,6 @@ async def handle_session_json_upload(
             )
             return
 
-        # Оба файла получены — проверяем валидность сессии
         session_path = Path(data["session_path"])
         json_path = Path(data["json_path"])
         wait_msg = await message.answer("⏳ Проверяю валидность сессии в Telegram...")
@@ -1158,6 +1954,7 @@ async def handle_session_json_upload(
                 session_path, json_path
             )
         except Exception as exc:
+            logger.exception("Error validating session+json for user %s", user_id)
             await cleanup_fsm_work_dir(state)
             await state.clear()
             await wait_msg.edit_text(

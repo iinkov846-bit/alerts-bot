@@ -17,3 +17,15 @@ class AddAccountTdataState(StatesGroup):
 
 class DatabaseUploadState(StatesGroup):
     waiting_zip = State()
+
+
+class AccountPasswordState(StatesGroup):
+    waiting_current_password = State()
+    waiting_new_password = State()
+    waiting_hint = State()
+
+
+class AccountEmailState(StatesGroup):
+    waiting_current_password = State()
+    waiting_new_email = State()
+    waiting_email_code = State()
