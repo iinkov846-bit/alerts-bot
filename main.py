@@ -30,6 +30,7 @@ from keyboards import (
     back_to_menu_kb,
     cancel_kb,
     cancel_to_account_kb,
+    clear_chats_confirm_kb,
     confirm_remove_pwd_kb,
     delete_confirm_kb,
     email_code_kb,
@@ -733,6 +734,89 @@ async def cb_acc_reset(callback: CallbackQuery) -> None:
     await safe_edit_or_send(
         callback,
         f"🛡 <b>Сброс активных сессий</b>\n\n{result_text}",
+        reply_markup=back_to_account_kb(account_id, page),
+    )
+
+
+@router.callback_query(F.data.startswith("acc:clearchats_ask:"))
+async def cb_acc_clearchats_ask(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "🧹 <b>Удаление всех чатов</b>\n\n"
+        "Подтвердив вы удалите все сообщения без возможности восстановления, вы уверены? "
+        "(Не действует на: Telegram Notifications)",
+        reply_markup=clear_chats_confirm_kb(account_id, page),
+    )
+
+
+@router.callback_query(F.data.startswith("acc:clearchats_yes:"))
+async def cb_acc_clearchats_yes(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Удаляю чаты...")
+    await safe_edit_or_send(
+        callback,
+        "⏳ <b>Удаляю все чаты...</b>\n\n"
+        "Пожалуйста, подождите, это может занять несколько секунд.",
+    )
+
+    try:
+        res = await tg_manager.delete_all_chats_except_notifications(
+            session_path, acc, lock_key=f"{user_id}:{account_id}"
+        )
+        deleted = res.get("deleted", 0)
+        failed = res.get("failed", 0)
+        kept_note = (
+            "\n📩 Чат <b>Telegram Notifications</b> сохранён."
+            if res.get("kept_notifications")
+            else "\n📩 Служебный чат <b>Telegram Notifications</b> не затрагивался."
+        )
+        failed_note = f"\n⚠️ Не удалось удалить: <b>{failed}</b>" if failed else ""
+        text = (
+            "✅ <b>Очистка чатов завершена!</b>\n\n"
+            f"🗑 Удалено чатов: <b>{deleted}</b>"
+            f"{failed_note}"
+            f"{kept_note}"
+        )
+    except Exception as exc:
+        logger.exception("Error deleting chats for account %s", account_id)
+        text = f"❌ <b>Ошибка при удалении чатов:</b>\n{html.escape(str(exc))}"
+
+    await safe_edit_or_send(
+        callback,
+        text,
         reply_markup=back_to_account_kb(account_id, page),
     )
 

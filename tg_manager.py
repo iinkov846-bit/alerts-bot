@@ -36,6 +36,8 @@ from telethon.tl.functions.account import (
 )
 from telethon.tl.functions.auth import ResetAuthorizationsRequest
 from telethon.tl.functions.contacts import UnblockRequest
+from telethon.tl.functions.messages import DeleteHistoryRequest
+from telethon.tl.types import User
 from telethon.tl.types.account import PasswordInputSettings
 
 
@@ -1056,5 +1058,82 @@ class TgManager:
                 if "FRESH_RESET_AUTHOR" in msg_upper or "TOO NEW" in msg_upper:
                     return "❌ Ошибка! Ваша сессия слишком свежая."
                 return f"❌ Ошибка Telegram API при сбросе сессий: {exc}"
+            finally:
+                await client.disconnect()
+
+    async def delete_all_chats_except_notifications(
+        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    ) -> dict[str, Any]:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована. Удаление чатов невозможно.")
+
+                dialogs = [d async for d in client.iter_dialogs()]
+                deleted_count = 0
+                failed_count = 0
+                kept_notifications = False
+
+                for dialog in dialogs:
+                    entity = dialog.entity
+                    entity_id = getattr(entity, "id", None)
+                    if entity_id == 777000 or dialog.id == 777000:
+                        kept_notifications = True
+                        continue
+
+                    for attempt in range(2):
+                        try:
+                            if isinstance(entity, User):
+                                try:
+                                    while True:
+                                        res = await client(
+                                            DeleteHistoryRequest(
+                                                peer=dialog.input_entity,
+                                                max_id=0,
+                                                just_clear=False,
+                                                revoke=True,
+                                            )
+                                        )
+                                        if not getattr(res, "offset", 0):
+                                            break
+                                except RPCError:
+                                    await client.delete_dialog(
+                                        dialog.input_entity, revoke=False
+                                    )
+                            else:
+                                try:
+                                    await client.delete_dialog(
+                                        dialog.input_entity, revoke=True
+                                    )
+                                except RPCError:
+                                    await client(
+                                        DeleteHistoryRequest(
+                                            peer=dialog.input_entity,
+                                            max_id=0,
+                                            just_clear=False,
+                                            revoke=False,
+                                        )
+                                    )
+                            deleted_count += 1
+                            await asyncio.sleep(0.05)
+                            break
+                        except FloodWaitError as exc:
+                            if attempt == 0 and exc.seconds <= 15:
+                                await asyncio.sleep(exc.seconds + 1)
+                                continue
+                            failed_count += 1
+                            break
+                        except Exception:
+                            failed_count += 1
+                            break
+
+                return {
+                    "deleted": deleted_count,
+                    "failed": failed_count,
+                    "kept_notifications": kept_notifications,
+                }
             finally:
                 await client.disconnect()

@@ -137,7 +137,11 @@ def account_card_kb(
         InlineKeyboardButton(
             text="🛡 Сбросить все сессии",
             callback_data=f"acc:reset:{account_id}:{page}",
-        )
+        ),
+        InlineKeyboardButton(
+            text="🧹 Удалить все чаты",
+            callback_data=f"acc:clearchats_ask:{account_id}:{page}",
+        ),
     )
 
     pwd_text = "🔐 Сменить пароль" if has_password else "🔐 Установить пароль"
@@ -182,6 +186,22 @@ def delete_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
         InlineKeyboardButton(
             text="✅ Да, удалить навсегда",
             callback_data=f"acc:del_yes:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Нет, отмена", callback_data=f"acc:view:{account_id}:{page}"
+        )
+    )
+    return builder.as_markup()
+
+
+def clear_chats_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="✅ Да, удалить все чаты",
+            callback_data=f"acc:clearchats_yes:{account_id}:{page}",
         )
     )
     builder.row(
