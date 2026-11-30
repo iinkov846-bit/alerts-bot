@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import struct
 import zipfile
 from datetime import datetime, timezone
@@ -32,7 +33,7 @@ from telethon.errors import (
     UserDeactivatedBanError,
 )
 from telethon.password import compute_check
-from telethon.sessions import SQLiteSession
+from telethon.sessions import SQLiteSession, StringSession
 from telethon.tl.functions.account import (
     CancelPasswordEmailRequest,
     ConfirmPasswordEmailRequest,
@@ -474,6 +475,143 @@ class TgManager:
         finally:
             await client.disconnect()
 
+    @staticmethod
+    def _normalize_session_file(session_path: Path) -> None:
+        try:
+            head = session_path.read_bytes()[:16]
+        except OSError as exc:
+            raise ValueError(f"Не удалось прочитать файл .session: {exc}") from exc
+
+        if not head.startswith(b"SQLite format 3"):
+            try:
+                text = session_path.read_text(encoding="utf-8").strip()
+                if text.startswith("1") and len(text) > 50:
+                    ss = StringSession(text)
+                    if ss.auth_key is not None and ss.dc_id:
+                        tmp = session_path.with_suffix(".norm.session")
+                        if tmp.exists():
+                            tmp.unlink()
+                        s = SQLiteSession(str(tmp))
+                        default_ip, default_port = _PRODUCTION_DC_HOSTS.get(
+                            int(ss.dc_id), _PRODUCTION_DC_HOSTS[2]
+                        )
+                        ip = ss.server_address or default_ip
+                        port = ss.port or default_port
+                        s.set_dc(int(ss.dc_id), str(ip), int(port))
+                        s.auth_key = ss.auth_key
+                        s.save()
+                        s.close()
+                        os.replace(tmp, session_path)
+                        return
+            except Exception:
+                pass
+            raise ValueError(
+                "Файл .session имеет неподдерживаемый формат (не SQLite и не StringSession)."
+            )
+
+        conn: Optional[sqlite3.Connection] = None
+        try:
+            conn = sqlite3.connect(str(session_path))
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='sessions'"
+            )
+            if cur.fetchone() is None:
+                raise ValueError(
+                    "В файле .session отсутствует таблица sessions."
+                )
+
+            cur.execute("PRAGMA table_info(sessions)")
+            cols = [str(r[1]) for r in cur.fetchall()]
+            col_map = {c.lower(): c for c in cols}
+
+            if len(cols) == 5 and {
+                "dc_id",
+                "server_address",
+                "port",
+                "auth_key",
+                "takeout_id",
+            }.issubset(col_map.keys()):
+                return
+
+            if "dc_id" not in col_map or "auth_key" not in col_map:
+                raise ValueError(
+                    "Таблица sessions не содержит обязательные поля dc_id и auth_key."
+                )
+
+            select_cols = [col_map["dc_id"], col_map["auth_key"]]
+            has_srv = "server_address" in col_map
+            has_port = "port" in col_map
+            has_takeout = "takeout_id" in col_map
+            if has_srv:
+                select_cols.append(col_map["server_address"])
+            if has_port:
+                select_cols.append(col_map["port"])
+            if has_takeout:
+                select_cols.append(col_map["takeout_id"])
+
+            quoted_cols = ", ".join(f'"{c}"' for c in select_cols)
+            cur.execute(f"SELECT {quoted_cols} FROM sessions LIMIT 1")
+            row = cur.fetchone()
+            if not row:
+                raise ValueError("Сессия пуста (в таблице sessions нет записи).")
+
+            idx = 0
+            dc_id = int(row[idx])
+            idx += 1
+            raw_key = row[idx]
+            idx += 1
+            server_address = row[idx] if has_srv else None
+            if has_srv:
+                idx += 1
+            port = row[idx] if has_port else None
+            if has_port:
+                idx += 1
+            takeout_id = row[idx] if has_takeout else None
+        except sqlite3.DatabaseError as exc:
+            raise ValueError(f"Поврежденный файл .session (SQLite): {exc}") from exc
+        finally:
+            if conn is not None:
+                conn.close()
+
+        if not isinstance(raw_key, (bytes, bytearray, memoryview)) or len(raw_key) != 256:
+            raise ValueError(
+                "Некорректный или пустой auth_key в файле .session."
+            )
+
+        default_ip, default_port = _PRODUCTION_DC_HOSTS.get(
+            dc_id, _PRODUCTION_DC_HOSTS[2]
+        )
+        final_ip = str(server_address or default_ip)
+        final_port = int(port or default_port)
+
+        tmp_path = session_path.with_suffix(".norm.session")
+        for sidecar in (
+            tmp_path,
+            Path(f"{session_path}-journal"),
+            Path(f"{session_path}-wal"),
+            Path(f"{session_path}-shm"),
+        ):
+            if sidecar.exists():
+                sidecar.unlink(missing_ok=True)
+
+        norm_sess = SQLiteSession(str(tmp_path))
+        try:
+            norm_sess.set_dc(dc_id, final_ip, final_port)
+            norm_sess.auth_key = AuthKey(data=bytes(raw_key))
+            if takeout_id is not None:
+                norm_sess.takeout_id = int(takeout_id)
+            norm_sess.save()
+        finally:
+            norm_sess.close()
+
+        os.replace(tmp_path, session_path)
+        logger.info(
+            "Normalized non-standard/Pyrogram SQLite session %s (cols=%s -> Telethon)",
+            session_path.name,
+            cols,
+        )
+
     async def validate_session_and_json(
         self, session_path: Path, json_path: Path
     ) -> dict[str, Any]:
@@ -485,6 +623,7 @@ class TgManager:
         except (OSError, ValueError, TypeError) as exc:
             raise ValueError(f"Ошибка чтения .json файла: {exc}") from exc
 
+        self._normalize_session_file(session_path)
         api_params = extract_api_params(raw_json)
         client = build_client(session_path, api_params)
         try:
@@ -504,29 +643,6 @@ class TgManager:
         finally:
             await client.disconnect()
 
-    async def convert_tdata_zip_to_session(
-        self, zip_path: Path, work_dir: Path, out_session_path: Path
-    ) -> dict[str, Any]:
-        if not zipfile.is_zipfile(zip_path):
-            raise ValueError("Отправленный файл не является корректным ZIP-архивом.")
-
-        extract_dir = work_dir / "extracted"
-        if extract_dir.exists():
-            shutil.rmtree(extract_dir, ignore_errors=True)
-        extract_dir.mkdir(parents=True, exist_ok=True)
-
-        extract_resolved = extract_dir.resolve()
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            total_size = 0
-            for member in zf.infolist():
-                total_size += member.file_size
-                if total_size > 512 * 1024 * 1024:
-                    raise ValueError("Размер распакованного архива превышает 512 МБ.")
-                target = (extract_dir / member.filename).resolve()
-                if target != extract_resolved and extract_resolved not in target.parents:
-                    raise ValueError("Архив содержит небезопасный путь.")
-            zf.extractall(extract_dir)
-
     @staticmethod
     def _find_tdata_dir(extract_dir: Path) -> Path:
         key_names = {"key_datas", "key_data", "key_data0", "key_data1"}
@@ -534,12 +650,17 @@ class TgManager:
 
         candidates: list[tuple[int, Path]] = []
         named_tdata: list[Path] = []
+        all_files: list[str] = []
 
         for root, dirs, files in os.walk(extract_dir):
             dirs[:] = [d for d in dirs if d != "__MACOSX" and not d.startswith(".")]
             root_path = Path(root)
             if root_path.name.lower() == "tdata":
                 named_tdata.append(root_path)
+
+            for fname in files:
+                rel = str((root_path / fname).relative_to(extract_dir))
+                all_files.append(rel)
 
             file_set = {f.lower() for f in files}
             if file_set & key_names:
@@ -562,6 +683,17 @@ class TgManager:
         if named_tdata:
             return named_tdata[0]
 
+        if any(f.lower().endswith(".session") for f in all_files):
+            raise ValueError(
+                "В архиве обнаружен файл .session, а не папка tdata. "
+                "Используйте способ загрузки «📄 Загрузка .session + .json»."
+            )
+
+        logger.warning(
+            "tdata not found in %s; extracted entries sample: %s",
+            extract_dir,
+            all_files[:20],
+        )
         raise ValueError(
             "В архиве не найдена папка tdata (отсутствует key_datas). Проверьте структуру архива."
         )
@@ -769,6 +901,20 @@ class TgManager:
             "папка tdata повреждена или защищена локальным код-паролем."
         )
 
+    @staticmethod
+    def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
+        dest_resolved = dest_dir.resolve()
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            total_size = 0
+            for member in zf.infolist():
+                total_size += member.file_size
+                if total_size > 512 * 1024 * 1024:
+                    raise ValueError("Размер распакованного архива превышает 512 МБ.")
+                target = (dest_dir / member.filename).resolve()
+                if target != dest_resolved and dest_resolved not in target.parents:
+                    raise ValueError("Архив содержит небезопасный путь.")
+            zf.extractall(dest_dir)
+
     async def convert_tdata_zip_to_session(
         self, zip_path: Path, work_dir: Path, out_session_path: Path
     ) -> dict[str, Any]:
@@ -780,19 +926,24 @@ class TgManager:
             shutil.rmtree(extract_dir, ignore_errors=True)
         extract_dir.mkdir(parents=True, exist_ok=True)
 
-        extract_resolved = extract_dir.resolve()
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            total_size = 0
-            for member in zf.infolist():
-                total_size += member.file_size
-                if total_size > 512 * 1024 * 1024:
-                    raise ValueError("Размер распакованного архива превышает 512 МБ.")
-                target = (extract_dir / member.filename).resolve()
-                if target != extract_resolved and extract_resolved not in target.parents:
-                    raise ValueError("Архив содержит небезопасный путь.")
-            zf.extractall(extract_dir)
+        self._safe_extract_zip(zip_path, extract_dir)
 
-        tdata_dir = self._find_tdata_dir(extract_dir)
+        try:
+            tdata_dir = self._find_tdata_dir(extract_dir)
+        except ValueError:
+            nested_zips = [
+                p for p in extract_dir.rglob("*.zip")
+                if p.is_file() and zipfile.is_zipfile(p)
+            ]
+            if not nested_zips:
+                raise
+            nested_dir = extract_dir / "_nested"
+            nested_dir.mkdir(parents=True, exist_ok=True)
+            for idx, nz in enumerate(nested_zips[:5]):
+                sub = nested_dir / f"arc_{idx}"
+                sub.mkdir(parents=True, exist_ok=True)
+                self._safe_extract_zip(nz, sub)
+            tdata_dir = self._find_tdata_dir(nested_dir)
         api = API.TelegramDesktop.Generate()
         api_params = {
             "app_id": int(api.api_id),
