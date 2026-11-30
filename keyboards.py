@@ -129,9 +129,9 @@ def accounts_list_kb(
             spb_badge = "⚪"
 
         if username:
-            label = f"{first_name} | @{username} | {tg_id} | СПБ: {spb_badge}"
+            label = f"{first_name} | @{username} | {tg_id} | СП: {spb_badge}"
         else:
-            label = f"{first_name} | {tg_id} | СПБ: {spb_badge}"
+            label = f"{first_name} | {tg_id} | СП: {spb_badge}"
 
         builder.row(
             InlineKeyboardButton(
