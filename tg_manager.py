@@ -1447,7 +1447,7 @@ class TgManager:
                     return {
                         "active": False,
                         "status_text": "🔴 Невалидна (разлогинена)",
-                        "updates": {"spamblock_status": "⚪ Недоступно"},
+                        "updates": {},
                         "has_password": None,
                         "has_recovery": None,
                         "email_unconfirmed_pattern": "",
@@ -1547,7 +1547,7 @@ class TgManager:
                 return {
                     "active": False,
                     "status_text": "🔴 Сессия завершена",
-                    "updates": {"spamblock_status": "⚪ Недоступно"},
+                    "updates": {},
                     "has_password": None,
                     "has_recovery": None,
                     "email_unconfirmed_pattern": "",

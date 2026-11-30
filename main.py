@@ -78,7 +78,6 @@ from storage import LocalStorage
 from tg_manager import (
     AccountLockManager,
     TgManager,
-    classify_spamblock,
     generate_desktop_api_dict,
     generate_qr_png_bytes,
     normalize_phone,
@@ -241,47 +240,6 @@ async def show_accounts_list_cb(
         )
         return
 
-    page_size = 5
-    total_pages = max(1, (len(accounts) + page_size - 1) // page_size)
-    safe_page = max(0, min(page, total_pages - 1))
-    chunk = accounts[safe_page * page_size : (safe_page + 1) * page_size]
-
-    missing_spb = [
-        acc
-        for acc in chunk
-        if acc.get("spamblock_has") is None
-        and acc.get("spamblock_status") != "⚪ Недоступно"
-        and classify_spamblock(acc.get("spamblock_status")) is None
-    ]
-    if missing_spb:
-        await safe_edit_or_send(
-            callback,
-            "📋 <b>Список аккаунтов</b>\n\n⏳ Автоматически проверяю статус спамблока...",
-        )
-
-        async def _refresh_spb(acc_item: dict[str, Any]) -> None:
-            aid = str(acc_item["account_id"])
-            sess_path, _ = storage.get_account_paths(user_id, aid)
-            if not sess_path.exists():
-                return
-            try:
-                info = await asyncio.wait_for(
-                    tg_manager.check_account_status(
-                        sess_path,
-                        acc_item,
-                        f"{user_id}:{aid}",
-                        include_spamblock=True,
-                    ),
-                    timeout=10,
-                )
-                if info.get("updates"):
-                    storage.update_account_metadata(user_id, aid, info["updates"])
-            except Exception:
-                pass
-
-        await asyncio.gather(*(_refresh_spb(item) for item in missing_spb))
-        accounts = storage.list_user_accounts(user_id)
-
     text = (
         f"📋 <b>Список аккаунтов</b> (всего: {len(accounts)})\n\n"
         "Выберите нужный аккаунт для управления:"
@@ -289,7 +247,7 @@ async def show_accounts_list_cb(
     await safe_edit_or_send(
         callback,
         text,
-        reply_markup=accounts_list_kb(accounts, page=safe_page, page_size=page_size),
+        reply_markup=accounts_list_kb(accounts, page=page, page_size=5),
     )
 
 
