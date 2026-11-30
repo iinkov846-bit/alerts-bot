@@ -33,6 +33,7 @@ from keyboards import (
     cancel_kb,
     cancel_to_account_kb,
     clear_chats_confirm_kb,
+    clear_contacts_confirm_kb,
     confirm_remove_pwd_kb,
     delete_confirm_kb,
     email_code_kb,
@@ -954,6 +955,89 @@ async def cb_acc_clearchats_yes(callback: CallbackQuery) -> None:
     except Exception as exc:
         logger.exception("Error deleting chats for account %s", account_id)
         text = f"❌ <b>Ошибка при удалении чатов:</b>\n{html.escape(str(exc))}"
+
+    await safe_edit_or_send(
+        callback,
+        text,
+        reply_markup=back_to_account_kb(account_id, page),
+    )
+
+
+@router.callback_query(F.data.startswith("acc:clearcontacts_ask:"))
+async def cb_acc_clearcontacts_ask(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "👥 <b>Очистка всех контактов</b>\n\n"
+        "Подтвердив вы удалите абсолютно все контакты на аккаунте без возможности восстановления, вы уверены?",
+        reply_markup=clear_contacts_confirm_kb(account_id, page),
+    )
+
+
+@router.callback_query(F.data.startswith("acc:clearcontacts_yes:"))
+async def cb_acc_clearcontacts_yes(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Удаляю контакты...")
+    await safe_edit_or_send(
+        callback,
+        "⏳ <b>Удаляю все контакты...</b>\n\n"
+        "Пожалуйста, подождите, это может занять несколько секунд.",
+    )
+
+    try:
+        res = await tg_manager.delete_all_contacts(
+            session_path, acc, lock_key=f"{user_id}:{account_id}"
+        )
+        total = res.get("total", 0)
+        deleted = res.get("deleted", 0)
+        failed = res.get("failed", 0)
+        if total == 0:
+            text = (
+                "✅ <b>Очистка контактов завершена!</b>\n\n"
+                "👥 На аккаунте не было сохранённых контактов (сохранённые номера также сброшены)."
+            )
+        else:
+            failed_note = f"\n⚠️ Не удалось удалить: <b>{failed}</b>" if failed else ""
+            text = (
+                "✅ <b>Очистка контактов завершена!</b>\n\n"
+                f"🗑 Удалено контактов: <b>{deleted}</b> из <b>{total}</b>"
+                f"{failed_note}"
+            )
+    except Exception as exc:
+        logger.exception("Error deleting contacts for account %s", account_id)
+        text = f"❌ <b>Ошибка при удалении контактов:</b>\n{html.escape(str(exc))}"
 
     await safe_edit_or_send(
         callback,

@@ -143,9 +143,15 @@ def account_card_kb(
             text="📱 Список сессий",
             callback_data=f"acc:sessions:{account_id}:{page}",
         ),
+    )
+    builder.row(
         InlineKeyboardButton(
             text="🧹 Удалить все чаты",
             callback_data=f"acc:clearchats_ask:{account_id}:{page}",
+        ),
+        InlineKeyboardButton(
+            text="👥 Очистить все контакты",
+            callback_data=f"acc:clearcontacts_ask:{account_id}:{page}",
         ),
     )
 
@@ -207,6 +213,22 @@ def clear_chats_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
         InlineKeyboardButton(
             text="✅ Да, удалить все чаты",
             callback_data=f"acc:clearchats_yes:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Нет, отмена", callback_data=f"acc:view:{account_id}:{page}"
+        )
+    )
+    return builder.as_markup()
+
+
+def clear_contacts_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="✅ Да, удалить все контакты",
+            callback_data=f"acc:clearcontacts_yes:{account_id}:{page}",
         )
     )
     builder.row(

@@ -43,9 +43,14 @@ from telethon.tl.functions.account import (
     UpdatePasswordSettingsRequest,
 )
 from telethon.tl.functions.auth import ResetAuthorizationsRequest
-from telethon.tl.functions.contacts import UnblockRequest
+from telethon.tl.functions.contacts import (
+    DeleteContactsRequest,
+    GetContactsRequest,
+    ResetSavedRequest,
+    UnblockRequest,
+)
 from telethon.tl.functions.messages import DeleteHistoryRequest
-from telethon.tl.types import User
+from telethon.tl.types import InputUser, User
 from telethon.tl.types.account import PasswordInputSettings
 
 logger = logging.getLogger("tg_account_manager")
@@ -1580,6 +1585,93 @@ class TgManager:
                     "deleted": deleted_count,
                     "failed": failed_count,
                     "kept_notifications": kept_notifications,
+                }
+            finally:
+                await client.disconnect()
+
+    async def delete_all_contacts(
+        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    ) -> dict[str, int]:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError(
+                        "Сессия не авторизована. Удаление контактов невозможно."
+                    )
+
+                res = await client(GetContactsRequest(hash=0))
+                contacts = list(getattr(res, "contacts", []) or [])
+                users = list(getattr(res, "users", []) or [])
+                users_by_id = {
+                    int(u.id): u
+                    for u in users
+                    if getattr(u, "id", None) is not None
+                }
+
+                seen_ids: set[int] = set()
+                input_users: list[Any] = []
+                for c in contacts:
+                    uid = getattr(c, "user_id", None)
+                    if uid is None:
+                        continue
+                    uid_int = int(uid)
+                    if uid_int in seen_ids:
+                        continue
+                    seen_ids.add(uid_int)
+                    u = users_by_id.get(uid_int)
+                    if u is not None:
+                        input_users.append(
+                            InputUser(
+                                user_id=int(u.id),
+                                access_hash=int(getattr(u, "access_hash", 0) or 0),
+                            )
+                        )
+                    else:
+                        try:
+                            input_users.append(await client.get_input_entity(uid_int))
+                        except Exception:
+                            pass
+
+                total = len(seen_ids)
+                deleted = 0
+                failed = 0
+
+                chunk_size = 50
+                for start in range(0, len(input_users), chunk_size):
+                    batch = input_users[start : start + chunk_size]
+                    for attempt in range(2):
+                        try:
+                            await client(DeleteContactsRequest(id=batch))
+                            deleted += len(batch)
+                            await asyncio.sleep(0.05)
+                            break
+                        except FloodWaitError as exc:
+                            if attempt == 0 and exc.seconds <= 15:
+                                await asyncio.sleep(exc.seconds + 1)
+                                continue
+                            failed += len(batch)
+                            break
+                        except Exception:
+                            for item in batch:
+                                try:
+                                    await client(DeleteContactsRequest(id=[item]))
+                                    deleted += 1
+                                except Exception:
+                                    failed += 1
+                            break
+
+                try:
+                    await client(ResetSavedRequest())
+                except Exception:
+                    pass
+
+                return {
+                    "total": total,
+                    "deleted": deleted,
+                    "failed": failed,
                 }
             finally:
                 await client.disconnect()
