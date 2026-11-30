@@ -259,59 +259,41 @@ async def show_account_card_cb(
     session_age_str = html.escape(
         str(status_info.get("session_age_text") or "неизвестно")
     )
-    contacts_count = status_info.get("contacts_count")
-    contacts_count_str = (
-        f"<b>{contacts_count}</b>" if contacts_count is not None else "<i>неизвестно</i>"
-    )
-    account_age_str = html.escape(
-        str(status_info.get("account_age_text") or "неизвестно")
-    )
 
     has_password = status_info.get("has_password")
     has_recovery = status_info.get("has_recovery")
     email_pattern = status_info.get("email_unconfirmed_pattern") or ""
 
     if has_password is True:
-        pwd_line = "🔐 <b>Пароль 2FA:</b> установлен"
+        pwd_line = "🔐 <b>Пароль (2FA):</b> установлен"
     elif has_password is False:
-        pwd_line = "🔓 <b>Пароль 2FA:</b> не установлен"
+        pwd_line = "🔓 <b>Пароль (2FA):</b> не установлен"
     else:
-        pwd_line = "🔐 <b>Пароль 2FA:</b> неизвестно"
+        pwd_line = "🔐 <b>Пароль (2FA):</b> неизвестно"
 
     if has_recovery is True:
         saved_email = acc.get("email")
         email_suffix = f" ({html.escape(str(saved_email))})" if saved_email else ""
-        email_line = f"📧 <b>Почта:</b> привязана{email_suffix}"
+        email_line = f"📧 <b>Почта восстановления:</b> привязана{email_suffix}"
     elif email_pattern:
-        email_line = f"📧 <b>Почта:</b> ожидает кода ({html.escape(email_pattern)})"
+        email_line = f"📧 <b>Почта восстановления:</b> ожидает кода ({html.escape(email_pattern)})"
     elif has_recovery is False:
-        email_line = "📧 <b>Почта:</b> не привязана"
+        email_line = "📧 <b>Почта восстановления:</b> не привязана"
     else:
-        email_line = "📧 <b>Почта:</b> неизвестно"
+        email_line = "📧 <b>Почта восстановления:</b> неизвестно"
 
     text = (
-        "👤 <b>КАРТОЧКА АККАУНТА</b>\n"
+        "👤 <b>Карточка аккаунта</b>\n"
         "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄\n"
-        "🪪 <b>Профиль</b>\n"
-        "<blockquote>"
-        f"• <b>Имя:</b> {full_name}\n"
-        f"• <b>Юзернейм:</b> {username_str}\n"
-        f"• <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n"
-        f"• <b>Возраст аккаунта:</b> {account_age_str}\n"
-        f"• <b>Контакты:</b> {contacts_count_str}"
-        "</blockquote>\n\n"
-        "🛡 <b>Безопасность и статус</b>\n"
-        "<blockquote>"
-        f"• <b>Статус сессии:</b> {status_text}\n"
-        f"• <b>СпамБлок:</b> {spamblock_text}\n"
-        f"• {pwd_line}\n"
-        f"• {email_line}"
-        "</blockquote>\n\n"
-        "📱 <b>Сессии</b>\n"
-        "<blockquote>"
-        f"• <b>Активных сессий:</b> <b>{html.escape(sessions_count_str)}</b>\n"
-        f"• <b>Сессия бота активна:</b> {session_age_str}"
-        "</blockquote>\n\n"
+        f"🪪 <b>Имя:</b> {full_name}\n"
+        f"🔗 <b>Юзернейм:</b> {username_str}\n"
+        f"🆔 <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n\n"
+        f"📡 <b>Статус сессии:</b> {status_text}\n"
+        f"📱 <b>Активные сессии:</b> <b>{html.escape(sessions_count_str)}</b>\n"
+        f"🕒 <b>Сессия бота активна:</b> {session_age_str}\n"
+        f"🛡 <b>СпамБлок:</b> {spamblock_text}\n"
+        f"{pwd_line}\n"
+        f"{email_line}\n\n"
         "👇 <i>Выберите действие:</i>"
     )
     await safe_edit_or_send(
