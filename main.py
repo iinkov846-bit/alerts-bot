@@ -25,10 +25,21 @@ from aiogram.types import (
 
 from config import Config, load_config
 from keyboards import (
+    access_denied_kb,
     account_card_kb,
     account_label_kb,
     accounts_list_kb,
     add_method_kb,
+    admin_cancel_kb,
+    admin_license_card_kb,
+    admin_license_clear_confirm_kb,
+    admin_license_delete_confirm_kb,
+    admin_license_limit_presets_kb,
+    admin_licenses_menu_kb,
+    admin_panel_kb,
+    admin_ticket_card_kb,
+    admin_ticket_notify_kb,
+    admin_tickets_list_kb,
     back_to_account_kb,
     back_to_menu_kb,
     cancel_kb,
@@ -36,6 +47,7 @@ from keyboards import (
     clear_chats_confirm_kb,
     clear_contacts_confirm_kb,
     confirm_remove_pwd_kb,
+    database_menu_kb,
     delete_confirm_kb,
     email_code_kb,
     email_need_pwd_kb,
@@ -46,6 +58,8 @@ from keyboards import (
     reset_sessions_confirm_kb,
     sessions_list_kb,
     skip_hint_kb,
+    support_notify_kb,
+    support_ticket_kb,
     use_saved_pwd_kb,
 )
 from states import (
@@ -55,7 +69,10 @@ from states import (
     AddAccountPhoneState,
     AddAccountQrState,
     AddAccountTdataState,
+    AdminLicenseState,
+    AdminSupportState,
     DatabaseUploadState,
+    SupportUserState,
 )
 from storage import LocalStorage
 from tg_manager import (
@@ -161,7 +178,10 @@ async def check_user_access_msg(message: Message) -> Optional[dict[str, Any]]:
         message.from_user.id, message.from_user.username
     )
     if lic is None:
-        await message.answer(format_access_denied_text(message.from_user.id))
+        await message.answer(
+            format_access_denied_text(message.from_user.id),
+            reply_markup=access_denied_kb(),
+        )
         return None
     return lic
 
@@ -175,7 +195,9 @@ async def check_user_access_cb(callback: CallbackQuery) -> Optional[dict[str, An
     if lic is None:
         await callback.answer("⛔ У вас нет доступа к боту.", show_alert=True)
         await safe_edit_or_send(
-            callback, format_access_denied_text(callback.from_user.id)
+            callback,
+            format_access_denied_text(callback.from_user.id),
+            reply_markup=access_denied_kb(),
         )
         return None
     return lic
@@ -187,7 +209,7 @@ async def show_main_menu_msg(message: Message, lic: dict[str, Any]) -> None:
     limit = lic.get("limit")
     await message.answer(
         format_main_menu_text(uid, used, limit),
-        reply_markup=main_menu_kb(),
+        reply_markup=main_menu_kb(is_owner=(uid == cfg.owner_id)),
     )
 
 
@@ -198,7 +220,7 @@ async def show_main_menu_cb(callback: CallbackQuery, lic: dict[str, Any]) -> Non
     await safe_edit_or_send(
         callback,
         format_main_menu_text(uid, used, limit),
-        reply_markup=main_menu_kb(),
+        reply_markup=main_menu_kb(is_owner=(uid == cfg.owner_id)),
     )
 
 
@@ -466,40 +488,444 @@ async def cmd_license(message: Message) -> None:
     )
 
 
+def _format_ts(ts: Any) -> str:
+    try:
+        return time.strftime("%d.%m.%Y %H:%M", time.localtime(int(ts)))
+    except (ValueError, TypeError, OSError):
+        return "—"
+
+
+async def check_owner_cb(callback: CallbackQuery) -> bool:
+    if not callback.from_user or callback.from_user.id != cfg.owner_id:
+        await callback.answer("⛔ Доступно только владельцу бота.", show_alert=True)
+        return False
+    return True
+
+
+def format_admin_panel_text(
+    open_tickets: int, closed_tickets: int, licenses_count: int
+) -> str:
+    return (
+        "🛠 <b>Админ-панель</b>\n\n"
+        f"🔑 Выданных лицензий: <b>{licenses_count}</b>\n"
+        f"🟢 Открытых тикетов: <b>{open_tickets}</b>\n"
+        f"🔒 Закрытых тикетов: <b>{closed_tickets}</b>\n\n"
+        "Выберите раздел для управления:"
+    )
+
+
+def format_database_menu_text() -> str:
+    return (
+        "🗄 <b>Управление базой данных</b>\n\n"
+        "• <b>Скачать базу (.zip)</b> — создаёт резервную копию всей папки <code>./data/</code> (лицензии, тикеты, сессии).\n"
+        "• <b>Загрузить базу (.zip)</b> — восстанавливает данные из ранее скачанного архива."
+    )
+
+
+def format_license_card_text(entry: dict[str, Any]) -> str:
+    uname = entry.get("username")
+    uid = entry.get("user_id")
+    used = entry.get("used", 0)
+    limit = entry.get("limit", 0)
+    uname_str = f"@{html.escape(str(uname))}" if uname else "<i>не указан</i>"
+    uid_str = f"<code>{uid}</code>" if uid is not None else "<i>ожидается вход</i>"
+    return (
+        "🔑 <b>Карточка лицензии</b>\n\n"
+        f"🔗 <b>Юзернейм:</b> {uname_str}\n"
+        f"🆔 <b>Telegram ID:</b> {uid_str}\n"
+        f"📊 <b>Аккаунты:</b> <b>{used} / {limit}</b>"
+    )
+
+
+def format_ticket_card_text(
+    ticket: dict[str, Any], lic: Optional[dict[str, Any]]
+) -> str:
+    tid = ticket["id"]
+    uid = ticket["user_id"]
+    uname = ticket.get("username")
+    full_name = html.escape(str(ticket.get("full_name") or "Пользователь"))
+    uname_str = f"@{html.escape(str(uname))}" if uname else "без username"
+    is_open = ticket.get("status") == "open"
+    status_badge = "🟢 Открыт" if is_open else "🔒 Закрыт"
+
+    if uid == cfg.owner_id:
+        lic_str = "👑 Владелец (Безлимит)"
+    elif lic is not None:
+        used = storage.count_user_accounts(uid)
+        lic_str = f"🔑 {used}/{lic.get('limit', 0)} акк."
+    else:
+        lic_str = "⛔ нет лицензии"
+
+    messages = ticket.get("messages") or []
+    recent = messages[-8:]
+    history_lines: list[str] = []
+    if len(messages) > len(recent):
+        history_lines.append(f"<i>… показаны последние {len(recent)} из {len(messages)} сообщений</i>")
+    for m in recent:
+        who = "👤 Пользователь" if m.get("sender") == "user" else "🛡 Поддержка"
+        ts_str = _format_ts(m.get("created_at"))
+        raw_txt = str(m.get("text") or "").strip()
+        if len(raw_txt) > 220:
+            raw_txt = raw_txt[:219] + "…"
+        history_lines.append(f"<b>{who}</b> <i>({ts_str})</i>:\n{html.escape(raw_txt)}")
+
+    history_block = "\n\n".join(history_lines) if history_lines else "<i>Сообщений пока нет.</i>"
+    return (
+        f"🎫 <b>Тикет #{tid}</b> • {status_badge}\n"
+        f"👤 <b>От:</b> {full_name} ({uname_str})\n"
+        f"🆔 <b>ID:</b> <code>{uid}</code> | {lic_str}\n"
+        f"🕒 <b>Создан:</b> {_format_ts(ticket.get('created_at'))}\n"
+        "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄\n"
+        f"{history_block}"
+    )
+
+
+def format_support_user_text(ticket: Optional[dict[str, Any]]) -> str:
+    if ticket and ticket.get("status") == "open":
+        tid = ticket["id"]
+        msgs = ticket.get("messages") or []
+        recent = msgs[-5:]
+        lines = [
+            f"💬 <b>Служба поддержки • Тикет #{tid}</b> (🟢 открыт)\n",
+        ]
+        if recent:
+            lines.append("<b>Последние сообщения:</b>")
+            for m in recent:
+                who = "👤 Вы" if m.get("sender") == "user" else "🛡 Поддержка"
+                txt = str(m.get("text") or "").strip()
+                if len(txt) > 160:
+                    txt = txt[:159] + "…"
+                lines.append(f"• <b>{who}:</b> {html.escape(txt)}")
+            lines.append("")
+        lines.append(
+            "Отправьте текст, скриншот или файл — сообщение сразу поступит администратору."
+        )
+        return "\n".join(lines)
+
+    return (
+        "💬 <b>Служба поддержки</b>\n\n"
+        "Опишите вашу проблему или вопрос — вы можете отправить текст, скриншот или документ.\n"
+        "После отправки сообщения автоматически откроется тикет и администратор получит уведомление."
+    )
+
+
+async def show_admin_panel_msg(message: Message) -> None:
+    open_cnt, closed_cnt = await storage.count_tickets()
+    licenses = await storage.list_licenses()
+    await message.answer(
+        format_admin_panel_text(open_cnt, closed_cnt, len(licenses)),
+        reply_markup=admin_panel_kb(
+            open_tickets=open_cnt, licenses_count=len(licenses)
+        ),
+    )
+
+
+async def show_admin_panel_cb(callback: CallbackQuery) -> None:
+    open_cnt, closed_cnt = await storage.count_tickets()
+    licenses = await storage.list_licenses()
+    await safe_edit_or_send(
+        callback,
+        format_admin_panel_text(open_cnt, closed_cnt, len(licenses)),
+        reply_markup=admin_panel_kb(
+            open_tickets=open_cnt, licenses_count=len(licenses)
+        ),
+    )
+
+
+async def show_admin_licenses_list_cb(
+    callback: CallbackQuery, page: int = 0
+) -> None:
+    licenses = await storage.list_licenses()
+    if not licenses:
+        text = "🔑 <b>Управление лицензиями</b>\n\nСписок лицензий пуст."
+    else:
+        text = (
+            f"🔑 <b>Управление лицензиями</b> (всего: {len(licenses)})\n\n"
+            "Выберите пользователя для просмотра и изменения лимита или выдайте новую лицензию:"
+        )
+    await safe_edit_or_send(
+        callback,
+        text,
+        reply_markup=admin_licenses_menu_kb(licenses, page=page),
+    )
+
+
+async def show_admin_tickets_list_cb(
+    callback: CallbackQuery, status_filter: str = "open", page: int = 0
+) -> None:
+    norm = "closed" if status_filter == "closed" else "open"
+    tickets = await storage.list_tickets(status=norm)
+    open_cnt, closed_cnt = await storage.count_tickets()
+    title = "🟢 Открытые тикеты" if norm == "open" else "🔒 Закрытые тикеты"
+    if not tickets:
+        text = f"🎫 <b>Тикеты поддержки • {title}</b>\n\nВ этом разделе пока нет обращений."
+    else:
+        text = (
+            f"🎫 <b>Тикеты поддержки • {title}</b> (всего: {len(tickets)})\n\n"
+            "Выберите тикет для просмотра переписки и ответа:"
+        )
+    await safe_edit_or_send(
+        callback,
+        text,
+        reply_markup=admin_tickets_list_kb(
+            tickets,
+            status_filter=norm,
+            open_count=open_cnt,
+            closed_count=closed_cnt,
+            page=page,
+        ),
+    )
+
+
+async def _send_database_backup(bot: Bot, chat_id: int) -> None:
+    timestamp = time.strftime("%Y%m%d_%H%M%S")
+    zip_path = cfg.tmp_dir / f"backup_data_{timestamp}.zip"
+    status_msg = await bot.send_message(chat_id, "⏳ Упаковываю локальное хранилище в ZIP...")
+    try:
+        await storage.create_backup_zip(zip_path)
+        await bot.send_document(
+            chat_id=chat_id,
+            document=FSInputFile(zip_path, filename=zip_path.name),
+            caption="📦 Резервная копия локальной базы данных (<code>./data/</code>).",
+        )
+        await status_msg.delete()
+    except Exception as exc:
+        await status_msg.edit_text(
+            f"❌ Ошибка при создании архива: {html.escape(str(exc))}",
+            reply_markup=database_menu_kb(),
+        )
+    finally:
+        if zip_path.exists():
+            zip_path.unlink(missing_ok=True)
+
+
+def _extract_msg_summary(message: Message) -> tuple[str, Optional[str]]:
+    if message.text:
+        return message.text.strip(), None
+    caption = (message.caption or "").strip()
+    if message.photo:
+        return (caption or "[Скриншот / Фото]"), "photo"
+    if message.document:
+        fname = message.document.file_name or "файл"
+        return (caption or f"[Файл: {fname}]"), "document"
+    if message.video:
+        return (caption or "[Видео]"), "video"
+    if message.voice:
+        return (caption or "[Голосовое сообщение]"), "voice"
+    if message.audio:
+        return (caption or "[Аудиозапись]"), "audio"
+    if message.animation:
+        return (caption or "[GIF / Анимация]"), "animation"
+    if message.video_note:
+        return "[Видеосообщение]", "video_note"
+    if message.sticker:
+        emo = message.sticker.emoji or ""
+        return f"[Стикер {emo}]".strip(), "sticker"
+    return (caption or "[Сообщение]"), "other"
+
+
+def _build_caption(prefix_html: str, body_raw: Optional[str]) -> str:
+    clean = (body_raw or "").strip()
+    if not clean:
+        return prefix_html
+    if len(clean) > 650:
+        clean = clean[:649] + "…"
+    return f"{prefix_html}\n\n{html.escape(clean)}"
+
+
+async def _relay_message_to_chat(
+    bot: Bot,
+    target_chat_id: int,
+    src_msg: Message,
+    prefix_html: str,
+    reply_markup: Optional[InlineKeyboardMarkup] = None,
+) -> list[int]:
+    if src_msg.text:
+        raw_txt = src_msg.text.strip()
+        if len(raw_txt) > 3500:
+            raw_txt = raw_txt[:3499] + "…"
+        sent = await bot.send_message(
+            target_chat_id,
+            f"{prefix_html}\n\n{html.escape(raw_txt)}",
+            reply_markup=reply_markup,
+        )
+        return [sent.message_id]
+    if src_msg.photo:
+        sent = await bot.send_photo(
+            target_chat_id,
+            photo=src_msg.photo[-1].file_id,
+            caption=_build_caption(prefix_html, src_msg.caption),
+            reply_markup=reply_markup,
+        )
+        return [sent.message_id]
+    if src_msg.document:
+        sent = await bot.send_document(
+            target_chat_id,
+            document=src_msg.document.file_id,
+            caption=_build_caption(prefix_html, src_msg.caption),
+            reply_markup=reply_markup,
+        )
+        return [sent.message_id]
+    if src_msg.video:
+        sent = await bot.send_video(
+            target_chat_id,
+            video=src_msg.video.file_id,
+            caption=_build_caption(prefix_html, src_msg.caption),
+            reply_markup=reply_markup,
+        )
+        return [sent.message_id]
+    if src_msg.voice:
+        sent = await bot.send_voice(
+            target_chat_id,
+            voice=src_msg.voice.file_id,
+            caption=_build_caption(prefix_html, src_msg.caption),
+            reply_markup=reply_markup,
+        )
+        return [sent.message_id]
+    if src_msg.audio:
+        sent = await bot.send_audio(
+            target_chat_id,
+            audio=src_msg.audio.file_id,
+            caption=_build_caption(prefix_html, src_msg.caption),
+            reply_markup=reply_markup,
+        )
+        return [sent.message_id]
+    if src_msg.animation:
+        sent = await bot.send_animation(
+            target_chat_id,
+            animation=src_msg.animation.file_id,
+            caption=_build_caption(prefix_html, src_msg.caption),
+            reply_markup=reply_markup,
+        )
+        return [sent.message_id]
+
+    hdr = await bot.send_message(target_chat_id, prefix_html)
+    copied = await src_msg.copy_to(target_chat_id, reply_markup=reply_markup)
+    return [hdr.message_id, copied.message_id]
+
+
+async def _deliver_admin_reply(
+    message: Message, bot: Bot, ticket: dict[str, Any]
+) -> None:
+    tid = ticket["id"]
+    target_uid = ticket["user_id"]
+    if ticket.get("status") == "closed":
+        await storage.set_ticket_status(tid, "open")
+
+    summary, media_type = _extract_msg_summary(message)
+    await storage.add_ticket_message(tid, "admin", summary, media_type=media_type)
+
+    prefix = f"🛡 <b>Ответ поддержки • Тикет #{tid}</b>"
+    try:
+        await _relay_message_to_chat(
+            bot,
+            target_uid,
+            message,
+            prefix,
+            reply_markup=support_notify_kb(tid),
+        )
+    except Exception as exc:
+        logger.warning("Failed to deliver admin reply to user %s: %s", target_uid, exc)
+        await message.answer(
+            f"❌ Не удалось доставить ответ пользователю <code>{target_uid}</code>: "
+            f"{html.escape(str(exc))}",
+            reply_markup=admin_ticket_notify_kb(tid, is_open=True),
+        )
+        return
+
+    sent_confirm = await message.answer(
+        f"✅ Ответ отправлен пользователю по тикету <b>#{tid}</b>.",
+        reply_markup=admin_ticket_notify_kb(tid, is_open=True),
+    )
+    await storage.bind_admin_message(tid, sent_confirm.message_id)
+
+
+@router.message(Command("admin"))
+async def cmd_admin(message: Message, state: FSMContext) -> None:
+    if not message.from_user or message.from_user.id != cfg.owner_id:
+        await message.answer("⛔ Эта команда доступна только владельцу бота.")
+        return
+    cancel_qr_task(message.from_user.id)
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    await show_admin_panel_msg(message)
+
+
+@router.message(Command("tickets"))
+async def cmd_tickets(message: Message, state: FSMContext) -> None:
+    if not message.from_user or message.from_user.id != cfg.owner_id:
+        await message.answer("⛔ Эта команда доступна только владельцу бота.")
+        return
+    cancel_qr_task(message.from_user.id)
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    tickets = await storage.list_tickets(status="open")
+    open_cnt, closed_cnt = await storage.count_tickets()
+    if not tickets:
+        text = "🎫 <b>Тикеты поддержки • 🟢 Открытые тикеты</b>\n\nОткрытых обращений сейчас нет."
+    else:
+        text = (
+            f"🎫 <b>Тикеты поддержки • 🟢 Открытые тикеты</b> (всего: {len(tickets)})\n\n"
+            "Выберите тикет для просмотра переписки и ответа:"
+        )
+    await message.answer(
+        text,
+        reply_markup=admin_tickets_list_kb(
+            tickets,
+            status_filter="open",
+            open_count=open_cnt,
+            closed_count=closed_cnt,
+            page=0,
+        ),
+    )
+
+
+@router.message(Command("support"))
+async def cmd_support(message: Message, state: FSMContext) -> None:
+    if not message.from_user:
+        return
+    uid = message.from_user.id
+    cancel_qr_task(uid)
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    await state.set_state(SupportUserState.chatting)
+
+    lic = await storage.resolve_and_bind_user(uid, message.from_user.username)
+    has_access = lic is not None
+    ticket = await storage.get_open_ticket_for_user(uid)
+    await message.answer(
+        format_support_user_text(ticket),
+        reply_markup=support_ticket_kb(
+            ticket["id"] if ticket else None,
+            bool(ticket),
+            has_access,
+        ),
+    )
+
+
 @router.message(Command("database"))
-async def cmd_database(message: Message, state: FSMContext) -> None:
+async def cmd_database(message: Message, state: FSMContext, bot: Bot) -> None:
     if not message.from_user or message.from_user.id != cfg.owner_id:
         await message.answer("⛔ Эта команда доступна только владельцу бота.")
         return
 
     parts = (message.text or "").split()
+    if len(parts) == 1:
+        cancel_qr_task(message.from_user.id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        await message.answer(format_database_menu_text(), reply_markup=database_menu_kb())
+        return
+
     if len(parts) != 2 or parts[1].lower() not in {"down", "upload"}:
         await message.answer(
-            "ℹ️ <b>Управление базой данных:</b>\n"
-            "• <code>/database down</code> — скачать ZIP-архив всей папки <code>./data/</code>\n"
-            "• <code>/database upload</code> — загрузить ZIP-архив для восстановления"
+            format_database_menu_text(), reply_markup=database_menu_kb()
         )
         return
 
     subcmd = parts[1].lower()
     if subcmd == "down":
-        timestamp = time.strftime("%Y%m%d_%H%M%S")
-        zip_path = cfg.tmp_dir / f"backup_data_{timestamp}.zip"
-        status_msg = await message.answer("⏳ Упаковываю локальное хранилище в ZIP...")
-        try:
-            await storage.create_backup_zip(zip_path)
-            await message.answer_document(
-                document=FSInputFile(zip_path, filename=zip_path.name),
-                caption="📦 Резервная копия локальной базы данных (<code>./data/</code>).",
-            )
-            await status_msg.delete()
-        except Exception as exc:
-            await status_msg.edit_text(
-                f"❌ Ошибка при создании архива: {html.escape(str(exc))}"
-            )
-        finally:
-            if zip_path.exists():
-                zip_path.unlink(missing_ok=True)
+        await _send_database_backup(bot, message.chat.id)
         return
 
     cancel_qr_task(message.from_user.id)
@@ -510,7 +936,7 @@ async def cmd_database(message: Message, state: FSMContext) -> None:
         "📥 <b>Восстановление базы данных</b>\n\n"
         "Отправьте ранее скачанный файл <code>backup_data_*.zip</code>.\n"
         "⚠️ Текущие данные в папке <code>./data/</code> будут заменены содержимым архива.",
-        reply_markup=cancel_kb("main"),
+        reply_markup=admin_cancel_kb("adm:db:menu"),
     )
 
 
@@ -526,13 +952,14 @@ async def handle_database_upload_zip(
     if not doc.file_name or not doc.file_name.lower().endswith(".zip"):
         await message.answer(
             "⚠️ Пожалуйста, отправьте файл в формате <code>.zip</code>.",
-            reply_markup=cancel_kb("main"),
+            reply_markup=admin_cancel_kb("adm:db:menu"),
         )
         return
 
     if doc.file_size and doc.file_size > 100 * 1024 * 1024:
         await message.answer(
-            "⚠️ Размер файла превышает 100 МБ.", reply_markup=cancel_kb("main")
+            "⚠️ Размер файла превышает 100 МБ.",
+            reply_markup=admin_cancel_kb("adm:db:menu"),
         )
         return
 
@@ -548,13 +975,13 @@ async def handle_database_upload_zip(
         await state.clear()
         await status_msg.edit_text(
             "✅ База данных успешно восстановлена и перезагружена в память!",
-            reply_markup=back_to_menu_kb(),
+            reply_markup=database_menu_kb(),
         )
     except Exception as exc:
         await status_msg.edit_text(
             f"❌ Ошибка восстановления базы: {html.escape(str(exc))}\n\n"
             "Отправьте корректный архив или нажмите «Отмена».",
-            reply_markup=cancel_kb("main"),
+            reply_markup=admin_cancel_kb("adm:db:menu"),
         )
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -564,7 +991,7 @@ async def handle_database_upload_zip(
 async def handle_database_upload_invalid(message: Message) -> None:
     await message.answer(
         "⚠️ Ожидается документ формата <code>.zip</code>. Отправьте файл или нажмите «Отмена».",
-        reply_markup=cancel_kb("main"),
+        reply_markup=admin_cancel_kb("adm:db:menu"),
     )
 
 
@@ -616,8 +1043,737 @@ async def cb_flow_cancel(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer("Действие отменено.")
     if target == "add":
         await show_add_method_menu(callback)
+    elif target == "db":
+        await safe_edit_or_send(
+            callback, format_database_menu_text(), reply_markup=database_menu_kb()
+        )
     else:
         await show_main_menu_cb(callback, lic)
+
+
+# ==============================================================================
+# ПОДДЕРЖКА (ТИКЕТЫ)
+# ==============================================================================
+
+
+@router.callback_query(F.data == "support:open")
+async def cb_support_open(callback: CallbackQuery, state: FSMContext) -> None:
+    if not callback.from_user:
+        return
+    uid = callback.from_user.id
+    cancel_qr_task(uid)
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    await state.set_state(SupportUserState.chatting)
+
+    lic = await storage.resolve_and_bind_user(uid, callback.from_user.username)
+    has_access = lic is not None
+    ticket = await storage.get_open_ticket_for_user(uid)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        format_support_user_text(ticket),
+        reply_markup=support_ticket_kb(
+            ticket["id"] if ticket else None,
+            bool(ticket),
+            has_access,
+        ),
+    )
+
+
+@router.callback_query(F.data.startswith("support:close:"))
+async def cb_support_close(
+    callback: CallbackQuery, state: FSMContext, bot: Bot
+) -> None:
+    if not callback.from_user:
+        return
+    try:
+        ticket_id = int(callback.data.split(":")[2])
+    except (IndexError, ValueError):
+        await callback.answer("Некорректный тикет.", show_alert=True)
+        return
+
+    uid = callback.from_user.id
+    ticket = await storage.get_ticket(ticket_id)
+    if not ticket or ticket.get("user_id") != uid:
+        await callback.answer("Тикет не найден.", show_alert=True)
+        return
+
+    lic = await storage.resolve_and_bind_user(uid, callback.from_user.username)
+    has_access = lic is not None
+
+    if await state.get_state() == SupportUserState.chatting.state:
+        await state.clear()
+
+    if ticket.get("status") != "closed":
+        await storage.set_ticket_status(ticket_id, "closed")
+        if uid != cfg.owner_id:
+            try:
+                sent = await bot.send_message(
+                    cfg.owner_id,
+                    f"🔒 Пользователь закрыл тикет <b>#{ticket_id}</b>.",
+                    reply_markup=admin_ticket_notify_kb(ticket_id, is_open=False),
+                )
+                await storage.bind_admin_message(ticket_id, sent.message_id)
+            except Exception as exc:
+                logger.warning("Failed to notify owner on ticket close: %s", exc)
+
+    await callback.answer("Тикет закрыт.")
+    await safe_edit_or_send(
+        callback,
+        f"🔒 <b>Тикет #{ticket_id} закрыт</b>\n\n"
+        "Если появятся новые вопросы, нажмите «💬 Открыть новый тикет».",
+        reply_markup=support_ticket_kb(ticket_id, False, has_access),
+    )
+
+
+@router.callback_query(F.data == "support:back_denied")
+async def cb_support_back_denied(callback: CallbackQuery, state: FSMContext) -> None:
+    if not callback.from_user:
+        return
+    await state.clear()
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        format_access_denied_text(callback.from_user.id),
+        reply_markup=access_denied_kb(),
+    )
+
+
+@router.message(SupportUserState.chatting)
+async def handle_support_user_message(
+    message: Message, state: FSMContext, bot: Bot
+) -> None:
+    if not message.from_user:
+        return
+    if message.text and message.text.lstrip().startswith("/"):
+        await message.answer(
+            "ℹ️ Вы находитесь в чате поддержки. Отправьте сообщение без «/» или воспользуйтесь кнопками ниже.",
+        )
+        return
+
+    uid = message.from_user.id
+    uname = message.from_user.username
+    full_name = message.from_user.full_name or "Пользователь"
+
+    created, ticket = await storage.get_or_create_open_ticket(uid, uname, full_name)
+    tid = ticket["id"]
+    summary, media_type = _extract_msg_summary(message)
+    await storage.add_ticket_message(tid, "user", summary, media_type=media_type)
+
+    uname_str = f"@{html.escape(uname)}" if uname else "без username"
+    badge = "🆕 Новое обращение" if created else "💬 Новое сообщение"
+    prefix = (
+        f"🎫 <b>Тикет #{tid}</b> • {badge}\n"
+        f"👤 {html.escape(full_name)} ({uname_str}, ID: <code>{uid}</code>)"
+    )
+
+    delivered_to_owner = True
+    try:
+        sent_ids = await _relay_message_to_chat(
+            bot,
+            cfg.owner_id,
+            message,
+            prefix,
+            reply_markup=admin_ticket_notify_kb(tid, is_open=True),
+        )
+        for mid in sent_ids:
+            await storage.bind_admin_message(tid, mid)
+    except Exception as exc:
+        delivered_to_owner = False
+        logger.exception("Failed to relay support message for ticket #%s: %s", tid, exc)
+
+    lic = await storage.resolve_and_bind_user(uid, uname)
+    has_access = lic is not None
+    if not delivered_to_owner:
+        await message.answer(
+            f"⚠️ Тикет <b>#{tid}</b> сохранён, но не удалось уведомить администратора. Попробуйте позже.",
+            reply_markup=support_ticket_kb(tid, True, has_access),
+        )
+        return
+
+    header = (
+        f"✅ Тикет <b>#{tid}</b> создан, сообщение передано в поддержку."
+        if created
+        else f"✅ Сообщение добавлено в тикет <b>#{tid}</b>."
+    )
+    await message.answer(
+        f"{header}\nАдминистратор ответит вам прямо в этом чате.",
+        reply_markup=support_ticket_kb(tid, True, has_access),
+    )
+
+
+# ==============================================================================
+# АДМИН-ПАНЕЛЬ (OWNER_ID)
+# ==============================================================================
+
+
+@router.callback_query(F.data == "adm:menu")
+async def cb_adm_menu(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    cancel_qr_task(callback.from_user.id)
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    await callback.answer()
+    await show_admin_panel_cb(callback)
+
+
+@router.callback_query(F.data == "adm:db:menu")
+async def cb_adm_db_menu(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    cancel_qr_task(callback.from_user.id)
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    await callback.answer()
+    await safe_edit_or_send(
+        callback, format_database_menu_text(), reply_markup=database_menu_kb()
+    )
+
+
+@router.callback_query(F.data == "adm:db:down")
+async def cb_adm_db_down(callback: CallbackQuery, bot: Bot) -> None:
+    if not await check_owner_cb(callback):
+        return
+    await callback.answer("Создаю резервную копию...")
+    if callback.message:
+        await _send_database_backup(bot, callback.message.chat.id)
+
+
+@router.callback_query(F.data == "adm:db:upload")
+async def cb_adm_db_upload(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    cancel_qr_task(callback.from_user.id)
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    await state.set_state(DatabaseUploadState.waiting_zip)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "📥 <b>Восстановление базы данных</b>\n\n"
+        "Отправьте ранее скачанный файл <code>backup_data_*.zip</code>.\n"
+        "⚠️ Текущие данные в папке <code>./data/</code> будут заменены содержимым архива.",
+        reply_markup=admin_cancel_kb("adm:db:menu"),
+    )
+
+
+@router.callback_query(F.data.startswith("adm:lic:list:"))
+async def cb_adm_lic_list(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    await state.clear()
+    try:
+        page = int(callback.data.split(":")[3])
+    except (IndexError, ValueError):
+        page = 0
+    await callback.answer()
+    await show_admin_licenses_list_cb(callback, page=page)
+
+
+@router.callback_query(F.data.startswith("adm:lic:view:"))
+async def cb_adm_lic_view(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    await state.clear()
+    rest = callback.data[len("adm:lic:view:") :]
+    try:
+        lic_key, page_str = rest.rsplit(":", 1)
+        page = int(page_str)
+    except ValueError:
+        await callback.answer("Некорректные данные.", show_alert=True)
+        return
+
+    target = storage.parse_license_key(lic_key)
+    entry = await storage.get_license(target)
+    if not entry:
+        await callback.answer("Лицензия не найдена.", show_alert=True)
+        await show_admin_licenses_list_cb(callback, page=0)
+        return
+
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        format_license_card_text(entry),
+        reply_markup=admin_license_card_kb(storage.license_key(entry), page),
+    )
+
+
+@router.callback_query(F.data == "adm:lic:add")
+async def cb_adm_lic_add(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    await state.clear()
+    await state.set_state(AdminLicenseState.waiting_target)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "➕ <b>Выдача лицензии</b>\n\n"
+        "Отправьте <code>Telegram ID</code> или <code>@username</code> пользователя:",
+        reply_markup=admin_cancel_kb("adm:lic:list:0"),
+    )
+
+
+@router.callback_query(F.data.startswith("adm:lic:add_uid:"))
+async def cb_adm_lic_add_uid(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    target_uid = callback.data.split(":", 3)[3]
+    await state.clear()
+    await state.set_state(AdminLicenseState.waiting_limit)
+    await state.update_data(
+        target=target_uid,
+        mode="add",
+        page=0,
+        return_cb="adm:lic:list:0",
+    )
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        f"🔑 <b>Лицензия для ID <code>{html.escape(target_uid)}</code></b>\n\n"
+        "Выберите лимит аккаунтов кнопкой или отправьте своё число (от 1):",
+        reply_markup=admin_license_limit_presets_kb("adm:lic:list:0"),
+    )
+
+
+@router.message(AdminLicenseState.waiting_target)
+async def handle_adm_lic_target(message: Message, state: FSMContext) -> None:
+    if not message.from_user or message.from_user.id != cfg.owner_id:
+        await state.clear()
+        return
+    raw = (message.text or "").strip()
+    if raw.startswith("/"):
+        await message.answer(
+            "⚠️ Введите ID или @username (без «/»), либо нажмите «Отмена».",
+            reply_markup=admin_cancel_kb("adm:lic:list:0"),
+        )
+        return
+    try:
+        storage.parse_target(raw)
+    except ValueError as exc:
+        await message.answer(
+            f"⚠️ {html.escape(str(exc))}\nПопробуйте снова:",
+            reply_markup=admin_cancel_kb("adm:lic:list:0"),
+        )
+        return
+
+    await state.set_state(AdminLicenseState.waiting_limit)
+    await state.update_data(
+        target=raw,
+        mode="add",
+        page=0,
+        return_cb="adm:lic:list:0",
+    )
+    await message.answer(
+        f"🔑 <b>Лимит аккаунтов для {html.escape(raw)}</b>\n\n"
+        "Выберите лимит кнопкой ниже или отправьте целое число (от 1):",
+        reply_markup=admin_license_limit_presets_kb("adm:lic:list:0"),
+    )
+
+
+@router.callback_query(F.data.startswith("adm:lic:edit:"))
+async def cb_adm_lic_edit(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    rest = callback.data[len("adm:lic:edit:") :]
+    try:
+        lic_key, page_str = rest.rsplit(":", 1)
+        page = int(page_str)
+    except ValueError:
+        await callback.answer("Некорректные данные.", show_alert=True)
+        return
+
+    target = storage.parse_license_key(lic_key)
+    entry = await storage.get_license(target)
+    if not entry:
+        await callback.answer("Лицензия не найдена.", show_alert=True)
+        await show_admin_licenses_list_cb(callback, page=page)
+        return
+
+    return_cb = f"adm:lic:view:{lic_key}:{page}"
+    await state.set_state(AdminLicenseState.waiting_limit)
+    await state.update_data(
+        target=target,
+        mode="edit",
+        lic_key=lic_key,
+        page=page,
+        return_cb=return_cb,
+    )
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        f"✏️ <b>Изменение лимита</b>\n\n"
+        f"Текущий лимит: <b>{entry.get('limit', 0)}</b> акк.\n"
+        "Выберите новый лимит или отправьте число (от 1):",
+        reply_markup=admin_license_limit_presets_kb(return_cb),
+    )
+
+
+async def _apply_admin_license_limit(
+    target: str, mode: str, limit: int
+) -> Optional[dict[str, Any]]:
+    if mode == "edit":
+        updated = await storage.update_license_limit(target, limit)
+        if updated:
+            return await storage.get_license(target) or updated
+        return None
+    _, record = await storage.add_or_update_license(target, limit)
+    return await storage.get_license(target) or record
+
+
+@router.callback_query(
+    AdminLicenseState.waiting_limit, F.data.startswith("adm:lic:setval:")
+)
+async def cb_adm_lic_setval(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    try:
+        limit = int(callback.data.split(":")[3])
+        if limit < 1:
+            raise ValueError
+    except (IndexError, ValueError):
+        await callback.answer("Некорректное значение.", show_alert=True)
+        return
+
+    data = await state.get_data()
+    target = str(data.get("target") or "")
+    mode = str(data.get("mode") or "add")
+    page = int(data.get("page") or 0)
+    await state.clear()
+
+    entry = await _apply_admin_license_limit(target, mode, limit)
+    if not entry:
+        await callback.answer("Пользователь не найден.", show_alert=True)
+        await show_admin_licenses_list_cb(callback, page=page)
+        return
+
+    await callback.answer("✅ Лимит сохранён!")
+    await safe_edit_or_send(
+        callback,
+        "✅ <b>Лицензия сохранена!</b>\n\n" + format_license_card_text(entry),
+        reply_markup=admin_license_card_kb(storage.license_key(entry), page),
+    )
+
+
+@router.message(AdminLicenseState.waiting_limit)
+async def handle_adm_lic_limit_msg(message: Message, state: FSMContext) -> None:
+    if not message.from_user or message.from_user.id != cfg.owner_id:
+        await state.clear()
+        return
+    data = await state.get_data()
+    return_cb = str(data.get("return_cb") or "adm:lic:list:0")
+    raw = (message.text or "").strip()
+    try:
+        limit = int(raw)
+        if limit < 1:
+            raise ValueError
+    except ValueError:
+        await message.answer(
+            "⚠️ Введите целое положительное число (от 1) или выберите пресет:",
+            reply_markup=admin_license_limit_presets_kb(return_cb),
+        )
+        return
+
+    target = str(data.get("target") or "")
+    mode = str(data.get("mode") or "add")
+    page = int(data.get("page") or 0)
+    await state.clear()
+
+    entry = await _apply_admin_license_limit(target, mode, limit)
+    if not entry:
+        await message.answer(
+            "❌ Пользователь не найден в списке лицензий.",
+            reply_markup=admin_cancel_kb("adm:lic:list:0"),
+        )
+        return
+
+    await message.answer(
+        "✅ <b>Лицензия сохранена!</b>\n\n" + format_license_card_text(entry),
+        reply_markup=admin_license_card_kb(storage.license_key(entry), page),
+    )
+
+
+@router.callback_query(F.data.startswith("adm:lic:del_ask:"))
+async def cb_adm_lic_del_ask(callback: CallbackQuery) -> None:
+    if not await check_owner_cb(callback):
+        return
+    rest = callback.data[len("adm:lic:del_ask:") :]
+    try:
+        lic_key, page_str = rest.rsplit(":", 1)
+        page = int(page_str)
+    except ValueError:
+        await callback.answer("Некорректные данные.", show_alert=True)
+        return
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "🗑 <b>Отзыв лицензии</b>\n\n"
+        "Вы уверены, что хотите полностью удалить доступ для этого пользователя?",
+        reply_markup=admin_license_delete_confirm_kb(lic_key, page),
+    )
+
+
+@router.callback_query(F.data.startswith("adm:lic:del_yes:"))
+async def cb_adm_lic_del_yes(callback: CallbackQuery) -> None:
+    if not await check_owner_cb(callback):
+        return
+    rest = callback.data[len("adm:lic:del_yes:") :]
+    try:
+        lic_key, page_str = rest.rsplit(":", 1)
+        page = int(page_str)
+    except ValueError:
+        await callback.answer("Некорректные данные.", show_alert=True)
+        return
+    target = storage.parse_license_key(lic_key)
+    removed = await storage.delete_license(target)
+    await callback.answer(
+        "Доступ отозван." if removed else "Лицензия не найдена.",
+        show_alert=not bool(removed),
+    )
+    await show_admin_licenses_list_cb(callback, page=page)
+
+
+@router.callback_query(F.data == "adm:lic:clear_ask")
+async def cb_adm_lic_clear_ask(callback: CallbackQuery) -> None:
+    if not await check_owner_cb(callback):
+        return
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "⚠️ <b>Очистка всех лицензий</b>\n\n"
+        "Все выданные пользователям лицензии будут удалены.\n"
+        "Добавленные аккаунты в <code>./data/users/</code> останутся на диске.\n\n"
+        "Подтвердить удаление всех лицензий?",
+        reply_markup=admin_license_clear_confirm_kb(),
+    )
+
+
+@router.callback_query(F.data == "adm:lic:clear_yes")
+async def cb_adm_lic_clear_yes(callback: CallbackQuery) -> None:
+    if not await check_owner_cb(callback):
+        return
+    count = await storage.clear_all_licenses()
+    await callback.answer(f"Удалено лицензий: {count}", show_alert=True)
+    await show_admin_licenses_list_cb(callback, page=0)
+
+
+@router.callback_query(F.data.startswith("adm:tkt:list:"))
+async def cb_adm_tkt_list(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    await state.clear()
+    parts = callback.data.split(":")
+    status_filter = parts[3] if len(parts) > 3 else "open"
+    try:
+        page = int(parts[4]) if len(parts) > 4 else 0
+    except ValueError:
+        page = 0
+    await callback.answer()
+    await show_admin_tickets_list_cb(callback, status_filter=status_filter, page=page)
+
+
+@router.callback_query(F.data.startswith("adm:tkt:view:"))
+async def cb_adm_tkt_view(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    await state.clear()
+    parts = callback.data.split(":")
+    try:
+        tid = int(parts[3])
+        status_filter = parts[4] if len(parts) > 4 else "open"
+        page = int(parts[5]) if len(parts) > 5 else 0
+    except (IndexError, ValueError):
+        await callback.answer("Некорректный тикет.", show_alert=True)
+        return
+
+    ticket = await storage.get_ticket(tid)
+    if not ticket:
+        await callback.answer("Тикет не найден.", show_alert=True)
+        await show_admin_tickets_list_cb(callback, status_filter=status_filter, page=page)
+        return
+
+    lic = await storage.resolve_and_bind_user(ticket["user_id"], ticket.get("username"))
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        format_ticket_card_text(ticket, lic),
+        reply_markup=admin_ticket_card_kb(
+            tid,
+            status_filter=status_filter,
+            page=page,
+            is_open=(ticket.get("status") == "open"),
+            user_id=ticket["user_id"],
+        ),
+    )
+
+
+@router.callback_query(F.data.startswith("adm:tkt:close:"))
+async def cb_adm_tkt_close(callback: CallbackQuery, bot: Bot) -> None:
+    if not await check_owner_cb(callback):
+        return
+    parts = callback.data.split(":")
+    try:
+        tid = int(parts[3])
+        status_filter = parts[4] if len(parts) > 4 else "open"
+        page = int(parts[5]) if len(parts) > 5 else 0
+    except (IndexError, ValueError):
+        await callback.answer("Некорректный тикет.", show_alert=True)
+        return
+
+    ticket = await storage.set_ticket_status(tid, "closed")
+    if not ticket:
+        await callback.answer("Тикет не найден.", show_alert=True)
+        return
+    try:
+        await bot.send_message(
+            ticket["user_id"],
+            f"🔒 Администратор закрыл ваш тикет <b>#{tid}</b>.",
+            reply_markup=support_notify_kb(tid),
+        )
+    except Exception:
+        pass
+
+    lic = await storage.resolve_and_bind_user(ticket["user_id"], ticket.get("username"))
+    await callback.answer("Тикет закрыт.")
+    await safe_edit_or_send(
+        callback,
+        format_ticket_card_text(ticket, lic),
+        reply_markup=admin_ticket_card_kb(
+            tid,
+            status_filter=status_filter,
+            page=page,
+            is_open=False,
+            user_id=ticket["user_id"],
+        ),
+    )
+
+
+@router.callback_query(F.data.startswith("adm:tkt:reopen:"))
+async def cb_adm_tkt_reopen(callback: CallbackQuery, bot: Bot) -> None:
+    if not await check_owner_cb(callback):
+        return
+    parts = callback.data.split(":")
+    try:
+        tid = int(parts[3])
+        status_filter = parts[4] if len(parts) > 4 else "closed"
+        page = int(parts[5]) if len(parts) > 5 else 0
+    except (IndexError, ValueError):
+        await callback.answer("Некорректный тикет.", show_alert=True)
+        return
+
+    ticket = await storage.set_ticket_status(tid, "open")
+    if not ticket:
+        await callback.answer("Тикет не найден.", show_alert=True)
+        return
+    try:
+        await bot.send_message(
+            ticket["user_id"],
+            f"🔓 Администратор переоткрыл тикет <b>#{tid}</b>.",
+            reply_markup=support_notify_kb(tid),
+        )
+    except Exception:
+        pass
+
+    lic = await storage.resolve_and_bind_user(ticket["user_id"], ticket.get("username"))
+    await callback.answer("Тикет переоткрыт.")
+    await safe_edit_or_send(
+        callback,
+        format_ticket_card_text(ticket, lic),
+        reply_markup=admin_ticket_card_kb(
+            tid,
+            status_filter=status_filter,
+            page=page,
+            is_open=True,
+            user_id=ticket["user_id"],
+        ),
+    )
+
+
+@router.callback_query(F.data.startswith("adm:tkt:close_msg:"))
+async def cb_adm_tkt_close_msg(callback: CallbackQuery, bot: Bot) -> None:
+    if not await check_owner_cb(callback):
+        return
+    try:
+        tid = int(callback.data.split(":")[3])
+    except (IndexError, ValueError):
+        await callback.answer("Некорректный тикет.", show_alert=True)
+        return
+
+    ticket = await storage.set_ticket_status(tid, "closed")
+    if not ticket:
+        await callback.answer("Тикет не найден.", show_alert=True)
+        return
+    try:
+        await bot.send_message(
+            ticket["user_id"],
+            f"🔒 Администратор закрыл ваш тикет <b>#{tid}</b>.",
+            reply_markup=support_notify_kb(tid),
+        )
+    except Exception:
+        pass
+    await callback.answer(f"Тикет #{tid} закрыт.")
+    if callback.message:
+        try:
+            await callback.message.edit_reply_markup(
+                reply_markup=admin_ticket_notify_kb(tid, is_open=False)
+            )
+        except Exception:
+            pass
+
+
+@router.callback_query(F.data.startswith("adm:tkt:reply:"))
+async def cb_adm_tkt_reply(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    try:
+        tid = int(callback.data.split(":")[3])
+    except (IndexError, ValueError):
+        await callback.answer("Некорректный тикет.", show_alert=True)
+        return
+
+    ticket = await storage.get_ticket(tid)
+    if not ticket:
+        await callback.answer("Тикет не найден.", show_alert=True)
+        return
+
+    await state.clear()
+    await state.set_state(AdminSupportState.waiting_reply)
+    await state.update_data(ticket_id=tid)
+    await callback.answer()
+    uname = ticket.get("username")
+    who = f"@{html.escape(str(uname))}" if uname else f"ID {ticket['user_id']}"
+    if callback.message:
+        await callback.message.answer(
+            f"✍️ <b>Ответ по тикету #{tid}</b> ({who})\n\n"
+            "Отправьте текст, скриншот или файл — сообщение будет доставлено пользователю:",
+            reply_markup=admin_cancel_kb(f"adm:tkt:view:{tid}:open:0"),
+        )
+
+
+@router.message(AdminSupportState.waiting_reply)
+async def handle_adm_support_reply(
+    message: Message, state: FSMContext, bot: Bot
+) -> None:
+    if not message.from_user or message.from_user.id != cfg.owner_id:
+        await state.clear()
+        return
+    data = await state.get_data()
+    tid = int(data.get("ticket_id") or 0)
+    if message.text and message.text.lstrip().startswith("/"):
+        await message.answer(
+            "ℹ️ Вы вводите ответ для тикета. Отправьте текст без «/» или нажмите «Отмена».",
+            reply_markup=admin_cancel_kb(f"adm:tkt:view:{tid}:open:0"),
+        )
+        return
+
+    ticket = await storage.get_ticket(tid)
+    await state.clear()
+    if not ticket:
+        await message.answer("❌ Тикет не найден.")
+        return
+
+    await _deliver_admin_reply(message, bot, ticket)
 
 
 # ==============================================================================
@@ -2918,6 +4074,25 @@ async def handle_tdata_zip_invalid(message: Message) -> None:
         "⚠️ Ожидается <code>.zip</code> архив с папкой <code>tdata</code>. Отправьте файл или нажмите «Отмена».",
         reply_markup=cancel_kb("add"),
     )
+
+
+@router.message(F.reply_to_message)
+async def handle_admin_quick_reply(
+    message: Message, state: FSMContext, bot: Bot
+) -> None:
+    if not message.from_user or message.from_user.id != cfg.owner_id:
+        return
+    if await state.get_state() is not None:
+        return
+    if message.text and message.text.lstrip().startswith("/"):
+        return
+    replied = message.reply_to_message
+    if not replied:
+        return
+    ticket = await storage.find_ticket_by_admin_msg_id(replied.message_id)
+    if not ticket:
+        return
+    await _deliver_admin_reply(message, bot, ticket)
 
 
 # ==============================================================================

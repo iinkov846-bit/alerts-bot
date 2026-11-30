@@ -15,17 +15,22 @@ class LocalStorage:
         self.data_dir = data_dir
         self.owner_id = owner_id
         self.licenses_file = self.data_dir / "licenses.json"
+        self.tickets_file = self.data_dir / "tickets.json"
         self.users_dir = self.data_dir / "users"
         self._lock = asyncio.Lock()
         self._licenses: dict[str, list[dict[str, Any]]] = {"users": []}
+        self._tickets: dict[str, Any] = {"next_id": 1, "tickets": []}
         self.ensure_dirs()
         self._load_licenses_sync()
+        self._load_tickets_sync()
 
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.users_dir.mkdir(parents=True, exist_ok=True)
         if not self.licenses_file.exists():
             self._write_json_sync(self.licenses_file, {"users": []})
+        if not self.tickets_file.exists():
+            self._write_json_sync(self.tickets_file, {"next_id": 1, "tickets": []})
 
     def _write_json_sync(self, path: Path, payload: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,9 +70,55 @@ class LocalStorage:
     def _save_licenses_sync(self) -> None:
         self._write_json_sync(self.licenses_file, self._licenses)
 
+    def _load_tickets_sync(self) -> None:
+        self.ensure_dirs()
+        try:
+            with open(self.tickets_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("tickets"), list):
+                next_id = int(data.get("next_id", 1))
+                tickets: list[dict[str, Any]] = []
+                max_seen = 0
+                for item in data["tickets"]:
+                    if not isinstance(item, dict) or item.get("id") is None:
+                        continue
+                    tid = int(item["id"])
+                    max_seen = max(max_seen, tid)
+                    tickets.append(
+                        {
+                            "id": tid,
+                            "user_id": int(item["user_id"]),
+                            "username": item.get("username"),
+                            "full_name": str(item.get("full_name") or "Пользователь"),
+                            "status": "closed"
+                            if item.get("status") == "closed"
+                            else "open",
+                            "created_at": int(item.get("created_at") or time.time()),
+                            "updated_at": int(item.get("updated_at") or time.time()),
+                            "messages": list(item.get("messages") or []),
+                            "admin_msg_ids": [
+                                int(mid) for mid in (item.get("admin_msg_ids") or [])
+                            ],
+                        }
+                    )
+                self._tickets = {
+                    "next_id": max(next_id, max_seen + 1),
+                    "tickets": tickets,
+                }
+            else:
+                self._tickets = {"next_id": 1, "tickets": []}
+                self._write_json_sync(self.tickets_file, self._tickets)
+        except (OSError, ValueError, TypeError):
+            self._tickets = {"next_id": 1, "tickets": []}
+            self._write_json_sync(self.tickets_file, self._tickets)
+
+    def _save_tickets_sync(self) -> None:
+        self._write_json_sync(self.tickets_file, self._tickets)
+
     async def reload(self) -> None:
         async with self._lock:
             self._load_licenses_sync()
+            self._load_tickets_sync()
 
     @staticmethod
     def parse_target(target: str) -> tuple[Optional[int], Optional[str]]:
@@ -203,6 +254,174 @@ class LocalStorage:
                     }
                 )
             return result
+
+    async def get_license(self, target: str) -> Optional[dict[str, Any]]:
+        uid, uname = self.parse_target(target)
+        async with self._lock:
+            idx = self._find_entry_index(uid, uname)
+            if idx is None:
+                return None
+            entry = dict(self._licenses["users"][idx])
+            e_uid = entry.get("user_id")
+            entry["used"] = self.count_user_accounts(e_uid) if e_uid is not None else 0
+            return entry
+
+    async def clear_all_licenses(self) -> int:
+        async with self._lock:
+            count = len(self._licenses["users"])
+            self._licenses["users"] = []
+            self._save_licenses_sync()
+            return count
+
+    @staticmethod
+    def license_key(entry: dict[str, Any]) -> str:
+        if entry.get("user_id") is not None:
+            return f"u:{entry['user_id']}"
+        return f"n:{entry.get('username') or ''}"
+
+    @staticmethod
+    def parse_license_key(key: str) -> str:
+        if key.startswith("u:"):
+            return key[2:]
+        if key.startswith("n:"):
+            return f"@{key[2:]}"
+        return key
+
+    async def get_open_ticket_for_user(
+        self, user_id: int
+    ) -> Optional[dict[str, Any]]:
+        async with self._lock:
+            for t in reversed(self._tickets["tickets"]):
+                if t.get("user_id") == user_id and t.get("status") == "open":
+                    return json.loads(json.dumps(t))
+            return None
+
+    async def get_or_create_open_ticket(
+        self, user_id: int, username: Optional[str], full_name: str
+    ) -> tuple[bool, dict[str, Any]]:
+        clean_uname = username.lstrip("@").lower() if username else None
+        async with self._lock:
+            for t in reversed(self._tickets["tickets"]):
+                if t.get("user_id") == user_id and t.get("status") == "open":
+                    changed = False
+                    if clean_uname and t.get("username") != clean_uname:
+                        t["username"] = clean_uname
+                        changed = True
+                    if full_name and t.get("full_name") != full_name:
+                        t["full_name"] = full_name
+                        changed = True
+                    if changed:
+                        self._save_tickets_sync()
+                    return False, json.loads(json.dumps(t))
+
+            now_ts = int(time.time())
+            tid = int(self._tickets.get("next_id", 1))
+            self._tickets["next_id"] = tid + 1
+            ticket: dict[str, Any] = {
+                "id": tid,
+                "user_id": int(user_id),
+                "username": clean_uname,
+                "full_name": full_name or "Пользователь",
+                "status": "open",
+                "created_at": now_ts,
+                "updated_at": now_ts,
+                "messages": [],
+                "admin_msg_ids": [],
+            }
+            self._tickets["tickets"].append(ticket)
+            self._save_tickets_sync()
+            return True, json.loads(json.dumps(ticket))
+
+    async def get_ticket(self, ticket_id: int) -> Optional[dict[str, Any]]:
+        async with self._lock:
+            for t in self._tickets["tickets"]:
+                if int(t.get("id", 0)) == int(ticket_id):
+                    return json.loads(json.dumps(t))
+            return None
+
+    async def list_tickets(
+        self, status: Optional[str] = None
+    ) -> list[dict[str, Any]]:
+        async with self._lock:
+            items = [
+                json.loads(json.dumps(t))
+                for t in self._tickets["tickets"]
+                if status is None or t.get("status") == status
+            ]
+            items.sort(
+                key=lambda x: (int(x.get("updated_at", 0)), int(x.get("id", 0))),
+                reverse=True,
+            )
+            return items
+
+    async def count_tickets(self) -> tuple[int, int]:
+        async with self._lock:
+            open_cnt = sum(
+                1 for t in self._tickets["tickets"] if t.get("status") == "open"
+            )
+            closed_cnt = sum(
+                1 for t in self._tickets["tickets"] if t.get("status") == "closed"
+            )
+            return open_cnt, closed_cnt
+
+    async def add_ticket_message(
+        self,
+        ticket_id: int,
+        sender: str,
+        text: str,
+        media_type: Optional[str] = None,
+    ) -> Optional[dict[str, Any]]:
+        async with self._lock:
+            for t in self._tickets["tickets"]:
+                if int(t.get("id", 0)) == int(ticket_id):
+                    now_ts = int(time.time())
+                    t.setdefault("messages", []).append(
+                        {
+                            "sender": sender,
+                            "text": text,
+                            "media_type": media_type,
+                            "created_at": now_ts,
+                        }
+                    )
+                    t["updated_at"] = now_ts
+                    self._save_tickets_sync()
+                    return json.loads(json.dumps(t))
+            return None
+
+    async def bind_admin_message(self, ticket_id: int, admin_msg_id: int) -> None:
+        async with self._lock:
+            for t in self._tickets["tickets"]:
+                if int(t.get("id", 0)) == int(ticket_id):
+                    ids = t.setdefault("admin_msg_ids", [])
+                    if int(admin_msg_id) not in ids:
+                        ids.append(int(admin_msg_id))
+                        if len(ids) > 100:
+                            del ids[:-100]
+                        self._save_tickets_sync()
+                    return
+
+    async def find_ticket_by_admin_msg_id(
+        self, admin_msg_id: int
+    ) -> Optional[dict[str, Any]]:
+        target_id = int(admin_msg_id)
+        async with self._lock:
+            for t in self._tickets["tickets"]:
+                if target_id in (t.get("admin_msg_ids") or []):
+                    return json.loads(json.dumps(t))
+            return None
+
+    async def set_ticket_status(
+        self, ticket_id: int, status: str
+    ) -> Optional[dict[str, Any]]:
+        norm = "closed" if status == "closed" else "open"
+        async with self._lock:
+            for t in self._tickets["tickets"]:
+                if int(t.get("id", 0)) == int(ticket_id):
+                    t["status"] = norm
+                    t["updated_at"] = int(time.time())
+                    self._save_tickets_sync()
+                    return json.loads(json.dumps(t))
+            return None
 
     def get_user_accounts_dir(self, user_id: int) -> Path:
         path = self.users_dir / str(user_id) / "accounts"
@@ -409,3 +628,4 @@ class LocalStorage:
                     shutil.copy2(item, dest)
 
             self._load_licenses_sync()
+            self._load_tickets_sync()

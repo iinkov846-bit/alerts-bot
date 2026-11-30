@@ -35,3 +35,17 @@ class AccountEmailState(StatesGroup):
     waiting_current_password = State()
     waiting_new_email = State()
     waiting_email_code = State()
+
+
+class SupportUserState(StatesGroup):
+    chatting = State()
+
+
+class AdminLicenseState(StatesGroup):
+    waiting_target = State()
+    waiting_limit = State()
+
+
+class AdminSupportState(StatesGroup):
+    waiting_reply = State()
+

@@ -5,11 +5,26 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 
-def main_menu_kb() -> InlineKeyboardMarkup:
+def main_menu_kb(is_owner: bool = False) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(text="📋 Список аккаунтов", callback_data="menu:list:0"),
         InlineKeyboardButton(text="➕ Добавить аккаунт", callback_data="menu:add"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="💬 Поддержка", callback_data="support:open"),
+    )
+    if is_owner:
+        builder.row(
+            InlineKeyboardButton(text="🛠 Админ-панель", callback_data="adm:menu"),
+        )
+    return builder.as_markup()
+
+
+def access_denied_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="💬 Поддержка", callback_data="support:open"),
     )
     return builder.as_markup()
 
@@ -463,4 +478,363 @@ def email_code_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
             text="❌ Отмена", callback_data=f"acc:email_cancel:{account_id}:{page}"
         )
     )
+    return builder.as_markup()
+
+
+# ==============================================================================
+# ПОДДЕРЖКА И ТИКЕТЫ
+# ==============================================================================
+
+
+def support_ticket_kb(
+    ticket_id: Optional[int], is_open: bool, has_access: bool
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    if ticket_id is not None and is_open:
+        builder.row(
+            InlineKeyboardButton(
+                text="🔒 Закрыть тикет", callback_data=f"support:close:{ticket_id}"
+            )
+        )
+    elif ticket_id is not None and not is_open:
+        builder.row(
+            InlineKeyboardButton(
+                text="💬 Открыть новый тикет", callback_data="support:open"
+            )
+        )
+    if has_access:
+        builder.row(
+            InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main")
+        )
+    else:
+        builder.row(
+            InlineKeyboardButton(text="🔙 Назад", callback_data="support:back_denied")
+        )
+    return builder.as_markup()
+
+
+def support_notify_kb(ticket_id: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="💬 Ответить в тикет", callback_data="support:open"
+        ),
+        InlineKeyboardButton(
+            text="🔒 Закрыть тикет", callback_data=f"support:close:{ticket_id}"
+        ),
+    )
+    return builder.as_markup()
+
+
+# ==============================================================================
+# АДМИН-ПАНЕЛЬ (OWNER_ID)
+# ==============================================================================
+
+
+def admin_cancel_kb(callback_data: str = "adm:menu") -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(InlineKeyboardButton(text="❌ Отмена", callback_data=callback_data))
+    return builder.as_markup()
+
+
+def admin_panel_kb(
+    open_tickets: int = 0, licenses_count: int = 0
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text=f"🔑 Лицензии ({licenses_count})", callback_data="adm:lic:list:0"
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"🎫 Тикеты поддержки ({open_tickets})",
+            callback_data="adm:tkt:list:open:0",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(text="🗄 База данных", callback_data="adm:db:menu"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def database_menu_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="📥 Скачать базу (.zip)", callback_data="adm:db:down"),
+        InlineKeyboardButton(text="📤 Загрузить базу (.zip)", callback_data="adm:db:upload"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="🔙 В админ-панель", callback_data="adm:menu"),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def admin_licenses_menu_kb(
+    licenses: list[dict[str, Any]], page: int = 0, page_size: int = 6
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    top_row = [
+        InlineKeyboardButton(text="➕ Выдать лицензию", callback_data="adm:lic:add")
+    ]
+    if licenses:
+        top_row.append(
+            InlineKeyboardButton(
+                text="🧹 Очистить все", callback_data="adm:lic:clear_ask"
+            )
+        )
+    builder.row(*top_row)
+
+    total = len(licenses)
+    total_pages = max(1, math.ceil(total / page_size))
+    page = max(0, min(page, total_pages - 1))
+    chunk = licenses[page * page_size : (page + 1) * page_size]
+
+    for item in chunk:
+        uid = item.get("user_id")
+        uname = item.get("username")
+        used = item.get("used", 0)
+        limit = item.get("limit", 0)
+        if uid is not None:
+            lic_key = f"u:{uid}"
+        else:
+            lic_key = f"n:{uname or ''}"
+
+        if uname and uid:
+            label = f"@{uname} ({uid}) — {used}/{limit}"
+        elif uname:
+            label = f"@{uname} (ожид.) — {used}/{limit}"
+        else:
+            label = f"ID {uid} — {used}/{limit}"
+
+        builder.row(
+            InlineKeyboardButton(
+                text=label, callback_data=f"adm:lic:view:{lic_key}:{page}"
+            )
+        )
+
+    if total_pages > 1:
+        nav: list[InlineKeyboardButton] = []
+        if page > 0:
+            nav.append(
+                InlineKeyboardButton(
+                    text="⬅️ Назад", callback_data=f"adm:lic:list:{page - 1}"
+                )
+            )
+        nav.append(
+            InlineKeyboardButton(text=f"📄 {page + 1}/{total_pages}", callback_data="noop")
+        )
+        if page < total_pages - 1:
+            nav.append(
+                InlineKeyboardButton(
+                    text="➡️ Дальше", callback_data=f"adm:lic:list:{page + 1}"
+                )
+            )
+        builder.row(*nav)
+
+    builder.row(
+        InlineKeyboardButton(text="🔙 В админ-панель", callback_data="adm:menu"),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def admin_license_card_kb(lic_key: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="✏️ Изменить лимит",
+            callback_data=f"adm:lic:edit:{lic_key}:{page}",
+        ),
+        InlineKeyboardButton(
+            text="🗑 Отозвать доступ",
+            callback_data=f"adm:lic:del_ask:{lic_key}:{page}",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 К лицензиям", callback_data=f"adm:lic:list:{page}"
+        ),
+        InlineKeyboardButton(text="🛠 Админ-панель", callback_data="adm:menu"),
+    )
+    return builder.as_markup()
+
+
+def admin_license_limit_presets_kb(cancel_cb: str) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="1", callback_data="adm:lic:setval:1"),
+        InlineKeyboardButton(text="3", callback_data="adm:lic:setval:3"),
+        InlineKeyboardButton(text="5", callback_data="adm:lic:setval:5"),
+        InlineKeyboardButton(text="10", callback_data="adm:lic:setval:10"),
+        InlineKeyboardButton(text="25", callback_data="adm:lic:setval:25"),
+        InlineKeyboardButton(text="50", callback_data="adm:lic:setval:50"),
+    )
+    builder.row(InlineKeyboardButton(text="❌ Отмена", callback_data=cancel_cb))
+    return builder.as_markup()
+
+
+def admin_license_delete_confirm_kb(lic_key: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="✅ Да, отозвать доступ",
+            callback_data=f"adm:lic:del_yes:{lic_key}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Нет, отмена", callback_data=f"adm:lic:view:{lic_key}:{page}"
+        )
+    )
+    return builder.as_markup()
+
+
+def admin_license_clear_confirm_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="✅ Да, удалить все лицензии", callback_data="adm:lic:clear_yes"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="❌ Нет, отмена", callback_data="adm:lic:list:0")
+    )
+    return builder.as_markup()
+
+
+def admin_tickets_list_kb(
+    tickets: list[dict[str, Any]],
+    status_filter: str,
+    open_count: int,
+    closed_count: int,
+    page: int = 0,
+    page_size: int = 6,
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    open_lbl = (
+        f"• 🟢 Открытые ({open_count})"
+        if status_filter == "open"
+        else f"🟢 Открытые ({open_count})"
+    )
+    closed_lbl = (
+        f"• 🔒 Закрытые ({closed_count})"
+        if status_filter == "closed"
+        else f"🔒 Закрытые ({closed_count})"
+    )
+    builder.row(
+        InlineKeyboardButton(text=open_lbl, callback_data="adm:tkt:list:open:0"),
+        InlineKeyboardButton(text=closed_lbl, callback_data="adm:tkt:list:closed:0"),
+    )
+
+    total = len(tickets)
+    total_pages = max(1, math.ceil(total / page_size))
+    page = max(0, min(page, total_pages - 1))
+    chunk = tickets[page * page_size : (page + 1) * page_size]
+
+    for t in chunk:
+        tid = t["id"]
+        uname = t.get("username")
+        uid = t.get("user_id")
+        full_name = str(t.get("full_name") or "User").strip()
+        if len(full_name) > 16:
+            full_name = full_name[:15] + "…"
+        user_part = f"@{uname}" if uname else f"{full_name} ({uid})"
+        msg_cnt = len(t.get("messages") or [])
+        icon = "🟢" if t.get("status") == "open" else "🔒"
+        builder.row(
+            InlineKeyboardButton(
+                text=f"{icon} #{tid} | {user_part} [{msg_cnt}]",
+                callback_data=f"adm:tkt:view:{tid}:{status_filter}:{page}",
+            )
+        )
+
+    if total_pages > 1:
+        nav: list[InlineKeyboardButton] = []
+        if page > 0:
+            nav.append(
+                InlineKeyboardButton(
+                    text="⬅️ Назад",
+                    callback_data=f"adm:tkt:list:{status_filter}:{page - 1}",
+                )
+            )
+        nav.append(
+            InlineKeyboardButton(text=f"📄 {page + 1}/{total_pages}", callback_data="noop")
+        )
+        if page < total_pages - 1:
+            nav.append(
+                InlineKeyboardButton(
+                    text="➡️ Дальше",
+                    callback_data=f"adm:tkt:list:{status_filter}:{page + 1}",
+                )
+            )
+        builder.row(*nav)
+
+    builder.row(
+        InlineKeyboardButton(text="🔙 В админ-панель", callback_data="adm:menu"),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def admin_ticket_card_kb(
+    ticket_id: int,
+    status_filter: str,
+    page: int,
+    is_open: bool,
+    user_id: int,
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="💬 Ответить", callback_data=f"adm:tkt:reply:{ticket_id}"
+        ),
+        InlineKeyboardButton(
+            text="🔒 Закрыть тикет" if is_open else "🔓 Переоткрыть",
+            callback_data=(
+                f"adm:tkt:close:{ticket_id}:{status_filter}:{page}"
+                if is_open
+                else f"adm:tkt:reopen:{ticket_id}:{status_filter}:{page}"
+            ),
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔑 Выдать/обновить лицензию",
+            callback_data=f"adm:lic:add_uid:{user_id}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 К тикетам",
+            callback_data=f"adm:tkt:list:{status_filter}:{page}",
+        ),
+        InlineKeyboardButton(text="🛠 Админ-панель", callback_data="adm:menu"),
+    )
+    return builder.as_markup()
+
+
+def admin_ticket_notify_kb(
+    ticket_id: int, is_open: bool = True
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="💬 Ответить", callback_data=f"adm:tkt:reply:{ticket_id}"
+        ),
+        InlineKeyboardButton(
+            text="📄 Карточка тикета",
+            callback_data=f"adm:tkt:view:{ticket_id}:open:0",
+        ),
+    )
+    if is_open:
+        builder.row(
+            InlineKeyboardButton(
+                text="🔒 Закрыть тикет", callback_data=f"adm:tkt:close_msg:{ticket_id}"
+            )
+        )
     return builder.as_markup()
