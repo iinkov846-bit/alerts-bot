@@ -374,20 +374,20 @@ async def show_account_card_cb(
     email_pattern = status_info.get("email_unconfirmed_pattern") or ""
 
     if has_recovery is True:
-        mail_display = "Привязана"
+        mail_display = "✅"
     elif email_pattern:
         mail_display = f"Ожидает кода ({html.escape(email_pattern)})"
     elif has_recovery is False:
-        mail_display = "Не привязана"
+        mail_display = "❌"
     else:
-        mail_display = "Неизвестно"
+        mail_display = "⚠️"
 
     if has_password is True:
-        twofa_display = "Установлен"
+        twofa_display = "✅"
     elif has_password is False:
-        twofa_display = "Не установлен"
+        twofa_display = "❌"
     else:
-        twofa_display = "Неизвестно"
+        twofa_display = "⚠️"
 
     text = (
         "👤 <b>Карточка аккаунта</b>\n"
