@@ -99,6 +99,8 @@ lock_manager: AccountLockManager
 tg_manager: TgManager
 upload_locks: dict[int, asyncio.Lock] = {}
 qr_tasks: dict[int, asyncio.Task] = {}
+active_tdata_sessions: dict[int, dict[str, Any]] = {}
+active_files_batches: dict[int, dict[str, Any]] = {}
 
 
 def get_upload_lock(user_id: int) -> asyncio.Lock:
@@ -110,6 +112,8 @@ def get_upload_lock(user_id: int) -> asyncio.Lock:
 
 
 def cancel_qr_task(user_id: int) -> None:
+    active_tdata_sessions.pop(user_id, None)
+    active_files_batches.pop(user_id, None)
     task = qr_tasks.pop(user_id, None)
     if task is not None and not task.done():
         task.cancel()
@@ -3562,6 +3566,9 @@ async def _save_account_and_reply(
     temp_session: Path,
     profile: dict[str, Any],
     wait_msg: Optional[Message] = None,
+    retry_callback: Optional[str] = None,
+    clear_state: bool = True,
+    cleanup_work_dir: bool = True,
 ) -> None:
     allowed, current, limit = await storage.can_add_account(user_id, username)
     account_id = str(profile["user_id"])
@@ -3569,8 +3576,10 @@ async def _save_account_and_reply(
 
     if not allowed and not already_exists:
         limit_val = limit if limit is not None else 0
-        await cleanup_fsm_work_dir(state)
-        await state.clear()
+        if cleanup_work_dir:
+            await cleanup_fsm_work_dir(state)
+        if clear_state:
+            await state.clear()
         err_text = (
             f"⚠️ <b>Достигнут лимит аккаунтов ({current}/{limit_val}).</b>\n"
             "Аккаунт не сохранен."
@@ -3585,8 +3594,10 @@ async def _save_account_and_reply(
     async with lock:
         storage.save_account(user_id, account_id, temp_session, profile)
 
-    await cleanup_fsm_work_dir(state)
-    await state.clear()
+    if cleanup_work_dir:
+        await cleanup_fsm_work_dir(state)
+    if clear_state:
+        await state.clear()
 
     first_name = html.escape(str(profile.get("first_name") or "Без имени"))
     uname = profile.get("username")
@@ -3596,12 +3607,11 @@ async def _save_account_and_reply(
         f"👤 {first_name}{uname_str}\n"
         f"🆔 ID: <code>{account_id}</code>"
     )
+    markup = back_to_account_kb(account_id, 0, retry_callback=retry_callback)
     if wait_msg is not None:
-        await wait_msg.edit_text(ok_text, reply_markup=back_to_account_kb(account_id, 0))
+        await wait_msg.edit_text(ok_text, reply_markup=markup)
     else:
-        await bot.send_message(
-            chat_id, ok_text, reply_markup=back_to_account_kb(account_id, 0)
-        )
+        await bot.send_message(chat_id, ok_text, reply_markup=markup)
 
 
 async def _finalize_account_save(
@@ -3610,6 +3620,9 @@ async def _finalize_account_save(
     wait_msg: Message,
     temp_session: Path,
     profile: dict[str, Any],
+    retry_callback: Optional[str] = None,
+    clear_state: bool = True,
+    cleanup_work_dir: bool = True,
 ) -> None:
     await _save_account_and_reply(
         bot=message.bot,
@@ -3620,6 +3633,9 @@ async def _finalize_account_save(
         temp_session=temp_session,
         profile=profile,
         wait_msg=wait_msg,
+        retry_callback=retry_callback,
+        clear_state=clear_state,
+        cleanup_work_dir=cleanup_work_dir,
     )
 
 
@@ -3860,41 +3876,55 @@ async def cb_add_files(callback: CallbackQuery, state: FSMContext) -> None:
     lic = await check_user_access_cb(callback)
     if lic is None:
         return
+    user_id = callback.from_user.id
     allowed, _, _ = await storage.can_add_account(
-        callback.from_user.id, callback.from_user.username
+        user_id, callback.from_user.username
     )
     if not allowed:
         await callback.answer("Достигнут лимит аккаунтов.", show_alert=True)
         await show_add_method_menu(callback)
         return
 
-    cancel_qr_task(callback.from_user.id)
+    cancel_qr_task(user_id)
     await cleanup_fsm_work_dir(state)
-    work_dir = cfg.tmp_dir / f"files_{callback.from_user.id}_{uuid.uuid4().hex}"
+    work_dir = cfg.tmp_dir / f"files_{user_id}_{uuid.uuid4().hex}"
     work_dir.mkdir(parents=True, exist_ok=True)
+    token = uuid.uuid4().hex
+    active_files_batches[user_id] = {
+        "token": token,
+        "work_dir": work_dir,
+        "pairs": {},
+        "single_session": None,
+        "single_json": None,
+        "done": False,
+        "warned": False,
+    }
 
     await state.set_state(AddAccountFilesState.waiting_files)
-    await state.update_data(work_dir=str(work_dir), session_path=None, json_path=None)
+    await state.update_data(work_dir=str(work_dir), files_token=token)
     await callback.answer()
-    await safe_edit_or_send(
-        callback,
-        "📄 <b>Загрузка .session + .json</b>\n\n"
-        "Отправьте файл <code>.session</code>, а затем файл <code>.json</code> "
-        "(или сразу оба файла вместе).",
-        reply_markup=cancel_kb("add"),
-    )
+    if user_id == cfg.owner_id:
+        prompt_text = (
+            "📄 <b>Загрузка .session + .json</b>\n\n"
+            "Отправьте файл <code>.session</code> и файл <code>.json</code>.\n"
+            "👑 Вы можете отправить сразу несколько пар — имена файлов в паре должны "
+            "совпадать (например: <code>acc1.session</code> и <code>acc1.json</code>)."
+        )
+    else:
+        prompt_text = (
+            "📄 <b>Загрузка .session + .json</b>\n\n"
+            "Отправьте одну пару: файл <code>.session</code>, а затем файл <code>.json</code> "
+            "(или сразу оба файла вместе)."
+        )
+    await safe_edit_or_send(callback, prompt_text, reply_markup=cancel_kb("add"))
 
 
 @router.message(AddAccountFilesState.waiting_files, F.document)
 async def handle_session_json_upload(
     message: Message, state: FSMContext, bot: Bot
 ) -> None:
-    lic = await check_user_access_msg(message)
-    if lic is None:
-        await cleanup_fsm_work_dir(state)
-        await state.clear()
+    if not message.from_user:
         return
-
     user_id = message.from_user.id
     doc = message.document
     fname = (doc.file_name or "").lower()
@@ -3913,66 +3943,159 @@ async def handle_session_json_upload(
         )
         return
 
+    data = await state.get_data()
+    token = data.get("files_token")
+    if not token:
+        return
+
     u_lock = get_upload_lock(user_id)
     async with u_lock:
-        current_state = await state.get_state()
-        if current_state != AddAccountFilesState.waiting_files.state:
+        batch = active_files_batches.get(user_id)
+        if not batch or batch.get("token") != token:
             return
 
-        data = await state.get_data()
-        work_dir = Path(data["work_dir"])
+        lic = await check_user_access_msg(message)
+        if lic is None:
+            active_files_batches.pop(user_id, None)
+            await cleanup_fsm_work_dir(state)
+            await state.clear()
+            return
+
+        work_dir = Path(batch["work_dir"])
         work_dir.mkdir(parents=True, exist_ok=True)
+        is_owner = user_id == cfg.owner_id
 
-        if fname.endswith(".session"):
-            target_path = work_dir / "uploaded.session"
-            await bot.download(doc, destination=target_path)
-            data["session_path"] = str(target_path)
-        else:
-            target_path = work_dir / "uploaded.json"
-            await bot.download(doc, destination=target_path)
-            data["json_path"] = str(target_path)
+        if not is_owner:
+            if batch.get("done"):
+                if not batch.get("warned"):
+                    batch["warned"] = True
+                    await message.answer(
+                        "⚠️ За один раз можно загрузить только одну пару "
+                        "<code>.session</code> + <code>.json</code>. "
+                        "Для следующего аккаунта нажмите «🔄 Добавить ещё раз».",
+                        reply_markup=back_to_menu_kb(),
+                    )
+                return
 
-        await state.update_data(
-            session_path=data.get("session_path"),
-            json_path=data.get("json_path"),
+            if fname.endswith(".session"):
+                target_path = work_dir / "uploaded.session"
+                await bot.download(doc, destination=target_path)
+                batch["single_session"] = target_path
+            else:
+                target_path = work_dir / "uploaded.json"
+                await bot.download(doc, destination=target_path)
+                batch["single_json"] = target_path
+
+            has_session = batch.get("single_session") is not None
+            has_json = batch.get("single_json") is not None
+
+            if has_session and not has_json:
+                await message.answer(
+                    "✅ Файл <code>.session</code> получен.\nТеперь отправьте файл <code>.json</code>:",
+                    reply_markup=cancel_kb("add"),
+                )
+                return
+
+            if has_json and not has_session:
+                await message.answer(
+                    "✅ Файл <code>.json</code> получен.\nТеперь отправьте файл <code>.session</code>:",
+                    reply_markup=cancel_kb("add"),
+                )
+                return
+
+            batch["done"] = True
+            session_path = Path(batch["single_session"])
+            json_path = Path(batch["single_json"])
+            wait_msg = await message.answer("⏳ Проверяю валидность сессии в Telegram...")
+
+            try:
+                profile = await tg_manager.validate_session_and_json(
+                    session_path, json_path
+                )
+            except Exception as exc:
+                logger.exception("Error validating session+json for user %s", user_id)
+                await cleanup_fsm_work_dir(state)
+                await state.clear()
+                await wait_msg.edit_text(
+                    f"❌ <b>Ошибка проверки файлов:</b>\n{html.escape(str(exc))}",
+                    reply_markup=back_to_menu_kb(),
+                )
+                return
+
+            await _finalize_account_save(
+                message,
+                state,
+                wait_msg,
+                session_path,
+                profile,
+                retry_callback="add:files",
+            )
+            return
+
+        # Владелец (OWNER_ID): пакетная загрузка пар .session + .json по совпадению имени
+        raw_name = Path(doc.file_name or "account").name
+        stem = Path(raw_name).stem.lower() or "account"
+        ext = ".session" if fname.endswith(".session") else ".json"
+        key_type = "session" if ext == ".session" else "json"
+
+        pairs: dict[str, dict[str, Path]] = batch["pairs"]
+        pair = pairs.setdefault(stem, {})
+        old_path = pair.get(key_type)
+        if old_path and old_path.exists():
+            old_path.unlink(missing_ok=True)
+
+        target_path = work_dir / f"{uuid.uuid4().hex}{ext}"
+        await bot.download(doc, destination=target_path)
+        pair[key_type] = target_path
+
+        if "session" not in pair or "json" not in pair:
+            missing_ext = ".json" if key_type == "session" else ".session"
+            await message.answer(
+                f"✅ Файл <code>{html.escape(raw_name)}</code> получен.\n"
+                f"Ожидается парный файл <code>{html.escape(Path(raw_name).stem)}{missing_ext}</code>:",
+                reply_markup=cancel_kb("add"),
+            )
+            return
+
+        pairs.pop(stem, None)
+        session_path = pair["session"]
+        json_path = pair["json"]
+        stem_esc = html.escape(Path(raw_name).stem)
+        wait_msg = await message.answer(
+            f"⏳ Проверяю пару <code>{stem_esc}</code> в Telegram..."
         )
-
-        has_session = bool(data.get("session_path"))
-        has_json = bool(data.get("json_path"))
-
-        if has_session and not has_json:
-            await message.answer(
-                "✅ Файл <code>.session</code> получен.\nТеперь отправьте файл <code>.json</code>:",
-                reply_markup=cancel_kb("add"),
-            )
-            return
-
-        if has_json and not has_session:
-            await message.answer(
-                "✅ Файл <code>.json</code> получен.\nТеперь отправьте файл <code>.session</code>:",
-                reply_markup=cancel_kb("add"),
-            )
-            return
-
-        session_path = Path(data["session_path"])
-        json_path = Path(data["json_path"])
-        wait_msg = await message.answer("⏳ Проверяю валидность сессии в Telegram...")
-
         try:
             profile = await tg_manager.validate_session_and_json(
                 session_path, json_path
             )
+            await _finalize_account_save(
+                message,
+                state,
+                wait_msg,
+                session_path,
+                profile,
+                retry_callback="add:files",
+                clear_state=(len(pairs) == 0),
+                cleanup_work_dir=False,
+            )
         except Exception as exc:
             logger.exception("Error validating session+json for user %s", user_id)
-            await cleanup_fsm_work_dir(state)
-            await state.clear()
+            if len(pairs) == 0:
+                await state.clear()
             await wait_msg.edit_text(
-                f"❌ <b>Ошибка проверки файлов:</b>\n{html.escape(str(exc))}",
+                f"❌ <b>Ошибка проверки пары <code>{stem_esc}</code>:</b>\n"
+                f"{html.escape(str(exc))}",
                 reply_markup=back_to_menu_kb(),
             )
-            return
-
-        await _finalize_account_save(message, state, wait_msg, session_path, profile)
+        finally:
+            for sidecar in (
+                session_path,
+                json_path,
+                Path(f"{session_path}-journal"),
+                Path(f"{session_path}-wal"),
+                Path(f"{session_path}-shm"),
+            ):
+                sidecar.unlink(missing_ok=True)
 
 
 @router.message(AddAccountFilesState.waiting_files)
@@ -3991,40 +4114,49 @@ async def cb_add_tdata(callback: CallbackQuery, state: FSMContext) -> None:
     lic = await check_user_access_cb(callback)
     if lic is None:
         return
+    user_id = callback.from_user.id
     allowed, _, _ = await storage.can_add_account(
-        callback.from_user.id, callback.from_user.username
+        user_id, callback.from_user.username
     )
     if not allowed:
         await callback.answer("Достигнут лимит аккаунтов.", show_alert=True)
         await show_add_method_menu(callback)
         return
 
-    cancel_qr_task(callback.from_user.id)
+    cancel_qr_task(user_id)
     await cleanup_fsm_work_dir(state)
-    work_dir = cfg.tmp_dir / f"tdata_{callback.from_user.id}_{uuid.uuid4().hex}"
-    work_dir.mkdir(parents=True, exist_ok=True)
+    token = uuid.uuid4().hex
+    active_tdata_sessions[user_id] = {
+        "token": token,
+        "done": False,
+        "warned": False,
+    }
 
     await state.set_state(AddAccountTdataState.waiting_zip)
-    await state.update_data(work_dir=str(work_dir))
+    await state.update_data(tdata_token=token)
     await callback.answer()
-    await safe_edit_or_send(
-        callback,
-        "📁 <b>Загрузка архива tdata (.zip)</b>\n\n"
-        "Отправьте <code>.zip</code> архив, содержащий папку <code>tdata</code>:",
-        reply_markup=cancel_kb("add"),
-    )
+    if user_id == cfg.owner_id:
+        prompt_text = (
+            "📁 <b>Загрузка архива tdata (.zip)</b>\n\n"
+            "Отправьте <code>.zip</code> архив, содержащий папку <code>tdata</code>.\n"
+            "👑 Вы можете отправить сразу несколько архивов:"
+        )
+    else:
+        prompt_text = (
+            "📁 <b>Загрузка архива tdata (.zip)</b>\n\n"
+            "Отправьте один <code>.zip</code> архив, содержащий папку <code>tdata</code> "
+            "(по одному архиву за раз):"
+        )
+    await safe_edit_or_send(callback, prompt_text, reply_markup=cancel_kb("add"))
 
 
 @router.message(AddAccountTdataState.waiting_zip, F.document)
 async def handle_tdata_zip_upload(
     message: Message, state: FSMContext, bot: Bot
 ) -> None:
-    lic = await check_user_access_msg(message)
-    if lic is None:
-        await cleanup_fsm_work_dir(state)
-        await state.clear()
+    if not message.from_user:
         return
-
+    user_id = message.from_user.id
     doc = message.document
     if not doc.file_name or not doc.file_name.lower().endswith(".zip"):
         await message.answer(
@@ -4041,31 +4173,74 @@ async def handle_tdata_zip_upload(
         return
 
     data = await state.get_data()
-    work_dir = Path(data["work_dir"])
-    work_dir.mkdir(parents=True, exist_ok=True)
-    zip_path = work_dir / "tdata.zip"
-    out_session_path = work_dir / "converted.session"
+    token = data.get("tdata_token")
+    if not token:
+        return
 
-    wait_msg = await message.answer("⏳ Распаковываю tdata и конвертирую в сессию...")
-    try:
-        await bot.download(doc, destination=zip_path)
-        profile = await tg_manager.convert_tdata_zip_to_session(
-            zip_path, work_dir, out_session_path
+    u_lock = get_upload_lock(user_id)
+    async with u_lock:
+        sess = active_tdata_sessions.get(user_id)
+        if not sess or sess.get("token") != token:
+            return
+
+        if sess.get("done"):
+            if not sess.get("warned"):
+                sess["warned"] = True
+                await message.answer(
+                    "⚠️ За один раз можно загрузить только один архив <code>tdata</code>. "
+                    "Для следующего аккаунта нажмите «🔄 Добавить ещё раз».",
+                    reply_markup=back_to_menu_kb(),
+                )
+            return
+
+        if user_id != cfg.owner_id:
+            sess["done"] = True
+
+        lic = await check_user_access_msg(message)
+        if lic is None:
+            active_tdata_sessions.pop(user_id, None)
+            await state.clear()
+            return
+
+        job_dir = cfg.tmp_dir / f"tdata_{user_id}_{uuid.uuid4().hex}"
+        job_dir.mkdir(parents=True, exist_ok=True)
+        zip_path = job_dir / "tdata.zip"
+        out_session_path = job_dir / "converted.session"
+        fname_esc = html.escape(doc.file_name or "tdata.zip")
+
+        wait_msg = await message.answer(
+            f"⏳ Распаковываю tdata (<code>{fname_esc}</code>) и конвертирую в сессию..."
         )
-        actual_session = (
-            out_session_path
-            if out_session_path.exists()
-            else out_session_path.with_suffix(".session")
-        )
-        await _finalize_account_save(message, state, wait_msg, actual_session, profile)
-    except Exception as exc:
-        logger.exception("Error importing tdata zip for user %s", message.from_user.id)
-        await cleanup_fsm_work_dir(state)
-        await state.clear()
-        await wait_msg.edit_text(
-            f"❌ <b>Ошибка импорта tdata:</b>\n{html.escape(str(exc))}",
-            reply_markup=back_to_menu_kb(),
-        )
+        try:
+            await bot.download(doc, destination=zip_path)
+            profile = await tg_manager.convert_tdata_zip_to_session(
+                zip_path, job_dir, out_session_path
+            )
+            actual_session = (
+                out_session_path
+                if out_session_path.exists()
+                else out_session_path.with_suffix(".session")
+            )
+            await _finalize_account_save(
+                message,
+                state,
+                wait_msg,
+                actual_session,
+                profile,
+                retry_callback="add:tdata",
+                clear_state=True,
+                cleanup_work_dir=False,
+            )
+        except Exception as exc:
+            logger.exception("Error importing tdata zip for user %s", user_id)
+            await state.clear()
+            await wait_msg.edit_text(
+                f"❌ <b>Ошибка импорта tdata (<code>{fname_esc}</code>):</b>\n"
+                f"{html.escape(str(exc))}",
+                reply_markup=back_to_menu_kb(),
+            )
+        finally:
+            shutil.rmtree(job_dir, ignore_errors=True)
 
 
 @router.message(AddAccountTdataState.waiting_zip)

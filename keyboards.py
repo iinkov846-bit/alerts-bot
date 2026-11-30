@@ -358,8 +358,16 @@ def reset_sessions_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarku
     return builder.as_markup()
 
 
-def back_to_account_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+def back_to_account_kb(
+    account_id: str, page: int, retry_callback: Optional[str] = None
+) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
+    if retry_callback:
+        builder.row(
+            InlineKeyboardButton(
+                text="🔄 Добавить ещё раз", callback_data=retry_callback
+            )
+        )
     builder.row(
         InlineKeyboardButton(
             text="🔙 Назад к аккаунту", callback_data=f"acc:view:{account_id}:{page}"
