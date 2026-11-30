@@ -124,6 +124,37 @@ def tdata_batch_result_kb() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
+def files_limit_confirm_kb(token: str, count: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text=f"✅ Загрузить {count} {_plural_acc_word(count)}",
+            callback_data=f"files:limit_ok:{token}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Отменить действие",
+            callback_data=f"files:limit_cancel:{token}",
+        )
+    )
+    return builder.as_markup()
+
+
+def files_batch_result_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🔄 Добавить ещё раз", callback_data="add:files"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="📋 Список аккаунтов", callback_data="menu:list:0"),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
 def empty_accounts_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
@@ -152,6 +183,8 @@ def accounts_list_kb(
         first_name = str(acc.get("first_name") or "Без имени").strip()
         if len(first_name) > 16:
             first_name = first_name[:15] + "…"
+        is_lost = acc.get("session_active") is False
+        name_display = f"{first_name} ❌" if is_lost else first_name
         username = acc.get("username")
         tg_id = acc.get("user_id") or account_id
 
@@ -183,9 +216,9 @@ def accounts_list_kb(
             spb_badge = "➖"
 
         if username:
-            label = f"{first_name} | @{username} | {tg_id} | СП: {spb_badge}"
+            label = f"{name_display} | @{username} | {tg_id} | СП: {spb_badge}"
         else:
-            label = f"{first_name} | {tg_id} | СП: {spb_badge}"
+            label = f"{name_display} | {tg_id} | СП: {spb_badge}"
 
         builder.row(
             InlineKeyboardButton(

@@ -1,6 +1,7 @@
 import asyncio
 import html
 import logging
+import math
 import shutil
 import time
 import uuid
@@ -51,6 +52,8 @@ from keyboards import (
     email_code_kb,
     email_need_pwd_kb,
     empty_accounts_kb,
+    files_batch_result_kb,
+    files_limit_confirm_kb,
     main_menu_kb,
     new_password_kb,
     pack_account_kb,
@@ -80,6 +83,7 @@ from storage import LocalStorage
 from tg_manager import (
     AccountLockManager,
     TgManager,
+    classify_spamblock,
     generate_desktop_api_dict,
     generate_qr_png_bytes,
     normalize_phone,
@@ -122,7 +126,11 @@ def cancel_qr_task(user_id: int) -> None:
         d_task = tdata_sess.get("debounce_task")
         if d_task is not None and not d_task.done():
             d_task.cancel()
-    active_files_batches.pop(user_id, None)
+    files_batch = active_files_batches.pop(user_id, None)
+    if isinstance(files_batch, dict):
+        d_task = files_batch.get("debounce_task")
+        if d_task is not None and not d_task.done():
+            d_task.cancel()
     task = qr_tasks.pop(user_id, None)
     if task is not None and not task.done():
         task.cancel()
@@ -237,6 +245,28 @@ async def show_main_menu_cb(callback: CallbackQuery, lic: dict[str, Any]) -> Non
     )
 
 
+def _maybe_mark_session_lost(
+    user_id: int, account_id: str, exc: BaseException
+) -> None:
+    err_name = type(exc).__name__
+    msg_low = str(exc).lower()
+    if (
+        err_name
+        in (
+            "AuthKeyUnregisteredError",
+            "SessionRevokedError",
+            "SessionExpiredError",
+            "AuthKeyDuplicatedError",
+            "UserDeactivatedBanError",
+            "UserDeactivatedError",
+        )
+        or "не авторизована" in msg_low
+        or "разлогинен" in msg_low
+        or "отозвана" in msg_low
+    ):
+        storage.update_account_metadata(user_id, account_id, {"session_active": False})
+
+
 async def show_accounts_list_cb(
     callback: CallbackQuery, user_id: int, page: int = 0
 ) -> None:
@@ -249,6 +279,32 @@ async def show_accounts_list_cb(
         )
         return
 
+    page_size = 5
+    total_pages = max(1, math.ceil(len(accounts) / page_size))
+    page = max(0, min(page, total_pages - 1))
+    start = page * page_size
+    end = start + page_size
+    chunk = accounts[start:end]
+
+    async def _probe(acc: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        account_id = str(acc["account_id"])
+        session_path, _ = storage.get_account_paths(user_id, account_id)
+        try:
+            res = await tg_manager.quick_check_session(
+                session_path, acc, f"{user_id}:{account_id}"
+            )
+            return account_id, res
+        except Exception:
+            return account_id, {"session_active": None, "updates": {}}
+
+    probe_results = await asyncio.gather(*(_probe(acc) for acc in chunk))
+    for acc, (account_id, res) in zip(chunk, probe_results):
+        updates = res.get("updates") or {}
+        if updates:
+            updated = storage.update_account_metadata(user_id, account_id, updates)
+            if updated:
+                acc.update(updated)
+
     text = (
         f"📋 <b>Список аккаунтов</b> (всего: {len(accounts)})\n\n"
         "Выберите нужный аккаунт для управления:"
@@ -256,7 +312,7 @@ async def show_accounts_list_cb(
     await safe_edit_or_send(
         callback,
         text,
-        reply_markup=accounts_list_kb(accounts, page=page, page_size=5),
+        reply_markup=accounts_list_kb(accounts, page=page, page_size=page_size),
     )
 
 
@@ -288,49 +344,62 @@ async def show_account_card_cb(
     username_str = f"@{html.escape(str(username))}" if username else "<i>отсутствует</i>"
     tg_id = acc.get("user_id") or account_id
     status_text = html.escape(status_info["status_text"])
-    spamblock_text = html.escape(
-        str(status_info.get("spamblock_status") or "⚪ Не проверялось")
-    )
+
+    chats_count = status_info.get("chats_count")
+    contacts_count = status_info.get("contacts_count")
+    chats_str = str(chats_count) if chats_count is not None else "неизвестно"
+    contacts_str = str(contacts_count) if contacts_count is not None else "неизвестно"
+
     sessions_count = status_info.get("sessions_count")
     sessions_count_str = str(sessions_count) if sessions_count is not None else "неизвестно"
     session_age_str = html.escape(
-        str(status_info.get("session_age_text") or "неизвестно")
+        str(
+            status_info.get("session_age_short")
+            or status_info.get("session_age_text")
+            or "неизвестно"
+        )
     )
+
+    raw_spb = str(status_info.get("spamblock_status") or "⚪ Не проверялось")
+    spb_cls = classify_spamblock(raw_spb)
+    if spb_cls == "clean":
+        spb_display = "❎ (Нету)"
+    elif spb_cls in ("temp", "perm"):
+        spb_display = "✅ (Есть)"
+    else:
+        spb_display = html.escape(raw_spb)
 
     has_password = status_info.get("has_password")
     has_recovery = status_info.get("has_recovery")
     email_pattern = status_info.get("email_unconfirmed_pattern") or ""
 
-    if has_password is True:
-        pwd_line = "🔐 <b>Пароль (2FA):</b> установлен"
-    elif has_password is False:
-        pwd_line = "🔓 <b>Пароль (2FA):</b> не установлен"
-    else:
-        pwd_line = "🔐 <b>Пароль (2FA):</b> неизвестно"
-
     if has_recovery is True:
-        saved_email = acc.get("email")
-        email_suffix = f" ({html.escape(str(saved_email))})" if saved_email else ""
-        email_line = f"📧 <b>Почта восстановления:</b> привязана{email_suffix}"
+        mail_display = "Привязана"
     elif email_pattern:
-        email_line = f"📧 <b>Почта восстановления:</b> ожидает кода ({html.escape(email_pattern)})"
+        mail_display = f"Ожидает кода ({html.escape(email_pattern)})"
     elif has_recovery is False:
-        email_line = "📧 <b>Почта восстановления:</b> не привязана"
+        mail_display = "Не привязана"
     else:
-        email_line = "📧 <b>Почта восстановления:</b> неизвестно"
+        mail_display = "Неизвестно"
+
+    if has_password is True:
+        twofa_display = "Установлен"
+    elif has_password is False:
+        twofa_display = "Не установлен"
+    else:
+        twofa_display = "Неизвестно"
 
     text = (
         "👤 <b>Карточка аккаунта</b>\n"
-        "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄\n"
-        f"🪪 <b>Имя:</b> {full_name}\n"
-        f"🔗 <b>Юзернейм:</b> {username_str}\n"
-        f"🆔 <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n\n"
-        f"📡 <b>Статус сессии:</b> {status_text}\n"
-        f"📱 <b>Активные сессии:</b> <b>{html.escape(sessions_count_str)}</b>\n"
-        f"🕒 <b>Сессия бота активна:</b> {session_age_str}\n"
-        f"🛡 <b>СпамБлок:</b> {spamblock_text}\n"
-        f"{pwd_line}\n"
-        f"{email_line}\n\n"
+        f"▫️ 🪪 <b>Имя:</b> {full_name}\n"
+        f"▫️ 🔗 <b>Юзернейм:</b> {username_str}\n"
+        f"▫️ 🆔 <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n"
+        f"▫️ 📡 <b>Статус сессии:</b> {status_text}\n"
+        f"▫️ 💬 <b>Чатов:</b> {chats_str} | 👤 <b>Контактов:</b> {contacts_str}\n"
+        f"▫️ 📱 <b>Количество активных сессий:</b> {html.escape(sessions_count_str)}\n"
+        f"▫️ 🕒 <b>Сессия бота активна:</b> {session_age_str}\n"
+        f"▫️ 🛡 <b>СпамБлок:</b> {spb_display}\n"
+        f"▫️ 📧 <b>Mail:</b> {mail_display} | 🔐 <b>2FA:</b> {twofa_display}\n"
         "👇 <i>Выберите действие:</i>"
     )
     await safe_edit_or_send(
@@ -1862,6 +1931,7 @@ async def cb_acc_code(callback: CallbackQuery) -> None:
             )
     except Exception as exc:
         logger.exception("Error fetching login code for account %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
         text = f"❌ <b>Ошибка получения кода:</b>\n{html.escape(str(exc))}"
 
     await safe_edit_or_send(
@@ -1939,6 +2009,7 @@ async def cb_acc_sessions(callback: CallbackQuery) -> None:
         )
     except Exception as exc:
         logger.exception("Error loading sessions for account %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
         await safe_edit_or_send(
             callback,
             f"❌ <b>Ошибка получения списка сессий:</b>\n{html.escape(str(exc))}",
@@ -2043,6 +2114,7 @@ async def cb_acc_reset_yes(callback: CallbackQuery) -> None:
         )
     except Exception as exc:
         logger.exception("Error resetting sessions for account %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
         result_text = f"❌ Ошибка при сбросе сессий: {html.escape(str(exc))}"
 
     await safe_edit_or_send(
@@ -2126,6 +2198,7 @@ async def cb_acc_clearchats_yes(callback: CallbackQuery) -> None:
         )
     except Exception as exc:
         logger.exception("Error deleting chats for account %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
         text = f"❌ <b>Ошибка при удалении чатов:</b>\n{html.escape(str(exc))}"
 
     await safe_edit_or_send(
@@ -2209,6 +2282,7 @@ async def cb_acc_clearcontacts_yes(callback: CallbackQuery) -> None:
             )
     except Exception as exc:
         logger.exception("Error deleting contacts for account %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
         text = f"❌ <b>Ошибка при удалении контактов:</b>\n{html.escape(str(exc))}"
 
     await safe_edit_or_send(
@@ -2377,6 +2451,7 @@ async def cb_acc_tdata_export(callback: CallbackQuery) -> None:
         )
     except Exception as exc:
         logger.exception("Error exporting tdata for account %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
         await safe_edit_or_send(
             callback,
             f"❌ <b>Ошибка выгрузки tdata:</b>\n{html.escape(str(exc))}",
@@ -2418,6 +2493,7 @@ async def cb_acc_password_start(callback: CallbackQuery, state: FSMContext) -> N
         )
     except Exception as exc:
         logger.exception("Error reading password state for account %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
         await safe_edit_or_send(
             callback,
             f"❌ <b>Ошибка проверки 2FA:</b>\n{html.escape(str(exc))}",
@@ -2849,6 +2925,7 @@ async def cb_acc_email_start(callback: CallbackQuery, state: FSMContext) -> None
         )
     except Exception as exc:
         logger.exception("Error reading password state for email on %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
         await safe_edit_or_send(
             callback,
             f"❌ <b>Ошибка проверки настроек:</b>\n{html.escape(str(exc))}",
@@ -3786,7 +3863,408 @@ async def handle_qr_2fa_input(message: Message, state: FSMContext) -> None:
     await _finalize_account_save(message, state, wait_msg, temp_session, res["profile"])
 
 
-# --- Способ 3: Загрузка .session + .json ---
+# --- Способ 3: Загрузка .session + .json (включая .zip) ---
+
+
+async def _process_files_batch(
+    user_id: int,
+    username: Optional[str],
+    chat_id: int,
+    bot: Bot,
+    state: FSMContext,
+    status_msg: Optional[Message],
+    pairs_to_process: list[dict[str, Any]],
+    unmatched_labels: list[str],
+    zip_errors: list[str],
+    work_dir: Path,
+    token: str,
+) -> None:
+    total = len(pairs_to_process)
+    if total == 0:
+        async with get_upload_lock(user_id):
+            cur = active_files_batches.get(user_id)
+            if cur and cur.get("token") == token:
+                active_files_batches.pop(user_id, None)
+        shutil.rmtree(work_dir, ignore_errors=True)
+        await state.clear()
+        return
+
+    if total == 1 and not unmatched_labels and not zip_errors:
+        pair = pairs_to_process[0]
+        session_path = Path(pair["session_path"])
+        json_path = Path(pair["json_path"])
+        label = str(pair.get("label") or session_path.name)
+        label_esc = html.escape(label)
+
+        wait_msg = await _edit_or_send_msg(
+            bot,
+            chat_id,
+            status_msg,
+            f"⏳ Проверяю сессию <code>{label_esc}</code> и выполняю вход в Telegram...",
+        )
+        try:
+            profile = await asyncio.wait_for(
+                tg_manager.validate_session_and_json(session_path, json_path),
+                timeout=35,
+            )
+            await _save_account_and_reply(
+                bot=bot,
+                chat_id=chat_id,
+                user_id=user_id,
+                username=username,
+                state=state,
+                temp_session=session_path,
+                profile=profile,
+                wait_msg=wait_msg,
+                retry_callback="add:files",
+                clear_state=True,
+                cleanup_work_dir=False,
+            )
+        except asyncio.TimeoutError:
+            logger.warning("Timed out validating session+json for user %s", user_id)
+            await state.clear()
+            await _edit_or_send_msg(
+                bot,
+                chat_id,
+                wait_msg,
+                f"⏱ <b>Таймаут проверки пары <code>{label_esc}</code>:</b>\n"
+                "Сервер Telegram не ответил вовремя. Попробуйте ещё раз.",
+                reply_markup=retry_action_kb("add:files"),
+            )
+        except Exception as exc:
+            logger.exception("Error validating session+json for user %s", user_id)
+            await state.clear()
+            await _edit_or_send_msg(
+                bot,
+                chat_id,
+                wait_msg,
+                f"❌ <b>Ошибка входа по файлам <code>{label_esc}</code>:</b>\n"
+                f"{html.escape(str(exc))}",
+                reply_markup=retry_action_kb("add:files"),
+            )
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            async with get_upload_lock(user_id):
+                cur = active_files_batches.get(user_id)
+                if cur and cur.get("token") == token:
+                    active_files_batches.pop(user_id, None)
+        return
+
+    ok_count = 0
+    report_lines: list[str] = []
+    cur_msg = status_msg
+
+    try:
+        for idx, pair in enumerate(pairs_to_process, start=1):
+            session_path = Path(pair["session_path"])
+            json_path = Path(pair["json_path"])
+            label = str(pair.get("label") or session_path.name)
+            label_esc = html.escape(label)
+
+            cur_msg = await _edit_or_send_msg(
+                bot,
+                chat_id,
+                cur_msg,
+                f"⏳ Проверяю пару <b>{idx}/{total}</b>: <code>{label_esc}</code>...\n"
+                f"Выполнен вход: <b>{ok_count}</b>",
+            )
+
+            try:
+                profile = await asyncio.wait_for(
+                    tg_manager.validate_session_and_json(session_path, json_path),
+                    timeout=35,
+                )
+                account_id = str(profile["user_id"])
+                already_exists = storage.get_account(user_id, account_id) is not None
+                allowed, current, limit = await storage.can_add_account(
+                    user_id, username
+                )
+                if not allowed and not already_exists:
+                    limit_val = limit if limit is not None else 0
+                    report_lines.append(
+                        f"⚠️ <code>{label_esc}</code> — пропущен (лимит {current}/{limit_val})"
+                    )
+                    continue
+
+                lock = lock_manager.get_lock(f"{user_id}:{account_id}")
+                async with lock:
+                    storage.save_account(user_id, account_id, session_path, profile)
+
+                ok_count += 1
+                first_name = html.escape(str(profile.get("first_name") or "Без имени"))
+                uname = profile.get("username")
+                uname_str = f" (@{html.escape(uname)})" if uname else ""
+                report_lines.append(
+                    f"✅ <code>{label_esc}</code> → {first_name}{uname_str} (<code>{account_id}</code>)"
+                )
+            except asyncio.TimeoutError:
+                logger.warning("Timed out validating %s for user %s", label, user_id)
+                report_lines.append(
+                    f"⏱ <code>{label_esc}</code> — таймаут ответа Telegram"
+                )
+            except Exception as exc:
+                logger.exception("Error validating %s for user %s", label, user_id)
+                err_short = html.escape(str(exc))
+                if len(err_short) > 120:
+                    err_short = err_short[:117] + "..."
+                report_lines.append(f"❌ <code>{label_esc}</code> — {err_short}")
+
+        for u_lbl in unmatched_labels:
+            report_lines.append(
+                f"⚠️ <code>{html.escape(u_lbl)}</code> — не найден парный .json"
+            )
+        for z_err in zip_errors:
+            report_lines.append(f"❌ {html.escape(z_err)}")
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        await state.clear()
+        async with get_upload_lock(user_id):
+            cur = active_files_batches.get(user_id)
+            if cur and cur.get("token") == token:
+                active_files_batches.pop(user_id, None)
+
+    details = "\n".join(report_lines)
+    if len(details) > 3200:
+        details = details[:3197] + "..."
+    summary_text = (
+        f"📦 <b>Импорт .session + .json завершён</b>\n"
+        f"✅ Успешно добавлено: <b>{ok_count}</b> из <b>{total}</b>\n\n"
+        f"{details}"
+    )
+    await _edit_or_send_msg(
+        bot,
+        chat_id,
+        cur_msg,
+        summary_text,
+        reply_markup=files_batch_result_kb(),
+    )
+
+
+async def _flush_files_batch(
+    user_id: int,
+    username: Optional[str],
+    chat_id: int,
+    bot: Bot,
+    state: FSMContext,
+    token: str,
+    delay: float,
+) -> None:
+    try:
+        if delay > 0:
+            await asyncio.sleep(delay)
+    except asyncio.CancelledError:
+        return
+
+    status_msg: Optional[Message] = None
+    zips: list[dict[str, Any]] = []
+    sessions_list: list[dict[str, Any]] = []
+    jsons_list: list[dict[str, Any]] = []
+    work_dir: Optional[Path] = None
+
+    async with get_upload_lock(user_id):
+        batch = active_files_batches.get(user_id)
+        if (
+            not batch
+            or batch.get("token") != token
+            or batch.get("processing")
+            or batch.get("awaiting_confirm")
+        ):
+            return
+        zips = list(batch.get("zips") or [])
+        sessions_list = list(batch.get("sessions") or [])
+        jsons_list = list(batch.get("jsons") or [])
+        if not zips and not sessions_list and not jsons_list:
+            return
+        status_msg = batch.get("status_msg")
+        work_dir = Path(batch["work_dir"])
+
+        # Если архивов нет и загружены только .session ИЛИ только .json — ждём парный файл
+        if not zips and ((sessions_list and not jsons_list) or (jsons_list and not sessions_list)):
+            if sessions_list:
+                names = ", ".join(
+                    f"<code>{html.escape(item['orig_name'])}</code>"
+                    for item in sessions_list[:3]
+                )
+                extra_cnt = len(sessions_list) - 3
+                suffix = f" и ещё {extra_cnt}" if extra_cnt > 0 else ""
+                prompt = (
+                    f"✅ Получен файл {names}{suffix}.\n\n"
+                    "Теперь отправьте парный файл <code>.json</code> (или архив <code>.zip</code>):"
+                )
+            else:
+                names = ", ".join(
+                    f"<code>{html.escape(item['orig_name'])}</code>"
+                    for item in jsons_list[:3]
+                )
+                extra_cnt = len(jsons_list) - 3
+                suffix = f" и ещё {extra_cnt}" if extra_cnt > 0 else ""
+                prompt = (
+                    f"✅ Получен файл {names}{suffix}.\n\n"
+                    "Теперь отправьте парный файл <code>.session</code> (или архив <code>.zip</code>):"
+                )
+            batch["status_msg"] = await _edit_or_send_msg(
+                bot, chat_id, status_msg, prompt, reply_markup=cancel_kb("add")
+            )
+            return
+
+    resolved_pairs: list[dict[str, Any]] = []
+    unmatched_labels: list[str] = []
+    zip_errors: list[str] = []
+
+    if zips:
+        status_msg = await _edit_or_send_msg(
+            bot, chat_id, status_msg, "⏳ Распаковываю архив(ы) и ищу пары .session + .json..."
+        )
+        for idx, zinfo in enumerate(zips):
+            zpath = Path(zinfo["path"])
+            zname = str(zinfo.get("orig_name") or zpath.name)
+            extract_dir = work_dir / "extracted" / f"zip_{idx}_{uuid.uuid4().hex[:6]}"
+            try:
+                z_pairs, z_unmatched = await tg_manager.discover_session_json_pairs_from_zip(
+                    zpath, extract_dir
+                )
+                for p in z_pairs:
+                    if len(zips) > 1:
+                        p["label"] = f"{zname}/{p['label']}"
+                    resolved_pairs.append(p)
+                for u_path in z_unmatched:
+                    rel_u = u_path.name
+                    unmatched_labels.append(f"{zname}/{rel_u}" if len(zips) > 1 else rel_u)
+            except Exception as exc:
+                zip_errors.append(f"{zname}: {exc}")
+
+    if sessions_list or jsons_list:
+        loose_dir = work_dir / "loose"
+        l_pairs, l_unmatched = tg_manager._pair_session_and_json_files(
+            [Path(x["path"]) for x in sessions_list],
+            [Path(x["path"]) for x in jsons_list],
+            loose_dir,
+        )
+        resolved_pairs.extend(l_pairs)
+        for u_path in l_unmatched:
+            unmatched_labels.append(u_path.name)
+
+    if not resolved_pairs:
+        err_parts: list[str] = []
+        if zip_errors:
+            err_parts.extend(html.escape(e) for e in zip_errors)
+        if unmatched_labels:
+            missed = ", ".join(f"<code>{html.escape(x)}</code>" for x in unmatched_labels[:5])
+            err_parts.append(f"Не найден парный файл <code>.json</code> для: {missed}")
+        if not err_parts:
+            err_parts.append("Не удалось сопоставить файлы <code>.session</code> и <code>.json</code>.")
+
+        async with get_upload_lock(user_id):
+            cur = active_files_batches.get(user_id)
+            if cur and cur.get("token") == token:
+                active_files_batches.pop(user_id, None)
+        if work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        await state.clear()
+        await _edit_or_send_msg(
+            bot,
+            chat_id,
+            status_msg,
+            "❌ <b>Не удалось загрузить аккаунт:</b>\n" + "\n".join(err_parts),
+            reply_markup=retry_action_kb("add:files"),
+        )
+        return
+
+    limit_warning_text: Optional[str] = None
+    limit_warning_count = 0
+    no_slots_text: Optional[str] = None
+    no_access = False
+
+    async with get_upload_lock(user_id):
+        batch = active_files_batches.get(user_id)
+        if not batch or batch.get("token") != token or batch.get("processing"):
+            return
+
+        lic = await storage.resolve_and_bind_user(user_id, username)
+        if lic is None:
+            active_files_batches.pop(user_id, None)
+            no_access = True
+        else:
+            allowed, current, limit = await storage.can_add_account(user_id, username)
+            if user_id != cfg.owner_id and limit is not None:
+                free_slots = max(0, limit - current)
+                if free_slots <= 0:
+                    active_files_batches.pop(user_id, None)
+                    no_slots_text = (
+                        f"⚠️ <b>Достигнут лимит аккаунтов ({current}/{limit}).</b>\n"
+                        "Свободных мест для загрузки новых аккаунтов нет."
+                    )
+                elif free_slots < len(resolved_pairs):
+                    batch["awaiting_confirm"] = True
+                    batch["pending_pairs"] = resolved_pairs[:free_slots]
+                    batch["unmatched_labels"] = unmatched_labels
+                    batch["zip_errors"] = zip_errors
+                    batch["status_msg"] = status_msg
+                    limit_warning_count = free_slots
+                    skipped = len(resolved_pairs) - free_slots
+                    word = _plural_accounts_text(free_slots)
+                    limit_warning_text = (
+                        "⚠️ <b>Недостаточно места в списке аккаунтов</b>\n\n"
+                        f"Найдено пар аккаунтов: <b>{len(resolved_pairs)}</b>\n"
+                        f"Занято мест: <b>{current} из {limit}</b> (свободно: <b>{free_slots}</b>)\n\n"
+                        f"Бот может загрузить только <b>{free_slots} {word}</b> "
+                        f"(остальные {skipped} будут пропущены).\n\n"
+                        "Загрузить доступные или отменить действие?"
+                    )
+                else:
+                    batch["processing"] = True
+            else:
+                batch["processing"] = True
+
+    if no_access:
+        if work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        await state.clear()
+        await _edit_or_send_msg(
+            bot,
+            chat_id,
+            status_msg,
+            format_access_denied_text(user_id),
+            reply_markup=access_denied_kb(),
+        )
+        return
+
+    if no_slots_text:
+        if work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        await state.clear()
+        await _edit_or_send_msg(
+            bot,
+            chat_id,
+            status_msg,
+            no_slots_text,
+            reply_markup=back_to_menu_kb(),
+        )
+        return
+
+    if limit_warning_text:
+        await _edit_or_send_msg(
+            bot,
+            chat_id,
+            status_msg,
+            limit_warning_text,
+            reply_markup=files_limit_confirm_kb(token, limit_warning_count),
+        )
+        return
+
+    await _process_files_batch(
+        user_id=user_id,
+        username=username,
+        chat_id=chat_id,
+        bot=bot,
+        state=state,
+        status_msg=status_msg,
+        pairs_to_process=resolved_pairs,
+        unmatched_labels=unmatched_labels,
+        zip_errors=zip_errors,
+        work_dir=work_dir,
+        token=token,
+    )
 
 
 @router.callback_query(F.data == "add:files")
@@ -3811,11 +4289,18 @@ async def cb_add_files(callback: CallbackQuery, state: FSMContext) -> None:
     active_files_batches[user_id] = {
         "token": token,
         "work_dir": work_dir,
-        "pairs": {},
-        "single_session": None,
-        "single_json": None,
-        "done": False,
-        "warned": False,
+        "sessions": [],
+        "jsons": [],
+        "zips": [],
+        "pending_pairs": [],
+        "unmatched_labels": [],
+        "zip_errors": [],
+        "status_msg": None,
+        "debounce_task": None,
+        "processing": False,
+        "awaiting_confirm": False,
+        "warned_busy": False,
+        "seq": 0,
     }
 
     await state.set_state(AddAccountFilesState.waiting_files)
@@ -3824,17 +4309,119 @@ async def cb_add_files(callback: CallbackQuery, state: FSMContext) -> None:
     if user_id == cfg.owner_id:
         prompt_text = (
             "📄 <b>Загрузка .session + .json</b>\n\n"
-            "Отправьте файл <code>.session</code> и файл <code>.json</code>.\n"
-            "👑 Вы можете отправить сразу несколько пар — имена файлов в паре должны "
-            "совпадать (например: <code>acc1.session</code> и <code>acc1.json</code>)."
+            "Отправьте файлы <code>.session</code> и <code>.json</code> "
+            "(по отдельности, вместе или архивом <code>.zip</code>).\n"
+            "👑 Вы можете отправить сразу несколько пар или архивов — бот автоматически сопоставит их и выполнит вход."
         )
     else:
         prompt_text = (
             "📄 <b>Загрузка .session + .json</b>\n\n"
-            "Отправьте одну пару: файл <code>.session</code>, а затем файл <code>.json</code> "
-            "(или сразу оба файла вместе)."
+            "Отправьте файлы <code>.session</code> и <code>.json</code> "
+            "(по очереди или вместе), либо архив <code>.zip</code>, содержащий <code>.session</code> и <code>.json</code>."
         )
     await safe_edit_or_send(callback, prompt_text, reply_markup=cancel_kb("add"))
+
+
+@router.callback_query(F.data.startswith("files:limit_ok:"))
+async def cb_files_limit_ok(
+    callback: CallbackQuery, state: FSMContext, bot: Bot
+) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    username = callback.from_user.username
+    token = callback.data.split(":", 2)[2]
+
+    pairs_to_process: list[dict[str, Any]] = []
+    unmatched_labels: list[str] = []
+    zip_errors: list[str] = []
+    status_msg: Optional[Message] = callback.message
+    work_dir: Optional[Path] = None
+    no_slots_text: Optional[str] = None
+    stale = False
+
+    async with get_upload_lock(user_id):
+        batch = active_files_batches.get(user_id)
+        if not batch or batch.get("token") != token or not batch.get("awaiting_confirm"):
+            stale = True
+        else:
+            work_dir = Path(batch["work_dir"])
+            pending = list(batch.get("pending_pairs") or [])
+            unmatched_labels = list(batch.get("unmatched_labels") or [])
+            zip_errors = list(batch.get("zip_errors") or [])
+            allowed, current, limit = await storage.can_add_account(user_id, username)
+            if user_id != cfg.owner_id and limit is not None:
+                free_slots = max(0, limit - current)
+                if free_slots <= 0:
+                    active_files_batches.pop(user_id, None)
+                    no_slots_text = (
+                        f"⚠️ <b>Достигнут лимит аккаунтов ({current}/{limit}).</b>\n"
+                        "Свободных мест для загрузки больше нет."
+                    )
+                else:
+                    pairs_to_process = pending[:free_slots]
+                    batch["awaiting_confirm"] = False
+                    batch["processing"] = True
+                    status_msg = batch.get("status_msg") or callback.message
+            else:
+                pairs_to_process = pending
+                batch["awaiting_confirm"] = False
+                batch["processing"] = True
+                status_msg = batch.get("status_msg") or callback.message
+
+    if stale:
+        await callback.answer("Запрос устарел. Начните загрузку заново.", show_alert=True)
+        return
+
+    if no_slots_text:
+        if work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        await state.clear()
+        await callback.answer("Свободных мест не осталось.", show_alert=True)
+        await safe_edit_or_send(callback, no_slots_text, reply_markup=back_to_menu_kb())
+        return
+
+    await callback.answer("Начинаю проверку и вход...")
+    chat_id = callback.message.chat.id if callback.message else user_id
+    await _process_files_batch(
+        user_id=user_id,
+        username=username,
+        chat_id=chat_id,
+        bot=bot,
+        state=state,
+        status_msg=status_msg,
+        pairs_to_process=pairs_to_process,
+        unmatched_labels=unmatched_labels,
+        zip_errors=zip_errors,
+        work_dir=work_dir,
+        token=token,
+    )
+
+
+@router.callback_query(F.data.startswith("files:limit_cancel:"))
+async def cb_files_limit_cancel(callback: CallbackQuery, state: FSMContext) -> None:
+    if not callback.from_user:
+        return
+    user_id = callback.from_user.id
+    token = callback.data.split(":", 2)[2]
+    work_dir: Optional[Path] = None
+    async with get_upload_lock(user_id):
+        batch = active_files_batches.get(user_id)
+        if batch and batch.get("token") == token:
+            active_files_batches.pop(user_id, None)
+            if batch.get("work_dir"):
+                work_dir = Path(batch["work_dir"])
+    if work_dir:
+        shutil.rmtree(work_dir, ignore_errors=True)
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    await callback.answer("Действие отменено.")
+    await safe_edit_or_send(
+        callback,
+        "❌ <b>Загрузка .session + .json отменена.</b>",
+        reply_markup=retry_action_kb("add:files", retry_text="📄 Загрузить файлы снова"),
+    )
 
 
 @router.message(AddAccountFilesState.waiting_files, F.document)
@@ -3845,18 +4432,25 @@ async def handle_session_json_upload(
         return
     user_id = message.from_user.id
     doc = message.document
-    fname = (doc.file_name or "").lower()
+    raw_name = Path(doc.file_name or "file").name
+    fname = raw_name.lower()
 
-    if not (fname.endswith(".session") or fname.endswith(".json")):
+    is_zip = fname.endswith(".zip")
+    is_session = fname.endswith(".session")
+    is_json = fname.endswith(".json")
+
+    if not (is_zip or is_session or is_json):
         await message.answer(
-            "⚠️ Поддерживаются только файлы с расширением <code>.session</code> и <code>.json</code>.",
+            "⚠️ Поддерживаются только файлы <code>.session</code>, <code>.json</code> и архивы <code>.zip</code>.",
             reply_markup=cancel_kb("add"),
         )
         return
 
-    if doc.file_size and doc.file_size > 25 * 1024 * 1024:
+    max_size = 100 * 1024 * 1024 if is_zip else 25 * 1024 * 1024
+    if doc.file_size and doc.file_size > max_size:
+        max_mb = 100 if is_zip else 25
         await message.answer(
-            "⚠️ Размер файла не должен превышать 25 МБ.",
+            f"⚠️ Размер файла не должен превышать {max_mb} МБ.",
             reply_markup=cancel_kb("add"),
         )
         return
@@ -3872,6 +4466,14 @@ async def handle_session_json_upload(
         if not batch or batch.get("token") != token:
             return
 
+        if batch.get("processing") or batch.get("awaiting_confirm"):
+            if not batch.get("warned_busy"):
+                batch["warned_busy"] = True
+                await message.answer(
+                    "⚠️ Текущая загрузка уже обрабатывается или ожидает подтверждения."
+                )
+            return
+
         lic = await check_user_access_msg(message)
         if lic is None:
             active_files_batches.pop(user_id, None)
@@ -3881,145 +4483,64 @@ async def handle_session_json_upload(
 
         work_dir = Path(batch["work_dir"])
         work_dir.mkdir(parents=True, exist_ok=True)
-        is_owner = user_id == cfg.owner_id
+        batch["seq"] = int(batch.get("seq", 0)) + 1
+        seq = batch["seq"]
 
-        if not is_owner:
-            if batch.get("done"):
-                if not batch.get("warned"):
-                    batch["warned"] = True
-                    await message.answer(
-                        "⚠️ За один раз можно загрузить только одну пару "
-                        "<code>.session</code> + <code>.json</code>. "
-                        "Для следующего аккаунта нажмите «🔄 Добавить ещё раз».",
-                        reply_markup=back_to_menu_kb(),
-                    )
-                return
-
-            if fname.endswith(".session"):
-                target_path = work_dir / "uploaded.session"
-                await bot.download(doc, destination=target_path)
-                batch["single_session"] = target_path
+        if is_zip:
+            zips_dir = work_dir / "zips"
+            zips_dir.mkdir(parents=True, exist_ok=True)
+            target_path = zips_dir / f"{seq:04d}_{raw_name}"
+            await asyncio.wait_for(bot.download(doc, destination=target_path), timeout=60)
+            batch["zips"].append({"path": target_path, "orig_name": raw_name})
+        else:
+            loose_dir = work_dir / "loose"
+            loose_dir.mkdir(parents=True, exist_ok=True)
+            target_path = loose_dir / raw_name
+            if target_path.exists():
+                sub_dir = loose_dir / f"part_{seq:04d}"
+                sub_dir.mkdir(parents=True, exist_ok=True)
+                target_path = sub_dir / raw_name
+            await asyncio.wait_for(bot.download(doc, destination=target_path), timeout=60)
+            if is_session:
+                batch["sessions"].append({"path": target_path, "orig_name": raw_name})
             else:
-                target_path = work_dir / "uploaded.json"
-                await bot.download(doc, destination=target_path)
-                batch["single_json"] = target_path
+                batch["jsons"].append({"path": target_path, "orig_name": raw_name})
 
-            has_session = batch.get("single_session") is not None
-            has_json = batch.get("single_json") is not None
+        if batch.get("status_msg") is None:
+            batch["status_msg"] = await message.answer("⏳ Получаю файлы...")
 
-            if has_session and not has_json:
-                await message.answer(
-                    "✅ Файл <code>.session</code> получен.\nТеперь отправьте файл <code>.json</code>:",
-                    reply_markup=cancel_kb("add"),
-                )
-                return
+        prev_task = batch.get("debounce_task")
+        if prev_task is not None and not prev_task.done():
+            prev_task.cancel()
 
-            if has_json and not has_session:
-                await message.answer(
-                    "✅ Файл <code>.json</code> получен.\nТеперь отправьте файл <code>.session</code>:",
-                    reply_markup=cancel_kb("add"),
-                )
-                return
-
-            batch["done"] = True
-            session_path = Path(batch["single_session"])
-            json_path = Path(batch["single_json"])
-            wait_msg = await message.answer("⏳ Проверяю валидность сессии в Telegram...")
-
-            try:
-                profile = await tg_manager.validate_session_and_json(
-                    session_path, json_path
-                )
-            except Exception as exc:
-                logger.exception("Error validating session+json for user %s", user_id)
-                await cleanup_fsm_work_dir(state)
-                await state.clear()
-                await wait_msg.edit_text(
-                    f"❌ <b>Ошибка проверки файлов:</b>\n{html.escape(str(exc))}",
-                    reply_markup=retry_action_kb("add:files"),
-                )
-                return
-
-            await _finalize_account_save(
-                message,
-                state,
-                wait_msg,
-                session_path,
-                profile,
-                retry_callback="add:files",
+        delay = 1.0
+        batch["debounce_task"] = asyncio.create_task(
+            _flush_files_batch(
+                user_id=user_id,
+                username=message.from_user.username,
+                chat_id=message.chat.id,
+                bot=bot,
+                state=state,
+                token=token,
+                delay=delay,
             )
-            return
-
-        # Владелец (OWNER_ID): пакетная загрузка пар .session + .json по совпадению имени
-        raw_name = Path(doc.file_name or "account").name
-        stem = Path(raw_name).stem.lower() or "account"
-        ext = ".session" if fname.endswith(".session") else ".json"
-        key_type = "session" if ext == ".session" else "json"
-
-        pairs: dict[str, dict[str, Path]] = batch["pairs"]
-        pair = pairs.setdefault(stem, {})
-        old_path = pair.get(key_type)
-        if old_path and old_path.exists():
-            old_path.unlink(missing_ok=True)
-
-        target_path = work_dir / f"{uuid.uuid4().hex}{ext}"
-        await bot.download(doc, destination=target_path)
-        pair[key_type] = target_path
-
-        if "session" not in pair or "json" not in pair:
-            missing_ext = ".json" if key_type == "session" else ".session"
-            await message.answer(
-                f"✅ Файл <code>{html.escape(raw_name)}</code> получен.\n"
-                f"Ожидается парный файл <code>{html.escape(Path(raw_name).stem)}{missing_ext}</code>:",
-                reply_markup=cancel_kb("add"),
-            )
-            return
-
-        pairs.pop(stem, None)
-        session_path = pair["session"]
-        json_path = pair["json"]
-        stem_esc = html.escape(Path(raw_name).stem)
-        wait_msg = await message.answer(
-            f"⏳ Проверяю пару <code>{stem_esc}</code> в Telegram..."
         )
-        try:
-            profile = await tg_manager.validate_session_and_json(
-                session_path, json_path
-            )
-            await _finalize_account_save(
-                message,
-                state,
-                wait_msg,
-                session_path,
-                profile,
-                retry_callback="add:files",
-                clear_state=(len(pairs) == 0),
-                cleanup_work_dir=False,
-            )
-        except Exception as exc:
-            logger.exception("Error validating session+json for user %s", user_id)
-            if len(pairs) == 0:
-                await state.clear()
-            await wait_msg.edit_text(
-                f"❌ <b>Ошибка проверки пары <code>{stem_esc}</code>:</b>\n"
-                f"{html.escape(str(exc))}",
-                reply_markup=retry_action_kb("add:files"),
-            )
-        finally:
-            for sidecar in (
-                session_path,
-                json_path,
-                Path(f"{session_path}-journal"),
-                Path(f"{session_path}-wal"),
-                Path(f"{session_path}-shm"),
-            ):
-                sidecar.unlink(missing_ok=True)
 
 
 @router.message(AddAccountFilesState.waiting_files)
 async def handle_session_json_invalid(message: Message) -> None:
+    batch = (
+        active_files_batches.get(message.from_user.id)
+        if message.from_user
+        else None
+    )
+    if batch and batch.get("awaiting_confirm"):
+        await message.answer(
+            "⚠️ Подтвердите или отмените загрузку с помощью кнопок выше.",
+        )
+        return
     await message.answer(
-        "⚠️ Отправьте файлы <code>.session</code> и <code>.json</code> как документы, либо нажмите «Отмена».",
+        "⚠️ Отправьте файлы <code>.session</code>, <code>.json</code> или архив <code>.zip</code> как документ, либо нажмите «Отмена».",
         reply_markup=cancel_kb("add"),
     )
 

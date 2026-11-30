@@ -150,25 +150,54 @@ def extract_api_params(meta: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     if not meta:
         return fallback
 
-    app_id = meta.get("app_id") or meta.get("api_id") or fallback["app_id"]
-    app_hash = meta.get("app_hash") or meta.get("api_hash") or fallback["app_hash"]
+    raw_app_id = meta.get("app_id") or meta.get("api_id") or meta.get("appId")
+    raw_app_hash = meta.get("app_hash") or meta.get("api_hash") or meta.get("appHash")
+
+    app_id = raw_app_id or fallback["app_id"]
     try:
         app_id = int(app_id)
     except (ValueError, TypeError):
         app_id = fallback["app_id"]
+        raw_app_hash = fallback["app_hash"]
+
+    if raw_app_hash:
+        app_hash = str(raw_app_hash).strip()
+    elif app_id == 2040:
+        app_hash = "b18441a1ff607e10a989891a5462e627"
+    else:
         app_hash = fallback["app_hash"]
 
     return {
         "app_id": app_id,
         "app_hash": str(app_hash),
-        "device": str(meta.get("device") or meta.get("device_model") or fallback["device"]),
-        "sdk": str(meta.get("sdk") or meta.get("system_version") or fallback["sdk"]),
-        "app_version": str(meta.get("app_version") or fallback["app_version"]),
-        "lang_code": str(meta.get("lang_code") or fallback["lang_code"]),
-        "system_lang_code": str(
-            meta.get("system_lang_code") or fallback["system_lang_code"]
+        "device": str(
+            meta.get("device")
+            or meta.get("device_model")
+            or meta.get("deviceModel")
+            or fallback["device"]
         ),
-        "lang_pack": str(meta.get("lang_pack") or fallback["lang_pack"]),
+        "sdk": str(
+            meta.get("sdk")
+            or meta.get("system_version")
+            or meta.get("systemVersion")
+            or fallback["sdk"]
+        ),
+        "app_version": str(
+            meta.get("app_version")
+            or meta.get("appVersion")
+            or fallback["app_version"]
+        ),
+        "lang_code": str(
+            meta.get("lang_code") or meta.get("langCode") or fallback["lang_code"]
+        ),
+        "system_lang_code": str(
+            meta.get("system_lang_code")
+            or meta.get("systemLangCode")
+            or fallback["system_lang_code"]
+        ),
+        "lang_pack": str(
+            meta.get("lang_pack") or meta.get("langPack") or fallback["lang_pack"]
+        ),
     }
 
 
@@ -311,7 +340,15 @@ def build_profile_metadata(
             "last_name": getattr(me, "last_name", None) or "",
             "username": getattr(me, "username", None) or None,
             "phone": phone,
-            "twoFA": two_fa if two_fa is not None else meta.get("twoFA") or meta.get("twofa") or meta.get("password"),
+            "twoFA": (
+                two_fa
+                if two_fa is not None
+                else meta.get("twoFA")
+                or meta.get("twofa")
+                or meta.get("two_fa")
+                or meta.get("2fa")
+                or meta.get("password")
+            ),
             "app_id": api_params["app_id"],
             "app_hash": api_params["app_hash"],
             "device": api_params["device"],
@@ -323,6 +360,7 @@ def build_profile_metadata(
             "spamblock_status": resolved_spb_status,
             "spamblock_state": resolved_spb_state,
             "spamblock_has": resolved_spb_has,
+            "session_active": True,
         }
     )
     return meta
@@ -538,7 +576,7 @@ class TgManager:
 
         if not head.startswith(b"SQLite format 3"):
             try:
-                text = session_path.read_text(encoding="utf-8").strip()
+                text = session_path.read_text(encoding="utf-8-sig").strip().strip('"').strip("'")
                 if text.startswith("1") and len(text) > 50:
                     ss = StringSession(text)
                     if ss.auth_key is not None and ss.dc_id:
@@ -549,9 +587,10 @@ class TgManager:
                         default_ip, default_port = _PRODUCTION_DC_HOSTS.get(
                             int(ss.dc_id), _PRODUCTION_DC_HOSTS[2]
                         )
-                        ip = ss.server_address or default_ip
-                        port = ss.port or default_port
-                        s.set_dc(int(ss.dc_id), str(ip), int(port))
+                        raw_ip = str(ss.server_address or "")
+                        ip = default_ip if (not raw_ip or ":" in raw_ip) else raw_ip
+                        port = int(ss.port or default_port)
+                        s.set_dc(int(ss.dc_id), ip, port)
                         s.auth_key = ss.auth_key
                         s.save()
                         s.close()
@@ -564,6 +603,8 @@ class TgManager:
             )
 
         conn: Optional[sqlite3.Connection] = None
+        is_standard_telethon = False
+        needs_rewrite = False
         try:
             conn = sqlite3.connect(str(session_path))
             cur = conn.cursor()
@@ -579,14 +620,13 @@ class TgManager:
             cols = [str(r[1]) for r in cur.fetchall()]
             col_map = {c.lower(): c for c in cols}
 
-            if len(cols) == 5 and {
+            is_standard_telethon = len(cols) == 5 and {
                 "dc_id",
                 "server_address",
                 "port",
                 "auth_key",
                 "takeout_id",
-            }.issubset(col_map.keys()):
-                return
+            }.issubset(col_map.keys())
 
             if "dc_id" not in col_map or "auth_key" not in col_map:
                 raise ValueError(
@@ -622,22 +662,53 @@ class TgManager:
             if has_port:
                 idx += 1
             takeout_id = row[idx] if has_takeout else None
+
+            if isinstance(raw_key, str):
+                try:
+                    raw_key = bytes.fromhex(raw_key.strip())
+                    needs_rewrite = True
+                except ValueError:
+                    pass
+
+            if not isinstance(raw_key, (bytes, bytearray, memoryview)) or len(raw_key) != 256:
+                raise ValueError(
+                    "Некорректный или пустой auth_key в файле .session."
+                )
+
+            default_ip, default_port = _PRODUCTION_DC_HOSTS.get(
+                dc_id, _PRODUCTION_DC_HOSTS[2]
+            )
+            srv_str = str(server_address or "").strip()
+            has_bad_srv = (not srv_str) or (":" in srv_str)
+            try:
+                port_int = int(port) if port is not None else 0
+            except (ValueError, TypeError):
+                port_int = 0
+            has_bad_port = port_int <= 0
+
+            if is_standard_telethon and not has_bad_srv and not has_bad_port and not needs_rewrite:
+                try:
+                    cur.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    cur.execute("PRAGMA journal_mode=DELETE")
+                except sqlite3.DatabaseError:
+                    pass
+                return
         except sqlite3.DatabaseError as exc:
             raise ValueError(f"Поврежденный файл .session (SQLite): {exc}") from exc
         finally:
             if conn is not None:
                 conn.close()
 
-        if not isinstance(raw_key, (bytes, bytearray, memoryview)) or len(raw_key) != 256:
-            raise ValueError(
-                "Некорректный или пустой auth_key в файле .session."
-            )
-
         default_ip, default_port = _PRODUCTION_DC_HOSTS.get(
             dc_id, _PRODUCTION_DC_HOSTS[2]
         )
-        final_ip = str(server_address or default_ip)
-        final_port = int(port or default_port)
+        srv_str = str(server_address or "").strip()
+        final_ip = default_ip if (not srv_str or ":" in srv_str) else srv_str
+        try:
+            port_int = int(port) if port is not None else 0
+        except (ValueError, TypeError):
+            port_int = 0
+        final_port = port_int if port_int > 0 else default_port
 
         tmp_path = session_path.with_suffix(".norm.session")
         for sidecar in (
@@ -661,7 +732,7 @@ class TgManager:
 
         os.replace(tmp_path, session_path)
         logger.info(
-            "Normalized non-standard/Pyrogram SQLite session %s (cols=%s -> Telethon)",
+            "Normalized SQLite session %s (cols=%s -> Telethon)",
             session_path.name,
             cols,
         )
@@ -705,7 +776,7 @@ class TgManager:
         self, session_path: Path, json_path: Path
     ) -> dict[str, Any]:
         try:
-            with open(json_path, "r", encoding="utf-8") as f:
+            with open(json_path, "r", encoding="utf-8-sig") as f:
                 raw_json = json.load(f)
             if not isinstance(raw_json, dict):
                 raise ValueError("JSON-файл должен содержать объект ({}).")
@@ -718,6 +789,8 @@ class TgManager:
         try:
             async def _check() -> Optional[User]:
                 await client.connect()
+                if not await client.is_user_authorized():
+                    raise AuthKeyUnregisteredError(request=None)
                 return await self._get_me_strict(client)
 
             me = await asyncio.wait_for(_check(), timeout=20)
@@ -725,8 +798,18 @@ class TgManager:
                 raise ValueError(
                     "Сессия не авторизована или была сброшена. Аккаунт не добавлен."
                 )
+            try:
+                client.session.save()
+            except Exception:
+                pass
             spb_status = await self._check_spamblock_best_effort(client)
-            two_fa = raw_json.get("twoFA") or raw_json.get("twofa") or raw_json.get("password")
+            two_fa = (
+                raw_json.get("twoFA")
+                or raw_json.get("twofa")
+                or raw_json.get("two_fa")
+                or raw_json.get("2fa")
+                or raw_json.get("password")
+            )
             return build_profile_metadata(
                 me,
                 api_params,
@@ -750,6 +833,177 @@ class TgManager:
             raise ValueError(self._format_tg_auth_error(exc, "из .session")) from exc
         finally:
             await self._safe_disconnect(client)
+
+    @staticmethod
+    def _pair_session_and_json_files(
+        session_files: list[Path], json_files: list[Path], base_dir: Path
+    ) -> tuple[list[dict[str, Any]], list[Path]]:
+        used_sessions: set[Path] = set()
+        used_jsons: set[Path] = set()
+        pairs: list[dict[str, Any]] = []
+
+        def _make_label(s_path: Path) -> str:
+            try:
+                return str(s_path.relative_to(base_dir))
+            except ValueError:
+                return s_path.name
+
+        # 1. Точное совпадение (parent_dir, stem.lower())
+        json_by_dir_stem: dict[tuple[Path, str], Path] = {}
+        for jf in json_files:
+            key = (jf.parent, jf.stem.lower())
+            json_by_dir_stem.setdefault(key, jf)
+
+        for sf in session_files:
+            jf = json_by_dir_stem.get((sf.parent, sf.stem.lower()))
+            if jf and jf not in used_jsons:
+                used_sessions.add(sf)
+                used_jsons.add(jf)
+                pairs.append(
+                    {"session_path": sf, "json_path": jf, "label": _make_label(sf)}
+                )
+
+        # 2. Совпадение без '+' в начале (parent_dir, stem.lstrip('+').lower())
+        json_by_dir_norm: dict[tuple[Path, str], list[Path]] = {}
+        for jf in json_files:
+            if jf in used_jsons:
+                continue
+            key = (jf.parent, jf.stem.lstrip("+").lower())
+            json_by_dir_norm.setdefault(key, []).append(jf)
+
+        for sf in session_files:
+            if sf in used_sessions:
+                continue
+            key = (sf.parent, sf.stem.lstrip("+").lower())
+            candidates = [j for j in json_by_dir_norm.get(key, []) if j not in used_jsons]
+            if candidates:
+                jf = candidates[0]
+                used_sessions.add(sf)
+                used_jsons.add(jf)
+                pairs.append(
+                    {"session_path": sf, "json_path": jf, "label": _make_label(sf)}
+                )
+
+        # 3. Если в одной папке ровно 1 неспаренный .session и 1 неспаренный .json
+        rem_sess_by_dir: dict[Path, list[Path]] = {}
+        rem_json_by_dir: dict[Path, list[Path]] = {}
+        for sf in session_files:
+            if sf not in used_sessions:
+                rem_sess_by_dir.setdefault(sf.parent, []).append(sf)
+        for jf in json_files:
+            if jf not in used_jsons:
+                rem_json_by_dir.setdefault(jf.parent, []).append(jf)
+
+        for d, s_list in rem_sess_by_dir.items():
+            j_list = rem_json_by_dir.get(d, [])
+            if len(s_list) == 1 and len(j_list) == 1:
+                sf, jf = s_list[0], j_list[0]
+                used_sessions.add(sf)
+                used_jsons.add(jf)
+                pairs.append(
+                    {"session_path": sf, "json_path": jf, "label": _make_label(sf)}
+                )
+
+        # 4. Между разными папками по stem / normalized stem (если уникально)
+        rem_jsons_by_stem: dict[str, list[Path]] = {}
+        for jf in json_files:
+            if jf not in used_jsons:
+                rem_jsons_by_stem.setdefault(jf.stem.lstrip("+").lower(), []).append(jf)
+
+        for sf in session_files:
+            if sf in used_sessions:
+                continue
+            cands = [
+                j
+                for j in rem_jsons_by_stem.get(sf.stem.lstrip("+").lower(), [])
+                if j not in used_jsons
+            ]
+            if len(cands) == 1:
+                jf = cands[0]
+                used_sessions.add(sf)
+                used_jsons.add(jf)
+                pairs.append(
+                    {"session_path": sf, "json_path": jf, "label": _make_label(sf)}
+                )
+
+        # 5. Глобально: если остался ровно 1 .session и ровно 1 .json во всем архиве
+        rem_sessions = [sf for sf in session_files if sf not in used_sessions]
+        rem_jsons = [jf for jf in json_files if jf not in used_jsons]
+        if len(rem_sessions) == 1 and len(rem_jsons) == 1:
+            sf, jf = rem_sessions[0], rem_jsons[0]
+            used_sessions.add(sf)
+            used_jsons.add(jf)
+            pairs.append(
+                {"session_path": sf, "json_path": jf, "label": _make_label(sf)}
+            )
+            rem_sessions = []
+
+        return pairs, rem_sessions
+
+    async def discover_session_json_pairs_from_zip(
+        self, zip_path: Path, extract_dir: Path
+    ) -> tuple[list[dict[str, Any]], list[Path]]:
+        if not zipfile.is_zipfile(zip_path):
+            raise ValueError("Отправленный файл не является корректным ZIP-архивом.")
+
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir, ignore_errors=True)
+        extract_dir.mkdir(parents=True, exist_ok=True)
+
+        await asyncio.to_thread(self._safe_extract_zip, zip_path, extract_dir)
+
+        def _collect(root_dir: Path) -> tuple[list[Path], list[Path], bool]:
+            s_files: list[Path] = []
+            j_files: list[Path] = []
+            has_tdata_keys = False
+            key_names = {"key_datas", "key_data", "key_data0", "key_data1"}
+            for root, dirs, files in os.walk(root_dir):
+                dirs[:] = [d for d in dirs if d != "__MACOSX" and not d.startswith(".")]
+                root_path = Path(root)
+                for fname in sorted(files):
+                    if fname.startswith("."):
+                        continue
+                    low = fname.lower()
+                    if low in key_names:
+                        has_tdata_keys = True
+                    fpath = root_path / fname
+                    if low.endswith(".session"):
+                        s_files.append(fpath)
+                    elif low.endswith(".json"):
+                        j_files.append(fpath)
+            return s_files, j_files, has_tdata_keys
+
+        session_files, json_files, has_tdata = _collect(extract_dir)
+        search_root = extract_dir
+
+        if not session_files:
+            nested_zips = [
+                p
+                for p in extract_dir.rglob("*.zip")
+                if p.is_file() and zipfile.is_zipfile(p)
+            ]
+            if nested_zips:
+                nested_dir = extract_dir / "_nested"
+                nested_dir.mkdir(parents=True, exist_ok=True)
+                for idx, nz in enumerate(nested_zips[:10]):
+                    sub = nested_dir / f"arc_{idx}"
+                    sub.mkdir(parents=True, exist_ok=True)
+                    await asyncio.to_thread(self._safe_extract_zip, nz, sub)
+                session_files, json_files, has_tdata_nested = _collect(nested_dir)
+                has_tdata = has_tdata or has_tdata_nested
+                search_root = nested_dir
+
+        if not session_files:
+            if has_tdata:
+                raise ValueError(
+                    "В архиве обнаружена папка tdata, а не файлы .session + .json. "
+                    "Используйте способ загрузки «📁 Загрузка архива tdata (.zip)»."
+                )
+            raise ValueError(
+                "В ZIP-архиве не найдены файлы .session. Проверьте содержимое архива."
+            )
+
+        return self._pair_session_and_json_files(session_files, json_files, search_root)
 
     @staticmethod
     def _find_tdata_dir(extract_dir: Path) -> Path:
@@ -1429,7 +1683,9 @@ class TgManager:
         return None
 
     @staticmethod
-    def _format_session_age(date_created: Optional[datetime]) -> str:
+    def _format_session_age(
+        date_created: Optional[datetime], include_date: bool = True
+    ) -> str:
         if date_created is None:
             return "неизвестно"
         if date_created.tzinfo is None:
@@ -1439,12 +1695,74 @@ class TgManager:
         days = total_seconds // 86400
         hours = (total_seconds % 86400) // 3600
         minutes = (total_seconds % 3600) // 60
-        created_str = date_created.strftime("%d.%m.%Y %H:%M UTC")
         if days > 0:
-            return f"{days} дн. {hours} ч. (с {created_str})"
-        if hours > 0:
-            return f"{hours} ч. {minutes} мин. (с {created_str})"
-        return f"{minutes} мин. (с {created_str})"
+            duration = f"{days} дн. {hours} ч."
+        elif hours > 0:
+            duration = f"{hours} ч. {minutes} мин."
+        else:
+            duration = f"{minutes} мин."
+        if not include_date:
+            return duration
+        created_str = date_created.strftime("%d.%m.%Y %H:%M UTC")
+        return f"{duration} (с {created_str})"
+
+    async def quick_check_session(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        timeout: float = 6.5,
+    ) -> dict[str, Any]:
+        if not session_path.exists():
+            return {"session_active": False, "updates": {"session_active": False}}
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                async def _probe() -> Optional[User]:
+                    await client.connect()
+                    if not await client.is_user_authorized():
+                        return None
+                    return await client.get_me()
+
+                me = await asyncio.wait_for(_probe(), timeout=timeout)
+                if me is None:
+                    return {
+                        "session_active": False,
+                        "updates": {"session_active": False},
+                    }
+                phone_raw = getattr(me, "phone", None) or ""
+                updates: dict[str, Any] = {
+                    "session_active": True,
+                    "user_id": int(me.id),
+                    "first_name": getattr(me, "first_name", None) or "Без имени",
+                    "last_name": getattr(me, "last_name", None) or "",
+                    "username": getattr(me, "username", None) or None,
+                }
+                if phone_raw:
+                    updates["phone"] = f"+{phone_raw.lstrip('+')}"
+                return {"session_active": True, "updates": updates}
+            except (
+                AuthKeyUnregisteredError,
+                SessionRevokedError,
+                SessionExpiredError,
+                AuthKeyDuplicatedError,
+            ):
+                return {"session_active": False, "updates": {"session_active": False}}
+            except (UserDeactivatedBanError, UserDeactivatedError):
+                return {
+                    "session_active": False,
+                    "updates": {
+                        "session_active": False,
+                        "spamblock_status": "⛔ Заблокирован",
+                        "spamblock_state": "perm",
+                        "spamblock_has": True,
+                    },
+                }
+            except Exception:
+                return {"session_active": None, "updates": {}}
+            finally:
+                await self._safe_disconnect(client)
 
     async def check_account_status(
         self,
@@ -1463,26 +1781,32 @@ class TgManager:
                     return {
                         "active": False,
                         "status_text": "🔴 Невалидна (разлогинена)",
-                        "updates": {},
+                        "updates": {"session_active": False},
                         "has_password": None,
                         "has_recovery": None,
                         "email_unconfirmed_pattern": "",
                         "spamblock_status": "⚪ Недоступно",
                         "sessions_count": None,
                         "session_age_text": "неизвестно",
+                        "session_age_short": "неизвестно",
+                        "chats_count": None,
+                        "contacts_count": None,
                     }
                 me = await client.get_me()
                 if me is None:
                     return {
                         "active": False,
                         "status_text": "⚠️ Не удалось получить профиль",
-                        "updates": {},
+                        "updates": {"session_active": False},
                         "has_password": None,
                         "has_recovery": None,
                         "email_unconfirmed_pattern": "",
                         "spamblock_status": "⚪ Недоступно",
                         "sessions_count": None,
                         "session_age_text": "неизвестно",
+                        "session_age_short": "неизвестно",
+                        "chats_count": None,
+                        "contacts_count": None,
                     }
 
                 has_password: Optional[bool] = None
@@ -1500,6 +1824,7 @@ class TgManager:
 
                 sessions_count: Optional[int] = None
                 session_age_text = "неизвестно"
+                session_age_short = "неизвестно"
                 try:
                     auths_res = await client(GetAuthorizationsRequest())
                     auths = list(getattr(auths_res, "authorizations", []) or [])
@@ -1508,9 +1833,29 @@ class TgManager:
                         (a for a in auths if getattr(a, "current", False)), None
                     )
                     if current_auth is not None:
-                        session_age_text = self._format_session_age(
-                            getattr(current_auth, "date_created", None)
-                        )
+                        dc = getattr(current_auth, "date_created", None)
+                        session_age_text = self._format_session_age(dc, include_date=True)
+                        session_age_short = self._format_session_age(dc, include_date=False)
+                except Exception:
+                    pass
+
+                chats_count: Optional[int] = None
+                try:
+                    dialogs = await client.get_dialogs(limit=1)
+                    total_dialogs = getattr(dialogs, "total", None)
+                    chats_count = (
+                        int(total_dialogs)
+                        if total_dialogs is not None
+                        else len(dialogs)
+                    )
+                except Exception:
+                    pass
+
+                contacts_count: Optional[int] = None
+                try:
+                    contacts_res = await client(GetContactsRequest(hash=0))
+                    contacts_list = list(getattr(contacts_res, "contacts", []) or [])
+                    contacts_count = len(contacts_list)
                 except Exception:
                     pass
 
@@ -1522,6 +1867,7 @@ class TgManager:
 
                 phone_raw = getattr(me, "phone", None) or ""
                 updates: dict[str, Any] = {
+                    "session_active": True,
                     "user_id": int(me.id),
                     "first_name": getattr(me, "first_name", None) or "Без имени",
                     "last_name": getattr(me, "last_name", None) or "",
@@ -1544,12 +1890,16 @@ class TgManager:
                     "spamblock_status": spamblock_status,
                     "sessions_count": sessions_count,
                     "session_age_text": session_age_text,
+                    "session_age_short": session_age_short,
+                    "chats_count": chats_count,
+                    "contacts_count": contacts_count,
                 }
-            except UserDeactivatedBanError:
+            except (UserDeactivatedBanError, UserDeactivatedError):
                 return {
                     "active": False,
                     "status_text": "⛔ Аккаунт заблокирован",
                     "updates": {
+                        "session_active": False,
                         "spamblock_status": "⛔ Заблокирован",
                         "spamblock_state": "perm",
                         "spamblock_has": True,
@@ -1560,18 +1910,29 @@ class TgManager:
                     "spamblock_status": "⛔ Заблокирован",
                     "sessions_count": None,
                     "session_age_text": "неизвестно",
+                    "session_age_short": "неизвестно",
+                    "chats_count": None,
+                    "contacts_count": None,
                 }
-            except AuthKeyUnregisteredError:
+            except (
+                AuthKeyUnregisteredError,
+                SessionRevokedError,
+                SessionExpiredError,
+                AuthKeyDuplicatedError,
+            ):
                 return {
                     "active": False,
                     "status_text": "🔴 Сессия завершена",
-                    "updates": {},
+                    "updates": {"session_active": False},
                     "has_password": None,
                     "has_recovery": None,
                     "email_unconfirmed_pattern": "",
                     "spamblock_status": "⚪ Недоступно",
                     "sessions_count": None,
                     "session_age_text": "неизвестно",
+                    "session_age_short": "неизвестно",
+                    "chats_count": None,
+                    "contacts_count": None,
                 }
             except Exception as exc:
                 return {
@@ -1584,9 +1945,12 @@ class TgManager:
                     "spamblock_status": "⚪ Недоступно",
                     "sessions_count": None,
                     "session_age_text": "неизвестно",
+                    "session_age_short": "неизвестно",
+                    "chats_count": None,
+                    "contacts_count": None,
                 }
             finally:
-                await client.disconnect()
+                await self._safe_disconnect(client)
 
     async def get_account_sessions(
         self, session_path: Path, meta: dict[str, Any], lock_key: str

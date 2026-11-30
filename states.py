@@ -7,17 +7,17 @@ class AddAccountPhoneState(StatesGroup):
     waiting_2fa = State()
 
 
-class AddAccountQrState(StatesGroup):
-    waiting_scan = State()
-    waiting_2fa = State()
-
-
 class AddAccountFilesState(StatesGroup):
     waiting_files = State()
 
 
 class AddAccountTdataState(StatesGroup):
     waiting_zip = State()
+
+
+class AddAccountQrState(StatesGroup):
+    waiting_scan = State()
+    waiting_2fa = State()
 
 
 class DatabaseUploadState(StatesGroup):
@@ -37,10 +37,6 @@ class AccountEmailState(StatesGroup):
     waiting_email_code = State()
 
 
-class SupportUserState(StatesGroup):
-    chatting = State()
-
-
 class AdminLicenseState(StatesGroup):
     waiting_target = State()
     waiting_limit = State()
@@ -48,4 +44,8 @@ class AdminLicenseState(StatesGroup):
 
 class AdminSupportState(StatesGroup):
     waiting_reply = State()
+
+
+class SupportUserState(StatesGroup):
+    chatting = State()
 
