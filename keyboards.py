@@ -82,6 +82,48 @@ def retry_action_kb(
     return builder.as_markup()
 
 
+def _plural_acc_word(n: int) -> str:
+    if 11 <= n % 100 <= 19:
+        return "аккаунтов"
+    rem = n % 10
+    if rem == 1:
+        return "аккаунт"
+    if rem in (2, 3, 4):
+        return "аккаунта"
+    return "аккаунтов"
+
+
+def tdata_limit_confirm_kb(token: str, count: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text=f"✅ Загрузить {count} {_plural_acc_word(count)}",
+            callback_data=f"tdata:limit_ok:{token}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Отменить действие",
+            callback_data=f"tdata:limit_cancel:{token}",
+        )
+    )
+    return builder.as_markup()
+
+
+def tdata_batch_result_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🔄 Добавить ещё раз", callback_data="add:tdata"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="📋 Список аккаунтов", callback_data="menu:list:0"),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
 def empty_accounts_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
@@ -113,20 +155,32 @@ def accounts_list_kb(
         username = acc.get("username")
         tg_id = acc.get("user_id") or account_id
 
-        spb_has = acc.get("spamblock_has")
-        if spb_has is None:
+        spb_state = acc.get("spamblock_state")
+        if spb_state not in ("clean", "temp", "perm"):
             spb_text = str(acc.get("spamblock_status") or "").lower()
             if "чист" in spb_text:
-                spb_has = False
+                spb_state = "clean"
+            elif "временный" in spb_text:
+                spb_state = "temp"
             elif any(w in spb_text for w in ("спамблок", "заморожен", "заблокирован")):
-                spb_has = True
+                spb_state = "perm"
+            else:
+                spb_has = acc.get("spamblock_has")
+                if spb_has is True:
+                    spb_state = "perm"
+                elif spb_has is False:
+                    spb_state = "clean"
+                else:
+                    spb_state = None
 
-        if spb_has is True:
+        if spb_state == "perm":
             spb_badge = "🔴"
-        elif spb_has is False:
+        elif spb_state == "temp":
+            spb_badge = "⚪️"
+        elif spb_state == "clean":
             spb_badge = "🟡"
         else:
-            spb_badge = "⚪"
+            spb_badge = "➖"
 
         if username:
             label = f"{first_name} | @{username} | {tg_id} | СП: {spb_badge}"

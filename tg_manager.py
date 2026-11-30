@@ -257,14 +257,16 @@ def validate_email_syntax(raw: str) -> str:
     return email
 
 
-def classify_spamblock(status_text: Optional[str]) -> Optional[bool]:
+def classify_spamblock(status_text: Optional[str]) -> Optional[str]:
     if not status_text:
         return None
     low = str(status_text).lower()
     if "чист" in low:
-        return False
+        return "clean"
+    if "временный" in low:
+        return "temp"
     if "спамблок" in low or "заморожен" in low or "заблокирован" in low:
-        return True
+        return "perm"
     return None
 
 
@@ -285,9 +287,22 @@ def build_profile_metadata(
         if spamblock_status is not None
         else meta.get("spamblock_status")
     )
-    resolved_spb_has = classify_spamblock(resolved_spb_status)
-    if resolved_spb_has is None and isinstance(meta.get("spamblock_has"), bool):
+    resolved_spb_state = classify_spamblock(resolved_spb_status)
+    if resolved_spb_state is None and meta.get("spamblock_state") in (
+        "clean",
+        "temp",
+        "perm",
+    ):
+        resolved_spb_state = meta["spamblock_state"]
+
+    resolved_spb_has: Optional[bool]
+    if resolved_spb_state is not None:
+        resolved_spb_has = resolved_spb_state != "clean"
+    elif isinstance(meta.get("spamblock_has"), bool):
         resolved_spb_has = meta["spamblock_has"]
+        resolved_spb_state = "perm" if resolved_spb_has else "clean"
+    else:
+        resolved_spb_has = None
 
     meta.update(
         {
@@ -306,6 +321,7 @@ def build_profile_metadata(
             "system_lang_code": api_params["system_lang_code"],
             "lang_pack": api_params.get("lang_pack", "tdesktop"),
             "spamblock_status": resolved_spb_status,
+            "spamblock_state": resolved_spb_state,
             "spamblock_has": resolved_spb_has,
         }
     )
@@ -1513,10 +1529,11 @@ class TgManager:
                     "phone": f"+{phone_raw.lstrip('+')}" if phone_raw else meta.get("phone", ""),
                 }
                 if include_spamblock:
-                    spb_has = classify_spamblock(spamblock_status)
-                    if spb_has is not None:
+                    spb_state = classify_spamblock(spamblock_status)
+                    if spb_state is not None:
                         updates["spamblock_status"] = spamblock_status
-                        updates["spamblock_has"] = spb_has
+                        updates["spamblock_state"] = spb_state
+                        updates["spamblock_has"] = spb_state != "clean"
                 return {
                     "active": True,
                     "status_text": "🟢 Активна",
@@ -1534,6 +1551,7 @@ class TgManager:
                     "status_text": "⛔ Аккаунт заблокирован",
                     "updates": {
                         "spamblock_status": "⛔ Заблокирован",
+                        "spamblock_state": "perm",
                         "spamblock_has": True,
                     },
                     "has_password": None,

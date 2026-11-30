@@ -60,6 +60,8 @@ from keyboards import (
     skip_hint_kb,
     support_notify_kb,
     support_ticket_kb,
+    tdata_batch_result_kb,
+    tdata_limit_confirm_kb,
     use_saved_pwd_kb,
 )
 from states import (
@@ -111,8 +113,15 @@ def get_upload_lock(user_id: int) -> asyncio.Lock:
     return lock
 
 
+USER_TDATA_MAX_BATCH = 5
+
+
 def cancel_qr_task(user_id: int) -> None:
-    active_tdata_sessions.pop(user_id, None)
+    tdata_sess = active_tdata_sessions.pop(user_id, None)
+    if isinstance(tdata_sess, dict):
+        d_task = tdata_sess.get("debounce_task")
+        if d_task is not None and not d_task.done():
+            d_task.cancel()
     active_files_batches.pop(user_id, None)
     task = qr_tasks.pop(user_id, None)
     if task is not None and not task.done():
@@ -4018,13 +4027,344 @@ async def handle_session_json_invalid(message: Message) -> None:
 # --- Способ 4: Загрузка архива tdata (.zip) ---
 
 
+def _plural_accounts_text(n: int) -> str:
+    if 11 <= n % 100 <= 19:
+        return "аккаунтов"
+    rem = n % 10
+    if rem == 1:
+        return "аккаунт"
+    if rem in (2, 3, 4):
+        return "аккаунта"
+    return "аккаунтов"
+
+
+async def _edit_or_send_msg(
+    bot: Bot,
+    chat_id: int,
+    status_msg: Optional[Message],
+    text: str,
+    reply_markup: Optional[InlineKeyboardMarkup] = None,
+) -> Optional[Message]:
+    if status_msg is not None:
+        try:
+            await status_msg.edit_text(text=text, reply_markup=reply_markup)
+            return status_msg
+        except TelegramBadRequest as exc:
+            if "message is not modified" in str(exc).lower():
+                return status_msg
+        except Exception:
+            pass
+    return await bot.send_message(chat_id, text, reply_markup=reply_markup)
+
+
+async def _process_tdata_batch(
+    user_id: int,
+    username: Optional[str],
+    chat_id: int,
+    bot: Bot,
+    state: FSMContext,
+    status_msg: Optional[Message],
+    docs_to_process: list[dict[str, Any]],
+    token: str,
+) -> None:
+    total = len(docs_to_process)
+    if total == 0:
+        async with get_upload_lock(user_id):
+            cur = active_tdata_sessions.get(user_id)
+            if cur and cur.get("token") == token:
+                active_tdata_sessions.pop(user_id, None)
+        await state.clear()
+        return
+
+    if total == 1:
+        doc_info = docs_to_process[0]
+        doc = doc_info["doc"]
+        fname = doc_info["file_name"]
+        fname_esc = html.escape(fname)
+        job_dir = cfg.tmp_dir / f"tdata_{user_id}_{uuid.uuid4().hex}"
+        job_dir.mkdir(parents=True, exist_ok=True)
+        zip_path = job_dir / "tdata.zip"
+        out_session_path = job_dir / "converted.session"
+
+        wait_msg = await _edit_or_send_msg(
+            bot,
+            chat_id,
+            status_msg,
+            f"⏳ Распаковываю tdata (<code>{fname_esc}</code>) и конвертирую в сессию...",
+        )
+        try:
+            await asyncio.wait_for(bot.download(doc, destination=zip_path), timeout=60)
+            profile = await asyncio.wait_for(
+                tg_manager.convert_tdata_zip_to_session(
+                    zip_path, job_dir, out_session_path
+                ),
+                timeout=45,
+            )
+            actual_session = (
+                out_session_path
+                if out_session_path.exists()
+                else out_session_path.with_suffix(".session")
+            )
+            await _save_account_and_reply(
+                bot=bot,
+                chat_id=chat_id,
+                user_id=user_id,
+                username=username,
+                state=state,
+                temp_session=actual_session,
+                profile=profile,
+                wait_msg=wait_msg,
+                retry_callback="add:tdata",
+                clear_state=True,
+                cleanup_work_dir=False,
+            )
+        except asyncio.TimeoutError:
+            logger.warning("Timed out importing tdata zip for user %s", user_id)
+            await state.clear()
+            await _edit_or_send_msg(
+                bot,
+                chat_id,
+                wait_msg,
+                f"⏱ <b>Таймаут при импорте tdata (<code>{fname_esc}</code>):</b>\n"
+                "Сервер Telegram не ответил вовремя. Попробуйте ещё раз.",
+                reply_markup=retry_action_kb("add:tdata"),
+            )
+        except Exception as exc:
+            logger.exception("Error importing tdata zip for user %s", user_id)
+            await state.clear()
+            await _edit_or_send_msg(
+                bot,
+                chat_id,
+                wait_msg,
+                f"❌ <b>Ошибка импорта tdata (<code>{fname_esc}</code>):</b>\n"
+                f"{html.escape(str(exc))}",
+                reply_markup=retry_action_kb("add:tdata"),
+            )
+        finally:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            async with get_upload_lock(user_id):
+                cur = active_tdata_sessions.get(user_id)
+                if cur and cur.get("token") == token:
+                    active_tdata_sessions.pop(user_id, None)
+        return
+
+    ok_count = 0
+    report_lines: list[str] = []
+    cur_msg = status_msg
+
+    try:
+        for idx, doc_info in enumerate(docs_to_process, start=1):
+            doc = doc_info["doc"]
+            fname = doc_info["file_name"]
+            fname_esc = html.escape(fname)
+            cur_msg = await _edit_or_send_msg(
+                bot,
+                chat_id,
+                cur_msg,
+                f"⏳ Обрабатываю tdata <b>{idx}/{total}</b>: <code>{fname_esc}</code>...\n"
+                f"Добавлено: <b>{ok_count}</b>",
+            )
+
+            job_dir = cfg.tmp_dir / f"tdata_{user_id}_{uuid.uuid4().hex}"
+            job_dir.mkdir(parents=True, exist_ok=True)
+            zip_path = job_dir / "tdata.zip"
+            out_session_path = job_dir / "converted.session"
+            try:
+                await asyncio.wait_for(bot.download(doc, destination=zip_path), timeout=60)
+                profile = await asyncio.wait_for(
+                    tg_manager.convert_tdata_zip_to_session(
+                        zip_path, job_dir, out_session_path
+                    ),
+                    timeout=45,
+                )
+                actual_session = (
+                    out_session_path
+                    if out_session_path.exists()
+                    else out_session_path.with_suffix(".session")
+                )
+                account_id = str(profile["user_id"])
+                already_exists = storage.get_account(user_id, account_id) is not None
+                allowed, current, limit = await storage.can_add_account(
+                    user_id, username
+                )
+                if not allowed and not already_exists:
+                    limit_val = limit if limit is not None else 0
+                    report_lines.append(
+                        f"⚠️ <code>{fname_esc}</code> — пропущен (лимит {current}/{limit_val})"
+                    )
+                    continue
+
+                lock = lock_manager.get_lock(f"{user_id}:{account_id}")
+                async with lock:
+                    storage.save_account(user_id, account_id, actual_session, profile)
+
+                ok_count += 1
+                first_name = html.escape(str(profile.get("first_name") or "Без имени"))
+                uname = profile.get("username")
+                uname_str = f" (@{html.escape(uname)})" if uname else ""
+                report_lines.append(
+                    f"✅ <code>{fname_esc}</code> → {first_name}{uname_str} (<code>{account_id}</code>)"
+                )
+            except asyncio.TimeoutError:
+                logger.warning("Timed out importing tdata zip (%s) for user %s", fname, user_id)
+                report_lines.append(
+                    f"⏱ <code>{fname_esc}</code> — таймаут ответа Telegram"
+                )
+            except Exception as exc:
+                logger.exception("Error importing tdata zip (%s) for user %s", fname, user_id)
+                err_short = html.escape(str(exc))
+                if len(err_short) > 120:
+                    err_short = err_short[:117] + "..."
+                report_lines.append(f"❌ <code>{fname_esc}</code> — {err_short}")
+            finally:
+                shutil.rmtree(job_dir, ignore_errors=True)
+    finally:
+        await state.clear()
+        async with get_upload_lock(user_id):
+            cur = active_tdata_sessions.get(user_id)
+            if cur and cur.get("token") == token:
+                active_tdata_sessions.pop(user_id, None)
+
+    details = "\n".join(report_lines)
+    if len(details) > 3200:
+        details = details[:3197] + "..."
+    summary_text = (
+        f"📦 <b>Импорт tdata завершён</b>\n"
+        f"✅ Успешно добавлено: <b>{ok_count}</b> из <b>{total}</b>\n\n"
+        f"{details}"
+    )
+    await _edit_or_send_msg(
+        bot,
+        chat_id,
+        cur_msg,
+        summary_text,
+        reply_markup=tdata_batch_result_kb(),
+    )
+
+
+async def _flush_tdata_batch(
+    user_id: int,
+    username: Optional[str],
+    chat_id: int,
+    bot: Bot,
+    state: FSMContext,
+    token: str,
+    delay: float,
+) -> None:
+    try:
+        if delay > 0:
+            await asyncio.sleep(delay)
+    except asyncio.CancelledError:
+        return
+
+    docs_to_process: list[dict[str, Any]] = []
+    status_msg: Optional[Message] = None
+    limit_warning_text: Optional[str] = None
+    limit_warning_count = 0
+    no_slots_text: Optional[str] = None
+    no_access = False
+
+    async with get_upload_lock(user_id):
+        sess = active_tdata_sessions.get(user_id)
+        if (
+            not sess
+            or sess.get("token") != token
+            or sess.get("processing")
+            or sess.get("awaiting_confirm")
+        ):
+            return
+
+        batch_docs = list(sess.get("docs") or [])
+        if not batch_docs:
+            return
+        status_msg = sess.get("status_msg")
+
+        lic = await storage.resolve_and_bind_user(user_id, username)
+        if lic is None:
+            active_tdata_sessions.pop(user_id, None)
+            no_access = True
+        else:
+            allowed, current, limit = await storage.can_add_account(user_id, username)
+            if user_id != cfg.owner_id and limit is not None:
+                free_slots = max(0, limit - current)
+                if free_slots <= 0:
+                    active_tdata_sessions.pop(user_id, None)
+                    no_slots_text = (
+                        f"⚠️ <b>Достигнут лимит аккаунтов ({current}/{limit}).</b>\n"
+                        "Свободных мест для загрузки новых аккаунтов нет."
+                    )
+                elif free_slots < len(batch_docs):
+                    sess["awaiting_confirm"] = True
+                    sess["pending_docs"] = batch_docs[:free_slots]
+                    limit_warning_count = free_slots
+                    skipped = len(batch_docs) - free_slots
+                    word = _plural_accounts_text(free_slots)
+                    limit_warning_text = (
+                        "⚠️ <b>Недостаточно места в списке аккаунтов</b>\n\n"
+                        f"Вы загрузили архивов: <b>{len(batch_docs)}</b>\n"
+                        f"Занято мест: <b>{current} из {limit}</b> (свободно: <b>{free_slots}</b>)\n\n"
+                        f"Бот может загрузить только <b>{free_slots} {word}</b> "
+                        f"(остальные {skipped} будут пропущены).\n\n"
+                        f"Загрузить доступные или отменить действие?"
+                    )
+                else:
+                    sess["processing"] = True
+                    docs_to_process = batch_docs
+            else:
+                sess["processing"] = True
+                docs_to_process = batch_docs
+
+    if no_access:
+        await state.clear()
+        await _edit_or_send_msg(
+            bot,
+            chat_id,
+            status_msg,
+            format_access_denied_text(user_id),
+            reply_markup=access_denied_kb(),
+        )
+        return
+
+    if no_slots_text:
+        await state.clear()
+        await _edit_or_send_msg(
+            bot,
+            chat_id,
+            status_msg,
+            no_slots_text,
+            reply_markup=back_to_menu_kb(),
+        )
+        return
+
+    if limit_warning_text:
+        await _edit_or_send_msg(
+            bot,
+            chat_id,
+            status_msg,
+            limit_warning_text,
+            reply_markup=tdata_limit_confirm_kb(token, limit_warning_count),
+        )
+        return
+
+    await _process_tdata_batch(
+        user_id=user_id,
+        username=username,
+        chat_id=chat_id,
+        bot=bot,
+        state=state,
+        status_msg=status_msg,
+        docs_to_process=docs_to_process,
+        token=token,
+    )
+
+
 @router.callback_query(F.data == "add:tdata")
 async def cb_add_tdata(callback: CallbackQuery, state: FSMContext) -> None:
     lic = await check_user_access_cb(callback)
     if lic is None:
         return
     user_id = callback.from_user.id
-    allowed, _, _ = await storage.can_add_account(
+    allowed, current, limit = await storage.can_add_account(
         user_id, callback.from_user.username
     )
     if not allowed:
@@ -4037,8 +4377,14 @@ async def cb_add_tdata(callback: CallbackQuery, state: FSMContext) -> None:
     token = uuid.uuid4().hex
     active_tdata_sessions[user_id] = {
         "token": token,
-        "done": False,
-        "warned": False,
+        "docs": [],
+        "pending_docs": [],
+        "status_msg": None,
+        "debounce_task": None,
+        "processing": False,
+        "awaiting_confirm": False,
+        "warned_batch_limit": False,
+        "warned_busy": False,
     }
 
     await state.set_state(AddAccountTdataState.waiting_zip)
@@ -4047,16 +4393,107 @@ async def cb_add_tdata(callback: CallbackQuery, state: FSMContext) -> None:
     if user_id == cfg.owner_id:
         prompt_text = (
             "📁 <b>Загрузка архива tdata (.zip)</b>\n\n"
-            "Отправьте <code>.zip</code> архив, содержащий папку <code>tdata</code>.\n"
-            "👑 Вы можете отправить сразу несколько архивов:"
+            "Отправьте <code>.zip</code> архив(ы), содержащие папку <code>tdata</code>.\n"
+            "👑 Вы можете отправить любое количество архивов за один раз:"
         )
     else:
+        if limit is not None:
+            remaining = max(0, limit - current)
+            slots_note = f" (свободно слотов: <b>{remaining}</b> из {limit})"
+        else:
+            slots_note = ""
         prompt_text = (
             "📁 <b>Загрузка архива tdata (.zip)</b>\n\n"
-            "Отправьте один <code>.zip</code> архив, содержащий папку <code>tdata</code> "
-            "(по одному архиву за раз):"
+            "Отправьте <code>.zip</code> архив(ы), содержащие папку <code>tdata</code>.\n"
+            f"📦 Вы можете загружать <b>до {USER_TDATA_MAX_BATCH} <code>.zip</code> архивов</b> "
+            f"за один раз{slots_note}:"
         )
     await safe_edit_or_send(callback, prompt_text, reply_markup=cancel_kb("add"))
+
+
+@router.callback_query(F.data.startswith("tdata:limit_ok:"))
+async def cb_tdata_limit_ok(
+    callback: CallbackQuery, state: FSMContext, bot: Bot
+) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    username = callback.from_user.username
+    token = callback.data.split(":", 2)[2]
+
+    docs_to_process: list[dict[str, Any]] = []
+    status_msg: Optional[Message] = callback.message
+    no_slots_text: Optional[str] = None
+    stale = False
+
+    async with get_upload_lock(user_id):
+        sess = active_tdata_sessions.get(user_id)
+        if not sess or sess.get("token") != token or not sess.get("awaiting_confirm"):
+            stale = True
+        else:
+            pending = list(sess.get("pending_docs") or [])
+            allowed, current, limit = await storage.can_add_account(user_id, username)
+            if user_id != cfg.owner_id and limit is not None:
+                free_slots = max(0, limit - current)
+                if free_slots <= 0:
+                    active_tdata_sessions.pop(user_id, None)
+                    no_slots_text = (
+                        f"⚠️ <b>Достигнут лимит аккаунтов ({current}/{limit}).</b>\n"
+                        "Свободных мест для загрузки больше нет."
+                    )
+                else:
+                    docs_to_process = pending[:free_slots]
+                    sess["awaiting_confirm"] = False
+                    sess["processing"] = True
+                    status_msg = sess.get("status_msg") or callback.message
+            else:
+                docs_to_process = pending
+                sess["awaiting_confirm"] = False
+                sess["processing"] = True
+                status_msg = sess.get("status_msg") or callback.message
+
+    if stale:
+        await callback.answer("Запрос устарел. Начните загрузку заново.", show_alert=True)
+        return
+
+    if no_slots_text:
+        await state.clear()
+        await callback.answer("Свободных мест не осталось.", show_alert=True)
+        await safe_edit_or_send(callback, no_slots_text, reply_markup=back_to_menu_kb())
+        return
+
+    await callback.answer("Начинаю загрузку...")
+    chat_id = callback.message.chat.id if callback.message else user_id
+    await _process_tdata_batch(
+        user_id=user_id,
+        username=username,
+        chat_id=chat_id,
+        bot=bot,
+        state=state,
+        status_msg=status_msg,
+        docs_to_process=docs_to_process,
+        token=token,
+    )
+
+
+@router.callback_query(F.data.startswith("tdata:limit_cancel:"))
+async def cb_tdata_limit_cancel(callback: CallbackQuery, state: FSMContext) -> None:
+    if not callback.from_user:
+        return
+    user_id = callback.from_user.id
+    token = callback.data.split(":", 2)[2]
+    async with get_upload_lock(user_id):
+        sess = active_tdata_sessions.get(user_id)
+        if sess and sess.get("token") == token:
+            active_tdata_sessions.pop(user_id, None)
+    await state.clear()
+    await callback.answer("Действие отменено.")
+    await safe_edit_or_send(
+        callback,
+        "❌ <b>Загрузка архивов tdata отменена.</b>",
+        reply_markup=retry_action_kb("add:tdata", retry_text="📁 Загрузить tdata снова"),
+    )
 
 
 @router.message(AddAccountTdataState.waiting_zip, F.document)
@@ -4092,79 +4529,65 @@ async def handle_tdata_zip_upload(
         if not sess or sess.get("token") != token:
             return
 
-        if sess.get("done"):
-            if not sess.get("warned"):
-                sess["warned"] = True
+        if sess.get("processing") or sess.get("awaiting_confirm"):
+            if not sess.get("warned_busy"):
+                sess["warned_busy"] = True
                 await message.answer(
-                    "⚠️ За один раз можно загрузить только один архив <code>tdata</code>. "
-                    "Для следующего аккаунта нажмите «🔄 Добавить ещё раз».",
-                    reply_markup=back_to_menu_kb(),
+                    "⚠️ Текущая пачка архивов уже обрабатывается или ожидает подтверждения.",
                 )
             return
 
-        if user_id != cfg.owner_id:
-            sess["done"] = True
-
-        lic = await check_user_access_msg(message)
-        if lic is None:
-            active_tdata_sessions.pop(user_id, None)
-            await state.clear()
+        is_owner = user_id == cfg.owner_id
+        if not is_owner and len(sess["docs"]) >= USER_TDATA_MAX_BATCH:
+            if not sess.get("warned_batch_limit"):
+                sess["warned_batch_limit"] = True
+                await message.answer(
+                    f"⚠️ За один раз можно загрузить максимум <b>{USER_TDATA_MAX_BATCH}</b> "
+                    "архивов <code>tdata (.zip)</code>. Приняты первые 5, остальные пропущены.",
+                )
             return
 
-        job_dir = cfg.tmp_dir / f"tdata_{user_id}_{uuid.uuid4().hex}"
-        job_dir.mkdir(parents=True, exist_ok=True)
-        zip_path = job_dir / "tdata.zip"
-        out_session_path = job_dir / "converted.session"
-        fname_esc = html.escape(doc.file_name or "tdata.zip")
-
-        wait_msg = await message.answer(
-            f"⏳ Распаковываю tdata (<code>{fname_esc}</code>) и конвертирую в сессию..."
+        sess["docs"].append(
+            {
+                "doc": doc,
+                "file_name": doc.file_name or "tdata.zip",
+            }
         )
-        try:
-            await asyncio.wait_for(bot.download(doc, destination=zip_path), timeout=60)
-            profile = await asyncio.wait_for(
-                tg_manager.convert_tdata_zip_to_session(
-                    zip_path, job_dir, out_session_path
-                ),
-                timeout=45,
+
+        if sess.get("status_msg") is None:
+            sess["status_msg"] = await message.answer("⏳ Получаю архивы tdata...")
+
+        prev_task = sess.get("debounce_task")
+        if prev_task is not None and not prev_task.done():
+            prev_task.cancel()
+
+        delay = (
+            0.05
+            if (not is_owner and len(sess["docs"]) >= USER_TDATA_MAX_BATCH)
+            else 1.2
+        )
+        sess["debounce_task"] = asyncio.create_task(
+            _flush_tdata_batch(
+                user_id=user_id,
+                username=message.from_user.username,
+                chat_id=message.chat.id,
+                bot=bot,
+                state=state,
+                token=token,
+                delay=delay,
             )
-            actual_session = (
-                out_session_path
-                if out_session_path.exists()
-                else out_session_path.with_suffix(".session")
-            )
-            await _finalize_account_save(
-                message,
-                state,
-                wait_msg,
-                actual_session,
-                profile,
-                retry_callback="add:tdata",
-                clear_state=True,
-                cleanup_work_dir=False,
-            )
-        except asyncio.TimeoutError:
-            logger.warning("Timed out importing tdata zip for user %s", user_id)
-            await state.clear()
-            await wait_msg.edit_text(
-                f"⏱ <b>Таймаут при импорте tdata (<code>{fname_esc}</code>):</b>\n"
-                "Сервер Telegram не ответил вовремя. Попробуйте ещё раз.",
-                reply_markup=retry_action_kb("add:tdata"),
-            )
-        except Exception as exc:
-            logger.exception("Error importing tdata zip for user %s", user_id)
-            await state.clear()
-            await wait_msg.edit_text(
-                f"❌ <b>Ошибка импорта tdata (<code>{fname_esc}</code>):</b>\n"
-                f"{html.escape(str(exc))}",
-                reply_markup=retry_action_kb("add:tdata"),
-            )
-        finally:
-            shutil.rmtree(job_dir, ignore_errors=True)
+        )
 
 
 @router.message(AddAccountTdataState.waiting_zip)
 async def handle_tdata_zip_invalid(message: Message) -> None:
+    if message.from_user:
+        sess = active_tdata_sessions.get(message.from_user.id)
+        if sess and sess.get("awaiting_confirm"):
+            await message.answer(
+                "⚠️ Подтвердите или отмените загрузку с помощью кнопок выше.",
+            )
+            return
     await message.answer(
         "⚠️ Ожидается <code>.zip</code> архив с папкой <code>tdata</code>. Отправьте файл или нажмите «Отмена».",
         reply_markup=cancel_kb("add"),
