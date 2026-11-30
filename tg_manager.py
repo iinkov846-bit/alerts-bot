@@ -21,6 +21,7 @@ from opentele.tl import TelegramClient as OpenTeleClient
 from telethon import TelegramClient
 from telethon.crypto import AES as TelethonAES, AuthKey
 from telethon.errors import (
+    AuthKeyDuplicatedError,
     AuthKeyUnregisteredError,
     FloodWaitError,
     PasswordHashInvalidError,
@@ -29,8 +30,11 @@ from telethon.errors import (
     PhoneNumberBannedError,
     PhoneNumberInvalidError,
     RPCError,
+    SessionExpiredError,
     SessionPasswordNeededError,
+    SessionRevokedError,
     UserDeactivatedBanError,
+    UserDeactivatedError,
 )
 from telethon.password import compute_check
 from telethon.sessions import SQLiteSession, StringSession
@@ -612,6 +616,25 @@ class TgManager:
             cols,
         )
 
+    @staticmethod
+    def _format_tg_auth_error(exc: BaseException, source: str = "сессии") -> str:
+        if isinstance(exc, AuthKeyDuplicatedError):
+            return (
+                f"Ключ {source} аннулирован Telegram "
+                "(одновременное использование с разных IP-адресов)."
+            )
+        if isinstance(exc, SessionRevokedError):
+            return f"Сессия {source} была завершена (отозвана на другом устройстве)."
+        if isinstance(exc, SessionExpiredError):
+            return f"Срок действия {source} истёк."
+        if isinstance(exc, (UserDeactivatedBanError, UserDeactivatedError)):
+            return f"Аккаунт {source} заблокирован или удалён Telegram."
+        if isinstance(exc, AuthKeyUnregisteredError):
+            return f"Сессия {source} не авторизована (выход выполнен или ключ удалён)."
+        if isinstance(exc, FloodWaitError):
+            return f"Слишком много запросов к Telegram (FloodWait {exc.seconds} сек.). Повторите позже."
+        return f"Ошибка проверки {source}: {exc}"
+
     async def validate_session_and_json(
         self, session_path: Path, json_path: Path
     ) -> dict[str, Any]:
@@ -628,18 +651,23 @@ class TgManager:
         client = build_client(session_path, api_params)
         try:
             await client.connect()
-            authorized = await client.is_user_authorized()
-            if not authorized:
+            me = await client.get_me()
+            if me is None:
                 raise ValueError(
                     "Сессия не авторизована или была сброшена. Аккаунт не добавлен."
                 )
-            me = await client.get_me()
-            if me is None:
-                raise ValueError("Не удалось получить профиль пользователя из сессии.")
             two_fa = raw_json.get("twoFA") or raw_json.get("twofa") or raw_json.get("password")
             return build_profile_metadata(me, api_params, two_fa=two_fa, extra=raw_json)
-        except (AuthKeyUnregisteredError, UserDeactivatedBanError) as exc:
-            raise ValueError("Сессия недействительна или аккаунт заблокирован.") from exc
+        except (
+            AuthKeyDuplicatedError,
+            AuthKeyUnregisteredError,
+            SessionRevokedError,
+            SessionExpiredError,
+            UserDeactivatedBanError,
+            UserDeactivatedError,
+            FloodWaitError,
+        ) as exc:
+            raise ValueError(self._format_tg_auth_error(exc, "из .session")) from exc
         finally:
             await client.disconnect()
 
@@ -793,7 +821,9 @@ class TgManager:
         return int(user_id), int(main_dc_id), auth_key
 
     @classmethod
-    def _extract_tdata_auth_fallback(cls, tdata_dir: Path) -> tuple[int, int, bytes]:
+    def _extract_tdata_auth_fallback_all(
+        cls, tdata_dir: Path
+    ) -> list[tuple[int, int, bytes]]:
         key_candidates = [
             tdata_dir / "key_datas",
             tdata_dir / "key_data",
@@ -858,6 +888,8 @@ class TgManager:
                     if stem not in stems:
                         stems.append(stem)
 
+        results: list[tuple[int, int, bytes]] = []
+        seen_keys: set[bytes] = set()
         for stem in stems:
             for suffix in ("s", "", "1", "0"):
                 acc_file = tdata_dir / f"{stem}{suffix}"
@@ -870,36 +902,47 @@ class TgManager:
                 except Exception:
                     continue
 
+                parsed: Optional[tuple[int, int, bytes]] = None
                 # 1. Прямая проверка первого блока (dbiMtpAuthorization = 75)
                 if len(plain) >= 8 and struct.unpack_from(">I", plain, 0)[0] == 75:
                     try:
                         blob, _ = cls._read_qt_bytes(plain, 4)
                         parsed = cls._parse_mtp_auth_blob(blob)
-                        if parsed is not None:
-                            return parsed
                     except Exception:
-                        pass
+                        parsed = None
 
                 # 2. Поиск блока dbiMtpAuthorization (0x0000004B) в потоке,
                 #    если перед ним есть новые или нестандартные dbi-блоки
-                marker = b"\x00\x00\x00\x4b"
-                search_from = 0
-                while True:
-                    idx = plain.find(marker, search_from)
-                    if idx == -1 or idx + 8 > len(plain):
-                        break
-                    blob_len = struct.unpack_from(">I", plain, idx + 4)[0]
-                    if 272 <= blob_len <= len(plain) - (idx + 8):
-                        candidate = plain[idx + 8 : idx + 8 + blob_len]
-                        parsed = cls._parse_mtp_auth_blob(candidate)
-                        if parsed is not None:
-                            return parsed
-                    search_from = idx + 1
+                if parsed is None:
+                    marker = b"\x00\x00\x00\x4b"
+                    search_from = 0
+                    while True:
+                        idx = plain.find(marker, search_from)
+                        if idx == -1 or idx + 8 > len(plain):
+                            break
+                        blob_len = struct.unpack_from(">I", plain, idx + 4)[0]
+                        if 272 <= blob_len <= len(plain) - (idx + 8):
+                            candidate = plain[idx + 8 : idx + 8 + blob_len]
+                            parsed = cls._parse_mtp_auth_blob(candidate)
+                            if parsed is not None:
+                                break
+                        search_from = idx + 1
 
-        raise ValueError(
-            "Не удалось загрузить аккаунт из tdata: в архиве нет активной сессии, "
-            "папка tdata повреждена или защищена локальным код-паролем."
-        )
+                if parsed is not None and parsed[2] not in seen_keys:
+                    seen_keys.add(parsed[2])
+                    results.append(parsed)
+                    break
+
+        if not results:
+            raise ValueError(
+                "Не удалось загрузить аккаунт из tdata: в архиве нет активной сессии, "
+                "папка tdata повреждена или защищена локальным код-паролем."
+            )
+        return results
+
+    @classmethod
+    def _extract_tdata_auth_fallback(cls, tdata_dir: Path) -> tuple[int, int, bytes]:
+        return cls._extract_tdata_auth_fallback_all(tdata_dir)[0]
 
     @staticmethod
     def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
@@ -914,6 +957,16 @@ class TgManager:
                 if target != dest_resolved and dest_resolved not in target.parents:
                     raise ValueError("Архив содержит небезопасный путь.")
             zf.extractall(dest_dir)
+
+    @staticmethod
+    def _unlink_session_files(session_path: Path) -> None:
+        for sidecar in (
+            session_path,
+            Path(f"{session_path}-journal"),
+            Path(f"{session_path}-wal"),
+            Path(f"{session_path}-shm"),
+        ):
+            sidecar.unlink(missing_ok=True)
 
     async def convert_tdata_zip_to_session(
         self, zip_path: Path, work_dir: Path, out_session_path: Path
@@ -944,6 +997,7 @@ class TgManager:
                 sub.mkdir(parents=True, exist_ok=True)
                 self._safe_extract_zip(nz, sub)
             tdata_dir = self._find_tdata_dir(nested_dir)
+
         api = API.TelegramDesktop.Generate()
         api_params = {
             "app_id": int(api.api_id),
@@ -958,6 +1012,7 @@ class TgManager:
 
         client: Optional[TelegramClient] = None
         opentele_error: Optional[BaseException] = None
+        last_auth_error: Optional[BaseException] = None
 
         try:
             tdesk = TDesktop(str(tdata_dir))
@@ -970,7 +1025,33 @@ class TgManager:
         except (Exception, OpenTeleException) as exc:
             opentele_error = exc
 
-        if client is None:
+        if client is not None:
+            try:
+                await client.connect()
+                me = await client.get_me()
+                if me is not None:
+                    return build_profile_metadata(me, api_params, two_fa=None)
+                last_auth_error = ValueError("Сессия из tdata не авторизована или устарела.")
+            except (
+                AuthKeyDuplicatedError,
+                AuthKeyUnregisteredError,
+                SessionRevokedError,
+                SessionExpiredError,
+                UserDeactivatedBanError,
+                UserDeactivatedError,
+                FloodWaitError,
+            ) as exc:
+                last_auth_error = exc
+                logger.warning(
+                    "opentele tdata session failed auth check (%s: %s)",
+                    type(exc).__name__,
+                    exc,
+                )
+            finally:
+                await client.disconnect()
+
+        # Fallback: прямое извлечение всех доступных аккаунтов/ключей из tdata
+        if opentele_error is not None:
             entries = sorted(p.name for p in tdata_dir.iterdir())[:30]
             logger.warning(
                 "opentele TDesktop failed (%s); using native tdata fallback on %s (files=%s)",
@@ -978,27 +1059,62 @@ class TgManager:
                 tdata_dir,
                 entries,
             )
-            _, main_dc_id, auth_key_bytes = self._extract_tdata_auth_fallback(tdata_dir)
+
+        try:
+            candidates = self._extract_tdata_auth_fallback_all(tdata_dir)
+        except ValueError:
+            if last_auth_error is not None:
+                if isinstance(last_auth_error, ValueError):
+                    raise last_auth_error
+                raise ValueError(
+                    self._format_tg_auth_error(last_auth_error, "из tdata")
+                ) from last_auth_error
+            raise
+
+        for _, main_dc_id, auth_key_bytes in candidates:
+            self._unlink_session_files(out_session_path)
             ip, port = _PRODUCTION_DC_HOSTS.get(main_dc_id, _PRODUCTION_DC_HOSTS[2])
             session = SQLiteSession(str(out_session_path))
             session.set_dc(main_dc_id, ip, port)
             session.auth_key = AuthKey(data=auth_key_bytes)
             session.save()
             session.close()
-            client = build_client(out_session_path, api_params)
+            fb_client = build_client(out_session_path, api_params)
+            try:
+                await fb_client.connect()
+                me = await fb_client.get_me()
+                if me is not None:
+                    return build_profile_metadata(me, api_params, two_fa=None)
+                if last_auth_error is None:
+                    last_auth_error = ValueError(
+                        "Сессия из tdata не авторизована или устарела."
+                    )
+            except (
+                AuthKeyDuplicatedError,
+                AuthKeyUnregisteredError,
+                SessionRevokedError,
+                SessionExpiredError,
+                UserDeactivatedBanError,
+                UserDeactivatedError,
+                FloodWaitError,
+            ) as exc:
+                last_auth_error = exc
+                logger.warning(
+                    "fallback tdata candidate (dc=%s) failed auth check (%s: %s)",
+                    main_dc_id,
+                    type(exc).__name__,
+                    exc,
+                )
+            finally:
+                await fb_client.disconnect()
 
-        try:
-            await client.connect()
-            if not await client.is_user_authorized():
-                raise ValueError("Сессия из tdata не авторизована или устарела.")
-            me = await client.get_me()
-            if me is None:
-                raise ValueError("Не удалось получить данные профиля из tdata.")
-            return build_profile_metadata(me, api_params, two_fa=None)
-        except (AuthKeyUnregisteredError, UserDeactivatedBanError) as exc:
-            raise ValueError("Сессия из tdata недействительна или аккаунт заблокирован.") from exc
-        finally:
-            await client.disconnect()
+        if last_auth_error is not None:
+            if isinstance(last_auth_error, ValueError):
+                raise last_auth_error
+            raise ValueError(
+                self._format_tg_auth_error(last_auth_error, "из tdata")
+            ) from last_auth_error
+        raise ValueError("Сессия из tdata не авторизована или устарела.")
 
     async def export_session_to_tdata_zip(
         self,
