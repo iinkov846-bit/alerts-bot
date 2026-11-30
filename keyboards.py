@@ -69,6 +69,19 @@ def back_to_menu_kb() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
+def retry_action_kb(
+    retry_callback: str, retry_text: str = "🔄 Попробовать снова"
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text=retry_text, callback_data=retry_callback)
+    )
+    builder.row(
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main")
+    )
+    return builder.as_markup()
+
+
 def empty_accounts_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(

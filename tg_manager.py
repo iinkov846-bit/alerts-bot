@@ -55,7 +55,8 @@ from telethon.tl.functions.contacts import (
     UnblockRequest,
 )
 from telethon.tl.functions.messages import DeleteHistoryRequest
-from telethon.tl.types import InputUser, User
+from telethon.tl.functions.users import GetUsersRequest
+from telethon.tl.types import InputUser, InputUserSelf, User
 from telethon.tl.types.account import PasswordInputSettings
 
 logger = logging.getLogger("tg_account_manager")
@@ -201,6 +202,7 @@ def build_client(session_path: Path, meta: Optional[dict[str, Any]] = None) -> T
         connection_retries=2,
         request_retries=2,
         timeout=15,
+        flood_sleep_threshold=5,
     )
     _sanitize_client_types(client, params)
     return client
@@ -635,6 +637,22 @@ class TgManager:
             return f"Слишком много запросов к Telegram (FloodWait {exc.seconds} сек.). Повторите позже."
         return f"Ошибка проверки {source}: {exc}"
 
+    @staticmethod
+    async def _get_me_strict(client: TelegramClient) -> Optional[User]:
+        users = await client(GetUsersRequest([InputUserSelf()]))
+        if users and isinstance(users[0], User):
+            return users[0]
+        return await client.get_me()
+
+    @staticmethod
+    async def _safe_disconnect(client: Optional[TelegramClient]) -> None:
+        if client is None:
+            return
+        try:
+            await asyncio.wait_for(client.disconnect(), timeout=5)
+        except Exception:
+            pass
+
     async def validate_session_and_json(
         self, session_path: Path, json_path: Path
     ) -> dict[str, Any]:
@@ -650,14 +668,21 @@ class TgManager:
         api_params = extract_api_params(raw_json)
         client = build_client(session_path, api_params)
         try:
-            await client.connect()
-            me = await client.get_me()
+            async def _check() -> Optional[User]:
+                await client.connect()
+                return await self._get_me_strict(client)
+
+            me = await asyncio.wait_for(_check(), timeout=20)
             if me is None:
                 raise ValueError(
                     "Сессия не авторизована или была сброшена. Аккаунт не добавлен."
                 )
             two_fa = raw_json.get("twoFA") or raw_json.get("twofa") or raw_json.get("password")
             return build_profile_metadata(me, api_params, two_fa=two_fa, extra=raw_json)
+        except asyncio.TimeoutError as exc:
+            raise ValueError(
+                "Сервер Telegram не ответил вовремя (таймаут 20 сек.). Попробуйте снова."
+            ) from exc
         except (
             AuthKeyDuplicatedError,
             AuthKeyUnregisteredError,
@@ -669,7 +694,7 @@ class TgManager:
         ) as exc:
             raise ValueError(self._format_tg_auth_error(exc, "из .session")) from exc
         finally:
-            await client.disconnect()
+            await self._safe_disconnect(client)
 
     @staticmethod
     def _find_tdata_dir(extract_dir: Path) -> Path:
@@ -979,7 +1004,7 @@ class TgManager:
             shutil.rmtree(extract_dir, ignore_errors=True)
         extract_dir.mkdir(parents=True, exist_ok=True)
 
-        self._safe_extract_zip(zip_path, extract_dir)
+        await asyncio.to_thread(self._safe_extract_zip, zip_path, extract_dir)
 
         try:
             tdata_dir = self._find_tdata_dir(extract_dir)
@@ -995,7 +1020,7 @@ class TgManager:
             for idx, nz in enumerate(nested_zips[:5]):
                 sub = nested_dir / f"arc_{idx}"
                 sub.mkdir(parents=True, exist_ok=True)
-                self._safe_extract_zip(nz, sub)
+                await asyncio.to_thread(self._safe_extract_zip, nz, sub)
             tdata_dir = self._find_tdata_dir(nested_dir)
 
         api = API.TelegramDesktop.Generate()
@@ -1013,9 +1038,10 @@ class TgManager:
         client: Optional[TelegramClient] = None
         opentele_error: Optional[BaseException] = None
         last_auth_error: Optional[BaseException] = None
+        rejected_keys: set[bytes] = set()
 
         try:
-            tdesk = TDesktop(str(tdata_dir))
+            tdesk = await asyncio.to_thread(TDesktop, str(tdata_dir))
             if tdesk.isLoaded():
                 client = await tdesk.ToTelethon(
                     session=str(out_session_path),
@@ -1027,11 +1053,33 @@ class TgManager:
 
         if client is not None:
             try:
-                await client.connect()
-                me = await client.get_me()
+                client.flood_sleep_threshold = 5
+            except Exception:
+                pass
+            opentele_auth_key: Optional[bytes] = None
+            try:
+                ak = getattr(getattr(client, "session", None), "auth_key", None)
+                if ak is not None and getattr(ak, "key", None):
+                    opentele_auth_key = bytes(ak.key)
+            except Exception:
+                opentele_auth_key = None
+
+            try:
+                async def _check_opentele() -> Optional[User]:
+                    await client.connect()
+                    return await self._get_me_strict(client)
+
+                me = await asyncio.wait_for(_check_opentele(), timeout=18)
                 if me is not None:
                     return build_profile_metadata(me, api_params, two_fa=None)
                 last_auth_error = ValueError("Сессия из tdata не авторизована или устарела.")
+                if opentele_auth_key:
+                    rejected_keys.add(opentele_auth_key)
+            except asyncio.TimeoutError as exc:
+                last_auth_error = ValueError(
+                    "Сервер Telegram не ответил вовремя при проверке tdata."
+                )
+                logger.warning("opentele tdata session check timed out: %s", exc)
             except (
                 AuthKeyDuplicatedError,
                 AuthKeyUnregisteredError,
@@ -1042,13 +1090,22 @@ class TgManager:
                 FloodWaitError,
             ) as exc:
                 last_auth_error = exc
+                if opentele_auth_key:
+                    rejected_keys.add(opentele_auth_key)
                 logger.warning(
                     "opentele tdata session failed auth check (%s: %s)",
                     type(exc).__name__,
                     exc,
                 )
+            except Exception as exc:
+                last_auth_error = exc
+                logger.warning(
+                    "opentele tdata session unexpected error (%s: %s)",
+                    type(exc).__name__,
+                    exc,
+                )
             finally:
-                await client.disconnect()
+                await self._safe_disconnect(client)
 
         # Fallback: прямое извлечение всех доступных аккаунтов/ключей из tdata
         if opentele_error is not None:
@@ -1061,7 +1118,9 @@ class TgManager:
             )
 
         try:
-            candidates = self._extract_tdata_auth_fallback_all(tdata_dir)
+            candidates = await asyncio.to_thread(
+                self._extract_tdata_auth_fallback_all, tdata_dir
+            )
         except ValueError:
             if last_auth_error is not None:
                 if isinstance(last_auth_error, ValueError):
@@ -1072,6 +1131,8 @@ class TgManager:
             raise
 
         for _, main_dc_id, auth_key_bytes in candidates:
+            if auth_key_bytes in rejected_keys:
+                continue
             self._unlink_session_files(out_session_path)
             ip, port = _PRODUCTION_DC_HOSTS.get(main_dc_id, _PRODUCTION_DC_HOSTS[2])
             session = SQLiteSession(str(out_session_path))
@@ -1081,14 +1142,23 @@ class TgManager:
             session.close()
             fb_client = build_client(out_session_path, api_params)
             try:
-                await fb_client.connect()
-                me = await fb_client.get_me()
+                async def _check_fb() -> Optional[User]:
+                    await fb_client.connect()
+                    return await self._get_me_strict(fb_client)
+
+                me = await asyncio.wait_for(_check_fb(), timeout=18)
                 if me is not None:
                     return build_profile_metadata(me, api_params, two_fa=None)
                 if last_auth_error is None:
                     last_auth_error = ValueError(
                         "Сессия из tdata не авторизована или устарела."
                     )
+            except asyncio.TimeoutError:
+                if last_auth_error is None:
+                    last_auth_error = ValueError(
+                        "Сервер Telegram не ответил вовремя (таймаут). Попробуйте снова."
+                    )
+                logger.warning("fallback tdata candidate (dc=%s) timed out", main_dc_id)
             except (
                 AuthKeyDuplicatedError,
                 AuthKeyUnregisteredError,
@@ -1106,7 +1176,7 @@ class TgManager:
                     exc,
                 )
             finally:
-                await fb_client.disconnect()
+                await self._safe_disconnect(fb_client)
 
         if last_auth_error is not None:
             if isinstance(last_auth_error, ValueError):

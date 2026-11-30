@@ -56,6 +56,7 @@ from keyboards import (
     new_password_kb,
     pack_account_kb,
     reset_sessions_confirm_kb,
+    retry_action_kb,
     sessions_list_kb,
     skip_hint_kb,
     support_notify_kb,
@@ -4018,7 +4019,7 @@ async def handle_session_json_upload(
                 await state.clear()
                 await wait_msg.edit_text(
                     f"❌ <b>Ошибка проверки файлов:</b>\n{html.escape(str(exc))}",
-                    reply_markup=back_to_menu_kb(),
+                    reply_markup=retry_action_kb("add:files"),
                 )
                 return
 
@@ -4085,7 +4086,7 @@ async def handle_session_json_upload(
             await wait_msg.edit_text(
                 f"❌ <b>Ошибка проверки пары <code>{stem_esc}</code>:</b>\n"
                 f"{html.escape(str(exc))}",
-                reply_markup=back_to_menu_kb(),
+                reply_markup=retry_action_kb("add:files"),
             )
         finally:
             for sidecar in (
@@ -4212,9 +4213,12 @@ async def handle_tdata_zip_upload(
             f"⏳ Распаковываю tdata (<code>{fname_esc}</code>) и конвертирую в сессию..."
         )
         try:
-            await bot.download(doc, destination=zip_path)
-            profile = await tg_manager.convert_tdata_zip_to_session(
-                zip_path, job_dir, out_session_path
+            await asyncio.wait_for(bot.download(doc, destination=zip_path), timeout=60)
+            profile = await asyncio.wait_for(
+                tg_manager.convert_tdata_zip_to_session(
+                    zip_path, job_dir, out_session_path
+                ),
+                timeout=45,
             )
             actual_session = (
                 out_session_path
@@ -4231,13 +4235,21 @@ async def handle_tdata_zip_upload(
                 clear_state=True,
                 cleanup_work_dir=False,
             )
+        except asyncio.TimeoutError:
+            logger.warning("Timed out importing tdata zip for user %s", user_id)
+            await state.clear()
+            await wait_msg.edit_text(
+                f"⏱ <b>Таймаут при импорте tdata (<code>{fname_esc}</code>):</b>\n"
+                "Сервер Telegram не ответил вовремя. Попробуйте ещё раз.",
+                reply_markup=retry_action_kb("add:tdata"),
+            )
         except Exception as exc:
             logger.exception("Error importing tdata zip for user %s", user_id)
             await state.clear()
             await wait_msg.edit_text(
                 f"❌ <b>Ошибка импорта tdata (<code>{fname_esc}</code>):</b>\n"
                 f"{html.escape(str(exc))}",
-                reply_markup=back_to_menu_kb(),
+                reply_markup=retry_action_kb("add:tdata"),
             )
         finally:
             shutil.rmtree(job_dir, ignore_errors=True)
