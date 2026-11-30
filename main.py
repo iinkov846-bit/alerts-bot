@@ -391,15 +391,18 @@ async def show_account_card_cb(
 
     text = (
         "👤 <b>Карточка аккаунта</b>\n"
+        f"\n"
         f"▫️ 🪪 <b>Имя:</b> {full_name}\n"
         f"▫️ 🔗 <b>Юзернейм:</b> {username_str}\n"
         f"▫️ 🆔 <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n"
-        f"▫️ 📡 <b>Статус сессии:</b> {status_text}\n"
-        f"▫️ 💬 <b>Чатов:</b> {chats_str} | 👤 <b>Контактов:</b> {contacts_str}\n"
-        f"▫️ 📱 <b>Количество активных сессий:</b> {html.escape(sessions_count_str)}\n"
+        f"\n"
+        f"▫️ 📡 <b>Сессия:</b> {status_text}\n"
         f"▫️ 🕒 <b>Сессия бота активна:</b> {session_age_str}\n"
+        f"▫️ 📱 <b>Активных сессий:</b> {html.escape(sessions_count_str)}\n"
         f"▫️ 🛡 <b>СпамБлок:</b> {spb_display}\n"
+        f"▫️ 💬 <b>{chats_str}</b> | 📞 <b>{contacts_str}</b>\n"
         f"▫️ 📧 <b>Mail:</b> {mail_display} | 🔐 <b>2FA:</b> {twofa_display}\n"
+        f"\n"
         "👇 <i>Выберите действие:</i>"
     )
     await safe_edit_or_send(
