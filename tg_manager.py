@@ -1675,3 +1675,29 @@ class TgManager:
                 }
             finally:
                 await client.disconnect()
+
+    async def get_auth_key_hex(
+        self, session_path: Path, lock_key: str
+    ) -> dict[str, Any]:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            if not session_path.exists():
+                raise ValueError("Файл .session не найден на диске.")
+            session = SQLiteSession(str(session_path))
+            try:
+                auth_key = getattr(session, "auth_key", None)
+                key_bytes = (
+                    getattr(auth_key, "key", None) if auth_key is not None else None
+                )
+                if not key_bytes:
+                    raise ValueError(
+                        "Auth Key не найден в файле сессии (сессия не авторизована)."
+                    )
+                dc_id = int(getattr(session, "dc_id", 0) or 0)
+                return {
+                    "auth_key_hex": bytes(key_bytes).hex(),
+                    "dc_id": dc_id,
+                    "byte_len": len(key_bytes),
+                }
+            finally:
+                session.close()

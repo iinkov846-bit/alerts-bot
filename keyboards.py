@@ -84,11 +84,17 @@ def accounts_list_kb(
             first_name = first_name[:19] + "…"
         username = acc.get("username")
         tg_id = acc.get("user_id") or account_id
+        acc_label = acc.get("label")
+        color_prefix = ""
+        if acc_label == "red":
+            color_prefix = "🔴 "
+        elif acc_label == "green":
+            color_prefix = "🟢 "
 
         if username:
-            label = f"{first_name} | @{username} | {tg_id}"
+            label = f"{color_prefix}{first_name} | @{username} | {tg_id}"
         else:
-            label = f"{first_name} | {tg_id}"
+            label = f"{color_prefix}{first_name} | {tg_id}"
 
         builder.row(
             InlineKeyboardButton(
@@ -168,12 +174,12 @@ def account_card_kb(
 
     builder.row(
         InlineKeyboardButton(
-            text="📦 .session + .json",
-            callback_data=f"acc:export:{account_id}:{page}",
+            text="📦 Упаковать аккаунт",
+            callback_data=f"acc:pack:{account_id}:{page}",
         ),
         InlineKeyboardButton(
-            text="📁 Скачать tdata",
-            callback_data=f"acc:tdata:{account_id}:{page}",
+            text="🏷 Добавить метку",
+            callback_data=f"acc:label:{account_id}:{page}",
         ),
     )
     builder.row(
@@ -235,6 +241,67 @@ def clear_contacts_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarku
         InlineKeyboardButton(
             text="❌ Нет, отмена", callback_data=f"acc:view:{account_id}:{page}"
         )
+    )
+    return builder.as_markup()
+
+
+def pack_account_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="📦 .session + .json",
+            callback_data=f"acc:export:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="📁 TData",
+            callback_data=f"acc:tdata:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔑 Получить Auth Key (HEX)",
+            callback_data=f"acc:authkey:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 Назад", callback_data=f"acc:view:{account_id}:{page}"
+        ),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def account_label_kb(
+    account_id: str, page: int, current_label: Optional[str] = None
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    red_text = "🔴 Красная ✅" if current_label == "red" else "🔴 Красная"
+    green_text = "🟢 Зелёная ✅" if current_label == "green" else "🟢 Зелёная"
+    builder.row(
+        InlineKeyboardButton(
+            text=red_text,
+            callback_data=f"acc:setlabel:{account_id}:{page}:red",
+        ),
+        InlineKeyboardButton(
+            text=green_text,
+            callback_data=f"acc:setlabel:{account_id}:{page}:green",
+        ),
+    )
+    if current_label in ("red", "green"):
+        builder.row(
+            InlineKeyboardButton(
+                text="⚪ Убрать метку",
+                callback_data=f"acc:setlabel:{account_id}:{page}:none",
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 Назад", callback_data=f"acc:view:{account_id}:{page}"
+        ),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
     )
     return builder.as_markup()
 
