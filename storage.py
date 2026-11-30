@@ -475,7 +475,8 @@ class LocalStorage:
             meta.setdefault("first_name", "Без имени")
             meta.setdefault("username", None)
             meta.setdefault("phone", "")
-            meta.setdefault("label", None)
+            meta.setdefault("spamblock_status", None)
+            meta.setdefault("spamblock_has", None)
             meta.setdefault("added_at", int(session_file.stat().st_mtime))
             accounts.append(meta)
 
@@ -500,7 +501,8 @@ class LocalStorage:
         meta.setdefault("first_name", "Без имени")
         meta.setdefault("username", None)
         meta.setdefault("phone", "")
-        meta.setdefault("label", None)
+        meta.setdefault("spamblock_status", None)
+        meta.setdefault("spamblock_has", None)
         return meta
 
     def save_account(

@@ -27,7 +27,6 @@ from config import Config, load_config
 from keyboards import (
     access_denied_kb,
     account_card_kb,
-    account_label_kb,
     accounts_list_kb,
     add_method_kb,
     admin_cancel_kb,
@@ -79,6 +78,7 @@ from storage import LocalStorage
 from tg_manager import (
     AccountLockManager,
     TgManager,
+    classify_spamblock,
     generate_desktop_api_dict,
     generate_qr_png_bytes,
     normalize_phone,
@@ -241,6 +241,47 @@ async def show_accounts_list_cb(
         )
         return
 
+    page_size = 5
+    total_pages = max(1, (len(accounts) + page_size - 1) // page_size)
+    safe_page = max(0, min(page, total_pages - 1))
+    chunk = accounts[safe_page * page_size : (safe_page + 1) * page_size]
+
+    missing_spb = [
+        acc
+        for acc in chunk
+        if acc.get("spamblock_has") is None
+        and acc.get("spamblock_status") != "⚪ Недоступно"
+        and classify_spamblock(acc.get("spamblock_status")) is None
+    ]
+    if missing_spb:
+        await safe_edit_or_send(
+            callback,
+            "📋 <b>Список аккаунтов</b>\n\n⏳ Автоматически проверяю статус спамблока...",
+        )
+
+        async def _refresh_spb(acc_item: dict[str, Any]) -> None:
+            aid = str(acc_item["account_id"])
+            sess_path, _ = storage.get_account_paths(user_id, aid)
+            if not sess_path.exists():
+                return
+            try:
+                info = await asyncio.wait_for(
+                    tg_manager.check_account_status(
+                        sess_path,
+                        acc_item,
+                        f"{user_id}:{aid}",
+                        include_spamblock=True,
+                    ),
+                    timeout=10,
+                )
+                if info.get("updates"):
+                    storage.update_account_metadata(user_id, aid, info["updates"])
+            except Exception:
+                pass
+
+        await asyncio.gather(*(_refresh_spb(item) for item in missing_spb))
+        accounts = storage.list_user_accounts(user_id)
+
     text = (
         f"📋 <b>Список аккаунтов</b> (всего: {len(accounts)})\n\n"
         "Выберите нужный аккаунт для управления:"
@@ -248,7 +289,7 @@ async def show_accounts_list_cb(
     await safe_edit_or_send(
         callback,
         text,
-        reply_markup=accounts_list_kb(accounts, page=page, page_size=5),
+        reply_markup=accounts_list_kb(accounts, page=safe_page, page_size=page_size),
     )
 
 
@@ -311,21 +352,12 @@ async def show_account_card_cb(
     else:
         email_line = "📧 <b>Почта восстановления:</b> неизвестно"
 
-    acc_label = acc.get("label")
-    if acc_label == "red":
-        label_line = "🏷 <b>Метка:</b> 🔴 Красная\n"
-    elif acc_label == "green":
-        label_line = "🏷 <b>Метка:</b> 🟢 Зелёная\n"
-    else:
-        label_line = ""
-
     text = (
         "👤 <b>Карточка аккаунта</b>\n"
         "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄\n"
         f"🪪 <b>Имя:</b> {full_name}\n"
         f"🔗 <b>Юзернейм:</b> {username_str}\n"
-        f"🆔 <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n"
-        f"{label_line}\n"
+        f"🆔 <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n\n"
         f"📡 <b>Статус сессии:</b> {status_text}\n"
         f"📱 <b>Активные сессии:</b> <b>{html.escape(sessions_count_str)}</b>\n"
         f"🕒 <b>Сессия бота активна:</b> {session_age_str}\n"
@@ -2288,88 +2320,6 @@ async def cb_acc_authkey(callback: CallbackQuery) -> None:
         callback,
         text,
         reply_markup=back_to_account_kb(account_id, page),
-    )
-
-
-@router.callback_query(F.data.startswith("acc:label:"))
-async def cb_acc_label(callback: CallbackQuery) -> None:
-    lic = await check_user_access_cb(callback)
-    if lic is None:
-        return
-    parts = callback.data.split(":")
-    if len(parts) != 4:
-        return
-    _, _, account_id, page_raw = parts
-    page = int(page_raw) if page_raw.isdigit() else 0
-    user_id = callback.from_user.id
-
-    acc = storage.get_account(user_id, account_id)
-    if acc is None:
-        await callback.answer("Аккаунт не найден.", show_alert=True)
-        await show_accounts_list_cb(callback, user_id, page)
-        return
-
-    current_label = acc.get("label")
-    if current_label == "red":
-        status_str = "🔴 Красная"
-    elif current_label == "green":
-        status_str = "🟢 Зелёная"
-    else:
-        status_str = "⚪ Не установлена"
-
-    await callback.answer()
-    await safe_edit_or_send(
-        callback,
-        "🏷 <b>Метка аккаунта</b>\n\n"
-        f"Текущая метка: <b>{status_str}</b>\n\n"
-        "Выберите цвет метки — аккаунт будет подсвечен выбранным цветом в разделе <b>📋 Список аккаунтов</b>:",
-        reply_markup=account_label_kb(account_id, page, current_label=current_label),
-    )
-
-
-@router.callback_query(F.data.startswith("acc:setlabel:"))
-async def cb_acc_setlabel(callback: CallbackQuery) -> None:
-    lic = await check_user_access_cb(callback)
-    if lic is None:
-        return
-    parts = callback.data.split(":")
-    if len(parts) != 5:
-        return
-    _, _, account_id, page_raw, color = parts
-    page = int(page_raw) if page_raw.isdigit() else 0
-    user_id = callback.from_user.id
-
-    if color not in ("red", "green", "none"):
-        return
-
-    acc = storage.get_account(user_id, account_id)
-    if acc is None:
-        await callback.answer("Аккаунт не найден.", show_alert=True)
-        await show_accounts_list_cb(callback, user_id, page)
-        return
-
-    new_label: Optional[str] = None if color == "none" else color
-    lock = lock_manager.get_lock(f"{user_id}:{account_id}")
-    async with lock:
-        storage.update_account_metadata(user_id, account_id, {"label": new_label})
-
-    if new_label == "red":
-        toast = "🔴 Красная метка установлена!"
-        status_str = "🔴 Красная"
-    elif new_label == "green":
-        toast = "🟢 Зелёная метка установлена!"
-        status_str = "🟢 Зелёная"
-    else:
-        toast = "⚪ Метка убрана."
-        status_str = "⚪ Не установлена"
-
-    await callback.answer(toast)
-    await safe_edit_or_send(
-        callback,
-        "🏷 <b>Метка аккаунта</b>\n\n"
-        f"Текущая метка: <b>{status_str}</b>\n\n"
-        "Выберите цвет метки — аккаунт будет подсвечен выбранным цветом в разделе <b>📋 Список аккаунтов</b>:",
-        reply_markup=account_label_kb(account_id, page, current_label=new_label),
     )
 
 

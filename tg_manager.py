@@ -257,17 +257,38 @@ def validate_email_syntax(raw: str) -> str:
     return email
 
 
+def classify_spamblock(status_text: Optional[str]) -> Optional[bool]:
+    if not status_text:
+        return None
+    low = str(status_text).lower()
+    if "чист" in low:
+        return False
+    if "спамблок" in low or "заморожен" in low or "заблокирован" in low:
+        return True
+    return None
+
+
 def build_profile_metadata(
     me: Any,
     api_params: dict[str, Any],
     two_fa: Optional[str] = None,
     extra: Optional[dict[str, Any]] = None,
+    spamblock_status: Optional[str] = None,
 ) -> dict[str, Any]:
     phone_raw = getattr(me, "phone", None) or ""
     phone = f"+{phone_raw.lstrip('+')}" if phone_raw else ""
     meta: dict[str, Any] = {}
     if extra:
         meta.update(extra)
+    resolved_spb_status = (
+        spamblock_status
+        if spamblock_status is not None
+        else meta.get("spamblock_status")
+    )
+    resolved_spb_has = classify_spamblock(resolved_spb_status)
+    if resolved_spb_has is None and isinstance(meta.get("spamblock_has"), bool):
+        resolved_spb_has = meta["spamblock_has"]
+
     meta.update(
         {
             "user_id": int(me.id),
@@ -284,6 +305,8 @@ def build_profile_metadata(
             "lang_code": api_params["lang_code"],
             "system_lang_code": api_params["system_lang_code"],
             "lang_pack": api_params.get("lang_pack", "tdesktop"),
+            "spamblock_status": resolved_spb_status,
+            "spamblock_has": resolved_spb_has,
         }
     )
     return meta
@@ -381,7 +404,10 @@ class TgManager:
             me = await client.get_me()
             if me is None:
                 raise ValueError("Не удалось получить данные аккаунта после входа.")
-            profile = build_profile_metadata(me, api_meta, two_fa=None)
+            spb_status = await self._check_spamblock_best_effort(client)
+            profile = build_profile_metadata(
+                me, api_meta, two_fa=None, spamblock_status=spb_status
+            )
             return {"status": "ok", "profile": profile}
         finally:
             await client.disconnect()
@@ -407,7 +433,10 @@ class TgManager:
             me = await client.get_me()
             if me is None:
                 raise ValueError("Не удалось получить данные аккаунта после ввода 2FA.")
-            profile = build_profile_metadata(me, api_meta, two_fa=password)
+            spb_status = await self._check_spamblock_best_effort(client)
+            profile = build_profile_metadata(
+                me, api_meta, two_fa=password, spamblock_status=spb_status
+            )
             return {"status": "ok", "profile": profile}
         finally:
             await client.disconnect()
@@ -474,7 +503,10 @@ class TgManager:
                     raise ValueError(
                         "Не удалось получить данные аккаунта после QR-входа."
                     )
-                profile = build_profile_metadata(me, api_meta, two_fa=None)
+                spb_status = await self._check_spamblock_best_effort(client)
+                profile = build_profile_metadata(
+                    me, api_meta, two_fa=None, spamblock_status=spb_status
+                )
                 return {"status": "ok", "profile": profile}
 
             return {"status": "expired"}
@@ -677,8 +709,15 @@ class TgManager:
                 raise ValueError(
                     "Сессия не авторизована или была сброшена. Аккаунт не добавлен."
                 )
+            spb_status = await self._check_spamblock_best_effort(client)
             two_fa = raw_json.get("twoFA") or raw_json.get("twofa") or raw_json.get("password")
-            return build_profile_metadata(me, api_params, two_fa=two_fa, extra=raw_json)
+            return build_profile_metadata(
+                me,
+                api_params,
+                two_fa=two_fa,
+                extra=raw_json,
+                spamblock_status=spb_status,
+            )
         except asyncio.TimeoutError as exc:
             raise ValueError(
                 "Сервер Telegram не ответил вовремя (таймаут 20 сек.). Попробуйте снова."
@@ -1071,7 +1110,10 @@ class TgManager:
 
                 me = await asyncio.wait_for(_check_opentele(), timeout=18)
                 if me is not None:
-                    return build_profile_metadata(me, api_params, two_fa=None)
+                    spb_status = await self._check_spamblock_best_effort(client)
+                    return build_profile_metadata(
+                        me, api_params, two_fa=None, spamblock_status=spb_status
+                    )
                 last_auth_error = ValueError("Сессия из tdata не авторизована или устарела.")
                 if opentele_auth_key:
                     rejected_keys.add(opentele_auth_key)
@@ -1148,7 +1190,10 @@ class TgManager:
 
                 me = await asyncio.wait_for(_check_fb(), timeout=18)
                 if me is not None:
-                    return build_profile_metadata(me, api_params, two_fa=None)
+                    spb_status = await self._check_spamblock_best_effort(fb_client)
+                    return build_profile_metadata(
+                        me, api_params, two_fa=None, spamblock_status=spb_status
+                    )
                 if last_auth_error is None:
                     last_auth_error = ValueError(
                         "Сессия из tdata не авторизована или устарела."
@@ -1307,7 +1352,9 @@ class TgManager:
             snippet = snippet[:57] + "..."
         return f"⚠️ {snippet}"
 
-    async def _check_spamblock(self, client: TelegramClient) -> str:
+    async def _check_spamblock(
+        self, client: TelegramClient, max_polls: int = 7
+    ) -> str:
         try:
             spambot = await client.get_input_entity("SpamBot")
             try:
@@ -1324,7 +1371,7 @@ class TgManager:
                     raise
 
             reply_msg = None
-            for _ in range(7):
+            for _ in range(max_polls):
                 await asyncio.sleep(0.5)
                 msgs = await client.get_messages(spambot, limit=3)
                 for m in msgs:
@@ -1351,6 +1398,19 @@ class TgManager:
             return f"⚠️ Ошибка проверки ({type(exc).__name__})"
         except Exception:
             return "⚠️ Не удалось проверить"
+
+    async def _check_spamblock_best_effort(
+        self, client: TelegramClient, timeout: float = 4.5
+    ) -> Optional[str]:
+        try:
+            status = await asyncio.wait_for(
+                self._check_spamblock(client, max_polls=6), timeout=timeout
+            )
+            if classify_spamblock(status) is not None:
+                return status
+        except Exception:
+            pass
+        return None
 
     @staticmethod
     def _format_session_age(date_created: Optional[datetime]) -> str:
@@ -1387,7 +1447,7 @@ class TgManager:
                     return {
                         "active": False,
                         "status_text": "🔴 Невалидна (разлогинена)",
-                        "updates": {},
+                        "updates": {"spamblock_status": "⚪ Недоступно"},
                         "has_password": None,
                         "has_recovery": None,
                         "email_unconfirmed_pattern": "",
@@ -1445,13 +1505,18 @@ class TgManager:
                 )
 
                 phone_raw = getattr(me, "phone", None) or ""
-                updates = {
+                updates: dict[str, Any] = {
                     "user_id": int(me.id),
                     "first_name": getattr(me, "first_name", None) or "Без имени",
                     "last_name": getattr(me, "last_name", None) or "",
                     "username": getattr(me, "username", None) or None,
                     "phone": f"+{phone_raw.lstrip('+')}" if phone_raw else meta.get("phone", ""),
                 }
+                if include_spamblock:
+                    spb_has = classify_spamblock(spamblock_status)
+                    if spb_has is not None:
+                        updates["spamblock_status"] = spamblock_status
+                        updates["spamblock_has"] = spb_has
                 return {
                     "active": True,
                     "status_text": "🟢 Активна",
@@ -1467,7 +1532,10 @@ class TgManager:
                 return {
                     "active": False,
                     "status_text": "⛔ Аккаунт заблокирован",
-                    "updates": {},
+                    "updates": {
+                        "spamblock_status": "⛔ Заблокирован",
+                        "spamblock_has": True,
+                    },
                     "has_password": None,
                     "has_recovery": None,
                     "email_unconfirmed_pattern": "",
@@ -1479,7 +1547,7 @@ class TgManager:
                 return {
                     "active": False,
                     "status_text": "🔴 Сессия завершена",
-                    "updates": {},
+                    "updates": {"spamblock_status": "⚪ Недоступно"},
                     "has_password": None,
                     "has_recovery": None,
                     "email_unconfirmed_pattern": "",

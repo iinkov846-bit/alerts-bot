@@ -108,21 +108,30 @@ def accounts_list_kb(
     for acc in chunk:
         account_id = str(acc["account_id"])
         first_name = str(acc.get("first_name") or "Без имени").strip()
-        if len(first_name) > 20:
-            first_name = first_name[:19] + "…"
+        if len(first_name) > 16:
+            first_name = first_name[:15] + "…"
         username = acc.get("username")
         tg_id = acc.get("user_id") or account_id
-        acc_label = acc.get("label")
-        color_prefix = ""
-        if acc_label == "red":
-            color_prefix = "🔴 "
-        elif acc_label == "green":
-            color_prefix = "🟢 "
+
+        spb_has = acc.get("spamblock_has")
+        if spb_has is None:
+            spb_text = str(acc.get("spamblock_status") or "").lower()
+            if "чист" in spb_text:
+                spb_has = False
+            elif any(w in spb_text for w in ("спамблок", "заморожен", "заблокирован")):
+                spb_has = True
+
+        if spb_has is True:
+            spb_badge = "🔴"
+        elif spb_has is False:
+            spb_badge = "🟡"
+        else:
+            spb_badge = "⚪"
 
         if username:
-            label = f"{color_prefix}{first_name} | @{username} | {tg_id}"
+            label = f"{first_name} | @{username} | {tg_id} | СПБ: {spb_badge}"
         else:
-            label = f"{color_prefix}{first_name} | {tg_id}"
+            label = f"{first_name} | {tg_id} | СПБ: {spb_badge}"
 
         builder.row(
             InlineKeyboardButton(
@@ -204,10 +213,6 @@ def account_card_kb(
         InlineKeyboardButton(
             text="📦 Упаковать аккаунт",
             callback_data=f"acc:pack:{account_id}:{page}",
-        ),
-        InlineKeyboardButton(
-            text="🏷 Добавить метку",
-            callback_data=f"acc:label:{account_id}:{page}",
         ),
     )
     builder.row(
@@ -293,38 +298,6 @@ def pack_account_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
             callback_data=f"acc:authkey:{account_id}:{page}",
         )
     )
-    builder.row(
-        InlineKeyboardButton(
-            text="🔙 Назад", callback_data=f"acc:view:{account_id}:{page}"
-        ),
-        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
-    )
-    return builder.as_markup()
-
-
-def account_label_kb(
-    account_id: str, page: int, current_label: Optional[str] = None
-) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    red_text = "🔴 Красная ✅" if current_label == "red" else "🔴 Красная"
-    green_text = "🟢 Зелёная ✅" if current_label == "green" else "🟢 Зелёная"
-    builder.row(
-        InlineKeyboardButton(
-            text=red_text,
-            callback_data=f"acc:setlabel:{account_id}:{page}:red",
-        ),
-        InlineKeyboardButton(
-            text=green_text,
-            callback_data=f"acc:setlabel:{account_id}:{page}:green",
-        ),
-    )
-    if current_label in ("red", "green"):
-        builder.row(
-            InlineKeyboardButton(
-                text="⚪ Убрать метку",
-                callback_data=f"acc:setlabel:{account_id}:{page}:none",
-            )
-        )
     builder.row(
         InlineKeyboardButton(
             text="🔙 Назад", callback_data=f"acc:view:{account_id}:{page}"
