@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import io
+import ipaddress
 import json
 import logging
 import os
@@ -8,6 +9,7 @@ import re
 import shutil
 import sqlite3
 import struct
+import urllib.request
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -256,6 +258,74 @@ def _sanitize_client_types(client: TelegramClient, params: dict[str, Any]) -> No
         init_req.lang_code = str(init_req.lang_code or params["lang_code"])
 
 
+_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_LIST_PREFIX_RE = re.compile(r"^\s*(?:\[\d+\]|\d+[.)]|[-*•])\s+")
+_SCHEME_PREFIX_WORD_RE = re.compile(r"^(socks5h?|socks4a?|https?)\s+(.+)$", re.IGNORECASE)
+
+
+def _is_valid_proxy_host(host: str) -> bool:
+    h = (host or "").strip()
+    if not h or any(c.isspace() for c in h) or any(c in h for c in "/?#@\"'\\"):
+        return False
+    bare = h[1:-1] if (h.startswith("[") and h.endswith("]")) else h
+    try:
+        ipaddress.ip_address(bare)
+        return True
+    except ValueError:
+        pass
+    if h.lower() == "localhost":
+        return True
+    if "." not in h or len(h) > 253:
+        return False
+    labels = h.split(".")
+    if any(not _HOST_LABEL_RE.match(lbl) for lbl in labels):
+        return False
+    if labels[-1].isdigit():
+        return False
+    return True
+
+
+def _parse_port_int(raw_port: Any) -> Optional[int]:
+    try:
+        p = int(str(raw_port).strip())
+        return p if 1 <= p <= 65535 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _default_port_for_scheme(raw_scheme: str) -> int:
+    s = (raw_scheme or "socks5").lower()
+    if s == "https":
+        return 443
+    if s == "http":
+        return 8080
+    return 1080
+
+
+def _split_host_port(addr: str, default_port: Optional[int] = None) -> tuple[str, Optional[int]]:
+    s = (addr or "").strip()
+    if not s:
+        return "", None
+    if s.startswith("["):
+        end_idx = s.find("]")
+        if end_idx != -1:
+            host = s[1:end_idx]
+            rest = s[end_idx + 1 :]
+            if rest.startswith(":"):
+                return host, _parse_port_int(rest[1:])
+            if not rest and default_port:
+                return host, default_port
+            return "", None
+    if ":" in s:
+        host_p, port_p = s.rsplit(":", 1)
+        port_val = _parse_port_int(port_p)
+        if port_val is not None and _is_valid_proxy_host(host_p):
+            return host_p.strip(), port_val
+    if default_port and _is_valid_proxy_host(s):
+        return s, default_port
+    return "", None
+
+
 def normalize_proxy_uri(raw: Any) -> Optional[str]:
     """Нормализует прокси (строку, список или dict) к виду scheme://[user:pass@]host:port."""
     if not raw:
@@ -276,16 +346,17 @@ def normalize_proxy_uri(raw: Any) -> Optional[str]:
         else:
             scheme = "socks5"
         host = str(raw[1] or "").strip()
-        try:
-            port = int(raw[2])
-        except (ValueError, TypeError):
+        port = _parse_port_int(raw[2]) or 0
+        if not port:
             return None
         if len(raw) >= 5 and raw[4] is not None:
             user = str(raw[4])
         if len(raw) >= 6 and raw[5] is not None:
             password = str(raw[5])
     elif isinstance(raw, dict):
-        ptype = str(raw.get("proxy_type") or raw.get("type") or raw.get("scheme") or "socks5").lower()
+        ptype = str(
+            raw.get("proxy_type") or raw.get("type") or raw.get("scheme") or "socks5"
+        ).lower()
         if ptype in ("3", "http", "https"):
             scheme = "http"
         elif ptype in ("1", "socks4"):
@@ -293,62 +364,105 @@ def normalize_proxy_uri(raw: Any) -> Optional[str]:
         else:
             scheme = "socks5"
         host = str(raw.get("addr") or raw.get("host") or raw.get("ip") or "").strip()
-        try:
-            port = int(raw.get("port") or 0)
-        except (ValueError, TypeError):
-            return None
+        port = _parse_port_int(raw.get("port")) or _default_port_for_scheme(ptype)
         user = str(raw.get("username") or raw.get("user") or "")
         password = str(raw.get("password") or raw.get("pass") or "")
     elif isinstance(raw, str):
-        text = raw.strip()
+        text = raw.strip().strip("\"'`")
+        text = _LIST_PREFIX_RE.sub("", text).strip()
+        if " #" in text:
+            text = text.split(" #", 1)[0].strip()
+        elif " //" in text:
+            text = text.split(" //", 1)[0].strip()
         if not text:
             return None
-        if "://" in text:
-            parsed = urlparse(text)
-            scheme = (parsed.scheme or "socks5").lower()
-            if scheme not in ("socks5", "socks4", "http", "https"):
+
+        raw_scheme = "socks5"
+        m_word = _SCHEME_PREFIX_WORD_RE.match(text)
+        if m_word:
+            raw_scheme = m_word.group(1).lower()
+            text = m_word.group(2).strip()
+        elif "://" in text:
+            s_part, rest = text.split("://", 1)
+            raw_scheme = s_part.lower().strip()
+            if raw_scheme not in ("socks5", "socks5h", "socks4", "socks4a", "http", "https"):
                 return None
-            if scheme == "https":
-                scheme = "http"
-            host = (parsed.hostname or "").strip()
-            try:
-                port = int(parsed.port or 0)
-            except ValueError:
-                return None
-            user = unquote(parsed.username) if parsed.username else ""
-            password = unquote(parsed.password) if parsed.password else ""
-        elif "@" in text:
-            auth_part, addr_part = text.rsplit("@", 1)
-            if ":" in addr_part:
-                host, port_s = addr_part.rsplit(":", 1)
-                try:
-                    port = int(port_s)
-                except ValueError:
-                    return None
-            if ":" in auth_part:
-                user, password = auth_part.split(":", 1)
-            else:
-                user = auth_part
+            text = rest.strip().rstrip("/")
+
+        if raw_scheme in ("http", "https"):
+            scheme = "http"
+        elif raw_scheme in ("socks4", "socks4a"):
+            scheme = "socks4"
         else:
+            scheme = "socks5"
+        default_port = _default_port_for_scheme(raw_scheme)
+
+        # Пробуем URL-вид через urlparse если есть :// или @
+        if "@" in text:
+            left, right = text.rsplit("@", 1)
+            r_host, r_port = _split_host_port(right, default_port=default_port)
+            if r_host and r_port:
+                host, port = r_host, r_port
+                if ":" in left:
+                    user, password = left.split(":", 1)
+                else:
+                    user = left
+            else:
+                l_host, l_port = _split_host_port(left, default_port=None)
+                if l_host and l_port:
+                    host, port = l_host, l_port
+                    if ":" in right:
+                        user, password = right.split(":", 1)
+                    else:
+                        user = right
+                else:
+                    return None
+            user = unquote(user)
+            password = unquote(password)
+        else:
+            # Нормализуем пробелы/табы/; /| в ':' если строка разделена разделителями
+            if " " in text or "\t" in text:
+                ws_parts = text.split()
+                if len(ws_parts) in (2, 3, 4) and ":" not in text:
+                    text = ":".join(ws_parts)
+            elif ";" in text and ":" not in text:
+                text = ":".join(p.strip() for p in text.split(";") if p.strip())
+            elif "|" in text and ":" not in text:
+                text = ":".join(p.strip() for p in text.split("|") if p.strip())
+
             parts = text.split(":")
             if len(parts) == 2:
                 host, port_s = parts
-                try:
-                    port = int(port_s)
-                except ValueError:
+                port = _parse_port_int(port_s) or 0
+            elif len(parts) == 3:
+                # Поддержка host:user:pass (без порта -> default_port) и host:port:user
+                p1_port = _parse_port_int(parts[1])
+                if p1_port is not None and _is_valid_proxy_host(parts[0]):
+                    host, port, user = parts[0], p1_port, parts[2]
+                elif _is_valid_proxy_host(parts[0]) and parts[1].strip() and parts[2].strip():
+                    host = parts[0].strip()
+                    port = default_port
+                    user = parts[1].strip()
+                    password = parts[2].strip()
+                else:
                     return None
             elif len(parts) == 4:
-                host, port_s, user, password = parts
-                try:
-                    port = int(port_s)
-                except ValueError:
+                # Поддержка host:port:user:pass и user:pass:host:port
+                p1_port = _parse_port_int(parts[1])
+                p3_port = _parse_port_int(parts[3])
+                if p1_port is not None and _is_valid_proxy_host(parts[0]):
+                    host, port, user, password = parts[0], p1_port, parts[2], parts[3]
+                elif p3_port is not None and _is_valid_proxy_host(parts[2]):
+                    user, password, host, port = parts[0], parts[1], parts[2], p3_port
+                else:
                     return None
             else:
                 return None
+            host = host.strip()
     else:
         return None
 
-    if not host or not (1 <= port <= 65535):
+    if not _is_valid_proxy_host(host) or not (1 <= port <= 65535):
         return None
 
     if user or password:
@@ -363,12 +477,120 @@ def parse_proxy_input(raw: str) -> str:
     if not uri:
         raise ValueError(
             "Некорректный формат прокси. Примеры:\n"
-            "• <code>socks5://user:pass@1.2.3.4:1080</code>\n"
-            "• <code>http://1.2.3.4:8080</code>\n"
-            "• <code>1.2.3.4:1080:user:pass</code>\n"
-            "• <code>1.2.3.4:1080</code>"
+            "• socks5://user:pass@1.2.3.4:1080\n"
+            "• http://1.2.3.4:8080\n"
+            "• 1.2.3.4:1080:user:pass\n"
+            "• host:user:pass\n"
+            "• 1.2.3.4:1080"
         )
     return uri
+
+
+def parse_proxies_from_text(text: str) -> tuple[list[str], int]:
+    """Разбирает многострочный (или через запятую) список прокси. Возвращает (уникальные URI, кол-во ошибок)."""
+    if not text:
+        return [], 0
+    tokens: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith("//"):
+            continue
+        if "," in line and not line.startswith("{"):
+            for part in line.split(","):
+                p = part.strip()
+                if p:
+                    tokens.append(p)
+        else:
+            tokens.append(line)
+
+    parsed: list[str] = []
+    seen: set[str] = set()
+    invalid = 0
+    for tok in tokens:
+        uri = normalize_proxy_uri(tok)
+        if not uri:
+            invalid += 1
+            continue
+        if uri not in seen:
+            seen.add(uri)
+            parsed.append(uri)
+    return parsed, invalid
+
+
+def parse_proxies_from_file_bytes(
+    raw_bytes: bytes, file_name: str = ""
+) -> tuple[list[str], int]:
+    """Извлекает прокси из файла (.txt, .csv, .list, .json, .zip)."""
+    fname = (file_name or "").lower()
+    if fname.endswith(".zip") or (
+        len(raw_bytes) >= 4 and raw_bytes[:2] == b"PK"
+    ):
+        all_uris: list[str] = []
+        seen: set[str] = set()
+        total_invalid = 0
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+                for info in zf.infolist():
+                    if info.is_dir() or info.file_size > 5 * 1024 * 1024:
+                        continue
+                    inner_name = info.filename.lower()
+                    if not inner_name.endswith((".txt", ".list", ".csv", ".json", ".conf", ".cfg")):
+                        continue
+                    uris, inv = parse_proxies_from_file_bytes(
+                        zf.read(info), info.filename
+                    )
+                    for u in uris:
+                        if u not in seen:
+                            seen.add(u)
+                            all_uris.append(u)
+                    total_invalid += inv
+        except zipfile.BadZipFile:
+            return [], 1
+        return all_uris, total_invalid
+
+    decoded = ""
+    for enc in ("utf-8-sig", "utf-8", "cp1251", "latin-1"):
+        try:
+            decoded = raw_bytes.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if not decoded:
+        return [], 1
+
+    stripped = decoded.strip()
+    if fname.endswith(".json") or stripped.startswith("[") or stripped.startswith("{"):
+        try:
+            data = json.loads(stripped)
+            items: list[Any] = []
+            if isinstance(data, list):
+                items = data
+            elif isinstance(data, dict):
+                found_list = False
+                for k in ("proxies", "proxy_pool", "items", "list", "data"):
+                    if isinstance(data.get(k), list):
+                        items = data[k]
+                        found_list = True
+                        break
+                if not found_list:
+                    items = [data]
+            uris: list[str] = []
+            seen_j: set[str] = set()
+            inv_j = 0
+            for it in items:
+                u = normalize_proxy_uri(it)
+                if not u:
+                    inv_j += 1
+                    continue
+                if u not in seen_j:
+                    seen_j.add(u)
+                    uris.append(u)
+            if uris or inv_j:
+                return uris, inv_j
+        except (ValueError, TypeError):
+            pass
+
+    return parse_proxies_from_text(decoded)
 
 
 def format_proxy_display(proxy_uri: Optional[str]) -> str:
@@ -3118,3 +3340,330 @@ class TgManager:
                 return {"actions": actions, "warnings": warnings, "updates": updates}
             finally:
                 await self._safe_disconnect(client)
+
+
+def looks_like_ovpn_text(raw_text: str) -> bool:
+    low = (raw_text or "").lower()
+    if not low.strip():
+        return False
+    has_remote = bool(re.search(r"(?m)^\s*remote\s+\S+", low))
+    has_client_or_dev = bool(
+        re.search(r"(?m)^\s*(?:client|dev\s+(?:tun|tap)|proto\s+(?:udp|tcp))", low)
+    )
+    has_cert_block = "<ca>" in low or "<tls-auth>" in low or "<tls-crypt>" in low
+    return has_remote and (has_client_or_dev or has_cert_block)
+
+
+def parse_ovpn_config(raw_text: str) -> dict[str, Any]:
+    """Разбирает .ovpn-конфигурацию и проверяет основные директивы."""
+    if not looks_like_ovpn_text(raw_text):
+        raise ValueError(
+            "Файл/текст не похож на корректную конфигурацию OpenVPN (отсутствуют директивы remote / dev / proto)."
+        )
+
+    remotes: list[dict[str, Any]] = []
+    default_proto = "udp"
+    dev = "tun"
+    cipher = ""
+    requires_auth = False
+    has_inline_auth = "<auth-user-pass>" in raw_text.lower()
+    embedded_proxy: Optional[str] = None
+
+    for raw_line in raw_text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        low = line.lower()
+        parts = line.split()
+        cmd = parts[0].lower()
+
+        if cmd == "proto" and len(parts) >= 2:
+            default_proto = parts[1].lower()
+        elif cmd == "dev" and len(parts) >= 2:
+            dev = parts[1].lower()
+        elif cmd in ("cipher", "data-ciphers") and len(parts) >= 2:
+            if not cipher:
+                cipher = parts[1]
+        elif cmd == "auth-user-pass":
+            requires_auth = True
+        elif cmd == "remote" and len(parts) >= 2:
+            r_host = parts[1].strip()
+            r_port = _parse_port_int(parts[2]) if len(parts) >= 3 else 1194
+            r_proto = parts[3].lower() if len(parts) >= 4 else default_proto
+            remotes.append(
+                {
+                    "host": r_host,
+                    "port": r_port or 1194,
+                    "proto": r_proto,
+                }
+            )
+        elif cmd in ("socks-proxy", "http-proxy") and len(parts) >= 3 and not embedded_proxy:
+            pscheme = "socks5" if cmd == "socks-proxy" else "http"
+            pport = _parse_port_int(parts[2])
+            if pport and _is_valid_proxy_host(parts[1]):
+                embedded_proxy = f"{pscheme}://{parts[1]}:{pport}"
+
+    if not remotes:
+        raise ValueError("В конфигурации OpenVPN не найден ни один сервер (remote).")
+
+    for r in remotes:
+        if r["proto"] == "udp" and default_proto != "udp":
+            r["proto"] = default_proto
+
+    return {
+        "remotes": remotes,
+        "proto": default_proto,
+        "dev": dev,
+        "cipher": cipher,
+        "requires_auth": requires_auth and not has_inline_auth,
+        "has_inline_auth": has_inline_auth,
+        "embedded_proxy": embedded_proxy,
+        "has_certs": any(
+            tag in raw_text.lower()
+            for tag in ("<ca>", "<cert>", "<key>", "<tls-auth>", "<tls-crypt>", "\nca ")
+        ),
+    }
+
+
+def parse_ovpn_credentials_input(raw_text: str) -> tuple[str, str]:
+    """Разбирает логин и пароль OpenVPN (user:pass, host:user:pass или 2 строки)."""
+    text = (raw_text or "").strip()
+    if not text:
+        raise ValueError("Отправьте логин и пароль в формате логин:пароль или двумя строками.")
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(lines) >= 2:
+        return lines[0], lines[1]
+    single = lines[0]
+    parts = single.split(":")
+    if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+        return parts[0].strip(), parts[1].strip()
+    if len(parts) == 3 and _is_valid_proxy_host(parts[0]) and parts[1].strip() and parts[2].strip():
+        return parts[1].strip(), parts[2].strip()
+    if len(parts) == 4 and _parse_port_int(parts[1]) and parts[2].strip() and parts[3].strip():
+        return parts[2].strip(), parts[3].strip()
+    raise ValueError(
+        "Не удалось распознать логин и пароль. Отправьте в формате логин:пароль или двумя строками."
+    )
+
+
+class OvpnManager:
+    """Менеджер локального OpenVPN-клиента (если в контейнере доступны openvpn и /dev/net/tun)."""
+
+    def __init__(self, runtime_dir: Path) -> None:
+        self.runtime_dir = runtime_dir
+        self._proc: Optional[asyncio.subprocess.Process] = None
+        self._active_user_id: Optional[int] = None
+        self._active_profile_id: Optional[str] = None
+        self._active_profile_name: Optional[str] = None
+        self._log_path: Optional[Path] = None
+        self._lock = asyncio.Lock()
+
+    @staticmethod
+    def check_system_support() -> tuple[bool, str]:
+        ovpn_bin = shutil.which("openvpn")
+        if not ovpn_bin:
+            return (
+                False,
+                "Бинарник openvpn не установлен в контейнере (конфигурация сохраняется в профили).",
+            )
+        tun_dev = Path("/dev/net/tun")
+        if not tun_dev.exists():
+            return (
+                False,
+                "Устройство /dev/net/tun недоступно (требуется --cap-add=NET_ADMIN и --device=/dev/net/tun).",
+            )
+        return True, f"Готов к запуску ({ovpn_bin})"
+
+    async def test_remotes_connectivity(
+        self, remotes: list[dict[str, Any]], timeout: float = 5.0
+    ) -> tuple[bool, str]:
+        if not remotes:
+            return False, "Не указаны remote-серверы"
+        r = remotes[0]
+        host = str(r.get("host") or "")
+        port = int(r.get("port") or 1194)
+        proto = str(r.get("proto") or "udp").lower()
+        loop = asyncio.get_running_loop()
+        try:
+            infos = await asyncio.wait_for(
+                loop.getaddrinfo(host, port), timeout=timeout
+            )
+            ip_str = infos[0][4][0] if infos else host
+        except Exception as exc:
+            return False, f"DNS ошибка для {host}: {exc}"
+
+        if "tcp" in proto:
+            try:
+                _, writer = await asyncio.wait_for(
+                    asyncio.open_connection(host, port), timeout=timeout
+                )
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
+                return True, f"TCP {host}:{port} ({ip_str}) доступен"
+            except Exception as exc:
+                return False, f"TCP {host}:{port} недоступен: {exc}"
+        return True, f"DNS резолв OK: {host} → {ip_str}:{port} ({proto})"
+
+    @staticmethod
+    async def check_external_ip(timeout: float = 5.0) -> Optional[str]:
+        def _fetch() -> Optional[str]:
+            for url in ("https://api.ipify.org", "https://ifconfig.me/ip"):
+                try:
+                    req = urllib.request.Request(url, headers={"User-Agent": "curl/8.0"})
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        val = resp.read().decode("utf-8", errors="ignore").strip()
+                        if val and len(val) <= 64:
+                            return val
+                except Exception:
+                    continue
+            return None
+
+        return await asyncio.to_thread(_fetch)
+
+    def _is_proc_alive(self) -> bool:
+        return self._proc is not None and self._proc.returncode is None
+
+    async def stop(self) -> tuple[bool, str]:
+        async with self._lock:
+            return await self._stop_unlocked()
+
+    async def _stop_unlocked(self) -> tuple[bool, str]:
+        if self._proc is None:
+            self._active_user_id = None
+            self._active_profile_id = None
+            self._active_profile_name = None
+            return False, "Активного подключения OpenVPN нет."
+        proc = self._proc
+        if proc.returncode is None:
+            try:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=4.0)
+                except asyncio.TimeoutError:
+                    proc.kill()
+                    await proc.wait()
+            except ProcessLookupError:
+                pass
+        self._proc = None
+        self._active_user_id = None
+        self._active_profile_id = None
+        self._active_profile_name = None
+        return True, "Туннель OpenVPN остановлен."
+
+    async def start(
+        self,
+        user_id: int,
+        profile: dict[str, Any],
+        ovpn_path: Path,
+        auth_path: Optional[Path] = None,
+    ) -> tuple[bool, str]:
+        ok_sys, sys_msg = self.check_system_support()
+        if not ok_sys:
+            return False, sys_msg
+        if not ovpn_path.exists():
+            return False, "Файл .ovpn не найден."
+        if profile.get("requires_auth") and (auth_path is None or not auth_path.exists()):
+            return False, "Конфигурация требует логин и пароль (задайте их в карточке OpenVPN)."
+
+        async with self._lock:
+            await self._stop_unlocked()
+            self.runtime_dir.mkdir(parents=True, exist_ok=True)
+            pid_tag = f"{user_id}_{profile['id']}"
+            runtime_cfg = self.runtime_dir / f"{pid_tag}_runtime.ovpn"
+            log_path = self.runtime_dir / f"{pid_tag}.log"
+            if log_path.exists():
+                try:
+                    log_path.unlink()
+                except OSError:
+                    pass
+
+            raw_lines = ovpn_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+            out_lines: list[str] = []
+            replaced_auth = False
+            for ln in raw_lines:
+                s = ln.strip()
+                low = s.lower()
+                # Убираем потенциально опасные внешние скрипты и фоновый daemon
+                if low.startswith(("up ", "down ", "route-up ", "script-security ", "daemon", "log ", "log-append ")):
+                    continue
+                if low.startswith("auth-user-pass") and auth_path is not None and auth_path.exists():
+                    out_lines.append(f"auth-user-pass {auth_path}")
+                    replaced_auth = True
+                    continue
+                out_lines.append(ln)
+            if not replaced_auth and auth_path is not None and auth_path.exists() and profile.get("requires_auth"):
+                out_lines.append(f"auth-user-pass {auth_path}")
+            out_lines.append("verb 3")
+            runtime_cfg.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+
+            proc = await asyncio.create_subprocess_exec(
+                "openvpn",
+                "--config",
+                str(runtime_cfg),
+                "--log",
+                str(log_path),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            self._proc = proc
+            self._active_user_id = user_id
+            self._active_profile_id = str(profile["id"])
+            self._active_profile_name = str(profile.get("name") or profile["id"])
+            self._log_path = log_path
+
+        # Ждём до 8 секунд инициализации туннеля
+        for _ in range(16):
+            await asyncio.sleep(0.5)
+            log_txt = ""
+            if log_path.exists():
+                try:
+                    log_txt = log_path.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    pass
+            if "Initialization Sequence Completed" in log_txt:
+                return True, f"Туннель OpenVPN подключён ({self._active_profile_name})."
+            for fatal_marker in (
+                "AUTH_FAILED",
+                "Cannot open TUN/TAP dev",
+                "Operation not permitted",
+                "TLS Error",
+                "Options error",
+            ):
+                if fatal_marker in log_txt:
+                    await self.stop()
+                    return False, f"Ошибка OpenVPN: {fatal_marker}"
+            if proc.returncode is not None:
+                await self.stop()
+                tail = " | ".join(log_txt.strip().splitlines()[-3:]) if log_txt.strip() else f"код выхода {proc.returncode}"
+                return False, f"OpenVPN завершился: {tail[:240]}"
+
+        return True, (
+            f"Процесс OpenVPN запущен (PID {proc.pid}), ожидание завершения рукопожатия..."
+        )
+
+    def get_status(self) -> dict[str, Any]:
+        alive = self._is_proc_alive()
+        if not alive and self._proc is not None:
+            self._proc = None
+            self._active_user_id = None
+            self._active_profile_id = None
+            self._active_profile_name = None
+        log_tail = ""
+        if self._log_path and self._log_path.exists():
+            try:
+                lines = self._log_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                log_tail = "\n".join(lines[-5:])
+            except OSError:
+                pass
+        return {
+            "running": alive,
+            "pid": self._proc.pid if alive and self._proc else None,
+            "user_id": self._active_user_id if alive else None,
+            "profile_id": self._active_profile_id if alive else None,
+            "profile_name": self._active_profile_name if alive else None,
+            "log_tail": log_tail,
+        }
+

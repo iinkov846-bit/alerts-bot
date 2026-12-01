@@ -53,6 +53,8 @@ class SupportUserState(StatesGroup):
 class SettingsProxyState(StatesGroup):
     waiting_pool_proxies = State()
     waiting_account_proxy = State()
+    waiting_ovpn_upload = State()
+    waiting_ovpn_auth = State()
 
 
 class SettingsAutoSetupState(StatesGroup):

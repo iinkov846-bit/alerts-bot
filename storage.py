@@ -3,7 +3,9 @@ import json
 import os
 import shutil
 import time
+import uuid
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -556,6 +558,8 @@ class LocalStorage:
             "proxy_pool": [],
             "proxy_mode": "off",
             "proxy_rr_idx": 0,
+            "ovpn_profiles": [],
+            "active_ovpn_id": None,
             "monitor_enabled": False,
             "monitor_interval_min": 30,
             "monitor_check_sessions": True,
@@ -592,6 +596,7 @@ class LocalStorage:
         for k in (
             "proxy_mode",
             "proxy_rr_idx",
+            "active_ovpn_id",
             "monitor_enabled",
             "monitor_interval_min",
             "monitor_check_sessions",
@@ -603,6 +608,10 @@ class LocalStorage:
         if isinstance(loaded.get("proxy_pool"), list):
             merged["proxy_pool"] = [
                 str(x).strip() for x in loaded["proxy_pool"] if str(x).strip()
+            ]
+        if isinstance(loaded.get("ovpn_profiles"), list):
+            merged["ovpn_profiles"] = [
+                dict(x) for x in loaded["ovpn_profiles"] if isinstance(x, dict) and x.get("id")
             ]
         if isinstance(loaded.get("auto_setup"), dict):
             auto = dict(defaults["auto_setup"])
@@ -638,6 +647,107 @@ class LocalStorage:
         proxy_str = pool[idx]
         self.update_user_settings(user_id, {"proxy_rr_idx": (idx + 1) % len(pool)})
         return proxy_str
+
+    def get_user_ovpn_dir(self, user_id: int) -> Path:
+        ovpn_dir = self.users_dir / str(user_id) / "ovpn"
+        ovpn_dir.mkdir(parents=True, exist_ok=True)
+        return ovpn_dir
+
+    def get_ovpn_paths(self, user_id: int, ovpn_id: str) -> tuple[Path, Path]:
+        safe_id = "".join(c for c in str(ovpn_id) if c.isalnum() or c in ("_", "-"))
+        ovpn_dir = self.get_user_ovpn_dir(user_id)
+        return ovpn_dir / f"{safe_id}.ovpn", ovpn_dir / f"{safe_id}.auth"
+
+    def list_ovpn_profiles(self, user_id: int) -> list[dict[str, Any]]:
+        s = self.get_user_settings(user_id)
+        return list(s.get("ovpn_profiles") or [])
+
+    def get_ovpn_profile(self, user_id: int, ovpn_id: str) -> Optional[dict[str, Any]]:
+        for prof in self.list_ovpn_profiles(user_id):
+            if str(prof.get("id")) == str(ovpn_id):
+                return prof
+        return None
+
+    def save_ovpn_profile(
+        self,
+        user_id: int,
+        name: str,
+        raw_ovpn: str,
+        parsed_meta: dict[str, Any],
+        username: str = "",
+        password: str = "",
+    ) -> dict[str, Any]:
+        ovpn_id = f"ovpn_{uuid.uuid4().hex[:8]}"
+        ovpn_path, auth_path = self.get_ovpn_paths(user_id, ovpn_id)
+        ovpn_path.write_text(raw_ovpn, encoding="utf-8")
+        has_creds = False
+        if username or password:
+            auth_path.write_text(f"{username}\n{password}\n", encoding="utf-8")
+            try:
+                os.chmod(auth_path, 0o600)
+            except OSError:
+                pass
+            has_creds = True
+
+        profile: dict[str, Any] = {
+            "id": ovpn_id,
+            "name": str(name or f"{ovpn_id}.ovpn").strip()[:80],
+            "remotes": list(parsed_meta.get("remotes") or []),
+            "proto": str(parsed_meta.get("proto") or "udp"),
+            "dev": str(parsed_meta.get("dev") or "tun"),
+            "cipher": str(parsed_meta.get("cipher") or ""),
+            "requires_auth": bool(parsed_meta.get("requires_auth")),
+            "has_inline_auth": bool(parsed_meta.get("has_inline_auth")),
+            "has_creds": has_creds,
+            "auth_username": str(username or ""),
+            "embedded_proxy": parsed_meta.get("embedded_proxy"),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        profiles = self.list_ovpn_profiles(user_id)
+        profiles.append(profile)
+        self.update_user_settings(user_id, {"ovpn_profiles": profiles})
+        return profile
+
+    def set_ovpn_credentials(
+        self, user_id: int, ovpn_id: str, username: str, password: str
+    ) -> Optional[dict[str, Any]]:
+        profiles = self.list_ovpn_profiles(user_id)
+        target: Optional[dict[str, Any]] = None
+        for prof in profiles:
+            if str(prof.get("id")) == str(ovpn_id):
+                target = prof
+                break
+        if target is None:
+            return None
+        _, auth_path = self.get_ovpn_paths(user_id, ovpn_id)
+        auth_path.write_text(f"{username}\n{password}\n", encoding="utf-8")
+        try:
+            os.chmod(auth_path, 0o600)
+        except OSError:
+            pass
+        target["has_creds"] = True
+        target["auth_username"] = str(username)
+        self.update_user_settings(user_id, {"ovpn_profiles": profiles})
+        return target
+
+    def delete_ovpn_profile(self, user_id: int, ovpn_id: str) -> bool:
+        s = self.get_user_settings(user_id)
+        profiles = list(s.get("ovpn_profiles") or [])
+        new_profiles = [p for p in profiles if str(p.get("id")) != str(ovpn_id)]
+        if len(new_profiles) == len(profiles):
+            return False
+        ovpn_path, auth_path = self.get_ovpn_paths(user_id, ovpn_id)
+        for p in (ovpn_path, auth_path):
+            if p.exists():
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+        updates: dict[str, Any] = {"ovpn_profiles": new_profiles}
+        if str(s.get("active_ovpn_id") or "") == str(ovpn_id):
+            updates["active_ovpn_id"] = None
+        self.update_user_settings(user_id, updates)
+        return True
 
     def list_all_user_ids_with_accounts(self) -> list[int]:
         if not self.users_dir.exists():

@@ -1,5 +1,6 @@
 import asyncio
 import html
+import io
 import logging
 import math
 import re
@@ -65,6 +66,8 @@ from keyboards import (
     monitor_alert_kb,
     monitor_settings_kb,
     new_password_kb,
+    ovpn_menu_kb,
+    ovpn_profile_kb,
     pack_account_kb,
     privacy_settings_kb,
     profile_edit_kb,
@@ -98,15 +101,21 @@ from states import (
 from storage import LocalStorage
 from tg_manager import (
     AccountLockManager,
+    OvpnManager,
     TgManager,
     check_proxy_connectivity,
     classify_spamblock,
     format_proxy_display,
     generate_desktop_api_dict,
     generate_qr_png_bytes,
+    looks_like_ovpn_text,
     normalize_phone,
     normalize_proxy_uri,
     parse_login_code,
+    parse_ovpn_config,
+    parse_ovpn_credentials_input,
+    parse_proxies_from_file_bytes,
+    parse_proxies_from_text,
     parse_proxy_input,
     validate_email_syntax,
 )
@@ -123,6 +132,7 @@ cfg: Config
 storage: LocalStorage
 lock_manager: AccountLockManager
 tg_manager: TgManager
+ovpn_manager: OvpnManager
 upload_locks: dict[int, asyncio.Lock] = {}
 qr_tasks: dict[int, asyncio.Task] = {}
 active_tdata_sessions: dict[int, dict[str, Any]] = {}
@@ -5788,6 +5798,14 @@ async def cb_settings_open(callback: CallbackQuery, state: FSMContext) -> None:
     user_id = callback.from_user.id
     s = storage.get_user_settings(user_id)
     pool_cnt = len(s.get("proxy_pool") or [])
+    ovpn_cnt = len(s.get("ovpn_profiles") or [])
+    ovpn_st = ovpn_manager.get_status()
+    ovpn_running_mine = ovpn_st["running"] and ovpn_st["user_id"] == user_id
+    ovpn_label = (
+        f"🟢 Подключён ({html.escape(str(ovpn_st.get('profile_name') or 'VPN'))})"
+        if ovpn_running_mine
+        else f"{ovpn_cnt} конфиг."
+    )
     proxy_mode = "ВКЛ (по кругу)" if s.get("proxy_mode") == "round_robin" else "ВЫКЛ"
     mon_state = (
         f"🟢 ВКЛ (раз в {s.get('monitor_interval_min', 30)} мин.)"
@@ -5810,11 +5828,31 @@ async def cb_settings_open(callback: CallbackQuery, state: FSMContext) -> None:
         callback,
         "⚙️ <b>Настройки менеджера</b>\n\n"
         f"🌐 <b>Пул прокси:</b> {pool_cnt} шт. (автовыдача: {proxy_mode})\n"
+        f"🛡 <b>OpenVPN:</b> {ovpn_label}\n"
         f"🔔 <b>Мониторинг сессий:</b> {mon_state}\n"
         f"⚡ <b>Автонастройка при входе:</b> активно правил — {auto_cnt}\n\n"
         "Выберите раздел:",
         reply_markup=settings_menu_kb(),
     )
+
+
+async def _download_doc_bytes(
+    bot: Bot, doc: Any, max_bytes: int = 10 * 1024 * 1024
+) -> bytes:
+    if getattr(doc, "file_size", None) and int(doc.file_size) > max_bytes:
+        raise ValueError("Файл слишком большой (максимум 10 МБ).")
+    buf = io.BytesIO()
+    await asyncio.wait_for(bot.download(doc, destination=buf), timeout=60)
+    return buf.getvalue()
+
+
+def _decode_text_bytes(raw_bytes: bytes) -> str:
+    for enc in ("utf-8-sig", "utf-8", "cp1251", "latin-1"):
+        try:
+            return raw_bytes.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw_bytes.decode("utf-8", errors="replace")
 
 
 async def _render_proxy_pool(
@@ -5858,6 +5896,19 @@ async def cb_set_proxy(callback: CallbackQuery, state: FSMContext) -> None:
     await _render_proxy_pool(callback, callback.from_user.id)
 
 
+_PROXY_ADD_HELP_TEXT = (
+    "Отправьте список прокси <b>текстом</b> или <b>файлом</b> "
+    "(<code>.txt</code>, <code>.csv</code>, <code>.list</code>, <code>.json</code>, <code>.zip</code>, <code>.ovpn</code>).\n\n"
+    "Поддерживаемые форматы:\n"
+    "• <code>socks5://user:pass@1.2.3.4:1080</code>\n"
+    "• <code>http://user:pass@1.2.3.4:8080</code>\n"
+    "• <code>1.2.3.4:1080:user:pass</code>\n"
+    "• <code>user:pass:1.2.3.4:1080</code>\n"
+    "• <code>host:user:pass</code> (порт 1080 по умолчанию)\n"
+    "• <code>1.2.3.4:1080</code>"
+)
+
+
 @router.callback_query(F.data == "set:proxy:add")
 async def cb_set_proxy_add(callback: CallbackQuery, state: FSMContext) -> None:
     lic = await check_user_access_cb(callback)
@@ -5868,59 +5919,146 @@ async def cb_set_proxy_add(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
     await safe_edit_or_send(
         callback,
-        "➕ <b>Добавление прокси в пул</b>\n\n"
-        "Отправьте один или несколько прокси (по одному на строку) в любом формате:\n"
-        "• <code>socks5://user:pass@1.2.3.4:1080</code>\n"
-        "• <code>http://user:pass@1.2.3.4:8080</code>\n"
-        "• <code>1.2.3.4:1080:user:pass</code>\n"
-        "• <code>1.2.3.4:1080</code>",
+        "➕ <b>Добавление прокси в пул</b>\n\n" + _PROXY_ADD_HELP_TEXT,
+        reply_markup=admin_cancel_kb("set:proxy"),
+    )
+
+
+@router.callback_query(F.data == "set:proxy:add_file")
+async def cb_set_proxy_add_file(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    await state.clear()
+    await state.set_state(SettingsProxyState.waiting_pool_proxies)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "📄 <b>Загрузка прокси файлом</b>\n\n"
+        "Пришлите документ с прокси: <code>.txt</code>, <code>.csv</code>, <code>.list</code>, "
+        "<code>.json</code> или <code>.zip</code> (по одному прокси на строку).\n"
+        "Также поддерживаются <code>.ovpn</code>-конфиги OpenVPN — бот автоматически сохранит их в раздел OpenVPN.",
         reply_markup=admin_cancel_kb("set:proxy"),
     )
 
 
 @router.message(SettingsProxyState.waiting_pool_proxies)
-async def handle_pool_proxies_input(message: Message, state: FSMContext) -> None:
+async def handle_pool_proxies_input(
+    message: Message, state: FSMContext, bot: Bot
+) -> None:
     lic = await check_user_access_msg(message)
     if lic is None:
         await state.clear()
         return
-    if not message.text:
+
+    user_id = message.from_user.id
+    parsed_uris: list[str] = []
+    invalid = 0
+
+    if message.document:
+        doc = message.document
+        fname = str(doc.file_name or "proxies.txt")
+        low_name = fname.lower()
+        try:
+            raw_bytes = await _download_doc_bytes(bot, doc)
+        except Exception as exc:
+            await message.answer(
+                f"❌ Не удалось скачать файл: {html.escape(str(exc))}",
+                reply_markup=admin_cancel_kb("set:proxy"),
+            )
+            return
+
+        if low_name.endswith(".ovpn"):
+            raw_ovpn = _decode_text_bytes(raw_bytes)
+            try:
+                ovpn_meta = parse_ovpn_config(raw_ovpn)
+            except ValueError as exc:
+                await message.answer(
+                    f"❌ {html.escape(str(exc))}",
+                    reply_markup=admin_cancel_kb("set:proxy"),
+                )
+                return
+            prof = storage.save_ovpn_profile(user_id, fname, raw_ovpn, ovpn_meta)
+            await state.clear()
+            await _render_ovpn_profile(
+                message,
+                user_id,
+                str(prof["id"]),
+                notice=f"✅ Конфигурация OpenVPN <code>{html.escape(fname)}</code> добавлена!",
+            )
+            return
+
+        parsed_uris, invalid = parse_proxies_from_file_bytes(raw_bytes, fname)
+        if not parsed_uris and invalid == 0:
+            decoded_probe = _decode_text_bytes(raw_bytes)
+            if looks_like_ovpn_text(decoded_probe):
+                ovpn_meta = parse_ovpn_config(decoded_probe)
+                prof = storage.save_ovpn_profile(user_id, fname, decoded_probe, ovpn_meta)
+                await state.clear()
+                await _render_ovpn_profile(
+                    message,
+                    user_id,
+                    str(prof["id"]),
+                    notice=f"✅ Конфигурация OpenVPN <code>{html.escape(fname)}</code> добавлена!",
+                )
+                return
+    elif message.text:
+        if looks_like_ovpn_text(message.text):
+            ovpn_meta = parse_ovpn_config(message.text)
+            prof = storage.save_ovpn_profile(
+                user_id, "pasted_config.ovpn", message.text, ovpn_meta
+            )
+            await state.clear()
+            await _render_ovpn_profile(
+                message,
+                user_id,
+                str(prof["id"]),
+                notice="✅ Текст распознан как конфигурация OpenVPN и сохранён!",
+            )
+            return
+        parsed_uris, invalid = parse_proxies_from_text(message.text)
+    else:
         await message.answer(
-            "⚠️ Отправьте список прокси текстом.",
+            "⚠️ Отправьте прокси текстом или прикрепите файл (<code>.txt</code>, <code>.json</code>, <code>.zip</code>, <code>.ovpn</code>).",
             reply_markup=admin_cancel_kb("set:proxy"),
         )
         return
 
-    raw_lines = [line.strip() for line in message.text.splitlines() if line.strip()]
-    added = 0
-    invalid = 0
-    user_id = message.from_user.id
     s = storage.get_user_settings(user_id)
     pool = list(s.get("proxy_pool") or [])
     existing = set(pool)
-
-    for line in raw_lines:
-        uri = normalize_proxy_uri(line)
-        if not uri:
-            invalid += 1
-            continue
+    added = 0
+    duplicates = 0
+    for uri in parsed_uris:
         if uri not in existing:
             pool.append(uri)
             existing.add(uri)
             added += 1
+        else:
+            duplicates += 1
 
-    if added == 0 and invalid > 0:
+    if added == 0 and duplicates == 0:
         await message.answer(
-            "❌ Не удалось распознать ни одного прокси. Проверьте формат и попробуйте снова.",
+            "❌ Не удалось распознать ни одного прокси.\n\n"
+            "Примеры: <code>host:user:pass</code>, <code>1.2.3.4:1080:user:pass</code>, "
+            "<code>socks5://user:pass@1.2.3.4:1080</code>.",
             reply_markup=admin_cancel_kb("set:proxy"),
         )
         return
 
     storage.update_user_settings(user_id, {"proxy_pool": pool})
     await state.clear()
-    notice = f"✅ Добавлено прокси: <b>{added}</b>" + (
-        f" (пропущено некорректных: {invalid})" if invalid else ""
-    )
+    if added > 0:
+        parts_n = [f"✅ Добавлено прокси: <b>{added}</b>"]
+        if duplicates:
+            parts_n.append(f"дублей: {duplicates}")
+        if invalid:
+            parts_n.append(f"пропущено некорректных: {invalid}")
+        notice = parts_n[0] + (
+            f" ({', '.join(parts_n[1:])})" if len(parts_n) > 1 else ""
+        )
+    else:
+        notice = f"ℹ️ Все распознанные прокси ({duplicates} шт.) уже есть в пуле."
     await _render_proxy_pool(message, user_id, notice=notice)
 
 
@@ -6080,16 +6218,19 @@ async def cb_acc_proxy_set(callback: CallbackQuery, state: FSMContext) -> None:
     await safe_edit_or_send(
         callback,
         "✏️ <b>Установка прокси для аккаунта</b>\n\n"
-        "Отправьте строку прокси в формате:\n"
+        "Отправьте строку прокси или файл (<code>.txt</code> / <code>.json</code>):\n"
         "• <code>socks5://user:pass@1.2.3.4:1080</code>\n"
         "• <code>http://1.2.3.4:8080</code>\n"
-        "• <code>1.2.3.4:1080:user:pass</code>",
+        "• <code>1.2.3.4:1080:user:pass</code>\n"
+        "• <code>host:user:pass</code>",
         reply_markup=admin_cancel_kb(f"acc:proxy:{account_id}:{page}"),
     )
 
 
 @router.message(SettingsProxyState.waiting_account_proxy)
-async def handle_account_proxy_input(message: Message, state: FSMContext) -> None:
+async def handle_account_proxy_input(
+    message: Message, state: FSMContext, bot: Bot
+) -> None:
     lic = await check_user_access_msg(message)
     if lic is None:
         await state.clear()
@@ -6097,21 +6238,76 @@ async def handle_account_proxy_input(message: Message, state: FSMContext) -> Non
     data = await state.get_data()
     account_id = str(data.get("account_id") or "")
     page = int(data.get("page") or 0)
-    if not message.text:
-        await message.answer(
-            "⚠️ Отправьте прокси текстом.",
-            reply_markup=admin_cancel_kb(f"acc:proxy:{account_id}:{page}"),
-        )
-        return
-    try:
-        uri = parse_proxy_input(message.text)
-    except ValueError as exc:
-        await message.answer(
-            f"❌ {html.escape(str(exc))}",
-            reply_markup=admin_cancel_kb(f"acc:proxy:{account_id}:{page}"),
-        )
-        return
     user_id = message.from_user.id
+
+    uri: Optional[str] = None
+    if message.document:
+        doc = message.document
+        fname = str(doc.file_name or "proxy.txt")
+        try:
+            raw_bytes = await _download_doc_bytes(bot, doc)
+        except Exception as exc:
+            await message.answer(
+                f"❌ Не удалось скачать файл: {html.escape(str(exc))}",
+                reply_markup=admin_cancel_kb(f"acc:proxy:{account_id}:{page}"),
+            )
+            return
+        if fname.lower().endswith(".ovpn"):
+            raw_ovpn = _decode_text_bytes(raw_bytes)
+            try:
+                ovpn_meta = parse_ovpn_config(raw_ovpn)
+            except ValueError as exc:
+                await message.answer(
+                    f"❌ {html.escape(str(exc))}",
+                    reply_markup=admin_cancel_kb(f"acc:proxy:{account_id}:{page}"),
+                )
+                return
+            prof = storage.save_ovpn_profile(user_id, fname, raw_ovpn, ovpn_meta)
+            await state.clear()
+            if prof.get("embedded_proxy"):
+                storage.update_account_metadata(
+                    user_id, account_id, {"proxy": prof["embedded_proxy"]}
+                )
+                await _render_account_proxy(
+                    message,
+                    user_id,
+                    account_id,
+                    page,
+                    notice="✅ OpenVPN сохранён, а встроенный прокси из конфига привязан к аккаунту!",
+                )
+            else:
+                await _render_ovpn_profile(
+                    message,
+                    user_id,
+                    str(prof["id"]),
+                    notice="✅ Конфиг OpenVPN сохранён (системный туннель управляется в этом разделе).",
+                )
+            return
+        uris, _ = parse_proxies_from_file_bytes(raw_bytes, fname)
+        if uris:
+            uri = uris[0]
+        else:
+            await message.answer(
+                "❌ В файле не найдено ни одного корректного прокси.",
+                reply_markup=admin_cancel_kb(f"acc:proxy:{account_id}:{page}"),
+            )
+            return
+    elif message.text:
+        try:
+            uri = parse_proxy_input(message.text)
+        except ValueError as exc:
+            await message.answer(
+                f"❌ {html.escape(str(exc))}",
+                reply_markup=admin_cancel_kb(f"acc:proxy:{account_id}:{page}"),
+            )
+            return
+    else:
+        await message.answer(
+            "⚠️ Отправьте прокси текстом или файлом (<code>.txt</code> / <code>.json</code>).",
+            reply_markup=admin_cancel_kb(f"acc:proxy:{account_id}:{page}"),
+        )
+        return
+
     storage.update_account_metadata(user_id, account_id, {"proxy": uri})
     await state.clear()
     await _render_account_proxy(
@@ -6183,6 +6379,482 @@ async def cb_acc_proxy_del(callback: CallbackQuery) -> None:
     await callback.answer("Прокси отвязан.")
     await _render_account_proxy(
         callback, user_id, account_id, page, notice="🗑 Прокси отвязан от аккаунта."
+    )
+
+
+# --- OpenVPN (.ovpn) ---
+
+
+async def _render_ovpn_menu(
+    target: CallbackQuery | Message,
+    user_id: int,
+    notice: str = "",
+    ext_ip: Optional[str] = None,
+) -> None:
+    profiles = storage.list_ovpn_profiles(user_id)
+    st = ovpn_manager.get_status()
+    sys_ok, sys_msg = ovpn_manager.check_system_support()
+    is_running_mine = bool(st["running"] and st.get("user_id") == user_id)
+    active_id = str(st.get("profile_id") or "") if is_running_mine else None
+
+    if is_running_mine:
+        state_line = (
+            f"🟢 <b>Подключён:</b> <code>{html.escape(str(st.get('profile_name') or active_id))}</code> "
+            f"(PID {st.get('pid')})"
+        )
+    elif st["running"]:
+        state_line = "🟡 <b>Активен системный туннель OpenVPN</b>"
+    else:
+        state_line = "⚪ <b>Туннель не запущен</b>"
+
+    ip_line = f"\n🌍 <b>Внешний IP сервера:</b> <code>{html.escape(ext_ip)}</code>" if ext_ip else ""
+    sys_line = (
+        f"⚙️ <b>Движок OpenVPN:</b> 🟢 {html.escape(sys_msg)}"
+        if sys_ok
+        else f"⚙️ <b>Движок OpenVPN:</b> ⚠️ {html.escape(sys_msg)}"
+    )
+
+    if profiles:
+        lines = []
+        for idx, p in enumerate(profiles[:10], start=1):
+            remotes = p.get("remotes") or []
+            r_str = (
+                f"{remotes[0].get('host')}:{remotes[0].get('port')}/{remotes[0].get('proto')}"
+                if remotes
+                else "—"
+            )
+            auth_tag = (
+                "🔑"
+                if (not p.get("requires_auth") or p.get("has_creds"))
+                else "⚠️ нужен логин"
+            )
+            lines.append(
+                f"{idx}. <b>{html.escape(str(p.get('name')))}</b> — <code>{html.escape(r_str)}</code> ({auth_tag})"
+            )
+        list_text = "\n".join(lines)
+    else:
+        list_text = "<i>Сохранённых .ovpn-конфигураций пока нет.</i>"
+
+    text = (
+        f"{notice}\n\n" if notice else ""
+    ) + (
+        f"🛡 <b>Конфигурации OpenVPN ({len(profiles)} шт.)</b>\n\n"
+        f"{state_line}{ip_line}\n"
+        f"{sys_line}\n\n"
+        f"{list_text}"
+    )
+    kb = ovpn_menu_kb(profiles, active_id, is_running_mine)
+    if isinstance(target, CallbackQuery):
+        await safe_edit_or_send(target, text, reply_markup=kb)
+    else:
+        await target.answer(text, reply_markup=kb)
+
+
+async def _render_ovpn_profile(
+    target: CallbackQuery | Message,
+    user_id: int,
+    ovpn_id: str,
+    notice: str = "",
+) -> None:
+    prof = storage.get_ovpn_profile(user_id, ovpn_id)
+    if prof is None:
+        if isinstance(target, CallbackQuery):
+            await target.answer("Конфигурация OpenVPN не найдена.", show_alert=True)
+            await _render_ovpn_menu(target, user_id)
+        return
+    st = ovpn_manager.get_status()
+    is_active = bool(
+        st["running"]
+        and st.get("user_id") == user_id
+        and str(st.get("profile_id") or "") == str(ovpn_id)
+    )
+    remotes = prof.get("remotes") or []
+    rem_lines = ", ".join(
+        f"{r.get('host')}:{r.get('port')} ({r.get('proto')})" for r in remotes[:3]
+    ) or "—"
+    requires_auth = bool(prof.get("requires_auth"))
+    has_creds = bool(prof.get("has_creds"))
+    if has_creds:
+        auth_str = f"✅ Заданы (<code>{html.escape(str(prof.get('auth_username') or '***'))}</code>)"
+    elif requires_auth:
+        auth_str = "⚠️ Требуются (не заданы)"
+    elif prof.get("has_inline_auth"):
+        auth_str = "✅ Встроены в конфиг"
+    else:
+        auth_str = "Не требуются"
+
+    emb_proxy = prof.get("embedded_proxy")
+    emb_line = (
+        f"\n🌐 <b>Прокси внутри конфига:</b> <code>{html.escape(str(emb_proxy))}</code>"
+        if emb_proxy
+        else ""
+    )
+    text = (
+        f"{notice}\n\n" if notice else ""
+    ) + (
+        f"🛡 <b>Профиль OpenVPN:</b> {html.escape(str(prof.get('name')))}\n\n"
+        f"📡 <b>Статус:</b> {'🟢 Активен' if is_active else '⚪ Отключён'}\n"
+        f"🌍 <b>Сервер(ы):</b> <code>{html.escape(rem_lines)}</code>\n"
+        f"🔧 <b>Протокол / Dev:</b> <code>{html.escape(str(prof.get('proto') or 'udp'))}</code> / "
+        f"<code>{html.escape(str(prof.get('dev') or 'tun'))}</code>\n"
+        + (f"🔐 <b>Шифр:</b> <code>{html.escape(str(prof.get('cipher')))}</code>\n" if prof.get("cipher") else "")
+        + f"🔑 <b>Авторизация:</b> {auth_str}"
+        + emb_line
+    )
+    kb = ovpn_profile_kb(
+        ovpn_id,
+        is_active=is_active,
+        requires_auth=requires_auth,
+        has_creds=has_creds,
+        has_embedded_proxy=bool(emb_proxy),
+    )
+    if isinstance(target, CallbackQuery):
+        await safe_edit_or_send(target, text, reply_markup=kb)
+    else:
+        await target.answer(text, reply_markup=kb)
+
+
+@router.callback_query(F.data == "set:ovpn")
+async def cb_set_ovpn(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    await callback.answer()
+    ext_ip = await ovpn_manager.check_external_ip(timeout=3.0)
+    await _render_ovpn_menu(callback, callback.from_user.id, ext_ip=ext_ip)
+
+
+@router.callback_query(F.data == "set:ovpn:add")
+async def cb_set_ovpn_add(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    await state.clear()
+    await state.set_state(SettingsProxyState.waiting_ovpn_upload)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "🛡 <b>Загрузка конфигурации OpenVPN</b>\n\n"
+        "Отправьте:\n"
+        "• файл <code>.ovpn</code>\n"
+        "• архив <code>.zip</code> с файлами <code>.ovpn</code> (и опционально <code>auth.txt</code> / <code>pass.txt</code>)\n"
+        "• или вставьте содержимое <code>.ovpn</code> текстом.",
+        reply_markup=admin_cancel_kb("set:ovpn"),
+    )
+
+
+@router.message(SettingsProxyState.waiting_ovpn_upload)
+async def handle_ovpn_upload(
+    message: Message, state: FSMContext, bot: Bot
+) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+    user_id = message.from_user.id
+
+    if message.document:
+        doc = message.document
+        fname = str(doc.file_name or "config.ovpn")
+        try:
+            raw_bytes = await _download_doc_bytes(bot, doc)
+        except Exception as exc:
+            await message.answer(
+                f"❌ Не удалось скачать файл: {html.escape(str(exc))}",
+                reply_markup=admin_cancel_kb("set:ovpn"),
+            )
+            return
+
+        if fname.lower().endswith(".zip") or (len(raw_bytes) >= 4 and raw_bytes[:2] == b"PK"):
+            saved_profiles: list[dict[str, Any]] = []
+            auth_user = ""
+            auth_pass = ""
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+                    # Сначала ищем auth.txt / pass.txt / credentials.txt
+                    for info in zf.infolist():
+                        if info.is_dir() or info.file_size > 1024 * 1024:
+                            continue
+                        bname = Path(info.filename).name.lower()
+                        if bname in ("auth.txt", "pass.txt", "password.txt", "credentials.txt", "login.txt"):
+                            try:
+                                u, p = parse_ovpn_credentials_input(
+                                    _decode_text_bytes(zf.read(info))
+                                )
+                                auth_user, auth_pass = u, p
+                                break
+                            except ValueError:
+                                pass
+                    for info in zf.infolist():
+                        if info.is_dir() or info.file_size > 2 * 1024 * 1024:
+                            continue
+                        if not info.filename.lower().endswith(".ovpn"):
+                            continue
+                        if len(saved_profiles) >= 20:
+                            break
+                        ovpn_txt = _decode_text_bytes(zf.read(info))
+                        try:
+                            meta = parse_ovpn_config(ovpn_txt)
+                        except ValueError:
+                            continue
+                        prof = storage.save_ovpn_profile(
+                            user_id,
+                            Path(info.filename).name,
+                            ovpn_txt,
+                            meta,
+                            username=auth_user,
+                            password=auth_pass,
+                        )
+                        saved_profiles.append(prof)
+            except zipfile.BadZipFile:
+                await message.answer(
+                    "❌ Повреждённый ZIP-архив.",
+                    reply_markup=admin_cancel_kb("set:ovpn"),
+                )
+                return
+
+            if not saved_profiles:
+                await message.answer(
+                    "❌ В архиве не найдено ни одного корректного файла <code>.ovpn</code>.",
+                    reply_markup=admin_cancel_kb("set:ovpn"),
+                )
+                return
+            await state.clear()
+            if len(saved_profiles) == 1:
+                await _render_ovpn_profile(
+                    message,
+                    user_id,
+                    str(saved_profiles[0]["id"]),
+                    notice=f"✅ Конфигурация <code>{html.escape(saved_profiles[0]['name'])}</code> добавлена!",
+                )
+            else:
+                await _render_ovpn_menu(
+                    message,
+                    user_id,
+                    notice=f"✅ Импортировано конфигураций OpenVPN: <b>{len(saved_profiles)}</b>",
+                )
+            return
+
+        ovpn_text = _decode_text_bytes(raw_bytes)
+        try:
+            meta = parse_ovpn_config(ovpn_text)
+        except ValueError as exc:
+            await message.answer(
+                f"❌ {html.escape(str(exc))}",
+                reply_markup=admin_cancel_kb("set:ovpn"),
+            )
+            return
+        prof = storage.save_ovpn_profile(user_id, fname, ovpn_text, meta)
+        await state.clear()
+        await _render_ovpn_profile(
+            message,
+            user_id,
+            str(prof["id"]),
+            notice=f"✅ Конфигурация <code>{html.escape(fname)}</code> сохранена!",
+        )
+        return
+
+    if message.text:
+        try:
+            meta = parse_ovpn_config(message.text)
+        except ValueError as exc:
+            await message.answer(
+                f"❌ {html.escape(str(exc))}",
+                reply_markup=admin_cancel_kb("set:ovpn"),
+            )
+            return
+        first_host = (meta.get("remotes") or [{}])[0].get("host") or "config"
+        prof = storage.save_ovpn_profile(
+            user_id, f"{first_host}.ovpn", message.text, meta
+        )
+        await state.clear()
+        await _render_ovpn_profile(
+            message,
+            user_id,
+            str(prof["id"]),
+            notice="✅ Конфигурация OpenVPN сохранена!",
+        )
+        return
+
+    await message.answer(
+        "⚠️ Пришлите файл <code>.ovpn</code>, архив <code>.zip</code> или вставьте конфиг текстом.",
+        reply_markup=admin_cancel_kb("set:ovpn"),
+    )
+
+
+@router.callback_query(F.data.startswith("set:ovpn:view:"))
+async def cb_set_ovpn_view(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    ovpn_id = callback.data.split(":", 3)[3]
+    await callback.answer()
+    await _render_ovpn_profile(callback, callback.from_user.id, ovpn_id)
+
+
+@router.callback_query(F.data.startswith("set:ovpn:auth:"))
+async def cb_set_ovpn_auth(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    ovpn_id = callback.data.split(":", 3)[3]
+    await state.clear()
+    await state.set_state(SettingsProxyState.waiting_ovpn_auth)
+    await state.update_data(ovpn_id=ovpn_id)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "🔑 <b>Логин и пароль для OpenVPN</b>\n\n"
+        "Отправьте учётные данные в одном из форматов:\n"
+        "• <code>логин:пароль</code>\n"
+        "• <code>хост:логин:пароль</code>\n"
+        "• или двумя строками (логин на 1-й, пароль на 2-й).",
+        reply_markup=admin_cancel_kb(f"set:ovpn:view:{ovpn_id}"),
+    )
+
+
+@router.message(SettingsProxyState.waiting_ovpn_auth)
+async def handle_ovpn_auth_input(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+    data = await state.get_data()
+    ovpn_id = str(data.get("ovpn_id") or "")
+    if not message.text:
+        await message.answer(
+            "⚠️ Отправьте логин и пароль текстом.",
+            reply_markup=admin_cancel_kb(f"set:ovpn:view:{ovpn_id}"),
+        )
+        return
+    try:
+        uname, pwd = parse_ovpn_credentials_input(message.text)
+    except ValueError as exc:
+        await message.answer(
+            f"❌ {html.escape(str(exc))}",
+            reply_markup=admin_cancel_kb(f"set:ovpn:view:{ovpn_id}"),
+        )
+        return
+    user_id = message.from_user.id
+    updated = storage.set_ovpn_credentials(user_id, ovpn_id, uname, pwd)
+    await state.clear()
+    if updated is None:
+        await message.answer("❌ Конфигурация не найдена.")
+        return
+    await _render_ovpn_profile(
+        message,
+        user_id,
+        ovpn_id,
+        notice="✅ Логин и пароль для OpenVPN сохранены!",
+    )
+
+
+@router.callback_query(F.data.startswith("set:ovpn:test:"))
+async def cb_set_ovpn_test(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    ovpn_id = callback.data.split(":", 3)[3]
+    user_id = callback.from_user.id
+    prof = storage.get_ovpn_profile(user_id, ovpn_id)
+    if not prof:
+        await callback.answer("Конфигурация не найдена.", show_alert=True)
+        return
+    await callback.answer("Проверяю сервер OpenVPN...")
+    ok, msg = await ovpn_manager.test_remotes_connectivity(prof.get("remotes") or [])
+    badge = "🟢" if ok else "🔴"
+    await _render_ovpn_profile(
+        callback,
+        user_id,
+        ovpn_id,
+        notice=f"{badge} <b>Тест сервера:</b> {html.escape(msg)}",
+    )
+
+
+@router.callback_query(F.data.startswith("set:ovpn:connect:"))
+async def cb_set_ovpn_connect(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    ovpn_id = callback.data.split(":", 3)[3]
+    user_id = callback.from_user.id
+    prof = storage.get_ovpn_profile(user_id, ovpn_id)
+    if not prof:
+        await callback.answer("Конфигурация не найдена.", show_alert=True)
+        return
+    ovpn_path, auth_path = storage.get_ovpn_paths(user_id, ovpn_id)
+    await callback.answer("Запускаю OpenVPN...")
+    ok, msg = await ovpn_manager.start(
+        user_id, prof, ovpn_path, auth_path=(auth_path if auth_path.exists() else None)
+    )
+    if ok:
+        storage.update_user_settings(user_id, {"active_ovpn_id": ovpn_id})
+        ext_ip = await ovpn_manager.check_external_ip(timeout=4.0)
+        ip_note = f" (IP: <code>{html.escape(ext_ip)}</code>)" if ext_ip else ""
+        notice = f"🟢 {html.escape(msg)}{ip_note}"
+    else:
+        notice = f"⚠️ {html.escape(msg)}"
+    await _render_ovpn_profile(callback, user_id, ovpn_id, notice=notice)
+
+
+@router.callback_query(F.data == "set:ovpn:disconnect")
+async def cb_set_ovpn_disconnect(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    await callback.answer("Отключаю OpenVPN...")
+    _, msg = await ovpn_manager.stop()
+    storage.update_user_settings(user_id, {"active_ovpn_id": None})
+    ext_ip = await ovpn_manager.check_external_ip(timeout=3.0)
+    await _render_ovpn_menu(
+        callback, user_id, notice=f"⏹ {html.escape(msg)}", ext_ip=ext_ip
+    )
+
+
+@router.callback_query(F.data.startswith("set:ovpn:to_proxy:"))
+async def cb_set_ovpn_to_proxy(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    ovpn_id = callback.data.split(":", 3)[3]
+    user_id = callback.from_user.id
+    prof = storage.get_ovpn_profile(user_id, ovpn_id)
+    emb = prof.get("embedded_proxy") if prof else None
+    if not emb:
+        await callback.answer("В этом конфиге нет embedded-прокси.", show_alert=True)
+        return
+    s = storage.get_user_settings(user_id)
+    pool = list(s.get("proxy_pool") or [])
+    if emb not in pool:
+        pool.append(emb)
+        storage.update_user_settings(user_id, {"proxy_pool": pool})
+        await callback.answer("Прокси добавлен в пул!")
+        notice = f"✅ Прокси <code>{html.escape(format_proxy_display(emb))}</code> добавлен в пул."
+    else:
+        await callback.answer("Этот прокси уже в пуле.")
+        notice = "ℹ️ Этот прокси уже присутствует в пуле."
+    await _render_ovpn_profile(callback, user_id, ovpn_id, notice=notice)
+
+
+@router.callback_query(F.data.startswith("set:ovpn:del:"))
+async def cb_set_ovpn_del(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    ovpn_id = callback.data.split(":", 3)[3]
+    user_id = callback.from_user.id
+    st = ovpn_manager.get_status()
+    if st["running"] and st.get("user_id") == user_id and st.get("profile_id") == ovpn_id:
+        await ovpn_manager.stop()
+    deleted = storage.delete_ovpn_profile(user_id, ovpn_id)
+    await callback.answer("Удалено" if deleted else "Не найдено")
+    await _render_ovpn_menu(
+        callback,
+        user_id,
+        notice="🗑 Конфигурация OpenVPN удалена." if deleted else "",
     )
 
 
@@ -6988,13 +7660,14 @@ async def cb_acc_priv_set(callback: CallbackQuery) -> None:
 
 
 async def main() -> None:
-    global cfg, storage, lock_manager, tg_manager
+    global cfg, storage, lock_manager, tg_manager, ovpn_manager
 
     cfg = load_config()
     cfg.tmp_dir.mkdir(parents=True, exist_ok=True)
     storage = LocalStorage(data_dir=cfg.data_dir, owner_id=cfg.owner_id)
     lock_manager = AccountLockManager()
     tg_manager = TgManager(lock_manager=lock_manager)
+    ovpn_manager = OvpnManager(runtime_dir=cfg.tmp_dir / "ovpn")
 
     bot = Bot(
         token=cfg.bot_token,
@@ -7014,6 +7687,7 @@ async def main() -> None:
             await monitor_task
         except asyncio.CancelledError:
             pass
+        await ovpn_manager.stop()
         for uid in list(qr_tasks.keys()):
             cancel_qr_task(uid)
         await bot.session.close()
