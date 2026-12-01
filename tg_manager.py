@@ -37,6 +37,7 @@ from telethon.errors import (
     PhoneCodeInvalidError,
     PhoneNumberBannedError,
     PhoneNumberInvalidError,
+    PhoneNumberUnoccupiedError,
     RPCError,
     SessionExpiredError,
     SessionPasswordNeededError,
@@ -49,6 +50,8 @@ from telethon.errors import (
 )
 from telethon.password import compute_check
 from telethon.sessions import SQLiteSession, StringSession
+from telethon.tl.functions import account as tl_account
+from telethon.tl.functions import auth as tl_auth
 from telethon.tl.functions.account import (
     CancelPasswordEmailRequest,
     ConfirmPasswordEmailRequest,
@@ -63,7 +66,7 @@ from telethon.tl.functions.account import (
     UpdateStatusRequest,
     UpdateUsernameRequest,
 )
-from telethon.tl.functions.auth import ResetAuthorizationsRequest
+from telethon.tl.functions.auth import ResetAuthorizationsRequest, SignUpRequest
 from telethon.tl.functions.contacts import (
     DeleteContactsRequest,
     GetContactsRequest,
@@ -89,6 +92,7 @@ from telethon.tl.types import (
     PrivacyValueDisallowAll,
     User,
 )
+from telethon.tl.types import account as tl_types_account
 from telethon.tl.types.account import PasswordInputSettings
 
 try:
@@ -400,7 +404,6 @@ def normalize_proxy_uri(raw: Any) -> Optional[str]:
             scheme = "socks5"
         default_port = _default_port_for_scheme(raw_scheme)
 
-        # Пробуем URL-вид через urlparse если есть :// или @
         if "@" in text:
             left, right = text.rsplit("@", 1)
             r_host, r_port = _split_host_port(right, default_port=default_port)
@@ -423,7 +426,6 @@ def normalize_proxy_uri(raw: Any) -> Optional[str]:
             user = unquote(user)
             password = unquote(password)
         else:
-            # Нормализуем пробелы/табы/; /| в ':' если строка разделена разделителями
             if " " in text or "\t" in text:
                 ws_parts = text.split()
                 if len(ws_parts) in (2, 3, 4) and ":" not in text:
@@ -438,7 +440,6 @@ def normalize_proxy_uri(raw: Any) -> Optional[str]:
                 host, port_s = parts
                 port = _parse_port_int(port_s) or 0
             elif len(parts) == 3:
-                # Поддержка host:user:pass (без порта -> default_port) и host:port:user
                 p1_port = _parse_port_int(parts[1])
                 if p1_port is not None and _is_valid_proxy_host(parts[0]):
                     host, port, user = parts[0], p1_port, parts[2]
@@ -450,7 +451,6 @@ def normalize_proxy_uri(raw: Any) -> Optional[str]:
                 else:
                     return None
             elif len(parts) == 4:
-                # Поддержка host:port:user:pass и user:pass:host:port
                 p1_port = _parse_port_int(parts[1])
                 p3_port = _parse_port_int(parts[3])
                 if p1_port is not None and _is_valid_proxy_host(parts[0]):
@@ -885,6 +885,134 @@ def generate_qr_png_bytes(url: str) -> bytes:
     return buf.getvalue()
 
 
+COUNTRY_NAMES_RU: dict[str, str] = {
+    "DE": "Германия",
+    "GB": "Великобритания",
+    "US": "США",
+    "PL": "Польша",
+    "UA": "Украина",
+    "RU": "Россия",
+    "NL": "Нидерланды",
+    "FR": "Франция",
+    "TR": "Турция",
+    "KZ": "Казахстан",
+    "BY": "Беларусь",
+    "UZ": "Узбекистан",
+    "ES": "Испания",
+    "IT": "Италия",
+    "CZ": "Чехия",
+    "FI": "Финляндия",
+    "SE": "Швеция",
+    "CA": "Канада",
+    "IN": "Индия",
+    "ID": "Индонезия",
+    "BR": "Бразилия",
+    "AE": "ОАЭ",
+    "GE": "Грузия",
+    "AM": "Армения",
+    "LT": "Литва",
+    "LV": "Латвия",
+    "EE": "Эстония",
+    "MD": "Молдова",
+    "RO": "Румыния",
+    "CH": "Швейцария",
+    "AT": "Австрия",
+}
+
+_COUNTRY_LANG_MAP: dict[str, tuple[str, str]] = {
+    "RU": ("ru", "ru-RU"),
+    "BY": ("ru", "ru-BY"),
+    "KZ": ("ru", "ru-KZ"),
+    "UA": ("uk", "uk-UA"),
+    "DE": ("de", "de-DE"),
+    "AT": ("de", "de-AT"),
+    "CH": ("de", "de-CH"),
+    "PL": ("pl", "pl-PL"),
+    "FR": ("fr", "fr-FR"),
+    "ES": ("es", "es-ES"),
+    "IT": ("it", "it-IT"),
+    "NL": ("nl", "nl-NL"),
+    "TR": ("tr", "tr-TR"),
+    "BR": ("pt", "pt-BR"),
+    "GB": ("en", "en-GB"),
+    "US": ("en", "en-US"),
+    "CA": ("en", "en-CA"),
+}
+
+_NAMES_CIS: tuple[tuple[str, ...], tuple[str, ...]] = (
+    ("Алексей", "Дмитрий", "Максим", "Артём", "Иван", "Никита", "Егор", "Сергей"),
+    ("Соколов", "Морозов", "Волков", "Ковалёв", "Лебедев", "Новиков", "Орлов", "Попов"),
+)
+
+_NAMES_EN: tuple[tuple[str, ...], tuple[str, ...]] = (
+    ("Alex", "Daniel", "Michael", "Oliver", "Lucas", "Liam", "Noah", "David"),
+    ("Miller", "Wilson", "Taylor", "Anderson", "Clark", "Walker", "Hall", "Young"),
+)
+
+
+def format_country_name(cc: Optional[str]) -> str:
+    code = (cc or "").strip().upper()
+    if len(code) != 2 or not code.isalpha():
+        return "🌐 Не определена"
+    flag = country_code_to_flag(code)
+    ru_name = COUNTRY_NAMES_RU.get(code)
+    if ru_name:
+        return f"{flag} {ru_name} ({code})"
+    return f"{flag} {code}"
+
+
+def detect_lang_for_country(country_code: Optional[str]) -> tuple[str, str]:
+    cc = (country_code or "").strip().upper()
+    return _COUNTRY_LANG_MAP.get(cc, ("en", "en-US"))
+
+
+def generate_random_profile_name(country_code: Optional[str] = None) -> tuple[str, str]:
+    cc = (country_code or "").strip().upper()
+    pool = _NAMES_CIS if cc in ("RU", "UA", "BY", "KZ", "UZ", "KG", "MD", "AM", "GE") else _NAMES_EN
+    return random.choice(pool[0]), random.choice(pool[1])
+
+
+async def resolve_ip_geo(
+    ip_str: Optional[str] = None, timeout: float = 4.5
+) -> Optional[dict[str, str]]:
+    """Определяет внешний IP (если ip_str не задан) и страну (ISO-2)."""
+
+    def _lookup() -> Optional[dict[str, str]]:
+        target = (ip_str or "").strip()
+        urls = (
+            (
+                f"http://ip-api.com/json/{target}?fields=status,query,countryCode,country"
+                if target
+                else "http://ip-api.com/json/?fields=status,query,countryCode,country"
+            ),
+            (
+                f"https://ipwho.is/{target}"
+                if target
+                else "https://ipwho.is/"
+            ),
+        )
+        for url in urls:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "curl/8.0"})
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                cc = str(data.get("countryCode") or data.get("country_code") or "").upper()
+                ip_val = str(data.get("query") or data.get("ip") or target or "").strip()
+                cname = str(data.get("country") or "").strip()
+                if len(cc) == 2 and cc.isalpha():
+                    return {
+                        "ip": ip_val,
+                        "country_code": cc,
+                        "country_name": cname,
+                        "label": f"{country_code_to_flag(cc)} {cc}",
+                    }
+            except Exception:
+                continue
+        return None
+
+    return await asyncio.to_thread(_lookup)
+
+
 class TgManager:
     def __init__(self, lock_manager: AccountLockManager) -> None:
         self.lock_manager = lock_manager
@@ -909,6 +1037,327 @@ class TgManager:
             ) from exc
         finally:
             await client.disconnect()
+
+    async def autoreg_send_code(
+        self,
+        temp_session_path: Path,
+        phone: str,
+        proxy_uri: Optional[str] = None,
+        country_code: Optional[str] = None,
+        email: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Инициирует регистрацию (или вход) через Telegram API с учётом прокси и email-верификации."""
+        api_meta = generate_desktop_api_dict()
+        lang_code, sys_lang = detect_lang_for_country(country_code)
+        api_meta["lang_code"] = lang_code
+        api_meta["system_lang_code"] = sys_lang
+        if proxy_uri:
+            api_meta["proxy"] = proxy_uri
+
+        client = build_client(temp_session_path, api_meta)
+        try:
+            await client.connect()
+            sent = await client.send_code_request(str(phone))
+            sent_type = getattr(sent, "type", None)
+            type_name = type(sent_type).__name__ if sent_type is not None else ""
+            phone_code_hash = str(sent.phone_code_hash)
+
+            if type_name == "SentCodeTypeSetUpEmailRequired":
+                if email:
+                    send_cls = getattr(tl_account, "SendVerifyEmailCodeRequest", None)
+                    purpose_cls = getattr(tl_types_account, "EmailVerifyPurposeLoginSetup", None) or getattr(
+                        tl_types_account, "EmailVerifyPurposeLoginChange", None
+                    )
+                    if send_cls is None or purpose_cls is None:
+                        raise ValueError(
+                            "Установленная версия Telethon не поддерживает подтверждение email при регистрации."
+                        )
+                    purpose = purpose_cls(phone_number=str(phone), phone_code_hash=phone_code_hash)
+                    email_sent = await client(send_cls(purpose=purpose, email=email))
+                    return {
+                        "status": "email_code_sent",
+                        "email": email,
+                        "email_pattern": str(getattr(email_sent, "email_pattern", email) or email),
+                        "phone_code_hash": phone_code_hash,
+                        "api_meta": api_meta,
+                    }
+                return {
+                    "status": "email_required",
+                    "phone_code_hash": phone_code_hash,
+                    "api_meta": api_meta,
+                }
+
+            if type_name == "SentCodeTypeEmailCode":
+                return {
+                    "status": "code_sent",
+                    "delivery": "email",
+                    "email_pattern": str(getattr(sent_type, "email_pattern", "") or ""),
+                    "phone_code_hash": phone_code_hash,
+                    "api_meta": api_meta,
+                }
+
+            return {
+                "status": "code_sent",
+                "delivery": type_name or "sms",
+                "phone_code_hash": phone_code_hash,
+                "api_meta": api_meta,
+            }
+        except PhoneNumberInvalidError as exc:
+            raise ValueError("Неверный номер телефона. Проверьте формат и код страны.") from exc
+        except PhoneNumberBannedError as exc:
+            raise ValueError("Этот номер телефона заблокирован в Telegram.") from exc
+        except FloodWaitError as exc:
+            raise ValueError(
+                f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+            ) from exc
+        except RPCError as exc:
+            msg_upper = str(exc).upper()
+            if "UPDATE_APP_TO_LOGIN" in msg_upper:
+                raise ValueError(
+                    "Telegram отклонил регистрацию с текущими параметрами клиента (UPDATE_APP_TO_LOGIN)."
+                ) from exc
+            if "EMAIL_NOT_ALLOWED" in msg_upper:
+                raise ValueError(
+                    "Этот почтовый домен не принимается Telegram. Укажите другую почту."
+                ) from exc
+            if "EMAIL_INVALID" in msg_upper:
+                raise ValueError("Некорректный email-адрес для регистрации.") from exc
+            raise ValueError(f"Ошибка Telegram API при отправке кода: {exc}") from exc
+        finally:
+            await self._safe_disconnect(client)
+
+    async def autoreg_send_email_verify(
+        self,
+        temp_session_path: Path,
+        api_meta: dict[str, Any],
+        phone: str,
+        phone_code_hash: str,
+        email: str,
+    ) -> dict[str, Any]:
+        send_cls = getattr(tl_account, "SendVerifyEmailCodeRequest", None)
+        purpose_cls = getattr(tl_types_account, "EmailVerifyPurposeLoginSetup", None) or getattr(
+            tl_types_account, "EmailVerifyPurposeLoginChange", None
+        )
+        if send_cls is None or purpose_cls is None:
+            raise ValueError(
+                "Установленная версия Telethon не поддерживает подтверждение email при регистрации."
+            )
+        client = build_client(temp_session_path, api_meta)
+        try:
+            await client.connect()
+            purpose = purpose_cls(phone_number=str(phone), phone_code_hash=str(phone_code_hash))
+            res = await client(send_cls(purpose=purpose, email=email))
+            return {
+                "email_pattern": str(getattr(res, "email_pattern", email) or email),
+            }
+        except FloodWaitError as exc:
+            raise ValueError(
+                f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+            ) from exc
+        except RPCError as exc:
+            msg_upper = str(exc).upper()
+            if "EMAIL_NOT_ALLOWED" in msg_upper:
+                raise ValueError(
+                    "Этот почтовый домен не принимается Telegram. Используйте другую почту."
+                ) from exc
+            if "EMAIL_INVALID" in msg_upper:
+                raise ValueError("Некорректный email-адрес.") from exc
+            raise ValueError(f"Ошибка отправки кода на почту: {exc}") from exc
+        finally:
+            await self._safe_disconnect(client)
+
+    async def autoreg_verify_email_code(
+        self,
+        temp_session_path: Path,
+        api_meta: dict[str, Any],
+        phone: str,
+        phone_code_hash: str,
+        email_code: str,
+    ) -> dict[str, Any]:
+        verify_cls = getattr(tl_account, "VerifyEmailRequest", None)
+        purpose_cls = getattr(tl_types_account, "EmailVerifyPurposeLoginSetup", None) or getattr(
+            tl_types_account, "EmailVerifyPurposeLoginChange", None
+        )
+        code_cls = getattr(tl_types_account, "EmailVerificationCode", None)
+        if verify_cls is None or purpose_cls is None or code_cls is None:
+            raise ValueError(
+                "Установленная версия Telethon не поддерживает верификацию кода email."
+            )
+        client = build_client(temp_session_path, api_meta)
+        try:
+            await client.connect()
+            purpose = purpose_cls(phone_number=str(phone), phone_code_hash=str(phone_code_hash))
+            res = await client(
+                verify_cls(purpose=purpose, verification=code_cls(code=email_code.strip()))
+            )
+            sent_code = getattr(res, "sent_code", None)
+            if sent_code is not None:
+                new_hash = str(getattr(sent_code, "phone_code_hash", phone_code_hash) or phone_code_hash)
+                delivery = type(getattr(sent_code, "type", None)).__name__
+                return {
+                    "status": "code_sent",
+                    "phone_code_hash": new_hash,
+                    "delivery": delivery,
+                }
+            return {
+                "status": "verified",
+                "phone_code_hash": phone_code_hash,
+            }
+        except FloodWaitError as exc:
+            raise ValueError(
+                f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+            ) from exc
+        except RPCError as exc:
+            msg_upper = str(exc).upper()
+            if "CODE_INVALID" in msg_upper:
+                raise ValueError("Неверный код подтверждения из письма.") from exc
+            if "EMAIL_HASH_EXPIRED" in msg_upper or "PHONE_CODE_EXPIRED" in msg_upper:
+                raise ValueError("Срок действия кода истёк. Начните регистрацию заново.") from exc
+            raise ValueError(f"Ошибка проверки email-кода: {exc}") from exc
+        finally:
+            await self._safe_disconnect(client)
+
+    async def autoreg_complete_signup(
+        self,
+        temp_session_path: Path,
+        api_meta: dict[str, Any],
+        phone: str,
+        code: str,
+        phone_code_hash: str,
+        first_name: str,
+        last_name: str = "",
+        email: Optional[str] = None,
+        country_code: Optional[str] = None,
+        vpn_verified: bool = False,
+    ) -> dict[str, Any]:
+        """Завершает регистрацию нового аккаунта (SignUpRequest при PhoneNumberUnoccupiedError) или вход."""
+        client = build_client(temp_session_path, api_meta)
+        is_new_account = False
+        try:
+            await client.connect()
+            try:
+                await client.sign_in(
+                    phone=str(phone),
+                    code=str(code),
+                    phone_code_hash=str(phone_code_hash),
+                )
+            except SessionPasswordNeededError:
+                return {"status": "2fa_required"}
+            except PhoneNumberUnoccupiedError:
+                is_new_account = True
+                try:
+                    await client(
+                        SignUpRequest(
+                            phone_number=str(phone),
+                            phone_code_hash=str(phone_code_hash),
+                            first_name=first_name.strip()[:64] or "User",
+                            last_name=last_name.strip()[:64],
+                        )
+                    )
+                except RPCError as exc:
+                    msg_upper = str(exc).upper()
+                    if "FIRSTNAME_INVALID" in msg_upper:
+                        raise ValueError("Некорректное имя профиля. Введите другое имя.") from exc
+                    if "PHONE_CODE_INVALID" in msg_upper:
+                        raise ValueError("Неверный код подтверждения.") from exc
+                    if "PHONE_CODE_EXPIRED" in msg_upper:
+                        raise ValueError("Срок действия кода истёк. Повторите регистрацию.") from exc
+                    if "UPDATE_APP_TO_LOGIN" in msg_upper:
+                        raise ValueError(
+                            "Telegram запретил программную регистрацию этого номера (UPDATE_APP_TO_LOGIN). "
+                            "Попробуйте с другим ВПН/прокси или зарегистрируйте номер в официальном приложении."
+                        ) from exc
+                    raise ValueError(f"Ошибка Telegram при создании аккаунта: {exc}") from exc
+            except PhoneCodeInvalidError as exc:
+                raise ValueError("Неверный код подтверждения. Попробуйте ввести код ещё раз.") from exc
+            except PhoneCodeExpiredError as exc:
+                raise ValueError("Срок действия кода истёк. Начните регистрацию заново.") from exc
+            except FloodWaitError as exc:
+                raise ValueError(
+                    f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+                ) from exc
+            except RPCError as exc:
+                msg_upper = str(exc).upper()
+                if "PHONE_NUMBER_UNOCCUPIED" in msg_upper:
+                    is_new_account = True
+                    await client(
+                        SignUpRequest(
+                            phone_number=str(phone),
+                            phone_code_hash=str(phone_code_hash),
+                            first_name=first_name.strip()[:64] or "User",
+                            last_name=last_name.strip()[:64],
+                        )
+                    )
+                else:
+                    raise ValueError(f"Ошибка авторизации/регистрации: {exc}") from exc
+
+            try:
+                client.session.save()
+            except Exception:
+                pass
+            me = await client.get_me()
+            if me is None:
+                raise ValueError("Не удалось получить данные созданного аккаунта.")
+            spb_status = await self._check_spamblock_best_effort(client)
+            extra: dict[str, Any] = {
+                "autoreg": True,
+                "reg_country": country_code,
+                "vpn_verified": vpn_verified,
+            }
+            if api_meta.get("proxy"):
+                extra["proxy"] = api_meta["proxy"]
+            if email:
+                extra["email"] = email
+            profile = build_profile_metadata(
+                me, api_meta, two_fa=None, extra=extra, spamblock_status=spb_status
+            )
+            return {
+                "status": "ok",
+                "is_new_account": is_new_account,
+                "profile": profile,
+            }
+        finally:
+            await self._safe_disconnect(client)
+
+    async def autoreg_sign_in_2fa(
+        self,
+        temp_session_path: Path,
+        api_meta: dict[str, Any],
+        password: str,
+        email: Optional[str] = None,
+        country_code: Optional[str] = None,
+        vpn_verified: bool = False,
+    ) -> dict[str, Any]:
+        client = build_client(temp_session_path, api_meta)
+        try:
+            await client.connect()
+            try:
+                await client.sign_in(password=password)
+            except PasswordHashInvalidError as exc:
+                raise ValueError("Неверный облачный пароль (2FA). Попробуйте ещё раз.") from exc
+            except FloodWaitError as exc:
+                raise ValueError(
+                    f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+                ) from exc
+            me = await client.get_me()
+            if me is None:
+                raise ValueError("Не удалось получить данные аккаунта после ввода 2FA.")
+            spb_status = await self._check_spamblock_best_effort(client)
+            extra: dict[str, Any] = {
+                "autoreg": True,
+                "reg_country": country_code,
+                "vpn_verified": vpn_verified,
+            }
+            if api_meta.get("proxy"):
+                extra["proxy"] = api_meta["proxy"]
+            if email:
+                extra["email"] = email
+            profile = build_profile_metadata(
+                me, api_meta, two_fa=password, extra=extra, spamblock_status=spb_status
+            )
+            return {"status": "ok", "is_new_account": False, "profile": profile}
+        finally:
+            await self._safe_disconnect(client)
 
     async def sign_in_with_code(
         self,
@@ -1333,7 +1782,6 @@ class TgManager:
             except ValueError:
                 return s_path.name
 
-        # 1. Точное совпадение (parent_dir, stem.lower())
         json_by_dir_stem: dict[tuple[Path, str], Path] = {}
         for jf in json_files:
             key = (jf.parent, jf.stem.lower())
@@ -1348,7 +1796,6 @@ class TgManager:
                     {"session_path": sf, "json_path": jf, "label": _make_label(sf)}
                 )
 
-        # 2. Совпадение без '+' в начале (parent_dir, stem.lstrip('+').lower())
         json_by_dir_norm: dict[tuple[Path, str], list[Path]] = {}
         for jf in json_files:
             if jf in used_jsons:
@@ -1369,7 +1816,6 @@ class TgManager:
                     {"session_path": sf, "json_path": jf, "label": _make_label(sf)}
                 )
 
-        # 3. Если в одной папке ровно 1 неспаренный .session и 1 неспаренный .json
         rem_sess_by_dir: dict[Path, list[Path]] = {}
         rem_json_by_dir: dict[Path, list[Path]] = {}
         for sf in session_files:
@@ -1389,7 +1835,6 @@ class TgManager:
                     {"session_path": sf, "json_path": jf, "label": _make_label(sf)}
                 )
 
-        # 4. Между разными папками по stem / normalized stem (если уникально)
         rem_jsons_by_stem: dict[str, list[Path]] = {}
         for jf in json_files:
             if jf not in used_jsons:
@@ -1411,7 +1856,6 @@ class TgManager:
                     {"session_path": sf, "json_path": jf, "label": _make_label(sf)}
                 )
 
-        # 5. Глобально: если остался ровно 1 .session и ровно 1 .json во всем архиве
         rem_sessions = [sf for sf in session_files if sf not in used_sessions]
         rem_jsons = [jf for jf in json_files if jf not in used_jsons]
         if len(rem_sessions) == 1 and len(rem_jsons) == 1:
@@ -1722,7 +2166,6 @@ class TgManager:
                     continue
 
                 parsed: Optional[tuple[int, int, bytes]] = None
-                # 1. Прямая проверка первого блока (dbiMtpAuthorization = 75)
                 if len(plain) >= 8 and struct.unpack_from(">I", plain, 0)[0] == 75:
                     try:
                         blob, _ = cls._read_qt_bytes(plain, 4)
@@ -1730,8 +2173,6 @@ class TgManager:
                     except Exception:
                         parsed = None
 
-                # 2. Поиск блока dbiMtpAuthorization (0x0000004B) в потоке,
-                #    если перед ним есть новые или нестандартные dbi-блоки
                 if parsed is None:
                     marker = b"\x00\x00\x00\x4b"
                     search_from = 0
@@ -1904,7 +2345,6 @@ class TgManager:
             finally:
                 await self._safe_disconnect(client)
 
-        # Fallback: прямое извлечение всех доступных аккаунтов/ключей из tdata
         if opentele_error is not None:
             entries = sorted(p.name for p in tdata_dir.iterdir())[:30]
             logger.warning(
@@ -3511,7 +3951,6 @@ class TgManager:
                             return b
                     return None
 
-                # Проверяем, не чистый ли уже
                 first_txt = (cur_msg.message or "").strip()
                 first_low = first_txt.lower()
                 if any(
@@ -4117,7 +4556,6 @@ def parse_ovpn_config(raw_text: str) -> dict[str, Any]:
         line = raw_line.strip()
         if not line or line.startswith("#") or line.startswith(";"):
             continue
-        low = line.lower()
         parts = line.split()
         cmd = parts[0].lower()
 
@@ -4330,7 +4768,6 @@ class OvpnManager:
             for ln in raw_lines:
                 s = ln.strip()
                 low = s.lower()
-                # Убираем потенциально опасные внешние скрипты и фоновый daemon
                 if low.startswith(("up ", "down ", "route-up ", "script-security ", "daemon", "log ", "log-append ")):
                     continue
                 if low.startswith("auth-user-pass") and auth_path is not None and auth_path.exists():
@@ -4358,7 +4795,6 @@ class OvpnManager:
             self._active_profile_name = str(profile.get("name") or profile["id"])
             self._log_path = log_path
 
-        # Ждём до 8 секунд инициализации туннеля
         for _ in range(16):
             await asyncio.sleep(0.5)
             log_txt = ""
@@ -4410,4 +4846,3 @@ class OvpnManager:
             "profile_name": self._active_profile_name if alive else None,
             "log_tail": log_tail,
         }
-

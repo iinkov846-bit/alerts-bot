@@ -46,7 +46,10 @@ def main_menu_kb(is_owner: bool = False) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(text="📋 Список аккаунтов", callback_data="menu:list:0"),
+    )
+    builder.row(
         InlineKeyboardButton(text="➕ Добавить аккаунт", callback_data="menu:add"),
+        InlineKeyboardButton(text="🤖 Автор", callback_data="autoreg:start"),
     )
     builder.row(
         InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings:open"),
@@ -87,6 +90,11 @@ def add_method_kb() -> InlineKeyboardMarkup:
     builder.row(
         InlineKeyboardButton(
             text="📁 Загрузка архива tdata (.zip)", callback_data="add:tdata"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🤖 Автор (авторегистрация)", callback_data="autoreg:start"
         )
     )
     builder.row(InlineKeyboardButton(text="🔙 Назад", callback_data="menu:main"))
@@ -1690,4 +1698,85 @@ def monitor_alert_kb(account_id: str) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="📋 Список аккаунтов", callback_data="menu:list:0"),
     )
     return builder.as_markup()
+
+
+def autoreg_input_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="🛡 OpenVPN", callback_data="set:ovpn"),
+        InlineKeyboardButton(text="🌐 Прокси-пул", callback_data="set:proxy"),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔄 Обновить статус ВПН", callback_data="autoreg:refresh_input"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:main")
+    )
+    return builder.as_markup()
+
+
+def autoreg_vpn_warn_kb(
+    matching_proxy_idx: Optional[int] = None,
+    target_cc: Optional[str] = None,
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    if matching_proxy_idx is not None and target_cc:
+        cc = target_cc.strip().upper()
+        flag = (
+            chr(0x1F1E6 + ord(cc[0]) - ord("A"))
+            + chr(0x1F1E6 + ord(cc[1]) - ord("A"))
+            if len(cc) == 2 and cc.isalpha()
+            else "🌐"
+        )
+        builder.row(
+            InlineKeyboardButton(
+                text=f"🌐 Взять прокси {flag} {cc} из пула",
+                callback_data=f"autoreg:use_proxy:{matching_proxy_idx}",
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(text="🛡 Подключить OpenVPN", callback_data="set:ovpn"),
+        InlineKeyboardButton(text="🌐 Настроить прокси", callback_data="set:proxy"),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔄 Проверить ВПН снова", callback_data="autoreg:recheck_vpn"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="⚠️ Продолжить без ВПН (на свой риск)",
+            callback_data="autoreg:proceed_anyway",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="🔙 Ввести заново", callback_data="autoreg:start"),
+        InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:main"),
+    )
+    return builder.as_markup()
+
+
+def autoreg_name_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🎲 Использовать случайное имя", callback_data="autoreg:random_name"
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:main")
+    )
+    return builder.as_markup()
+
+
+def autoreg_retry_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="🤖 Попробовать снова", callback_data="autoreg:start"),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
 

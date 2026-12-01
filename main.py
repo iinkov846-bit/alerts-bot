@@ -48,6 +48,10 @@ from keyboards import (
     admin_ticket_notify_kb,
     admin_tickets_list_kb,
     auto_setup_kb,
+    autoreg_input_kb,
+    autoreg_name_kb,
+    autoreg_retry_kb,
+    autoreg_vpn_warn_kb,
     back_to_account_kb,
     back_to_menu_kb,
     bulk_2fa_prompt_kb,
@@ -101,6 +105,7 @@ from states import (
     AddAccountTdataState,
     AdminLicenseState,
     AdminSupportState,
+    AutoRegState,
     BulkActionState,
     DatabaseUploadState,
     SettingsAutoSetupState,
@@ -119,7 +124,9 @@ from tg_manager import (
     format_proxy_display,
     generate_desktop_api_dict,
     generate_qr_png_bytes,
+    generate_random_reg_name,
     infer_phone_country,
+    infer_phone_country_with_prefix,
     looks_like_ovpn_text,
     normalize_phone,
     normalize_proxy_uri,
@@ -129,6 +136,7 @@ from tg_manager import (
     parse_proxies_from_file_bytes,
     parse_proxies_from_text,
     parse_proxy_input,
+    resolve_external_ip_geo,
     resolve_proxy_geo,
     validate_email_syntax,
 )
@@ -152,6 +160,22 @@ wait_code_tasks: dict[str, asyncio.Task] = {}
 wait_code_context: dict[str, dict[str, str]] = {}
 active_tdata_sessions: dict[int, dict[str, Any]] = {}
 active_files_batches: dict[int, dict[str, Any]] = {}
+autoreg_clients: dict[int, Any] = {}
+
+
+async def _safe_disconnect_autoreg_obj(client: Any) -> None:
+    if client is None:
+        return
+    try:
+        if client.is_connected():
+            await client.disconnect()
+    except Exception:
+        pass
+
+
+async def cleanup_autoreg_client(user_id: int) -> None:
+    client = autoreg_clients.pop(user_id, None)
+    await _safe_disconnect_autoreg_obj(client)
 
 
 def get_upload_lock(user_id: int) -> asyncio.Lock:
@@ -185,6 +209,12 @@ def cancel_wait_code_task(user_id: int, account_id: Optional[str] = None) -> Non
 
 def cancel_qr_task(user_id: int) -> None:
     cancel_wait_code_task(user_id)
+    reg_client = autoreg_clients.pop(user_id, None)
+    if reg_client is not None:
+        try:
+            asyncio.create_task(_safe_disconnect_autoreg_obj(reg_client))
+        except RuntimeError:
+            pass
     tdata_sess = active_tdata_sessions.pop(user_id, None)
     if isinstance(tdata_sess, dict):
         d_task = tdata_sess.get("debounce_task")
@@ -6415,6 +6445,973 @@ async def handle_tdata_zip_invalid(message: Message) -> None:
     )
 
 
+# --- Способ 5: Автор (авторегистрация аккаунтов) ---
+
+
+async def _collect_autoreg_vpn_context(
+    user_id: int, target_cc: Optional[str] = None
+) -> dict[str, Any]:
+    ovpn_st = ovpn_manager.get_status()
+    ovpn_running = bool(ovpn_st.get("running"))
+    ovpn_mine = bool(ovpn_running and ovpn_st.get("user_id") == user_id)
+    ovpn_name = str(ovpn_st.get("profile_name") or "").strip() if ovpn_running else ""
+
+    ext_ip, ext_cc = await resolve_external_ip_geo(timeout=4.0)
+
+    settings = storage.get_user_settings(user_id)
+    proxy_pool = list(settings.get("proxy_pool") or [])
+    proxy_geo = dict(settings.get("proxy_geo") or {})
+    matching_proxy_idx: Optional[int] = None
+    matching_proxy_uri: Optional[str] = None
+
+    if target_cc:
+        geo_updated = False
+        for idx, p_uri in enumerate(proxy_pool):
+            g_label = proxy_geo.get(p_uri)
+            if not g_label and idx < 6:
+                try:
+                    g_label = await resolve_proxy_geo(p_uri, timeout=3.0)
+                    if g_label:
+                        proxy_geo[p_uri] = g_label
+                        geo_updated = True
+                except Exception:
+                    g_label = None
+            p_cc = extract_country_code_from_geo(g_label)
+            if p_cc == target_cc and matching_proxy_idx is None:
+                matching_proxy_idx = idx
+                matching_proxy_uri = p_uri
+                break
+        if geo_updated:
+            storage.update_user_settings(user_id, {"proxy_geo": proxy_geo})
+
+    vpn_ok = False
+    warning_reason = ""
+    if target_cc:
+        t_flag = country_code_to_flag(target_cc)
+        e_flag = country_code_to_flag(ext_cc) if ext_cc else "🌐"
+        if ovpn_running and ext_cc == target_cc:
+            vpn_ok = True
+        elif ovpn_running and ext_cc and ext_cc != target_cc:
+            warning_reason = (
+                f"Подключён OpenVPN ({e_flag} <b>{ext_cc}</b>), но страна создаваемого аккаунта — "
+                f"{t_flag} <b>{target_cc}</b>. Несоответствие страны!"
+            )
+        elif ovpn_running and not ext_cc:
+            warning_reason = (
+                f"OpenVPN запущен, но не удалось подтвердить совпадение страны IP с {t_flag} <b>{target_cc}</b>."
+            )
+        elif not ovpn_running and ext_cc == target_cc:
+            warning_reason = (
+                f"Активный ВПН (OpenVPN) <b>не подключён</b> (текущий IP: {e_flag} <b>{ext_cc}</b>). "
+                "Обязательно используйте ВПН нужной страны при регистрации!"
+            )
+        else:
+            ip_geo_str = f"{e_flag} {ext_cc}" if ext_cc else "не определена"
+            warning_reason = (
+                f"ВПН в стране {t_flag} <b>{target_cc}</b> <b>не подключён</b> "
+                f"(текущая страна IP: <b>{ip_geo_str}</b>)."
+            )
+    else:
+        if ovpn_running:
+            vpn_ok = True
+        else:
+            warning_reason = "Активный ВПН (OpenVPN) не подключён."
+
+    return {
+        "ovpn_running": ovpn_running,
+        "ovpn_mine": ovpn_mine,
+        "ovpn_name": ovpn_name,
+        "ext_ip": ext_ip,
+        "ext_cc": ext_cc,
+        "proxy_pool_count": len(proxy_pool),
+        "matching_proxy_idx": matching_proxy_idx,
+        "matching_proxy_uri": matching_proxy_uri,
+        "vpn_ok": vpn_ok,
+        "warning_reason": warning_reason,
+    }
+
+
+def _format_autoreg_prompt_text(
+    vpn_ctx: dict[str, Any], preset_email: Optional[str] = None
+) -> str:
+    if vpn_ctx.get("ovpn_running"):
+        name_part = (
+            f" (<code>{html.escape(vpn_ctx['ovpn_name'])}</code>)"
+            if vpn_ctx.get("ovpn_name")
+            else ""
+        )
+        ovpn_line = f"🟢 <b>OpenVPN:</b> подключён{name_part}"
+    else:
+        ovpn_line = "🔴 <b>OpenVPN:</b> не подключён"
+
+    ext_ip = vpn_ctx.get("ext_ip")
+    ext_cc = vpn_ctx.get("ext_cc")
+    if ext_ip:
+        flag = country_code_to_flag(ext_cc) if ext_cc else "🌐"
+        cc_part = f" ({flag} {ext_cc})" if ext_cc else ""
+        ip_line = f"🌍 <b>Текущий IP:</b> <code>{html.escape(ext_ip)}</code>{cc_part}"
+    else:
+        ip_line = "🌍 <b>Текущий IP:</b> не определён"
+
+    pool_cnt = int(vpn_ctx.get("proxy_pool_count") or 0)
+    pool_line = f"🌐 <b>Прокси в пуле:</b> {pool_cnt} шт."
+
+    email_line = ""
+    if preset_email:
+        email_line = (
+            f"\n\n📧 <b>Указанная почта:</b> <code>{html.escape(preset_email)}</code> "
+            "(будет использована при запросе Email от Telegram)\n"
+            "Теперь введите <b>номер телефона</b> для создания аккаунта (например: <code>+79991234567</code>):"
+        )
+    else:
+        email_line = (
+            "\n\n📝 Введите <b>номер телефона</b> (например: <code>+79991234567</code>) "
+            "или <b>почту (Email)</b> для авторегистрации:"
+        )
+
+    return (
+        "🤖 <b>Автор — авторегистрация аккаунта</b>\n\n"
+        f"{ovpn_line}\n"
+        f"{ip_line}\n"
+        f"{pool_line}\n\n"
+        "⚠️ <b>Важно:</b> перед регистрацией обязательно подключите ВПН "
+        "(или прокси) в той стране, номер которой регистрируете — иначе "
+        "<b>аккаунт может быть заблокирован</b>!"
+        f"{email_line}"
+    )
+
+
+def _format_autoreg_vpn_warning_text(
+    phone: str, target_cc: Optional[str], vpn_ctx: dict[str, Any]
+) -> str:
+    flag = country_code_to_flag(target_cc) if target_cc else "🌐"
+    cc_label = f"{flag} <b>{target_cc}</b>" if target_cc else "🌐 <b>страны номера</b>"
+    ext_ip = vpn_ctx.get("ext_ip")
+    ext_cc = vpn_ctx.get("ext_cc")
+    e_flag = country_code_to_flag(ext_cc) if ext_cc else "🌐"
+    ip_info = (
+        f"<code>{html.escape(ext_ip)}</code> ({e_flag} {ext_cc or '?'})"
+        if ext_ip
+        else "не определён"
+    )
+    proxy_hint = ""
+    if vpn_ctx.get("matching_proxy_idx") is not None and target_cc:
+        proxy_hint = (
+            f"\n💡 В вашем пуле найден прокси страны {cc_label} — можете выбрать его кнопкой ниже."
+        )
+    return (
+        "⚠️ <b>Предупреждение: отсутствует ВПН в стране аккаунта!</b>\n\n"
+        f"📱 <b>Номер:</b> <code>{html.escape(phone)}</code> ({cc_label})\n"
+        f"🌍 <b>Текущий IP:</b> {ip_info}\n"
+        f"❗ <b>Причина:</b> {vpn_ctx.get('warning_reason')}\n\n"
+        "🚨 <b>Без активного ВПН/прокси в стране создаваемого аккаунта "
+        "аккаунт может быть заблокирован Telegram!</b>"
+        f"{proxy_hint}\n\n"
+        "Подключите OpenVPN / прокси нужной страны и нажмите «Проверить ВПН снова», "
+        "либо продолжите на свой риск."
+    )
+
+
+async def _begin_autoreg_send_code(
+    target_msg: Message,
+    state: FSMContext,
+    user_id: int,
+    phone: str,
+    proxy_uri: Optional[str] = None,
+    preset_email: Optional[str] = None,
+    edit_target: bool = False,
+) -> None:
+    data = await state.get_data()
+    work_dir_raw = data.get("work_dir")
+    work_dir = Path(work_dir_raw) if work_dir_raw else (cfg.tmp_dir / f"autoreg_{user_id}_{uuid.uuid4().hex}")
+    work_dir.mkdir(parents=True, exist_ok=True)
+    temp_session = work_dir / "reg.session"
+
+    await cleanup_autoreg_client(user_id)
+
+    wait_txt = f"⏳ Подключаюсь к Telegram и запрашиваю код для <code>{html.escape(phone)}</code>..."
+    if edit_target:
+        try:
+            await target_msg.edit_text(wait_txt)
+            wait_msg = target_msg
+        except TelegramBadRequest:
+            wait_msg = await target_msg.answer(wait_txt)
+    else:
+        wait_msg = await target_msg.answer(wait_txt)
+
+    try:
+        res = await tg_manager.autoreg_start_send_code(
+            temp_session_path=temp_session,
+            phone=phone,
+            proxy_uri=proxy_uri,
+        )
+    except ValueError as exc:
+        await wait_msg.edit_text(
+            f"❌ {html.escape(str(exc))}",
+            reply_markup=autoreg_retry_kb(),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error in autoreg_start_send_code for user %s", user_id)
+        await wait_msg.edit_text(
+            f"❌ Ошибка соединения с Telegram: {html.escape(str(exc))}",
+            reply_markup=autoreg_retry_kb(),
+        )
+        return
+
+    client = res["client"]
+    autoreg_clients[user_id] = client
+    phone_code_hash = res["phone_code_hash"]
+    api_meta = res["api_meta"]
+    is_email_code = bool(res.get("is_email_code"))
+    email_pattern = res.get("email_pattern")
+
+    await state.update_data(
+        work_dir=str(work_dir),
+        temp_session=str(temp_session),
+        phone=phone,
+        proxy_uri=proxy_uri,
+        api_meta=api_meta,
+        phone_code_hash=phone_code_hash,
+        is_email_code=is_email_code,
+        email_pattern=email_pattern,
+        preset_email=preset_email,
+    )
+
+    if res.get("needs_email_setup"):
+        if preset_email:
+            try:
+                em_res = await tg_manager.autoreg_send_email_code(
+                    client, phone, phone_code_hash, preset_email
+                )
+                await state.set_state(AutoRegState.waiting_email_code)
+                pat = em_res.get("email_pattern") or preset_email
+                await wait_msg.edit_text(
+                    "📧 <b>Требуется подтверждение Email</b>\n\n"
+                    f"Код подтверждения отправлен на указанную почту <code>{html.escape(str(pat))}</code>.\n\n"
+                    "Введите код из письма:",
+                    reply_markup=cancel_kb("main"),
+                )
+                return
+            except ValueError as exc:
+                await state.set_state(AutoRegState.waiting_email)
+                await wait_msg.edit_text(
+                    f"⚠️ Не удалось отправить код на <code>{html.escape(preset_email)}</code>: "
+                    f"{html.escape(str(exc))}\n\nВведите другой Email:",
+                    reply_markup=cancel_kb("main"),
+                )
+                return
+        await state.set_state(AutoRegState.waiting_email)
+        await wait_msg.edit_text(
+            "📧 <b>Telegram требует привязать Email при регистрации</b>\n\n"
+            "Введите адрес электронной почты (Email), на который придет код подтверждения:",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+
+    await state.set_state(AutoRegState.waiting_phone_code)
+    delivery = html.escape(str(res.get("delivery") or "Telegram / SMS"))
+    await wait_msg.edit_text(
+        f"📩 <b>Запрос кода выполнен</b>\n\n"
+        f"📱 Номер: <code>{html.escape(phone)}</code>\n"
+        f"📬 Канал доставки: <b>{delivery}</b>\n\n"
+        "Введите полученный код (можно через пробел, дефис или словами):",
+        reply_markup=cancel_kb("main"),
+    )
+
+
+@router.callback_query(F.data == "autoreg:start")
+async def cb_autoreg_start(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    username = callback.from_user.username
+    allowed, _, _ = await storage.can_add_account(user_id, username)
+    if not allowed:
+        await callback.answer("Достигнут лимит аккаунтов.", show_alert=True)
+        await show_main_menu_cb(callback, lic)
+        return
+
+    cancel_qr_task(user_id)
+    await cleanup_autoreg_client(user_id)
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+
+    work_dir = cfg.tmp_dir / f"autoreg_{user_id}_{uuid.uuid4().hex}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    await state.set_state(AutoRegState.waiting_contact)
+    await state.update_data(work_dir=str(work_dir), preset_email=None)
+
+    await callback.answer("Проверяю статус ВПН...")
+    vpn_ctx = await _collect_autoreg_vpn_context(user_id)
+    await safe_edit_or_send(
+        callback,
+        _format_autoreg_prompt_text(vpn_ctx),
+        reply_markup=autoreg_input_kb(),
+    )
+
+
+@router.callback_query(F.data == "autoreg:refresh_input")
+async def cb_autoreg_refresh_input(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    data = await state.get_data()
+    preset_email = data.get("preset_email")
+    if await state.get_state() != AutoRegState.waiting_contact.state:
+        work_dir = cfg.tmp_dir / f"autoreg_{callback.from_user.id}_{uuid.uuid4().hex}"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        await state.set_state(AutoRegState.waiting_contact)
+        await state.update_data(work_dir=str(work_dir))
+    await callback.answer("Статус ВПН обновлён")
+    vpn_ctx = await _collect_autoreg_vpn_context(callback.from_user.id)
+    await safe_edit_or_send(
+        callback,
+        _format_autoreg_prompt_text(vpn_ctx, preset_email=preset_email),
+        reply_markup=autoreg_input_kb(),
+    )
+
+
+@router.message(AutoRegState.waiting_contact)
+async def handle_autoreg_contact(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await cleanup_autoreg_client(message.from_user.id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        return
+
+    if not message.text:
+        await message.answer(
+            "⚠️ Отправьте номер телефона или Email текстовым сообщением.",
+            reply_markup=autoreg_input_kb(),
+        )
+        return
+
+    raw = message.text.strip()
+    user_id = message.from_user.id
+    data = await state.get_data()
+    preset_email = data.get("preset_email")
+
+    if "@" in raw:
+        try:
+            email = validate_email_syntax(raw)
+        except ValueError as exc:
+            await message.answer(
+                f"⚠️ {html.escape(str(exc))}",
+                reply_markup=autoreg_input_kb(),
+            )
+            return
+        await state.update_data(preset_email=email)
+        vpn_ctx = await _collect_autoreg_vpn_context(user_id)
+        await message.answer(
+            _format_autoreg_prompt_text(vpn_ctx, preset_email=email),
+            reply_markup=autoreg_input_kb(),
+        )
+        return
+
+    try:
+        phone = normalize_phone(raw)
+    except ValueError as exc:
+        await message.answer(
+            f"⚠️ {html.escape(str(exc))}\n\nВведите номер телефона (например <code>+79991234567</code>) или Email.",
+            reply_markup=autoreg_input_kb(),
+        )
+        return
+
+    _, target_cc = infer_phone_country_with_prefix(phone)
+    check_msg = await message.answer("🔍 Проверяю ВПН и страну номера...")
+    vpn_ctx = await _collect_autoreg_vpn_context(user_id, target_cc=target_cc)
+
+    await state.update_data(
+        phone=phone,
+        target_cc=target_cc,
+        matching_proxy_idx=vpn_ctx.get("matching_proxy_idx"),
+        matching_proxy_uri=vpn_ctx.get("matching_proxy_uri"),
+    )
+
+    if vpn_ctx["vpn_ok"]:
+        await _begin_autoreg_send_code(
+            check_msg,
+            state,
+            user_id,
+            phone=phone,
+            proxy_uri=None,
+            preset_email=preset_email,
+            edit_target=True,
+        )
+        return
+
+    await state.set_state(AutoRegState.confirm_vpn)
+    await check_msg.edit_text(
+        _format_autoreg_vpn_warning_text(phone, target_cc, vpn_ctx),
+        reply_markup=autoreg_vpn_warn_kb(
+            matching_proxy_idx=vpn_ctx.get("matching_proxy_idx"),
+            target_cc=target_cc,
+        ),
+    )
+
+
+@router.callback_query(F.data == "autoreg:recheck_vpn", AutoRegState.confirm_vpn)
+async def cb_autoreg_recheck_vpn(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    data = await state.get_data()
+    phone = data.get("phone")
+    target_cc = data.get("target_cc")
+    preset_email = data.get("preset_email")
+    if not phone:
+        await callback.answer("Сессия устарела, начните заново.", show_alert=True)
+        await cb_autoreg_start(callback, state)
+        return
+
+    await callback.answer("Перепроверяю ВПН...")
+    vpn_ctx = await _collect_autoreg_vpn_context(user_id, target_cc=target_cc)
+    await state.update_data(
+        matching_proxy_idx=vpn_ctx.get("matching_proxy_idx"),
+        matching_proxy_uri=vpn_ctx.get("matching_proxy_uri"),
+    )
+    if vpn_ctx["vpn_ok"] and callback.message is not None:
+        await _begin_autoreg_send_code(
+            callback.message,
+            state,
+            user_id,
+            phone=phone,
+            proxy_uri=None,
+            preset_email=preset_email,
+            edit_target=True,
+        )
+        return
+
+    await safe_edit_or_send(
+        callback,
+        _format_autoreg_vpn_warning_text(phone, target_cc, vpn_ctx),
+        reply_markup=autoreg_vpn_warn_kb(
+            matching_proxy_idx=vpn_ctx.get("matching_proxy_idx"),
+            target_cc=target_cc,
+        ),
+    )
+
+
+@router.callback_query(F.data.startswith("autoreg:use_proxy:"), AutoRegState.confirm_vpn)
+async def cb_autoreg_use_proxy(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    idx_raw = callback.data.split(":")[-1]
+    data = await state.get_data()
+    phone = data.get("phone")
+    target_cc = data.get("target_cc")
+    preset_email = data.get("preset_email")
+
+    settings = storage.get_user_settings(user_id)
+    pool = list(settings.get("proxy_pool") or [])
+    if not phone or not idx_raw.isdigit() or int(idx_raw) >= len(pool):
+        await callback.answer("Прокси не найден в пуле.", show_alert=True)
+        return
+
+    proxy_uri = pool[int(idx_raw)]
+    await callback.answer("Проверяю прокси...")
+    ok_proxy, proxy_msg = await check_proxy_connectivity(proxy_uri, timeout=5.0)
+    if not ok_proxy:
+        vpn_ctx = await _collect_autoreg_vpn_context(user_id, target_cc=target_cc)
+        await safe_edit_or_send(
+            callback,
+            f"❌ <b>Выбранный прокси не отвечает:</b> {html.escape(proxy_msg)}\n\n"
+            + _format_autoreg_vpn_warning_text(phone, target_cc, vpn_ctx),
+            reply_markup=autoreg_vpn_warn_kb(
+                matching_proxy_idx=vpn_ctx.get("matching_proxy_idx"),
+                target_cc=target_cc,
+            ),
+        )
+        return
+
+    if callback.message is not None:
+        await _begin_autoreg_send_code(
+            callback.message,
+            state,
+            user_id,
+            phone=phone,
+            proxy_uri=proxy_uri,
+            preset_email=preset_email,
+            edit_target=True,
+        )
+
+
+@router.callback_query(F.data == "autoreg:proceed_anyway", AutoRegState.confirm_vpn)
+async def cb_autoreg_proceed_anyway(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    data = await state.get_data()
+    phone = data.get("phone")
+    preset_email = data.get("preset_email")
+    if not phone or callback.message is None:
+        await callback.answer("Сессия устарела.", show_alert=True)
+        return
+    await callback.answer("Продолжаем...")
+    await _begin_autoreg_send_code(
+        callback.message,
+        state,
+        user_id,
+        phone=phone,
+        proxy_uri=None,
+        preset_email=preset_email,
+        edit_target=True,
+    )
+
+
+@router.message(AutoRegState.waiting_email)
+async def handle_autoreg_email(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await cleanup_autoreg_client(message.from_user.id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        return
+
+    if not message.text:
+        await message.answer(
+            "⚠️ Введите адрес Email текстом.",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+
+    try:
+        email = validate_email_syntax(message.text)
+    except ValueError as exc:
+        await message.answer(
+            f"⚠️ {html.escape(str(exc))}",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+
+    user_id = message.from_user.id
+    client = autoreg_clients.get(user_id)
+    data = await state.get_data()
+    phone = data.get("phone")
+    phone_code_hash = data.get("phone_code_hash")
+    if client is None or not phone or not phone_code_hash:
+        await cleanup_autoreg_client(user_id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        await message.answer(
+            "⚠️ Сессия авторегистрации истекла. Запустите заново.",
+            reply_markup=autoreg_retry_kb(),
+        )
+        return
+
+    wait_msg = await message.answer(
+        f"⏳ Отправляю код подтверждения на <code>{html.escape(email)}</code>..."
+    )
+    try:
+        res = await tg_manager.autoreg_send_email_code(
+            client, phone, phone_code_hash, email
+        )
+    except ValueError as exc:
+        await wait_msg.edit_text(
+            f"❌ {html.escape(str(exc))}\n\nВведите другой Email:",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error in autoreg_send_email_code for user %s", user_id)
+        await wait_msg.edit_text(
+            f"❌ Ошибка привязки Email: {html.escape(str(exc))}",
+            reply_markup=autoreg_retry_kb(),
+        )
+        return
+
+    await state.update_data(preset_email=email)
+    await state.set_state(AutoRegState.waiting_email_code)
+    pat = res.get("email_pattern") or email
+    await wait_msg.edit_text(
+        f"📧 Код отправлен на <code>{html.escape(str(pat))}</code>.\n\n"
+        "Введите код из письма:",
+        reply_markup=cancel_kb("main"),
+    )
+
+
+@router.message(AutoRegState.waiting_email_code)
+async def handle_autoreg_email_code(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await cleanup_autoreg_client(message.from_user.id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        return
+
+    if not message.text:
+        await message.answer(
+            "⚠️ Введите код из письма Email текстом.",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+
+    try:
+        email_code = parse_login_code(message.text)
+    except ValueError as exc:
+        await message.answer(
+            f"⚠️ {html.escape(str(exc))}",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+
+    user_id = message.from_user.id
+    client = autoreg_clients.get(user_id)
+    data = await state.get_data()
+    phone = data.get("phone")
+    phone_code_hash = data.get("phone_code_hash")
+    if client is None or not phone or not phone_code_hash:
+        await cleanup_autoreg_client(user_id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        await message.answer(
+            "⚠️ Сессия авторегистрации истекла. Запустите заново.",
+            reply_markup=autoreg_retry_kb(),
+        )
+        return
+
+    wait_msg = await message.answer("⏳ Проверяю код из Email...")
+    try:
+        res = await tg_manager.autoreg_verify_email_code(
+            client, phone, phone_code_hash, email_code
+        )
+    except ValueError as exc:
+        await wait_msg.edit_text(
+            f"❌ {html.escape(str(exc))}",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error in autoreg_verify_email_code for user %s", user_id)
+        await wait_msg.edit_text(
+            f"❌ Ошибка проверки Email: {html.escape(str(exc))}",
+            reply_markup=autoreg_retry_kb(),
+        )
+        return
+
+    await state.update_data(
+        phone_code_hash=res["phone_code_hash"],
+        email_code=email_code,
+        is_email_code=bool(res.get("is_email_code")),
+        email_pattern=res.get("email_pattern"),
+    )
+    await state.set_state(AutoRegState.waiting_phone_code)
+    delivery = html.escape(str(res.get("delivery") or "SMS / Telegram"))
+    await wait_msg.edit_text(
+        "✅ <b>Email подтверждён!</b>\n\n"
+        f"📩 Теперь отправлен код на номер <code>{html.escape(phone)}</code>.\n"
+        f"📬 Канал: <b>{delivery}</b>\n\n"
+        "Введите полученный код подтверждения:",
+        reply_markup=cancel_kb("main"),
+    )
+
+
+@router.message(AutoRegState.waiting_phone_code)
+async def handle_autoreg_phone_code(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await cleanup_autoreg_client(message.from_user.id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        return
+
+    if not message.text:
+        await message.answer(
+            "⚠️ Введите код подтверждения текстом.",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+
+    try:
+        code = parse_login_code(message.text)
+    except ValueError as exc:
+        await message.answer(
+            f"⚠️ {html.escape(str(exc))}",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+
+    user_id = message.from_user.id
+    client = autoreg_clients.get(user_id)
+    data = await state.get_data()
+    temp_session_raw = data.get("temp_session")
+    api_meta = data.get("api_meta")
+    phone = data.get("phone")
+    phone_code_hash = data.get("phone_code_hash")
+    if client is None or not temp_session_raw or not api_meta or not phone or not phone_code_hash:
+        await cleanup_autoreg_client(user_id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        await message.answer(
+            "⚠️ Сессия авторегистрации истекла. Запустите заново.",
+            reply_markup=autoreg_retry_kb(),
+        )
+        return
+
+    wait_msg = await message.answer("⏳ Проверяю код подтверждения...")
+    try:
+        res = await tg_manager.autoreg_submit_code(
+            client=client,
+            api_meta=api_meta,
+            phone=phone,
+            code=code,
+            phone_code_hash=phone_code_hash,
+            email=data.get("preset_email"),
+            email_code=data.get("email_code"),
+            is_email_code_type=bool(data.get("is_email_code")),
+        )
+    except ValueError as exc:
+        await wait_msg.edit_text(
+            f"❌ {html.escape(str(exc))}",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error in autoreg_submit_code for user %s", user_id)
+        await cleanup_autoreg_client(user_id)
+        await wait_msg.edit_text(
+            f"❌ Ошибка проверки кода: {html.escape(str(exc))}",
+            reply_markup=autoreg_retry_kb(),
+        )
+        return
+
+    status = res.get("status")
+    if status == "signup_required":
+        await state.update_data(tos_id=res.get("tos_id"))
+        await state.set_state(AutoRegState.waiting_name)
+        await wait_msg.edit_text(
+            "🆕 <b>Номер свободен — создаём новый аккаунт!</b>\n\n"
+            "Введите <b>Имя</b> или <b>Имя Фамилия</b> через пробел "
+            "(либо нажмите кнопку для случайного имени):",
+            reply_markup=autoreg_name_kb(),
+        )
+        return
+
+    if status == "2fa_required":
+        await state.set_state(AutoRegState.waiting_2fa)
+        await wait_msg.edit_text(
+            "🔐 Этот номер уже зарегистрирован и защищён облачным паролем (2FA).\n\n"
+            "Введите пароль 2FA для добавления аккаунта:",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+
+    autoreg_clients.pop(user_id, None)
+    await _finalize_account_save(
+        message,
+        state,
+        wait_msg,
+        Path(temp_session_raw),
+        res["profile"],
+        retry_callback="autoreg:start",
+    )
+
+
+async def _finish_autoreg_signup(
+    target_msg: Message,
+    bot: Bot,
+    chat_id: int,
+    user_id: int,
+    username: Optional[str],
+    state: FSMContext,
+    first_name: str,
+    last_name: str,
+    edit_target: bool = False,
+) -> None:
+    client = autoreg_clients.get(user_id)
+    data = await state.get_data()
+    temp_session_raw = data.get("temp_session")
+    api_meta = data.get("api_meta")
+    phone = data.get("phone")
+    phone_code_hash = data.get("phone_code_hash")
+    if client is None or not temp_session_raw or not api_meta or not phone or not phone_code_hash:
+        await cleanup_autoreg_client(user_id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        err_text = "⚠️ Сессия авторегистрации истекла. Запустите заново."
+        if edit_target:
+            try:
+                await target_msg.edit_text(err_text, reply_markup=autoreg_retry_kb())
+                return
+            except TelegramBadRequest:
+                pass
+        await bot.send_message(chat_id, err_text, reply_markup=autoreg_retry_kb())
+        return
+
+    wait_txt = f"⏳ Регистрирую аккаунт <b>{html.escape(first_name)}</b>..."
+    if edit_target:
+        try:
+            await target_msg.edit_text(wait_txt)
+            wait_msg = target_msg
+        except TelegramBadRequest:
+            wait_msg = await bot.send_message(chat_id, wait_txt)
+    else:
+        wait_msg = await target_msg.answer(wait_txt)
+
+    try:
+        res = await tg_manager.autoreg_complete_signup(
+            client=client,
+            api_meta=api_meta,
+            phone=phone,
+            phone_code_hash=phone_code_hash,
+            first_name=first_name,
+            last_name=last_name,
+            tos_id=data.get("tos_id"),
+            email=data.get("preset_email"),
+        )
+    except ValueError as exc:
+        await wait_msg.edit_text(
+            f"❌ {html.escape(str(exc))}",
+            reply_markup=autoreg_name_kb(),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error in autoreg_complete_signup for user %s", user_id)
+        await cleanup_autoreg_client(user_id)
+        await wait_msg.edit_text(
+            f"❌ Ошибка при создании аккаунта: {html.escape(str(exc))}",
+            reply_markup=autoreg_retry_kb(),
+        )
+        return
+
+    autoreg_clients.pop(user_id, None)
+    await _save_account_and_reply(
+        bot=bot,
+        chat_id=chat_id,
+        user_id=user_id,
+        username=username,
+        state=state,
+        temp_session=Path(temp_session_raw),
+        profile=res["profile"],
+        wait_msg=wait_msg,
+        retry_callback="autoreg:start",
+    )
+
+
+@router.callback_query(F.data == "autoreg:random_name", AutoRegState.waiting_name)
+async def cb_autoreg_random_name(callback: CallbackQuery, state: FSMContext, bot: Bot) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None or callback.message is None:
+        return
+    await callback.answer("Создаю аккаунт...")
+    first_name, last_name = generate_random_reg_name()
+    await _finish_autoreg_signup(
+        target_msg=callback.message,
+        bot=bot,
+        chat_id=callback.message.chat.id,
+        user_id=callback.from_user.id,
+        username=callback.from_user.username,
+        state=state,
+        first_name=first_name,
+        last_name=last_name,
+        edit_target=True,
+    )
+
+
+@router.message(AutoRegState.waiting_name)
+async def handle_autoreg_name(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await cleanup_autoreg_client(message.from_user.id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        return
+
+    if not message.text or not message.text.strip():
+        await message.answer(
+            "⚠️ Введите имя текстом или выберите «Случайное имя».",
+            reply_markup=autoreg_name_kb(),
+        )
+        return
+
+    parts = message.text.strip().split(maxsplit=1)
+    first_name = parts[0][:64]
+    last_name = parts[1][:64] if len(parts) > 1 else ""
+    await _finish_autoreg_signup(
+        target_msg=message,
+        bot=message.bot,
+        chat_id=message.chat.id,
+        user_id=message.from_user.id,
+        username=message.from_user.username,
+        state=state,
+        first_name=first_name,
+        last_name=last_name,
+        edit_target=False,
+    )
+
+
+@router.message(AutoRegState.waiting_2fa)
+async def handle_autoreg_2fa(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await cleanup_autoreg_client(message.from_user.id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        return
+
+    if not message.text:
+        await message.answer(
+            "⚠️ Введите облачный пароль 2FA текстом.",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+
+    user_id = message.from_user.id
+    client = autoreg_clients.get(user_id)
+    data = await state.get_data()
+    temp_session_raw = data.get("temp_session")
+    api_meta = data.get("api_meta")
+    if client is None or not temp_session_raw or not api_meta:
+        await cleanup_autoreg_client(user_id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        await message.answer(
+            "⚠️ Сессия авторегистрации истекла. Запустите заново.",
+            reply_markup=autoreg_retry_kb(),
+        )
+        return
+
+    wait_msg = await message.answer("⏳ Проверяю пароль 2FA...")
+    try:
+        res = await tg_manager.autoreg_sign_in_2fa(
+            client=client,
+            api_meta=api_meta,
+            password=message.text.strip(),
+            email=data.get("preset_email"),
+        )
+    except ValueError as exc:
+        await wait_msg.edit_text(
+            f"❌ {html.escape(str(exc))}",
+            reply_markup=cancel_kb("main"),
+        )
+        return
+    except Exception as exc:
+        logger.exception("Error in autoreg_sign_in_2fa for user %s", user_id)
+        await cleanup_autoreg_client(user_id)
+        await wait_msg.edit_text(
+            f"❌ Ошибка проверки 2FA: {html.escape(str(exc))}",
+            reply_markup=autoreg_retry_kb(),
+        )
+        return
+
+    autoreg_clients.pop(user_id, None)
+    await _finalize_account_save(
+        message,
+        state,
+        wait_msg,
+        Path(temp_session_raw),
+        res["profile"],
+        retry_callback="autoreg:start",
+    )
+
+
 @router.message(F.reply_to_message)
 async def handle_admin_quick_reply(
     message: Message, state: FSMContext, bot: Bot
@@ -9114,6 +10111,8 @@ async def main() -> None:
         await ovpn_manager.stop()
         for uid in list(qr_tasks.keys()):
             cancel_qr_task(uid)
+        for uid in list(autoreg_clients.keys()):
+            await cleanup_autoreg_client(uid)
         for key in list(wait_code_tasks.keys()):
             t = wait_code_tasks.pop(key, None)
             if t is not None and not t.done():

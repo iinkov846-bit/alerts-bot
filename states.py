@@ -20,6 +20,18 @@ class AddAccountQrState(StatesGroup):
     waiting_2fa = State()
 
 
+class AutoRegState(StatesGroup):
+    waiting_contact = State()
+    waiting_country = State()
+    waiting_vpn_decision = State()
+    waiting_proxy_input = State()
+    waiting_name = State()
+    waiting_email_setup = State()
+    waiting_email_code = State()
+    waiting_code = State()
+    waiting_2fa = State()
+
+
 class DatabaseUploadState(StatesGroup):
     waiting_zip = State()
 
