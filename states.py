@@ -66,3 +66,16 @@ class AccountProfileState(StatesGroup):
     waiting_username = State()
     waiting_bio = State()
     waiting_photo = State()
+
+
+class AccountSearchState(StatesGroup):
+    waiting_query = State()
+
+
+class AccountMetaState(StatesGroup):
+    waiting_tag = State()
+    waiting_note = State()
+
+
+class BulkActionState(StatesGroup):
+    waiting_2fa_password = State()

@@ -8,6 +8,7 @@ import shutil
 import time
 import uuid
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -31,7 +32,9 @@ from config import Config, load_config
 from keyboards import (
     access_denied_kb,
     account_card_kb,
+    account_meta_kb,
     account_proxy_kb,
+    account_tools_kb,
     accounts_list_kb,
     add_method_kb,
     admin_cancel_kb,
@@ -47,6 +50,7 @@ from keyboards import (
     auto_setup_kb,
     back_to_account_kb,
     back_to_menu_kb,
+    bulk_2fa_prompt_kb,
     bulk_actions_kb,
     bulk_del_dead_confirm_kb,
     cancel_kb,
@@ -79,20 +83,25 @@ from keyboards import (
     skip_hint_kb,
     support_notify_kb,
     support_ticket_kb,
+    tags_filter_kb,
     tdata_batch_result_kb,
     tdata_limit_confirm_kb,
     use_saved_pwd_kb,
+    wait_code_kb,
 )
 from states import (
     AccountEmailState,
+    AccountMetaState,
     AccountPasswordState,
     AccountProfileState,
+    AccountSearchState,
     AddAccountFilesState,
     AddAccountPhoneState,
     AddAccountQrState,
     AddAccountTdataState,
     AdminLicenseState,
     AdminSupportState,
+    BulkActionState,
     DatabaseUploadState,
     SettingsAutoSetupState,
     SettingsProxyState,
@@ -105,9 +114,12 @@ from tg_manager import (
     TgManager,
     check_proxy_connectivity,
     classify_spamblock,
+    country_code_to_flag,
+    extract_country_code_from_geo,
     format_proxy_display,
     generate_desktop_api_dict,
     generate_qr_png_bytes,
+    infer_phone_country,
     looks_like_ovpn_text,
     normalize_phone,
     normalize_proxy_uri,
@@ -117,6 +129,7 @@ from tg_manager import (
     parse_proxies_from_file_bytes,
     parse_proxies_from_text,
     parse_proxy_input,
+    resolve_proxy_geo,
     validate_email_syntax,
 )
 
@@ -135,6 +148,8 @@ tg_manager: TgManager
 ovpn_manager: OvpnManager
 upload_locks: dict[int, asyncio.Lock] = {}
 qr_tasks: dict[int, asyncio.Task] = {}
+wait_code_tasks: dict[str, asyncio.Task] = {}
+wait_code_context: dict[str, dict[str, str]] = {}
 active_tdata_sessions: dict[int, dict[str, Any]] = {}
 active_files_batches: dict[int, dict[str, Any]] = {}
 
@@ -150,7 +165,26 @@ def get_upload_lock(user_id: int) -> asyncio.Lock:
 USER_TDATA_MAX_BATCH = 5
 
 
+def cancel_wait_code_task(user_id: int, account_id: Optional[str] = None) -> None:
+    prefix = f"{user_id}:"
+    for key in list(wait_code_tasks.keys()):
+        if account_id is not None and key != f"{user_id}:{account_id}":
+            continue
+        if account_id is None and not key.startswith(prefix):
+            continue
+        t = wait_code_tasks.pop(key, None)
+        if t is not None and not t.done():
+            t.cancel()
+    for key in list(wait_code_context.keys()):
+        if account_id is not None and key != f"{user_id}:{account_id}":
+            continue
+        if account_id is None and not key.startswith(prefix):
+            continue
+        wait_code_context.pop(key, None)
+
+
 def cancel_qr_task(user_id: int) -> None:
+    cancel_wait_code_task(user_id)
     tdata_sess = active_tdata_sessions.pop(user_id, None)
     if isinstance(tdata_sess, dict):
         d_task = tdata_sess.get("debounce_task")
@@ -379,7 +413,7 @@ def _compute_filter_counts(accounts: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def _filter_accounts(
-    accounts: list[dict[str, Any]], filter_code: str
+    accounts: list[dict[str, Any]], filter_code: str, tag_filter: str = ""
 ) -> list[dict[str, Any]]:
     if filter_code == "alive":
         return [a for a in accounts if a.get("session_active") is not False]
@@ -389,6 +423,15 @@ def _filter_accounts(
         return [a for a in accounts if _get_account_spb_state(a) == "clean"]
     if filter_code == "spb":
         return [a for a in accounts if _get_account_spb_state(a) in ("temp", "perm")]
+    if filter_code == "tag":
+        tlow = (tag_filter or "").strip().lower()
+        if not tlow:
+            return list(accounts)
+        return [
+            a
+            for a in accounts
+            if any(str(t).strip().lower() == tlow for t in (a.get("tags") or []))
+        ]
     return list(accounts)
 
 
@@ -398,13 +441,25 @@ _FILTER_TITLES = {
     "dead": "❌ Потерянные",
     "clean": "🟡 Чистые",
     "spb": "🔴 СпамБлок",
+    "tag": "🏷 По тегу",
 }
+
+
+def _filter_display_title(filter_code: str, tag_filter: str = "") -> str:
+    if filter_code == "tag" and tag_filter.strip():
+        return f"🏷 #{html.escape(tag_filter.strip())}"
+    return _FILTER_TITLES.get(filter_code, "Все")
 
 
 async def show_accounts_list_cb(
     callback: CallbackQuery, user_id: int, page: int = 0, filter_code: str = "all"
 ) -> None:
     if filter_code not in _FILTER_TITLES:
+        filter_code = "all"
+
+    s = storage.get_user_settings(user_id)
+    active_tag = str(s.get("active_tag_filter") or "").strip()
+    if filter_code == "tag" and not active_tag:
         filter_code = "all"
 
     accounts = storage.list_user_accounts(user_id)
@@ -416,7 +471,7 @@ async def show_accounts_list_cb(
         )
         return
 
-    filtered = _filter_accounts(accounts, filter_code)
+    filtered = _filter_accounts(accounts, filter_code, active_tag)
     page_size = 5
     if filtered:
         total_pages = max(1, math.ceil(len(filtered) / page_size))
@@ -445,16 +500,17 @@ async def show_accounts_list_cb(
                     acc.update(updated)
 
         accounts = storage.list_user_accounts(user_id)
-        filtered = _filter_accounts(accounts, filter_code)
+        filtered = _filter_accounts(accounts, filter_code, active_tag)
     else:
         page = 0
 
     counts = _compute_filter_counts(accounts)
+    filter_title = _filter_display_title(filter_code, active_tag)
     if filtered:
         total_pages = max(1, math.ceil(len(filtered) / page_size))
         page = max(0, min(page, total_pages - 1))
         filter_note = (
-            f" | Фильтр: <b>{_FILTER_TITLES[filter_code]}</b> ({len(filtered)})"
+            f" | Фильтр: <b>{filter_title}</b> ({len(filtered)})"
             if filter_code != "all"
             else ""
         )
@@ -465,7 +521,7 @@ async def show_accounts_list_cb(
     else:
         text = (
             f"📋 <b>Список аккаунтов</b> (всего: {len(accounts)})\n\n"
-            f"По фильтру «<b>{_FILTER_TITLES[filter_code]}</b>» аккаунтов не найдено."
+            f"По фильтру «<b>{filter_title}</b>» аккаунтов не найдено."
         )
 
     await safe_edit_or_send(
@@ -2071,8 +2127,51 @@ async def cb_acc_view(callback: CallbackQuery, state: FSMContext) -> None:
     await show_account_card_cb(callback, callback.from_user.id, account_id, page)
 
 
-@router.callback_query(F.data.startswith("acc:code:"))
-async def cb_acc_code(callback: CallbackQuery) -> None:
+def _build_code_screen_text(
+    phone: str = "",
+    code_spaced: str = "",
+    code_date: str = "",
+    status_line: str = "",
+    is_new: bool = False,
+    error_text: str = "",
+) -> str:
+    phone_clean = str(phone or "").strip()
+    phone_html = (
+        f"<code>{html.escape(phone_clean)}</code>"
+        if phone_clean
+        else "<i>не определён</i>"
+    )
+    lines = [
+        "📩 <b>Получение кода и номера аккаунта</b>",
+        f"📞 <b>Номер:</b> {phone_html}",
+        "",
+    ]
+    if error_text:
+        lines.append(f"❌ <b>Ошибка:</b> {html.escape(error_text)}")
+    elif code_spaced:
+        header = (
+            "🆕 <b>Получен новый код входа (777000)!</b>"
+            if is_new
+            else "🔑 <b>Последний код входа (777000):</b>"
+        )
+        lines.append(header)
+        lines.append(f"💬 Код: <tg-spoiler><code>{html.escape(code_spaced)}</code></tg-spoiler>")
+        if code_date:
+            lines.append(f"🕒 Получен: <code>{html.escape(code_date)}</code>")
+        lines.append(
+            "<i>Код отформатирован с пробелами для защиты от блокировки со стороны Telegram.</i>"
+        )
+    else:
+        lines.append("📭 <i>Свежих кодов от 777000 пока не найдено.</i>")
+
+    if status_line:
+        lines.append("")
+        lines.append(status_line)
+    return "\n".join(lines)
+
+
+@router.callback_query(F.data.startswith("acc:tools:"))
+async def cb_acc_tools(callback: CallbackQuery) -> None:
     lic = await check_user_access_cb(callback)
     if lic is None:
         return
@@ -2089,34 +2188,796 @@ async def cb_acc_code(callback: CallbackQuery) -> None:
         await show_accounts_list_cb(callback, user_id, page)
         return
 
-    session_path, _ = storage.get_account_paths(user_id, account_id)
-    await callback.answer("Подключаюсь к аккаунту...")
+    first_name = html.escape(str(acc.get("first_name") or "Без имени"))
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        f"🧰 <b>Инструменты аккаунта — {first_name}</b>\n\n"
+        "Выберите дополнительное действие:",
+        reply_markup=account_tools_kb(account_id, page),
+    )
 
+
+@router.callback_query(F.data.startswith("acc:code:"))
+async def cb_acc_code(callback: CallbackQuery, bot: Bot) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    cancel_wait_code_task(user_id, account_id)
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Получаю номер и проверяю коды...")
+
+    msg = callback.message
+    if msg is None:
+        return
+
+    fallback_phone = str(acc.get("phone") or "").strip()
     try:
         res = await tg_manager.fetch_latest_login_code(
             session_path, acc, lock_key=f"{user_id}:{account_id}"
         )
-        if res.get("found"):
-            spaced = html.escape(res["spaced_code"])
-            date_str = html.escape(res["date"])
-            text = (
-                "📩 <b>Последний код входа (от 777000)</b>\n\n"
-                f"🔑 Код: <tg-spoiler><code>{spaced}</code></tg-spoiler>\n"
-                f"🕒 Получен: <code>{date_str}</code>\n\n"
-                "<i>Код отформатирован с пробелами для защиты от блокировки со стороны Telegram.</i>"
-            )
-        else:
-            text = (
-                "📩 <b>Последний код входа</b>\n\n"
-                "Свежих кодов авторизации от сервисного аккаунта <code>777000</code> не найдено."
-            )
     except Exception as exc:
         logger.exception("Error fetching login code for account %s", account_id)
         _maybe_mark_session_lost(user_id, account_id, exc)
-        text = f"❌ <b>Ошибка получения кода:</b>\n{html.escape(str(exc))}"
+        err_text = _build_code_screen_text(
+            phone=fallback_phone,
+            error_text=str(exc),
+        )
+        await safe_edit_or_send(
+            callback,
+            err_text,
+            reply_markup=wait_code_kb(account_id, page, listening=False),
+        )
+        return
 
+    updates = res.get("updates") or {}
+    if updates:
+        updated = storage.update_account_metadata(user_id, account_id, updates)
+        if updated:
+            acc = updated
+
+    phone = str(res.get("phone") or acc.get("phone") or "").strip()
+    code_spaced = str(res.get("spaced_code") or "")
+    code_date = str(res.get("date") or "")
+    after_msg_id = res.get("last_msg_id")
+
+    screen_text = _build_code_screen_text(
+        phone=phone,
+        code_spaced=code_spaced,
+        code_date=code_date,
+        status_line=(
+            "🎧 <b>Ожидаю новый код (60 сек.)</b>\n"
+            "<i>Не закрывайте экран — если придёт новый код от 777000, это сообщение обновится автоматически.</i>"
+        ),
+    )
+
+    kb = wait_code_kb(account_id, page, listening=True)
+    try:
+        if msg.text is not None:
+            sent = await msg.edit_text(screen_text, reply_markup=kb)
+        else:
+            sent = await msg.answer(screen_text, reply_markup=kb)
+    except TelegramBadRequest as exc:
+        if "message is not modified" in str(exc).lower():
+            sent = msg
+        else:
+            sent = await msg.answer(screen_text, reply_markup=kb)
+
+    task_key = f"{user_id}:{account_id}"
+    wait_code_context[task_key] = {
+        "phone": phone,
+        "code_spaced": code_spaced,
+        "code_date": code_date,
+    }
+    wait_code_tasks[task_key] = asyncio.create_task(
+        _wait_code_worker(
+            bot=bot,
+            chat_id=sent.chat.id,
+            msg_id=sent.message_id,
+            user_id=user_id,
+            account_id=account_id,
+            page=page,
+            phone=phone,
+            prev_spaced=code_spaced,
+            prev_date=code_date,
+            after_msg_id=after_msg_id,
+        )
+    )
+
+
+@router.callback_query(F.data == "list:search")
+async def cb_list_search(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.from_user:
+        cancel_qr_task(callback.from_user.id)
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    await state.set_state(AccountSearchState.waiting_query)
+    await callback.answer()
     await safe_edit_or_send(
-        callback, text, reply_markup=back_to_account_kb(account_id, page)
+        callback,
+        "🔎 <b>Поиск аккаунтов</b>\n\n"
+        "Отправьте запрос: имя, <code>@username</code>, номер телефона, Telegram ID, тег или слово из заметки.",
+        reply_markup=admin_cancel_kb("menu:list:0"),
+    )
+
+
+@router.message(AccountSearchState.waiting_query)
+async def handle_list_search_query(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+    if not message.text or not message.text.strip():
+        await message.answer(
+            "⚠️ Введите поисковый запрос текстом.",
+            reply_markup=admin_cancel_kb("menu:list:0"),
+        )
+        return
+    query = message.text.strip()
+    if query.startswith("/"):
+        await state.clear()
+        await message.answer("ℹ️ Поиск отменён.", reply_markup=back_to_menu_kb())
+        return
+    user_id = message.from_user.id
+    await state.clear()
+    all_accounts = storage.list_user_accounts(user_id)
+    found = storage.search_user_accounts(user_id, query)
+    counts = _compute_filter_counts(all_accounts)
+    q_esc = html.escape(query)
+    if found:
+        text = (
+            f"🔎 <b>Результаты поиска по «{q_esc}»</b> (найдено: {len(found)})\n\n"
+            "Выберите нужный аккаунт:"
+        )
+    else:
+        text = (
+            f"🔎 <b>Поиск по «{q_esc}»</b>\n\n"
+            "По вашему запросу аккаунты не найдены."
+        )
+    await message.answer(
+        text,
+        reply_markup=accounts_list_kb(
+            found,
+            page=0,
+            page_size=10,
+            filter_code="all",
+            counts=counts,
+        ),
+    )
+
+
+@router.callback_query(F.data == "list:tags")
+async def cb_list_tags(callback: CallbackQuery, state: FSMContext) -> None:
+    if callback.from_user:
+        cancel_qr_task(callback.from_user.id)
+    await state.clear()
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    tags = storage.list_user_tags(user_id)
+    await callback.answer()
+    if not tags:
+        await safe_edit_or_send(
+            callback,
+            "🏷 <b>Теги аккаунтов</b>\n\n"
+            "У вас пока нет ни одного тега.\n"
+            "Откройте карточку аккаунта → <b>«🧰 Инструменты»</b> → <b>«🏷 Теги и заметка»</b>, чтобы добавить теги.",
+            reply_markup=admin_cancel_kb("menu:list:0"),
+        )
+        return
+    await safe_edit_or_send(
+        callback,
+        "🏷 <b>Фильтр по тегам</b>\n\nВыберите тег для фильтрации списка:",
+        reply_markup=tags_filter_kb(tags),
+    )
+
+
+@router.callback_query(F.data.startswith("list:tag_pick:"))
+async def cb_list_tag_pick(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 3 or not parts[2].isdigit():
+        return
+    idx = int(parts[2])
+    user_id = callback.from_user.id
+    tags = storage.list_user_tags(user_id)
+    if idx < 0 or idx >= len(tags):
+        await callback.answer("Тег не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page=0, filter_code="all")
+        return
+    picked_tag = tags[idx][0]
+    storage.update_user_settings(user_id, {"active_tag_filter": picked_tag})
+    await callback.answer(f"Фильтр: #{picked_tag}")
+    await show_accounts_list_cb(callback, user_id, page=0, filter_code="tag")
+
+
+async def _wait_code_worker(
+    bot: Bot,
+    chat_id: int,
+    msg_id: int,
+    user_id: int,
+    account_id: str,
+    page: int,
+    phone: str = "",
+    prev_spaced: str = "",
+    prev_date: str = "",
+    after_msg_id: Optional[int] = None,
+) -> None:
+    task_key = f"{user_id}:{account_id}"
+    current_task = asyncio.current_task()
+    try:
+        acc = storage.get_account(user_id, account_id)
+        if acc is None:
+            return
+        if not phone:
+            phone = str(acc.get("phone") or "").strip()
+        session_path, _ = storage.get_account_paths(user_id, account_id)
+        res = await tg_manager.wait_for_login_code(
+            session_path,
+            acc,
+            lock_key=task_key,
+            timeout_sec=60,
+            after_msg_id=after_msg_id,
+        )
+        kb_done = wait_code_kb(account_id, page, listening=False)
+        if res.get("found"):
+            new_spaced = str(res["spaced_code"])
+            new_date = str(res.get("date") or "сейчас")
+            storage.append_account_event(
+                user_id, account_id, "Пойман код входа", f"777000 ({new_date})"
+            )
+            new_text = _build_code_screen_text(
+                phone=phone,
+                code_spaced=new_spaced,
+                code_date=new_date,
+                status_line="✅ <i>Сообщение обновлено автоматически при получении нового кода.</i>",
+                is_new=True,
+            )
+            try:
+                await bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=msg_id,
+                    text=new_text,
+                    reply_markup=kb_done,
+                )
+            except TelegramBadRequest as exc:
+                if "message is not modified" not in str(exc).lower():
+                    await bot.send_message(
+                        chat_id=chat_id,
+                        text=new_text,
+                        reply_markup=kb_done,
+                    )
+        else:
+            timeout_text = _build_code_screen_text(
+                phone=phone,
+                code_spaced=prev_spaced,
+                code_date=prev_date,
+                status_line=(
+                    "⏱ <i>Ожидание нового кода завершено (60 сек.). "
+                    "Нажмите «Ждать новый код», чтобы слушать снова.</i>"
+                ),
+            )
+            try:
+                await bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=msg_id,
+                    text=timeout_text,
+                    reply_markup=kb_done,
+                )
+            except TelegramBadRequest:
+                pass
+    except asyncio.CancelledError:
+        return
+    except Exception as exc:
+        logger.exception("Error in wait_code_worker for %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
+        err_text = _build_code_screen_text(
+            phone=phone,
+            code_spaced=prev_spaced,
+            code_date=prev_date,
+            error_text=f"Ошибка прослушивания: {exc}",
+        )
+        try:
+            await bot.edit_message_text(
+                chat_id=chat_id,
+                message_id=msg_id,
+                text=err_text,
+                reply_markup=wait_code_kb(account_id, page, listening=False),
+            )
+        except TelegramBadRequest:
+            pass
+    finally:
+        if wait_code_tasks.get(task_key) is current_task:
+            wait_code_tasks.pop(task_key, None)
+            wait_code_context.pop(task_key, None)
+
+
+@router.callback_query(F.data.startswith("acc:wait_code:"))
+async def cb_acc_wait_code(callback: CallbackQuery, bot: Bot) -> None:
+    await cb_acc_code(callback, bot)
+
+
+@router.callback_query(F.data.startswith("acc:wait_stop:"))
+async def cb_acc_wait_stop(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+    task_key = f"{user_id}:{account_id}"
+    ctx = dict(wait_code_context.get(task_key) or {})
+    cancel_wait_code_task(user_id, account_id)
+
+    acc = storage.get_account(user_id, account_id)
+    phone = ctx.get("phone") or (str(acc.get("phone") or "").strip() if acc else "")
+    stop_text = _build_code_screen_text(
+        phone=phone,
+        code_spaced=ctx.get("code_spaced", ""),
+        code_date=ctx.get("code_date", ""),
+        status_line="⏹ <i>Ожидание нового кода остановлено.</i>",
+    )
+    await callback.answer("Ожидание остановлено.")
+    await safe_edit_or_send(
+        callback,
+        stop_text,
+        reply_markup=wait_code_kb(account_id, page, listening=False),
+    )
+
+
+@router.callback_query(F.data.startswith("acc:audit:"))
+async def cb_acc_audit(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Провожу аудит аккаунта...")
+    await safe_edit_or_send(
+        callback,
+        "🔍 <b>Расширенный аудит аккаунта...</b>\n\n"
+        "Проверяю Telegram Premium, статистику диалогов, админские каналы/группы...",
+    )
+
+    try:
+        res = await tg_manager.audit_account(
+            session_path, acc, lock_key=f"{user_id}:{account_id}"
+        )
+        if res.get("updates"):
+            storage.update_account_metadata(user_id, account_id, res["updates"])
+        storage.append_account_event(
+            user_id,
+            account_id,
+            "Аудит аккаунта",
+            f"диалогов: {res.get('total_dialogs', 0)}, каналов/групп: {res.get('owned_cnt', 0)}/{res.get('admin_cnt', 0)}",
+        )
+        acc = storage.get_account(user_id, account_id) or acc
+
+        prem_str = "⭐ Telegram Premium" if res.get("is_premium") else "Обычный"
+        stars_line = (
+            f"▫️ ✨ <b>Баланс Stars:</b> <b>{res['stars_balance']}</b> ⭐\n"
+            if res.get("stars_balance") is not None
+            else ""
+        )
+        bio_raw = str(res.get("bio") or "").strip()
+        bio_line = (
+            f"▫️ 📝 <b>Bio:</b> {html.escape(bio_raw[:120] + ('…' if len(bio_raw) > 120 else ''))}\n"
+            if bio_raw
+            else ""
+        )
+
+        added_ts = int(acc.get("added_at") or 0)
+        if added_ts > 0:
+            added_dt = datetime.fromtimestamp(added_ts, tz=timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
+            age_days = max(0, int((time.time() - added_ts) // 86400))
+            age_line = f"▫️ 🗓 <b>В боте с:</b> {added_dt} (отлёжка: {age_days} дн.)\n"
+        else:
+            age_line = ""
+
+        managed = res.get("managed") or []
+        managed_lines = []
+        for item in managed[:8]:
+            m_title = html.escape(str(item.get("title") or "Без названия"))
+            m_role = html.escape(str(item.get("role") or ""))
+            m_kind = html.escape(str(item.get("kind") or ""))
+            m_un = f" (@{html.escape(str(item['username']))})" if item.get("username") else ""
+            m_part = f" • {item['participants']} уч." if item.get("participants") is not None else ""
+            managed_lines.append(f"• [{m_role}] {m_kind}: <b>{m_title}</b>{m_un}{m_part}")
+        if len(managed) > 8:
+            managed_lines.append(f"<i>…и ещё {len(managed) - 8}</i>")
+        managed_block = (
+            "\n\n👑 <b>Свои / админские каналы и группы:</b>\n" + "\n".join(managed_lines)
+            if managed_lines
+            else "\n\n👑 <b>Свои / админские каналы и группы:</b> <i>не найдены</i>"
+        )
+
+        history = list(acc.get("history") or [])
+        hist_lines = []
+        for ev in reversed(history[-6:]):
+            ts_str = datetime.fromtimestamp(int(ev.get("ts") or 0), tz=timezone.utc).strftime("%d.%m %H:%M")
+            act = html.escape(str(ev.get("action") or ""))
+            det = html.escape(str(ev.get("details") or ""))
+            hist_lines.append(f"• <code>{ts_str}</code> — <b>{act}</b>" + (f" ({det})" if det else ""))
+        hist_block = (
+            "\n\n📜 <b>История событий:</b>\n" + "\n".join(hist_lines)
+            if hist_lines
+            else ""
+        )
+
+        text = (
+            "🔍 <b>Расширенный аудит аккаунта</b>\n\n"
+            f"▫️ 💎 <b>Подписка:</b> {prem_str}\n"
+            f"{stars_line}"
+            f"{age_line}"
+            f"{bio_line}"
+            f"▫️ 💬 <b>Диалоги ({res['total_dialogs']}):</b> "
+            f"каналов {res['channels_cnt']} | групп {res['groups_cnt']} | личных {res['users_cnt']} | ботов {res['bots_cnt']}"
+            f"{managed_block}"
+            f"{hist_block}"
+        )
+    except Exception as exc:
+        logger.exception("Error auditing account %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
+        text = f"❌ <b>Ошибка аудита:</b>\n{html.escape(str(exc))}"
+
+    await safe_edit_or_send(callback, text, reply_markup=back_to_account_kb(account_id, page))
+
+
+@router.callback_query(F.data.startswith("acc:warmup:"))
+async def cb_acc_warmup(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Запускаю безопасный прогрев...")
+    await safe_edit_or_send(
+        callback,
+        "🔥 <b>Выполняю мягкий прогрев аккаунта...</b>\n\n"
+        "Имитация живой активности: онлайн-статус, чтение лент каналов и просмотр постов.",
+    )
+    try:
+        res = await tg_manager.warmup_account(
+            session_path, acc, lock_key=f"{user_id}:{account_id}"
+        )
+        if res.get("updates"):
+            storage.update_account_metadata(user_id, account_id, res["updates"])
+        chats_read = int(res.get("chats_read") or 0)
+        posts_viewed = int(res.get("posts_viewed") or 0)
+        storage.append_account_event(
+            user_id,
+            account_id,
+            "Прогрев аккаунта",
+            f"чатов: {chats_read}, просмотров: {posts_viewed}",
+        )
+        text = (
+            "✅ <b>Прогрев аккаунта завершён!</b>\n\n"
+            f"▫️ 📖 Прочитано лент/каналов: <b>{chats_read}</b>\n"
+            f"▫️ 👁 Просмотрено постов: <b>{posts_viewed}</b>\n"
+            "▫️ 🟢 Статус онлайн корректно обновлен и закрыт."
+        )
+    except Exception as exc:
+        logger.exception("Error warming up account %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
+        text = f"❌ <b>Ошибка прогрева:</b>\n{html.escape(str(exc))}"
+
+    await safe_edit_or_send(callback, text, reply_markup=back_to_account_kb(account_id, page))
+
+
+@router.callback_query(F.data.startswith("acc:spb_appeal:"))
+async def cb_acc_spb_appeal(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Обращаюсь в @SpamBot...")
+    await safe_edit_or_send(
+        callback,
+        "🕊 <b>Апелляция в @SpamBot...</b>\n\n"
+        "Отправляю запрос в официального бота @SpamBot, подождите...",
+    )
+    try:
+        res = await tg_manager.appeal_spamblock(
+            session_path, acc, lock_key=f"{user_id}:{account_id}"
+        )
+        if res.get("updates"):
+            storage.update_account_metadata(user_id, account_id, res["updates"])
+        reply_raw = str(res.get("reply") or "").strip()
+        if len(reply_raw) > 700:
+            reply_raw = reply_raw[:697] + "..."
+        reply_esc = html.escape(reply_raw)
+        if res.get("clean"):
+            storage.append_account_event(user_id, account_id, "Апелляция @SpamBot", "аккаунт чист")
+            text = (
+                "🟡 <b>Апелляция не требуется — аккаунт чист!</b>\n\n"
+                f"<b>Ответ @SpamBot:</b>\n<blockquote>{reply_esc}</blockquote>"
+            )
+        elif res.get("submitted"):
+            storage.append_account_event(user_id, account_id, "Апелляция @SpamBot", "заявка отправлена")
+            text = (
+                "✅ <b>Апелляция отправлена в @SpamBot!</b>\n\n"
+                f"<b>Ответ @SpamBot:</b>\n<blockquote>{reply_esc}</blockquote>"
+            )
+        else:
+            storage.append_account_event(user_id, account_id, "Апелляция @SpamBot", "ответ получен")
+            text = (
+                "ℹ️ <b>Результат обращения в @SpamBot</b>\n\n"
+                f"<b>Ответ @SpamBot:</b>\n<blockquote>{reply_esc}</blockquote>"
+            )
+    except Exception as exc:
+        logger.exception("Error appealing SpamBot for %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
+        text = f"❌ <b>Ошибка обращения в @SpamBot:</b>\n{html.escape(str(exc))}"
+
+    await safe_edit_or_send(callback, text, reply_markup=back_to_account_kb(account_id, page))
+
+
+async def _render_account_meta(
+    target: CallbackQuery | Message,
+    user_id: int,
+    account_id: str,
+    page: int,
+    notice: str = "",
+) -> None:
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        if isinstance(target, CallbackQuery):
+            await target.answer("Аккаунт не найден.", show_alert=True)
+            await show_accounts_list_cb(target, user_id, page)
+        return
+    tags = [str(t).strip() for t in (acc.get("tags") or []) if str(t).strip()]
+    note = str(acc.get("note") or "").strip()
+    first_name = html.escape(str(acc.get("first_name") or "Без имени"))
+    tags_str = ", ".join(f"<code>#{html.escape(t)}</code>" for t in tags) if tags else "<i>отсутствуют</i>"
+    note_str = html.escape(note) if note else "<i>не задана</i>"
+    text = (
+        f"{notice}\n\n" if notice else ""
+    ) + (
+        f"🏷 <b>Теги и заметка — {first_name}</b>\n\n"
+        f"▫️ 🏷 <b>Теги:</b> {tags_str}\n"
+        f"▫️ 📝 <b>Заметка:</b> {note_str}"
+    )
+    kb = account_meta_kb(account_id, page, tags=tags, has_note=bool(note))
+    if isinstance(target, CallbackQuery):
+        await safe_edit_or_send(target, text, reply_markup=kb)
+    else:
+        await target.answer(text, reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("acc:meta:"))
+async def cb_acc_meta(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    await callback.answer()
+    await _render_account_meta(callback, callback.from_user.id, account_id, page)
+
+
+@router.callback_query(F.data.startswith("acc:tag_preset:"))
+async def cb_acc_tag_preset(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 5:
+        return
+    _, _, preset_tag, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+    res = storage.add_account_tag(user_id, account_id, preset_tag)
+    if res is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        return
+    storage.append_account_event(user_id, account_id, "Добавлен тег", f"#{preset_tag}")
+    await callback.answer(f"Тег #{preset_tag} добавлен")
+    await _render_account_meta(callback, user_id, account_id, page)
+
+
+@router.callback_query(F.data.startswith("acc:tag_del:"))
+async def cb_acc_tag_del(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 5 or not parts[2].isdigit():
+        return
+    idx = int(parts[2])
+    account_id = parts[3]
+    page = int(parts[4]) if parts[4].isdigit() else 0
+    user_id = callback.from_user.id
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        return
+    tags = [str(t).strip() for t in (acc.get("tags") or []) if str(t).strip()]
+    if 0 <= idx < len(tags):
+        removed = tags[idx]
+        storage.remove_account_tag(user_id, account_id, removed)
+        await callback.answer(f"Тег #{removed} удалён")
+    else:
+        await callback.answer("Тег не найден")
+    await _render_account_meta(callback, user_id, account_id, page)
+
+
+@router.callback_query(F.data.startswith("acc:tag_add:"))
+async def cb_acc_tag_add(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    await state.clear()
+    await state.set_state(AccountMetaState.waiting_tag)
+    await state.update_data(account_id=account_id, page=page)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "🏷 <b>Добавление тега</b>\n\n"
+        "Отправьте название тега (или несколько через запятую, например: <code>гретый, фарм</code>).",
+        reply_markup=admin_cancel_kb(f"acc:meta:{account_id}:{page}"),
+    )
+
+
+@router.message(AccountMetaState.waiting_tag)
+async def handle_acc_tag_input(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+    data = await state.get_data()
+    account_id = str(data.get("account_id") or "")
+    page = int(data.get("page") or 0)
+    if not message.text or not message.text.strip():
+        await message.answer(
+            "⚠️ Отправьте текст тега.",
+            reply_markup=admin_cancel_kb(f"acc:meta:{account_id}:{page}"),
+        )
+        return
+    user_id = message.from_user.id
+    raw_tags = [t.strip() for t in re.split(r"[,;\n]+", message.text) if t.strip()]
+    added_list: list[str] = []
+    for raw_t in raw_tags[:8]:
+        norm = raw_t.lstrip("#").strip()[:24]
+        if norm:
+            storage.add_account_tag(user_id, account_id, norm)
+            added_list.append(f"#{norm}")
+    await state.clear()
+    if added_list:
+        storage.append_account_event(user_id, account_id, "Добавлены теги", ", ".join(added_list))
+    await _render_account_meta(
+        message,
+        user_id,
+        account_id,
+        page,
+        notice=("✅ Добавлено: " + ", ".join(html.escape(x) for x in added_list)) if added_list else "",
+    )
+
+
+@router.callback_query(F.data.startswith("acc:note_set:"))
+async def cb_acc_note_set(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    await state.clear()
+    await state.set_state(AccountMetaState.waiting_note)
+    await state.update_data(account_id=account_id, page=page)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "📝 <b>Заметка к аккаунту</b>\n\nОтправьте текст заметки (до 400 символов):",
+        reply_markup=admin_cancel_kb(f"acc:meta:{account_id}:{page}"),
+    )
+
+
+@router.message(AccountMetaState.waiting_note)
+async def handle_acc_note_input(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+    data = await state.get_data()
+    account_id = str(data.get("account_id") or "")
+    page = int(data.get("page") or 0)
+    if not message.text or not message.text.strip():
+        await message.answer(
+            "⚠️ Отправьте текст заметки.",
+            reply_markup=admin_cancel_kb(f"acc:meta:{account_id}:{page}"),
+        )
+        return
+    user_id = message.from_user.id
+    storage.set_account_note(user_id, account_id, message.text.strip())
+    storage.append_account_event(user_id, account_id, "Обновлена заметка", "")
+    await state.clear()
+    await _render_account_meta(
+        message, user_id, account_id, page, notice="✅ Заметка сохранена!"
+    )
+
+
+@router.callback_query(F.data.startswith("acc:note_del:"))
+async def cb_acc_note_del(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+    storage.set_account_note(user_id, account_id, "")
+    await callback.answer("Заметка удалена.")
+    await _render_account_meta(
+        callback, user_id, account_id, page, notice="🗑 Заметка очищена."
     )
 
 
@@ -2700,6 +3561,70 @@ async def cb_acc_tdata_export(callback: CallbackQuery) -> None:
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+@router.callback_query(F.data.startswith("acc:export_data:"))
+async def cb_acc_export_data(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Экспортирую чаты и контакты...")
+    await safe_edit_or_send(
+        callback,
+        "📑 <b>Экспорт диалогов и контактов...</b>\n\n"
+        "Собираю список чатов, каналов, ботов и контактов в CSV и TXT...",
+    )
+    try:
+        res = await tg_manager.export_dialogs_and_contacts(
+            session_path, acc, lock_key=f"{user_id}:{account_id}"
+        )
+        raw_phone = str(acc.get("phone") or "").strip().lstrip("+")
+        file_stem = raw_phone if raw_phone else str(account_id)
+        zip_buf = io.BytesIO()
+        with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(f"{file_stem}_dialogs.csv", res["dialogs_csv"])
+            zf.writestr(f"{file_stem}_dialogs.txt", res["dialogs_txt"])
+            zf.writestr(f"{file_stem}_contacts.csv", res["contacts_csv"])
+            zf.writestr(f"{file_stem}_contacts.txt", res["contacts_txt"])
+        storage.append_account_event(
+            user_id,
+            account_id,
+            "Экспорт чатов и контактов",
+            f"диалогов: {res['dialogs_count']}, контактов: {res['contacts_count']}",
+        )
+        if callback.message:
+            await callback.message.answer_document(
+                document=BufferedInputFile(zip_buf.getvalue(), filename=f"{file_stem}_data.zip"),
+                caption=(
+                    f"📑 <b>Экспорт данных аккаунта</b> <code>{html.escape(file_stem)}</code>\n"
+                    f"▫️ Диалогов: <b>{res['dialogs_count']}</b>\n"
+                    f"▫️ Контактов: <b>{res['contacts_count']}</b>\n"
+                    "<i>Файлы внутри: CSV (Excel) и TXT.</i>"
+                ),
+                reply_markup=back_to_account_kb(account_id, page),
+            )
+    except Exception as exc:
+        logger.exception("Error exporting dialogs/contacts for %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
+        await safe_edit_or_send(
+            callback,
+            f"❌ <b>Ошибка экспорта данных:</b>\n{html.escape(str(exc))}",
+            reply_markup=back_to_account_kb(account_id, page),
+        )
+
+
 # ==============================================================================
 # УПРАВЛЕНИЕ ПАРОЛЕМ 2FA (УСТАНОВКА / СМЕНА)
 # ==============================================================================
@@ -2991,6 +3916,7 @@ async def cb_acc_pwd_remove_yes(callback: CallbackQuery, state: FSMContext) -> N
         return
 
     storage.update_account_metadata(user_id, account_id, {"twoFA": None})
+    storage.append_account_event(user_id, account_id, "Удалён 2FA пароль", "")
     await state.clear()
     await safe_edit_or_send(
         callback,
@@ -3070,6 +3996,12 @@ async def _apply_new_2fa_password(
         )
 
     storage.update_account_metadata(user_id, account_id, {"twoFA": new_password})
+    storage.append_account_event(
+        user_id,
+        account_id,
+        "Пароль 2FA изменён" if has_password else "Пароль 2FA установлен",
+        "",
+    )
     await state.clear()
     action_text = "успешно изменён" if has_password else "успешно установлен"
     hint_text = html.escape(hint) if hint else "<i>без подсказки</i>"
@@ -3502,6 +4434,7 @@ async def handle_acc_email_code(message: Message, state: FSMContext) -> None:
         return
 
     storage.update_account_metadata(user_id, account_id, {"email": new_email})
+    storage.append_account_event(user_id, account_id, "Привязана почта 2FA", new_email)
     await state.clear()
     await wait_msg.edit_text(
         "✅ <b>Почта восстановления успешно привязана!</b>\n\n"
@@ -3804,6 +4737,13 @@ async def _apply_post_import_addons(
             f"🌐 Прокси из пула: <code>{html.escape(format_proxy_display(proxy_from_pool))}</code>"
         )
 
+    storage.append_account_event(
+        user_id,
+        account_id,
+        "Импорт аккаунта",
+        f"телефон {saved_meta.get('phone') or 'неизвестен'}",
+    )
+
     settings = storage.get_user_settings(user_id)
     auto_cfg = settings.get("auto_setup") or {}
     session_path, _ = storage.get_account_paths(user_id, account_id)
@@ -3815,6 +4755,10 @@ async def _apply_post_import_addons(
             storage.update_account_metadata(user_id, account_id, auto_res["updates"])
         actions = auto_res.get("actions") or []
         warnings = auto_res.get("warnings") or []
+        if actions:
+            storage.append_account_event(
+                user_id, account_id, "Автонастройка", ", ".join(actions)
+            )
         if short:
             parts: list[str] = []
             if proxy_from_pool:
@@ -5496,39 +6440,46 @@ async def handle_admin_quick_reply(
 
 
 async def _render_bulk_menu(
-    callback: CallbackQuery, user_id: int, filter_code: str, page: int
+    callback: CallbackQuery | Message, user_id: int, filter_code: str, page: int
 ) -> None:
     if filter_code not in _FILTER_TITLES:
         filter_code = "all"
+    s = storage.get_user_settings(user_id)
+    active_tag = str(s.get("active_tag_filter") or "").strip()
+    if filter_code == "tag" and not active_tag:
+        filter_code = "all"
+
     accounts = storage.list_user_accounts(user_id)
     if not accounts:
-        await safe_edit_or_send(
-            callback,
-            "📋 <b>Список аккаунтов пуст.</b>",
-            reply_markup=empty_accounts_kb(),
-        )
+        empty_text = "📋 <b>Список аккаунтов пуст.</b>"
+        if isinstance(callback, CallbackQuery):
+            await safe_edit_or_send(callback, empty_text, reply_markup=empty_accounts_kb())
+        else:
+            await callback.answer(empty_text, reply_markup=empty_accounts_kb())
         return
     counts = _compute_filter_counts(accounts)
-    target = _filter_accounts(accounts, filter_code)
+    target = _filter_accounts(accounts, filter_code, active_tag)
     unchecked_spb = sum(1 for a in accounts if _get_account_spb_state(a) is None)
+    filter_title = _filter_display_title(filter_code, active_tag)
     text = (
         "⚡ <b>Массовые действия</b>\n\n"
         f"📊 Всего аккаунтов: <b>{counts['all']}</b>\n"
         f"▫️ 🟢 Живых: <b>{counts['alive']}</b> | ❌ Потерянных: <b>{counts['dead']}</b>\n"
         f"▫️ 🟡 Чистых: <b>{counts['clean']}</b> | 🔴 СпамБлок: <b>{counts['spb']}</b>"
         + (f" | ➖ Не пров.: <b>{unchecked_spb}</b>" if unchecked_spb else "")
-        + f"\n\nТекущий фильтр: <b>{_FILTER_TITLES[filter_code]}</b> ({len(target)} шт.)\n"
+        + f"\n\nТекущий фильтр: <b>{filter_title}</b> ({len(target)} шт.)\n"
         "Выберите массовую операцию:"
     )
-    await safe_edit_or_send(
-        callback,
-        text,
-        reply_markup=bulk_actions_kb(filter_code, page, dead_count=counts["dead"]),
-    )
+    kb = bulk_actions_kb(filter_code, page, dead_count=counts["dead"])
+    if isinstance(callback, CallbackQuery):
+        await safe_edit_or_send(callback, text, reply_markup=kb)
+    else:
+        await callback.answer(text, reply_markup=kb)
 
 
 @router.callback_query(F.data.startswith("bulk:menu:"))
-async def cb_bulk_menu(callback: CallbackQuery) -> None:
+async def cb_bulk_menu(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
     lic = await check_user_access_cb(callback)
     if lic is None:
         return
@@ -5549,8 +6500,10 @@ async def cb_bulk_check_all(callback: CallbackQuery) -> None:
     page = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 0
     user_id = callback.from_user.id
 
+    s = storage.get_user_settings(user_id)
+    active_tag = str(s.get("active_tag_filter") or "").strip()
     accounts = storage.list_user_accounts(user_id)
-    target = _filter_accounts(accounts, filter_code)
+    target = _filter_accounts(accounts, filter_code, active_tag)
     if not target:
         await callback.answer("Нет аккаунтов для проверки.", show_alert=True)
         return
@@ -5605,8 +6558,10 @@ async def cb_bulk_check_spb(callback: CallbackQuery) -> None:
     page = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 0
     user_id = callback.from_user.id
 
+    s = storage.get_user_settings(user_id)
+    active_tag = str(s.get("active_tag_filter") or "").strip()
     accounts = storage.list_user_accounts(user_id)
-    target = _filter_accounts(accounts, filter_code)
+    target = _filter_accounts(accounts, filter_code, active_tag)
     if not target:
         await callback.answer("Нет аккаунтов для проверки.", show_alert=True)
         return
@@ -5666,6 +6621,299 @@ async def cb_bulk_check_spb(callback: CallbackQuery) -> None:
     )
 
 
+async def _execute_bulk_2fa(
+    target_ui: CallbackQuery | Message,
+    user_id: int,
+    filter_code: str,
+    page: int,
+    new_password: str,
+) -> None:
+    s = storage.get_user_settings(user_id)
+    active_tag = str(s.get("active_tag_filter") or "").strip()
+    accounts = storage.list_user_accounts(user_id)
+    target = [
+        a
+        for a in _filter_accounts(accounts, filter_code, active_tag)
+        if a.get("session_active") is not False
+    ]
+    if not target:
+        err = "Нет активных аккаунтов в выбранном фильтре."
+        if isinstance(target_ui, CallbackQuery):
+            await safe_edit_or_send(
+                target_ui,
+                f"⚠️ {err}",
+                reply_markup=bulk_actions_kb(filter_code, page),
+            )
+        else:
+            await target_ui.answer(f"⚠️ {err}", reply_markup=bulk_actions_kb(filter_code, page))
+        return
+
+    status_msg = None
+    progress_text = f"🔐 <b>Массовая установка 2FA ({len(target)} шт.)...</b>\n\nПожалуйста, подождите..."
+    if isinstance(target_ui, CallbackQuery):
+        await safe_edit_or_send(target_ui, progress_text)
+        status_msg = target_ui.message
+    else:
+        status_msg = await target_ui.answer(progress_text)
+
+    set_cnt = 0
+    upd_cnt = 0
+    skip_cnt = 0
+    err_cnt = 0
+
+    for idx, acc in enumerate(target, start=1):
+        account_id = str(acc["account_id"])
+        session_path, _ = storage.get_account_paths(user_id, account_id)
+        try:
+            pwd_st = await tg_manager.get_password_state(
+                session_path, acc, f"{user_id}:{account_id}"
+            )
+            has_pwd = bool(pwd_st.get("has_password"))
+            if has_pwd:
+                cur_pwd = str(acc.get("twoFA") or "").strip()
+                if not cur_pwd:
+                    skip_cnt += 1
+                    continue
+                if cur_pwd == new_password:
+                    skip_cnt += 1
+                    continue
+                await tg_manager.set_or_change_2fa_password(
+                    session_path, acc, f"{user_id}:{account_id}", cur_pwd, new_password
+                )
+                upd_cnt += 1
+            else:
+                await tg_manager.set_or_change_2fa_password(
+                    session_path, acc, f"{user_id}:{account_id}", None, new_password
+                )
+                set_cnt += 1
+            storage.update_account_metadata(user_id, account_id, {"twoFA": new_password})
+            storage.append_account_event(user_id, account_id, "Массовый 2FA", "пароль установлен")
+        except Exception as exc:
+            _maybe_mark_session_lost(user_id, account_id, exc)
+            err_cnt += 1
+        if idx < len(target):
+            await asyncio.sleep(0.3)
+
+    counts = _compute_filter_counts(storage.list_user_accounts(user_id))
+    summary = (
+        "🔐 <b>Массовый 2FA завершён!</b>\n\n"
+        f"📊 Обработано: <b>{len(target)}</b>\n"
+        f"✅ Установлен с нуля: <b>{set_cnt}</b>\n"
+        f"🔄 Обновлён по сохранённому паролю: <b>{upd_cnt}</b>\n"
+        + (f"⏭ Пропущено (уже стоял / неизвестен старый): <b>{skip_cnt}</b>\n" if skip_cnt else "")
+        + (f"❌ Ошибок: <b>{err_cnt}</b>\n" if err_cnt else "")
+    )
+    kb = bulk_actions_kb(filter_code, page, dead_count=counts["dead"])
+    if status_msg is not None:
+        try:
+            await status_msg.edit_text(summary, reply_markup=kb)
+            return
+        except TelegramBadRequest:
+            pass
+    if isinstance(target_ui, CallbackQuery):
+        await safe_edit_or_send(target_ui, summary, reply_markup=kb)
+    else:
+        await target_ui.answer(summary, reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("bulk:set_2fa:"))
+async def cb_bulk_set_2fa(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    filter_code = parts[2] if len(parts) >= 4 else "all"
+    page = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 0
+    user_id = callback.from_user.id
+
+    s = storage.get_user_settings(user_id)
+    auto_pwd = str((s.get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+    await state.clear()
+    await state.set_state(BulkActionState.waiting_2fa_password)
+    await state.update_data(filter_code=filter_code, page=page)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "🔐 <b>Массовая установка пароля 2FA</b>\n\n"
+        "Отправьте единый облачный пароль, который нужно установить на все живые аккаунты выбранного фильтра.\n"
+        "<i>Если на аккаунте уже есть 2FA и старый пароль сохранён в карточке — бот обновит его. Если старый пароль неизвестен, аккаунт будет безопасно пропущен.</i>",
+        reply_markup=bulk_2fa_prompt_kb(filter_code, page, has_saved_auto_pwd=bool(auto_pwd)),
+    )
+
+
+@router.callback_query(F.data.startswith("bulk:set_2fa_auto:"))
+async def cb_bulk_set_2fa_auto(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    filter_code = parts[2] if len(parts) >= 4 else "all"
+    page = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 0
+    user_id = callback.from_user.id
+    s = storage.get_user_settings(user_id)
+    auto_pwd = str((s.get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+    await state.clear()
+    if not auto_pwd:
+        await callback.answer("Пароль в автонастройке не задан.", show_alert=True)
+        return
+    await callback.answer("Запускаю массовый 2FA...")
+    await _execute_bulk_2fa(callback, user_id, filter_code, page, auto_pwd)
+
+
+@router.message(BulkActionState.waiting_2fa_password)
+async def handle_bulk_2fa_password(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+    data = await state.get_data()
+    filter_code = str(data.get("filter_code") or "all")
+    page = int(data.get("page") or 0)
+    if not message.text or not message.text.strip():
+        s = storage.get_user_settings(message.from_user.id)
+        auto_pwd = str((s.get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+        await message.answer(
+            "⚠️ Введите пароль текстом.",
+            reply_markup=bulk_2fa_prompt_kb(filter_code, page, has_saved_auto_pwd=bool(auto_pwd)),
+        )
+        return
+    pwd = message.text.strip()
+    if len(pwd) > 128:
+        s = storage.get_user_settings(message.from_user.id)
+        auto_pwd = str((s.get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+        await message.answer(
+            "⚠️ Пароль слишком длинный (макс. 128 символов).",
+            reply_markup=bulk_2fa_prompt_kb(filter_code, page, has_saved_auto_pwd=bool(auto_pwd)),
+        )
+        return
+    await state.clear()
+    await _execute_bulk_2fa(message, message.from_user.id, filter_code, page, pwd)
+
+
+@router.callback_query(F.data.startswith("bulk:privacy:"))
+async def cb_bulk_privacy(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    filter_code = parts[2] if len(parts) >= 4 else "all"
+    page = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 0
+    user_id = callback.from_user.id
+    s = storage.get_user_settings(user_id)
+    active_tag = str(s.get("active_tag_filter") or "").strip()
+    accounts = storage.list_user_accounts(user_id)
+    target = [
+        a
+        for a in _filter_accounts(accounts, filter_code, active_tag)
+        if a.get("session_active") is not False
+    ]
+    if not target:
+        await callback.answer("Нет активных аккаунтов.", show_alert=True)
+        return
+
+    await callback.answer("Применяю максимальную приватность...")
+    ok_cnt = 0
+    err_cnt = 0
+    for idx, acc in enumerate(target, start=1):
+        if idx == 1 or idx % 3 == 0 or idx == len(target):
+            await safe_edit_or_send(
+                callback,
+                f"🔒 <b>Массовая настройка приватности ({idx}/{len(target)})...</b>\n\n"
+                "Скрываю номер телефона, инвайты в группы и звонки...",
+            )
+        account_id = str(acc["account_id"])
+        session_path, _ = storage.get_account_paths(user_id, account_id)
+        try:
+            await tg_manager.update_privacy_rule(
+                session_path, acc, f"{user_id}:{account_id}", target="all_strict", mode="nobody"
+            )
+            storage.append_account_event(
+                user_id, account_id, "Макс. приватность", "скрыты номер, инвайты, звонки"
+            )
+            ok_cnt += 1
+        except Exception as exc:
+            _maybe_mark_session_lost(user_id, account_id, exc)
+            err_cnt += 1
+        if idx < len(target):
+            await asyncio.sleep(0.25)
+
+    counts = _compute_filter_counts(storage.list_user_accounts(user_id))
+    await safe_edit_or_send(
+        callback,
+        "🔒 <b>Максимальная приватность применена!</b>\n\n"
+        f"📊 Обработано: <b>{len(target)}</b>\n"
+        f"✅ Успешно: <b>{ok_cnt}</b>\n"
+        + (f"❌ Ошибок: <b>{err_cnt}</b>\n" if err_cnt else ""),
+        reply_markup=bulk_actions_kb(filter_code, page, dead_count=counts["dead"]),
+    )
+
+
+@router.callback_query(F.data.startswith("bulk:warmup:"))
+async def cb_bulk_warmup(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    filter_code = parts[2] if len(parts) >= 4 else "all"
+    page = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 0
+    user_id = callback.from_user.id
+    s = storage.get_user_settings(user_id)
+    active_tag = str(s.get("active_tag_filter") or "").strip()
+    accounts = storage.list_user_accounts(user_id)
+    target = [
+        a
+        for a in _filter_accounts(accounts, filter_code, active_tag)
+        if a.get("session_active") is not False
+    ]
+    if not target:
+        await callback.answer("Нет активных аккаунтов для прогрева.", show_alert=True)
+        return
+
+    await callback.answer("Запускаю массовый прогрев...")
+    ok_cnt = 0
+    err_cnt = 0
+    total_views = 0
+
+    for idx, acc in enumerate(target, start=1):
+        if idx == 1 or idx % 2 == 0 or idx == len(target):
+            await safe_edit_or_send(
+                callback,
+                f"🔥 <b>Массовый прогрев ({idx}/{len(target)})...</b>\n\n"
+                f"Прогрето: <b>{ok_cnt}</b> | Просмотров: <b>{total_views}</b>",
+            )
+        account_id = str(acc["account_id"])
+        session_path, _ = storage.get_account_paths(user_id, account_id)
+        try:
+            res = await tg_manager.warmup_account(
+                session_path, acc, lock_key=f"{user_id}:{account_id}"
+            )
+            if res.get("updates"):
+                storage.update_account_metadata(user_id, account_id, res["updates"])
+            pv = int(res.get("posts_viewed") or 0)
+            cr = int(res.get("chats_read") or 0)
+            total_views += pv
+            ok_cnt += 1
+            storage.append_account_event(
+                user_id, account_id, "Массовый прогрев", f"чатов: {cr}, просмотров: {pv}"
+            )
+        except Exception as exc:
+            _maybe_mark_session_lost(user_id, account_id, exc)
+            err_cnt += 1
+        if idx < len(target):
+            await asyncio.sleep(0.35)
+
+    counts = _compute_filter_counts(storage.list_user_accounts(user_id))
+    await safe_edit_or_send(
+        callback,
+        "🔥 <b>Массовый прогрев завершён!</b>\n\n"
+        f"📊 Обработано: <b>{len(target)}</b>\n"
+        f"✅ Успешно прогрето: <b>{ok_cnt}</b>\n"
+        f"👁 Всего просмотров постов: <b>{total_views}</b>\n"
+        + (f"❌ Ошибок: <b>{err_cnt}</b>\n" if err_cnt else ""),
+        reply_markup=bulk_actions_kb(filter_code, page, dead_count=counts["dead"]),
+    )
+
+
 @router.callback_query(F.data.startswith("bulk:export_zip:"))
 async def cb_bulk_export_zip(callback: CallbackQuery) -> None:
     lic = await check_user_access_cb(callback)
@@ -5676,8 +6924,10 @@ async def cb_bulk_export_zip(callback: CallbackQuery) -> None:
     page = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 0
     user_id = callback.from_user.id
 
+    s = storage.get_user_settings(user_id)
+    active_tag = str(s.get("active_tag_filter") or "").strip()
     accounts = storage.list_user_accounts(user_id)
-    target = _filter_accounts(accounts, filter_code)
+    target = _filter_accounts(accounts, filter_code, active_tag)
     if not target:
         await callback.answer("Нет аккаунтов для экспорта.", show_alert=True)
         return
@@ -5719,7 +6969,7 @@ async def cb_bulk_export_zip(callback: CallbackQuery) -> None:
                 document=FSInputFile(zip_path, filename=zip_path.name),
                 caption=(
                     f"📦 <b>Экспорт аккаунтов (.session + .json)</b>\n"
-                    f"Фильтр: <b>{_FILTER_TITLES.get(filter_code, 'Все')}</b>\n"
+                    f"Фильтр: <b>{_filter_display_title(filter_code, active_tag)}</b>\n"
                     f"Выгружено: <b>{exported}</b> шт."
                 ),
             )
@@ -5860,10 +7110,11 @@ async def _render_proxy_pool(
 ) -> None:
     s = storage.get_user_settings(user_id)
     pool = list(s.get("proxy_pool") or [])
+    geo_map = dict(s.get("proxy_geo") or {})
     mode = str(s.get("proxy_mode") or "off")
     if pool:
         preview = "\n".join(
-            f"{idx}. <code>{html.escape(format_proxy_display(p))}</code>"
+            f"{idx}. {html.escape(geo_map.get(p) or '🌐')} <code>{html.escape(format_proxy_display(p))}</code>"
             for idx, p in enumerate(pool[:12], start=1)
         )
         if len(pool) > 12:
@@ -6119,6 +7370,80 @@ async def cb_set_proxy_check(callback: CallbackQuery) -> None:
     )
 
 
+@router.callback_query(F.data == "set:proxy:prune")
+async def cb_set_proxy_prune(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    s = storage.get_user_settings(user_id)
+    pool = list(s.get("proxy_pool") or [])
+    if not pool:
+        await callback.answer("Пул прокси пуст.", show_alert=True)
+        return
+    await callback.answer("Проверяю и удаляю мёртвые прокси...")
+    await safe_edit_or_send(
+        callback, f"🧹 <b>Очищаю пул ({len(pool)} прокси)...</b>"
+    )
+    sem = asyncio.Semaphore(5)
+
+    async def _test_one(uri: str) -> tuple[str, bool]:
+        async with sem:
+            ok, _ = await check_proxy_connectivity(uri)
+            return uri, ok
+
+    results = await asyncio.gather(*(_test_one(u) for u in pool))
+    alive = [uri for uri, ok in results if ok]
+    removed = len(pool) - len(alive)
+    geo_map = dict(s.get("proxy_geo") or {})
+    alive_set = set(alive)
+    cleaned_geo = {k: v for k, v in geo_map.items() if k in alive_set}
+    storage.update_user_settings(
+        user_id, {"proxy_pool": alive, "proxy_geo": cleaned_geo, "proxy_rr_idx": 0}
+    )
+    await _render_proxy_pool(
+        callback,
+        user_id,
+        notice=f"🧹 Удалено мёртвых прокси: <b>{removed}</b>. Осталось рабочих: <b>{len(alive)}</b>.",
+    )
+
+
+@router.callback_query(F.data == "set:proxy:geo")
+async def cb_set_proxy_geo(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    s = storage.get_user_settings(user_id)
+    pool = list(s.get("proxy_pool") or [])
+    if not pool:
+        await callback.answer("Пул прокси пуст.", show_alert=True)
+        return
+    await callback.answer("Определяю страны прокси (GeoIP)...")
+    await safe_edit_or_send(
+        callback, f"🌍 <b>Определяю GeoIP для {len(pool)} прокси...</b>"
+    )
+    sem = asyncio.Semaphore(5)
+
+    async def _geo_one(uri: str) -> tuple[str, Optional[str]]:
+        async with sem:
+            return uri, await resolve_proxy_geo(uri)
+
+    results = await asyncio.gather(*(_geo_one(u) for u in pool))
+    geo_map = dict(s.get("proxy_geo") or {})
+    detected = 0
+    for uri, label in results:
+        if label:
+            geo_map[uri] = label
+            detected += 1
+    storage.update_user_settings(user_id, {"proxy_geo": geo_map})
+    await _render_proxy_pool(
+        callback,
+        user_id,
+        notice=f"🌍 GeoIP определён для <b>{detected}</b> из <b>{len(pool)}</b> прокси.",
+    )
+
+
 @router.callback_query(F.data == "set:proxy:assign_all")
 async def cb_set_proxy_assign_all(callback: CallbackQuery) -> None:
     lic = await check_user_access_cb(callback)
@@ -6331,9 +7656,108 @@ async def cb_acc_proxy_pool(callback: CallbackQuery) -> None:
         await callback.answer("Пул прокси пуст.", show_alert=True)
         return
     storage.update_account_metadata(user_id, account_id, {"proxy": uri})
+    storage.append_account_event(
+        user_id, account_id, "Назначен прокси", format_proxy_display(uri)
+    )
     await callback.answer("Прокси выдан из пула.")
     await _render_account_proxy(
         callback, user_id, account_id, page, notice="🎲 Выдан следующий прокси из пула."
+    )
+
+
+@router.callback_query(F.data.startswith("acc:proxy_replace:"))
+async def cb_acc_proxy_replace(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        return
+
+    s = storage.get_user_settings(user_id)
+    pool = list(s.get("proxy_pool") or [])
+    if not pool:
+        await callback.answer("Пул прокси пуст.", show_alert=True)
+        return
+
+    await callback.answer("Подбираю живой прокси из пула...")
+    await safe_edit_or_send(
+        callback,
+        "♻️ <b>Подбираю живой прокси из пула...</b>\n\n"
+        "Проверяю доступность (с приоритетом под страну номера аккаунта)...",
+    )
+
+    cur_proxy = acc.get("proxy")
+    geo_map = dict(s.get("proxy_geo") or {})
+    phone_cc = infer_phone_country(acc.get("phone"))
+
+    other_uris = [u for u in pool if u != cur_proxy]
+    candidates = other_uris if other_uris else list(pool)
+
+    if phone_cc:
+        matched = [
+            u
+            for u in candidates
+            if extract_country_code_from_geo(geo_map.get(u)) == phone_cc
+        ]
+        rest = [u for u in candidates if u not in matched]
+        candidates = matched + rest
+
+    chosen: Optional[str] = None
+    chosen_msg = ""
+    matched_geo = False
+
+    for uri in candidates[:25]:
+        ok, msg = await check_proxy_connectivity(uri)
+        if ok:
+            chosen = uri
+            chosen_msg = msg
+            if uri not in geo_map:
+                lbl = await resolve_proxy_geo(uri)
+                if lbl:
+                    geo_map[uri] = lbl
+                    storage.update_user_settings(user_id, {"proxy_geo": geo_map})
+            matched_geo = bool(
+                phone_cc and extract_country_code_from_geo(geo_map.get(uri)) == phone_cc
+            )
+            break
+
+    if not chosen:
+        await _render_account_proxy(
+            callback,
+            user_id,
+            account_id,
+            page,
+            notice="⚠️ В пуле не найдено ни одного рабочего прокси.",
+        )
+        return
+
+    storage.update_account_metadata(user_id, account_id, {"proxy": chosen})
+    storage.append_account_event(
+        user_id, account_id, "Автозамена прокси", format_proxy_display(chosen)
+    )
+    geo_badge = geo_map.get(chosen) or ""
+    geo_note = (
+        f" (совпадение со страной номера {country_code_to_flag(phone_cc)} {phone_cc})"
+        if matched_geo and phone_cc
+        else (f" ({geo_badge})" if geo_badge else "")
+    )
+    await _render_account_proxy(
+        callback,
+        user_id,
+        account_id,
+        page,
+        notice=(
+            f"♻️ <b>Привязан живой прокси</b>{html.escape(geo_note)}: "
+            f"{html.escape(chosen_msg)}"
+        ),
     )
 
 
@@ -7690,6 +9114,11 @@ async def main() -> None:
         await ovpn_manager.stop()
         for uid in list(qr_tasks.keys()):
             cancel_qr_task(uid)
+        for key in list(wait_code_tasks.keys()):
+            t = wait_code_tasks.pop(key, None)
+            if t is not None and not t.done():
+                t.cancel()
+        wait_code_context.clear()
         await bot.session.close()
 
 

@@ -536,6 +536,110 @@ class LocalStorage:
         self._write_json_sync(json_path, existing)
         return existing
 
+    def append_account_event(
+        self, user_id: int, account_id: str, action: str, details: str = ""
+    ) -> None:
+        existing = self.get_account(user_id, account_id)
+        if existing is None:
+            return
+        history = list(existing.get("history") or [])
+        history.append(
+            {
+                "ts": int(time.time()),
+                "action": str(action)[:60],
+                "details": str(details)[:160],
+            }
+        )
+        if len(history) > 30:
+            history = history[-30:]
+        existing["history"] = history
+        _, json_path = self.get_account_paths(user_id, account_id)
+        self._write_json_sync(json_path, existing)
+
+    @staticmethod
+    def _normalize_tag(tag: str) -> str:
+        t = (tag or "").strip().lstrip("#").strip()
+        return t[:24]
+
+    def add_account_tag(
+        self, user_id: int, account_id: str, tag: str
+    ) -> Optional[dict[str, Any]]:
+        norm = self._normalize_tag(tag)
+        if not norm:
+            return self.get_account(user_id, account_id)
+        existing = self.get_account(user_id, account_id)
+        if existing is None:
+            return None
+        tags = [str(x).strip() for x in (existing.get("tags") or []) if str(x).strip()]
+        if not any(x.lower() == norm.lower() for x in tags):
+            tags.append(norm)
+        existing["tags"] = tags[:12]
+        _, json_path = self.get_account_paths(user_id, account_id)
+        self._write_json_sync(json_path, existing)
+        return existing
+
+    def remove_account_tag(
+        self, user_id: int, account_id: str, tag: str
+    ) -> Optional[dict[str, Any]]:
+        norm = self._normalize_tag(tag).lower()
+        existing = self.get_account(user_id, account_id)
+        if existing is None:
+            return None
+        tags = [
+            str(x).strip()
+            for x in (existing.get("tags") or [])
+            if str(x).strip() and str(x).strip().lower() != norm
+        ]
+        existing["tags"] = tags
+        _, json_path = self.get_account_paths(user_id, account_id)
+        self._write_json_sync(json_path, existing)
+        return existing
+
+    def set_account_note(
+        self, user_id: int, account_id: str, note: str
+    ) -> Optional[dict[str, Any]]:
+        clean = (note or "").strip()[:400]
+        return self.update_account_metadata(user_id, account_id, {"note": clean})
+
+    def list_user_tags(self, user_id: int) -> list[tuple[str, int]]:
+        counts: dict[str, int] = {}
+        display: dict[str, str] = {}
+        for acc in self.list_user_accounts(user_id):
+            for raw_tag in acc.get("tags") or []:
+                t = self._normalize_tag(str(raw_tag))
+                if not t:
+                    continue
+                low = t.lower()
+                display.setdefault(low, t)
+                counts[low] = counts.get(low, 0) + 1
+        items = [(display[k], cnt) for k, cnt in counts.items()]
+        items.sort(key=lambda x: (-x[1], x[0].lower()))
+        return items
+
+    def search_user_accounts(
+        self, user_id: int, query: str
+    ) -> list[dict[str, Any]]:
+        q = (query or "").strip().lower()
+        if not q:
+            return self.list_user_accounts(user_id)
+        q_clean = q.lstrip("@#")
+        results: list[dict[str, Any]] = []
+        for acc in self.list_user_accounts(user_id):
+            haystack_parts = [
+                str(acc.get("account_id") or ""),
+                str(acc.get("user_id") or ""),
+                str(acc.get("phone") or ""),
+                str(acc.get("username") or ""),
+                str(acc.get("first_name") or ""),
+                str(acc.get("last_name") or ""),
+                str(acc.get("note") or ""),
+                " ".join(str(t) for t in (acc.get("tags") or [])),
+            ]
+            haystack = " ".join(haystack_parts).lower()
+            if q in haystack or (q_clean and q_clean in haystack):
+                results.append(acc)
+        return results
+
     def delete_account(self, user_id: int, account_id: str) -> bool:
         session_path, json_path = self.get_account_paths(user_id, account_id)
         deleted = False
@@ -558,6 +662,8 @@ class LocalStorage:
             "proxy_pool": [],
             "proxy_mode": "off",
             "proxy_rr_idx": 0,
+            "proxy_geo": {},
+            "active_tag_filter": "",
             "ovpn_profiles": [],
             "active_ovpn_id": None,
             "monitor_enabled": False,
@@ -596,6 +702,7 @@ class LocalStorage:
         for k in (
             "proxy_mode",
             "proxy_rr_idx",
+            "active_tag_filter",
             "active_ovpn_id",
             "monitor_enabled",
             "monitor_interval_min",
@@ -605,6 +712,10 @@ class LocalStorage:
         ):
             if k in loaded:
                 merged[k] = loaded[k]
+        if isinstance(loaded.get("proxy_geo"), dict):
+            merged["proxy_geo"] = {
+                str(k): str(v) for k, v in loaded["proxy_geo"].items() if str(k).strip()
+            }
         if isinstance(loaded.get("proxy_pool"), list):
             merged["proxy_pool"] = [
                 str(x).strip() for x in loaded["proxy_pool"] if str(x).strip()

@@ -1,10 +1,12 @@
 import asyncio
+import csv
 import hashlib
 import io
 import ipaddress
 import json
 import logging
 import os
+import random
 import re
 import shutil
 import sqlite3
@@ -24,7 +26,7 @@ from opentele.api import API, UseCurrentSession
 from opentele.exception import OpenTeleException
 from opentele.td import TDesktop
 from opentele.tl import TelegramClient as OpenTeleClient
-from telethon import TelegramClient
+from telethon import TelegramClient, events
 from telethon.crypto import AES as TelethonAES, AuthKey
 from telethon.errors import (
     AuthKeyDuplicatedError,
@@ -58,6 +60,7 @@ from telethon.tl.functions.account import (
     SetPrivacyRequest,
     UpdatePasswordSettingsRequest,
     UpdateProfileRequest,
+    UpdateStatusRequest,
     UpdateUsernameRequest,
 )
 from telethon.tl.functions.auth import ResetAuthorizationsRequest
@@ -67,7 +70,7 @@ from telethon.tl.functions.contacts import (
     ResetSavedRequest,
     UnblockRequest,
 )
-from telethon.tl.functions.messages import DeleteHistoryRequest
+from telethon.tl.functions.messages import DeleteHistoryRequest, GetMessagesViewsRequest
 from telethon.tl.functions.photos import UploadProfilePhotoRequest
 from telethon.tl.functions.users import GetFullUserRequest, GetUsersRequest
 from telethon.tl.types import (
@@ -2748,7 +2751,20 @@ class TgManager:
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована. Невозможно прочитать сообщения.")
 
+                phone = str(meta.get("phone") or "").strip()
+                updates: dict[str, Any] = {}
+                if not phone:
+                    try:
+                        me = await client.get_me()
+                        raw_p = str(getattr(me, "phone", None) or "").strip()
+                        if raw_p:
+                            phone = f"+{raw_p.lstrip('+')}"
+                            updates["phone"] = phone
+                    except Exception:
+                        pass
+
                 messages = await client.get_messages(777000, limit=10)
+                last_msg_id = int(messages[0].id) if messages else 0
                 for strict_mode in (True, False):
                     for msg in messages:
                         text = msg.message or ""
@@ -2763,8 +2779,16 @@ class TgManager:
                                 "spaced_code": spaced_code,
                                 "raw_code": code,
                                 "date": msg_dt,
+                                "last_msg_id": last_msg_id,
+                                "phone": phone,
+                                "updates": updates,
                             }
-                return {"found": False}
+                return {
+                    "found": False,
+                    "last_msg_id": last_msg_id,
+                    "phone": phone,
+                    "updates": updates,
+                }
             finally:
                 await client.disconnect()
 
@@ -3340,6 +3364,726 @@ class TgManager:
                 return {"actions": actions, "warnings": warnings, "updates": updates}
             finally:
                 await self._safe_disconnect(client)
+
+    async def wait_for_login_code(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        timeout_sec: int = 60,
+        after_msg_id: Optional[int] = None,
+    ) -> dict[str, Any]:
+        """Ожидает входящее сообщение с новым кодом входа от 777000 до timeout_sec."""
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована. Невозможно слушать коды.")
+
+                if after_msg_id is not None:
+                    last_id = int(after_msg_id)
+                else:
+                    existing = await client.get_messages(777000, limit=1)
+                    last_id = existing[0].id if existing else 0
+                found_event = asyncio.Event()
+                found_payload: dict[str, Any] = {}
+
+                @client.on(events.NewMessage(from_users=777000))
+                async def _on_service_msg(event: Any) -> None:
+                    msg = event.message
+                    if not msg or msg.id <= last_id:
+                        return
+                    text = msg.message or ""
+                    code = _extract_code_from_text(text, strict=True) or _extract_code_from_text(text, strict=False)
+                    if code:
+                        msg_dt = (
+                            msg.date.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+                            if getattr(msg, "date", None)
+                            else "сейчас"
+                        )
+                        found_payload.update(
+                            {
+                                "found": True,
+                                "spaced_code": " ".join(code),
+                                "raw_code": code,
+                                "date": msg_dt,
+                            }
+                        )
+                        found_event.set()
+
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + max(5, int(timeout_sec))
+                while loop.time() < deadline:
+                    if found_event.is_set():
+                        return found_payload
+                    try:
+                        msgs = await client.get_messages(777000, limit=3)
+                        for msg in msgs:
+                            if msg.id <= last_id:
+                                continue
+                            text = msg.message or ""
+                            code = _extract_code_from_text(text, strict=True) or _extract_code_from_text(text, strict=False)
+                            if code:
+                                msg_dt = (
+                                    msg.date.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+                                    if getattr(msg, "date", None)
+                                    else "сейчас"
+                                )
+                                return {
+                                    "found": True,
+                                    "spaced_code": " ".join(code),
+                                    "raw_code": code,
+                                    "date": msg_dt,
+                                }
+                    except Exception:
+                        pass
+                    remaining = deadline - loop.time()
+                    if remaining <= 0:
+                        break
+                    try:
+                        await asyncio.wait_for(
+                            found_event.wait(), timeout=min(2.5, remaining)
+                        )
+                    except asyncio.TimeoutError:
+                        continue
+
+                return {"found": False, "timeout": True}
+            finally:
+                await self._safe_disconnect(client)
+
+    async def appeal_spamblock(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        reason_text: str = "",
+    ) -> dict[str, Any]:
+        """Пытается подать стандартную апелляцию в @SpamBot при спамблоке."""
+        reason = (
+            reason_text.strip()
+            or "Hello! My account seems to be restricted by mistake. I do not send spam and only communicate with my contacts. Please review and lift the restriction. Thank you!"
+        )
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+
+                spambot = await client.get_input_entity("SpamBot")
+                try:
+                    sent = await client.send_message(spambot, "/start")
+                except RPCError as exc:
+                    if "YOU_BLOCKED_USER" in str(exc).upper() or type(exc).__name__ == "YouBlockedUserError":
+                        await client(UnblockRequest(id=spambot))
+                        sent = await client.send_message(spambot, "/start")
+                    else:
+                        raise
+
+                async def _wait_reply(after_id: int, polls: int = 8) -> Any:
+                    for _ in range(polls):
+                        await asyncio.sleep(0.6)
+                        msgs = await client.get_messages(spambot, limit=4)
+                        for m in msgs:
+                            if not getattr(m, "out", False) and m.id > after_id:
+                                return m
+                    return None
+
+                cur_msg = await _wait_reply(sent.id)
+                if cur_msg is None:
+                    return {"submitted": False, "clean": False, "reply": "Нет ответа от @SpamBot"}
+
+                def _all_buttons(msg_obj: Any) -> list[Any]:
+                    rows = getattr(msg_obj, "buttons", None) or []
+                    flat = []
+                    for r in rows:
+                        for b in r:
+                            flat.append(b)
+                    return flat
+
+                def _find_btn(msg_obj: Any, keywords: tuple[str, ...]) -> Any:
+                    for b in _all_buttons(msg_obj):
+                        btxt = str(getattr(b, "text", "") or "").lower()
+                        if any(kw in btxt for kw in keywords):
+                            return b
+                    return None
+
+                # Проверяем, не чистый ли уже
+                first_txt = (cur_msg.message or "").strip()
+                first_low = first_txt.lower()
+                if any(
+                    m in first_low
+                    for m in ("good news, no limits", "ограничений нет", "свободен от любых ограничений")
+                ):
+                    return {
+                        "submitted": False,
+                        "clean": True,
+                        "reply": first_txt,
+                        "updates": {
+                            "spamblock_status": "🟡 Чистый",
+                            "spamblock_state": "clean",
+                            "spamblock_has": False,
+                        },
+                    }
+
+                steps_log: list[str] = []
+                sent_reason = False
+                for _ in range(5):
+                    mtxt = (cur_msg.message or "").strip()
+                    mlow = mtxt.lower()
+                    if any(
+                        m in mlow
+                        for m in (
+                            "successfully submitted",
+                            "request has been sent",
+                            "review your complaint",
+                            "успешно отправлена",
+                            "заявка принята",
+                            "рассмотрена",
+                        )
+                    ):
+                        return {"submitted": True, "clean": False, "reply": mtxt}
+
+                    btn = _find_btn(
+                        cur_msg,
+                        (
+                            "mistake",
+                            "ошибка",
+                            "complaint",
+                            "апелляц",
+                            "обжалов",
+                            "yes",
+                            "да",
+                            "never do",
+                            "никогда",
+                            "details",
+                            "подробн",
+                        ),
+                    )
+                    if btn is not None:
+                        btxt = str(getattr(btn, "text", "") or "")
+                        steps_log.append(btxt)
+                        last_out_id = cur_msg.id
+                        try:
+                            await btn.click()
+                        except Exception:
+                            s_m = await client.send_message(spambot, btxt)
+                            last_out_id = s_m.id
+                        nxt = await _wait_reply(last_out_id, polls=8)
+                        if nxt is None:
+                            break
+                        cur_msg = nxt
+                        continue
+
+                    if not sent_reason and any(
+                        m in mlow
+                        for m in ("explain", "describe", "tell us", "write", "опиш", "причин", "подробн", "сообщени")
+                    ):
+                        s_m = await client.send_message(spambot, reason)
+                        sent_reason = True
+                        nxt = await _wait_reply(s_m.id, polls=8)
+                        if nxt is None:
+                            break
+                        cur_msg = nxt
+                        continue
+                    break
+
+                final_txt = (cur_msg.message or "").strip()
+                final_low = final_txt.lower()
+                is_submitted = sent_reason or any(
+                    m in final_low
+                    for m in (
+                        "submitted",
+                        "sent",
+                        "review",
+                        "отправлен",
+                        "принят",
+                        "провер",
+                    )
+                )
+                return {
+                    "submitted": is_submitted,
+                    "clean": False,
+                    "reply": final_txt or "Диалог с @SpamBot завершён.",
+                }
+            except FloodWaitError as exc:
+                raise ValueError(f"Ограничение Telegram (FloodWait {exc.seconds} сек.).") from exc
+            finally:
+                await self._safe_disconnect(client)
+
+    async def audit_account(
+        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    ) -> dict[str, Any]:
+        """Расширенный аудит аккаунта: Premium, Stars (если доступно), админские/свои каналы и чаты."""
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+
+                me = await client.get_me()
+                is_premium = bool(getattr(me, "premium", False))
+                bio = ""
+                try:
+                    full_u = await client(GetFullUserRequest(InputUserSelf()))
+                    bio = str(getattr(getattr(full_u, "full_user", None), "about", "") or "")
+                except Exception:
+                    pass
+
+                stars_balance: Optional[int] = None
+                try:
+                    from telethon.tl.functions import payments as tl_payments  # type: ignore
+
+                    req_cls = getattr(tl_payments, "GetStarsStatusRequest", None)
+                    if req_cls is not None:
+                        st_res = await client(req_cls(peer=InputUserSelf()))
+                        bal_obj = getattr(st_res, "balance", None)
+                        if bal_obj is not None:
+                            stars_balance = int(getattr(bal_obj, "amount", 0))
+                except Exception:
+                    stars_balance = None
+
+                dialogs = await client.get_dialogs(limit=250)
+                total_dialogs = getattr(dialogs, "total", None) or len(dialogs)
+                channels_cnt = 0
+                groups_cnt = 0
+                bots_cnt = 0
+                users_cnt = 0
+                managed: list[dict[str, Any]] = []
+
+                for dlg in dialogs:
+                    ent = dlg.entity
+                    if isinstance(ent, Channel):
+                        if getattr(ent, "broadcast", False):
+                            channels_cnt += 1
+                            kind = "Канал"
+                        else:
+                            groups_cnt += 1
+                            kind = "Супергруппа"
+                        is_creator = bool(getattr(ent, "creator", False))
+                        is_admin = getattr(ent, "admin_rights", None) is not None
+                        if is_creator or is_admin:
+                            managed.append(
+                                {
+                                    "id": int(ent.id),
+                                    "title": str(getattr(ent, "title", "") or dlg.name or "Без названия"),
+                                    "username": getattr(ent, "username", None),
+                                    "participants": getattr(ent, "participants_count", None),
+                                    "role": "Владелец" if is_creator else "Админ",
+                                    "kind": kind,
+                                }
+                            )
+                    elif isinstance(ent, Chat):
+                        groups_cnt += 1
+                        is_creator = bool(getattr(ent, "creator", False))
+                        is_admin = getattr(ent, "admin_rights", None) is not None
+                        if is_creator or is_admin:
+                            managed.append(
+                                {
+                                    "id": int(ent.id),
+                                    "title": str(getattr(ent, "title", "") or dlg.name or "Без названия"),
+                                    "username": None,
+                                    "participants": getattr(ent, "participants_count", None),
+                                    "role": "Владелец" if is_creator else "Админ",
+                                    "kind": "Группа",
+                                }
+                            )
+                    elif isinstance(ent, User):
+                        if getattr(ent, "bot", False):
+                            bots_cnt += 1
+                        else:
+                            users_cnt += 1
+
+                managed.sort(
+                    key=lambda x: (
+                        0 if x["role"] == "Владелец" else 1,
+                        -(int(x["participants"] or 0)),
+                    )
+                )
+                owned_cnt = sum(1 for m in managed if m["role"] == "Владелец")
+                admin_cnt = sum(1 for m in managed if m["role"] == "Админ")
+
+                updates: dict[str, Any] = {
+                    "is_premium": is_premium,
+                    "owned_channels_count": owned_cnt,
+                    "admin_channels_count": admin_cnt,
+                    "last_audit_ts": int(datetime.now(timezone.utc).timestamp()),
+                }
+                if stars_balance is not None:
+                    updates["stars_balance"] = stars_balance
+
+                return {
+                    "is_premium": is_premium,
+                    "stars_balance": stars_balance,
+                    "bio": bio,
+                    "total_dialogs": int(total_dialogs),
+                    "channels_cnt": channels_cnt,
+                    "groups_cnt": groups_cnt,
+                    "bots_cnt": bots_cnt,
+                    "users_cnt": users_cnt,
+                    "managed": managed,
+                    "owned_cnt": owned_cnt,
+                    "admin_cnt": admin_cnt,
+                    "updates": updates,
+                }
+            finally:
+                await self._safe_disconnect(client)
+
+    async def warmup_account(
+        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    ) -> dict[str, Any]:
+        """Безопасный прогрев аккаунта: онлайн-статус, чтение лент каналов и просмотры постов."""
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+
+                try:
+                    await client(UpdateStatusRequest(offline=False))
+                except Exception:
+                    pass
+
+                dialogs = await client.get_dialogs(limit=40)
+                channel_dialogs = [
+                    d for d in dialogs if isinstance(d.entity, (Channel, Chat))
+                ]
+                random.shuffle(channel_dialogs)
+
+                chats_read = 0
+                posts_viewed = 0
+
+                for dlg in channel_dialogs[:4]:
+                    try:
+                        msgs = await client.get_messages(dlg.entity, limit=5)
+                        msg_ids = [m.id for m in msgs if getattr(m, "id", None)]
+                        if msg_ids:
+                            await client.send_read_acknowledge(
+                                dlg.entity, max_id=max(msg_ids)
+                            )
+                            chats_read += 1
+                            if isinstance(dlg.entity, Channel):
+                                try:
+                                    await client(
+                                        GetMessagesViewsRequest(
+                                            peer=dlg.entity,
+                                            id=msg_ids[:3],
+                                            increment=True,
+                                        )
+                                    )
+                                    posts_viewed += len(msg_ids[:3])
+                                except Exception:
+                                    pass
+                        await asyncio.sleep(random.uniform(0.35, 0.8))
+                    except Exception:
+                        continue
+
+                if chats_read == 0:
+                    for pub_uname in ("telegram", "durov"):
+                        try:
+                            ent = await client.get_entity(pub_uname)
+                            msgs = await client.get_messages(ent, limit=3)
+                            msg_ids = [m.id for m in msgs if getattr(m, "id", None)]
+                            if msg_ids:
+                                try:
+                                    await client(
+                                        GetMessagesViewsRequest(
+                                            peer=ent, id=msg_ids, increment=True
+                                        )
+                                    )
+                                    posts_viewed += len(msg_ids)
+                                    chats_read += 1
+                                except Exception:
+                                    pass
+                            await asyncio.sleep(0.4)
+                        except Exception:
+                            continue
+
+                try:
+                    await asyncio.sleep(0.4)
+                    await client(UpdateStatusRequest(offline=True))
+                except Exception:
+                    pass
+
+                return {
+                    "chats_read": chats_read,
+                    "posts_viewed": posts_viewed,
+                    "updates": {
+                        "last_warmup_ts": int(datetime.now(timezone.utc).timestamp()),
+                    },
+                }
+            finally:
+                await self._safe_disconnect(client)
+
+    async def export_dialogs_and_contacts(
+        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    ) -> dict[str, Any]:
+        """Экспортирует все диалоги (каналы/группы/боты/пользователи) и контакты в CSV и TXT."""
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+
+                dialogs = await client.get_dialogs(limit=None)
+                contacts_res = await client(GetContactsRequest(hash=0))
+                contact_users = list(getattr(contacts_res, "users", []) or [])
+
+                dlg_csv_buf = io.StringIO()
+                dlg_writer = csv.writer(dlg_csv_buf)
+                dlg_writer.writerow(["ID", "Тип", "Название", "Username", "Участников", "Роль"])
+                dlg_txt_lines: list[str] = []
+
+                for d in dialogs:
+                    ent = d.entity
+                    eid = getattr(ent, "id", "")
+                    uname = getattr(ent, "username", "") or ""
+                    title = str(d.name or getattr(ent, "title", "") or "Без названия")
+                    participants = getattr(ent, "participants_count", "") or ""
+                    role = ""
+                    if isinstance(ent, Channel):
+                        dtype = "channel" if getattr(ent, "broadcast", False) else "supergroup"
+                        if getattr(ent, "creator", False):
+                            role = "owner"
+                        elif getattr(ent, "admin_rights", None) is not None:
+                            role = "admin"
+                    elif isinstance(ent, Chat):
+                        dtype = "group"
+                        if getattr(ent, "creator", False):
+                            role = "owner"
+                        elif getattr(ent, "admin_rights", None) is not None:
+                            role = "admin"
+                    elif isinstance(ent, User):
+                        dtype = "bot" if getattr(ent, "bot", False) else "user"
+                    else:
+                        dtype = "other"
+
+                    dlg_writer.writerow([eid, dtype, title, f"@{uname}" if uname else "", participants, role])
+                    u_part = f" | @{uname}" if uname else ""
+                    r_part = f" [{role}]" if role else ""
+                    dlg_txt_lines.append(f"[{dtype}] {title}{u_part} (ID: {eid}){r_part}")
+
+                cnt_csv_buf = io.StringIO()
+                cnt_writer = csv.writer(cnt_csv_buf)
+                cnt_writer.writerow(["ID", "Имя", "Username", "Телефон"])
+                cnt_txt_lines: list[str] = []
+
+                for u in contact_users:
+                    uid = getattr(u, "id", "")
+                    fn = " ".join(
+                        p for p in [getattr(u, "first_name", "") or "", getattr(u, "last_name", "") or ""] if p
+                    ) or "Без имени"
+                    uname = getattr(u, "username", "") or ""
+                    phone = getattr(u, "phone", "") or ""
+                    cnt_writer.writerow([uid, fn, f"@{uname}" if uname else "", f"+{phone}" if phone else ""])
+                    u_part = f" | @{uname}" if uname else ""
+                    p_part = f" | +{phone}" if phone else ""
+                    cnt_txt_lines.append(f"{fn}{u_part}{p_part} (ID: {uid})")
+
+                return {
+                    "dialogs_count": len(dialogs),
+                    "contacts_count": len(contact_users),
+                    "dialogs_csv": dlg_csv_buf.getvalue().encode("utf-8-sig"),
+                    "dialogs_txt": ("\n".join(dlg_txt_lines) or "Список диалогов пуст.").encode("utf-8"),
+                    "contacts_csv": cnt_csv_buf.getvalue().encode("utf-8-sig"),
+                    "contacts_txt": ("\n".join(cnt_txt_lines) or "Список контактов пуст.").encode("utf-8"),
+                }
+            finally:
+                await self._safe_disconnect(client)
+
+
+def country_code_to_flag(code: str) -> str:
+    c = (code or "").strip().upper()
+    if len(c) != 2 or not c.isalpha():
+        return "🌐"
+    return chr(0x1F1E6 + ord(c[0]) - ord("A")) + chr(0x1F1E6 + ord(c[1]) - ord("A"))
+
+
+def extract_country_code_from_geo(geo_label: Optional[str]) -> Optional[str]:
+    if not geo_label:
+        return None
+    parts = str(geo_label).strip().split()
+    for p in parts:
+        if len(p) == 2 and p.isalpha():
+            return p.upper()
+    return None
+
+
+_PHONE_PREFIX_COUNTRIES: tuple[tuple[str, str], ...] = (
+    ("+380", "UA"),
+    ("+375", "BY"),
+    ("+998", "UZ"),
+    ("+996", "KG"),
+    ("+995", "GE"),
+    ("+994", "AZ"),
+    ("+993", "TM"),
+    ("+992", "TJ"),
+    ("+374", "AM"),
+    ("+373", "MD"),
+    ("+372", "EE"),
+    ("+371", "LV"),
+    ("+370", "LT"),
+    ("+359", "BG"),
+    ("+358", "FI"),
+    ("+357", "CY"),
+    ("+356", "MT"),
+    ("+355", "AL"),
+    ("+354", "IS"),
+    ("+353", "IE"),
+    ("+352", "LU"),
+    ("+351", "PT"),
+    ("+381", "RS"),
+    ("+382", "ME"),
+    ("+385", "HR"),
+    ("+386", "SI"),
+    ("+387", "BA"),
+    ("+389", "MK"),
+    ("+420", "CZ"),
+    ("+421", "SK"),
+    ("+598", "UY"),
+    ("+595", "PY"),
+    ("+593", "EC"),
+    ("+591", "BO"),
+    ("+507", "PA"),
+    ("+506", "CR"),
+    ("+505", "NI"),
+    ("+504", "HN"),
+    ("+503", "SV"),
+    ("+502", "GT"),
+    ("+974", "QA"),
+    ("+973", "BH"),
+    ("+972", "IL"),
+    ("+971", "AE"),
+    ("+968", "OM"),
+    ("+966", "SA"),
+    ("+965", "KW"),
+    ("+964", "IQ"),
+    ("+962", "JO"),
+    ("+961", "LB"),
+    ("+886", "TW"),
+    ("+880", "BD"),
+    ("+852", "HK"),
+    ("+256", "UG"),
+    ("+255", "TZ"),
+    ("+254", "KE"),
+    ("+251", "ET"),
+    ("+234", "NG"),
+    ("+233", "GH"),
+    ("+216", "TN"),
+    ("+213", "DZ"),
+    ("+212", "MA"),
+    ("+98", "IR"),
+    ("+95", "MM"),
+    ("+94", "LK"),
+    ("+92", "PK"),
+    ("+91", "IN"),
+    ("+90", "TR"),
+    ("+86", "CN"),
+    ("+84", "VN"),
+    ("+82", "KR"),
+    ("+81", "JP"),
+    ("+66", "TH"),
+    ("+65", "SG"),
+    ("+64", "NZ"),
+    ("+63", "PH"),
+    ("+62", "ID"),
+    ("+61", "AU"),
+    ("+60", "MY"),
+    ("+58", "VE"),
+    ("+57", "CO"),
+    ("+56", "CL"),
+    ("+55", "BR"),
+    ("+54", "AR"),
+    ("+53", "CU"),
+    ("+52", "MX"),
+    ("+51", "PE"),
+    ("+49", "DE"),
+    ("+48", "PL"),
+    ("+47", "NO"),
+    ("+46", "SE"),
+    ("+45", "DK"),
+    ("+44", "GB"),
+    ("+43", "AT"),
+    ("+41", "CH"),
+    ("+40", "RO"),
+    ("+39", "IT"),
+    ("+36", "HU"),
+    ("+34", "ES"),
+    ("+33", "FR"),
+    ("+32", "BE"),
+    ("+31", "NL"),
+    ("+30", "GR"),
+    ("+27", "ZA"),
+    ("+20", "EG"),
+    ("+7", "RU"),
+    ("+1", "US"),
+)
+
+
+def infer_phone_country_with_prefix(
+    phone: Optional[str],
+) -> tuple[Optional[str], Optional[str]]:
+    cleaned = "+" + re.sub(r"\D+", "", str(phone or ""))
+    if cleaned == "+":
+        return None, None
+    for prefix, cc in _PHONE_PREFIX_COUNTRIES:
+        if cleaned.startswith(prefix):
+            return prefix, cc
+    return None, None
+
+
+def infer_phone_country(phone: Optional[str]) -> Optional[str]:
+    _, cc = infer_phone_country_with_prefix(phone)
+    return cc
+
+
+def format_phone_country_badge(phone: Optional[str]) -> Optional[str]:
+    prefix, cc = infer_phone_country_with_prefix(phone)
+    if not prefix or not cc:
+        return None
+    return f"{country_code_to_flag(cc)} {prefix}"
+
+
+async def resolve_proxy_geo(proxy_uri: str, timeout: float = 4.0) -> Optional[str]:
+    """Определяет страну (GeoIP) хоста прокси."""
+    parsed = urlparse(proxy_uri)
+    host = parsed.hostname
+    if not host:
+        return None
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await asyncio.wait_for(loop.getaddrinfo(host, None), timeout=timeout)
+        ip_str = infos[0][4][0] if infos else host
+    except Exception:
+        return None
+
+    def _lookup() -> Optional[str]:
+        urls = (
+            f"http://ip-api.com/json/{ip_str}?fields=status,countryCode",
+            f"https://ipwho.is/{ip_str}",
+        )
+        for url in urls:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "curl/8.0"})
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                cc = str(data.get("countryCode") or data.get("country_code") or "").upper()
+                if len(cc) == 2 and cc.isalpha():
+                    return f"{country_code_to_flag(cc)} {cc}"
+            except Exception:
+                continue
+        return None
+
+    return await asyncio.to_thread(_lookup)
 
 
 def looks_like_ovpn_text(raw_text: str) -> bool:
