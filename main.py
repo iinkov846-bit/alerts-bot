@@ -2,6 +2,7 @@ import asyncio
 import html
 import logging
 import math
+import re
 import shutil
 import time
 import uuid
@@ -164,6 +165,21 @@ async def cleanup_fsm_work_dir(state: FSMContext) -> None:
             shutil.rmtree(path, ignore_errors=True)
 
 
+_HTML_TAG_RE = re.compile(
+    r"</?(?:b|strong|i|em|u|ins|s|strike|del|code|pre|tg-spoiler|a|blockquote|tg-emoji)(?:\s[^>]*)?>",
+    re.IGNORECASE,
+)
+
+
+def _strip_html_tags(text: str) -> str:
+    return html.unescape(_HTML_TAG_RE.sub("", text))
+
+
+def _is_entity_parse_error(exc: TelegramBadRequest) -> bool:
+    err_lower = str(exc).lower()
+    return "parse entities" in err_lower or "can't find end of the entity" in err_lower
+
+
 async def safe_edit_or_send(
     callback: CallbackQuery,
     text: str,
@@ -172,6 +188,7 @@ async def safe_edit_or_send(
     msg = callback.message
     if msg is None:
         return
+    use_plain = False
     if msg.text is not None:
         try:
             await msg.edit_text(text=text, reply_markup=reply_markup)
@@ -180,12 +197,43 @@ async def safe_edit_or_send(
             err_lower = str(exc).lower()
             if "message is not modified" in err_lower:
                 return
+            if _is_entity_parse_error(exc):
+                logger.warning("HTML parse error in safe_edit_or_send(edit): %s", exc)
+                use_plain = True
+                try:
+                    await msg.edit_text(
+                        text=_strip_html_tags(text),
+                        reply_markup=reply_markup,
+                        parse_mode=None,
+                    )
+                    return
+                except TelegramBadRequest as exc2:
+                    if "message is not modified" in str(exc2).lower():
+                        return
     elif msg.photo:
         try:
             await msg.delete()
         except Exception:
             pass
-    await msg.answer(text=text, reply_markup=reply_markup)
+    if use_plain:
+        await msg.answer(
+            text=_strip_html_tags(text),
+            reply_markup=reply_markup,
+            parse_mode=None,
+        )
+        return
+    try:
+        await msg.answer(text=text, reply_markup=reply_markup)
+    except TelegramBadRequest as exc:
+        if _is_entity_parse_error(exc):
+            logger.warning("HTML parse error in safe_edit_or_send(answer): %s", exc)
+            await msg.answer(
+                text=_strip_html_tags(text),
+                reply_markup=reply_markup,
+                parse_mode=None,
+            )
+        else:
+            raise
 
 
 def format_main_menu_text(user_id: int, used: int, limit: Optional[int]) -> str:
@@ -4820,6 +4868,7 @@ async def _edit_or_send_msg(
     text: str,
     reply_markup: Optional[InlineKeyboardMarkup] = None,
 ) -> Optional[Message]:
+    use_plain = False
     if status_msg is not None:
         try:
             await status_msg.edit_text(text=text, reply_markup=reply_markup)
@@ -4827,9 +4876,36 @@ async def _edit_or_send_msg(
         except TelegramBadRequest as exc:
             if "message is not modified" in str(exc).lower():
                 return status_msg
+            if _is_entity_parse_error(exc):
+                logger.warning("HTML parse error in _edit_or_send_msg(edit): %s", exc)
+                use_plain = True
+                try:
+                    await status_msg.edit_text(
+                        text=_strip_html_tags(text),
+                        reply_markup=reply_markup,
+                        parse_mode=None,
+                    )
+                    return status_msg
+                except TelegramBadRequest as exc2:
+                    if "message is not modified" in str(exc2).lower():
+                        return status_msg
+                except Exception:
+                    pass
         except Exception:
             pass
-    return await bot.send_message(chat_id, text, reply_markup=reply_markup)
+    if use_plain:
+        return await bot.send_message(
+            chat_id, _strip_html_tags(text), reply_markup=reply_markup, parse_mode=None
+        )
+    try:
+        return await bot.send_message(chat_id, text, reply_markup=reply_markup)
+    except TelegramBadRequest as exc:
+        if _is_entity_parse_error(exc):
+            logger.warning("HTML parse error in _edit_or_send_msg(send): %s", exc)
+            return await bot.send_message(
+                chat_id, _strip_html_tags(text), reply_markup=reply_markup, parse_mode=None
+            )
+        raise
 
 
 async def _process_tdata_batch(
@@ -6031,7 +6107,7 @@ async def handle_account_proxy_input(message: Message, state: FSMContext) -> Non
         uri = parse_proxy_input(message.text)
     except ValueError as exc:
         await message.answer(
-            f"❌ {exc}",
+            f"❌ {html.escape(str(exc))}",
             reply_markup=admin_cancel_kb(f"acc:proxy:{account_id}:{page}"),
         )
         return
