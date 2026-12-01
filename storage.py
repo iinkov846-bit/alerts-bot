@@ -550,6 +550,106 @@ class LocalStorage:
                 deleted = True
         return deleted
 
+    @staticmethod
+    def default_user_settings() -> dict[str, Any]:
+        return {
+            "proxy_pool": [],
+            "proxy_mode": "off",
+            "proxy_rr_idx": 0,
+            "monitor_enabled": False,
+            "monitor_interval_min": 30,
+            "monitor_check_sessions": True,
+            "monitor_check_spamblock": False,
+            "last_monitor_ts": 0,
+            "auto_setup": {
+                "reset_sessions": False,
+                "clear_chats_mode": "none",
+                "clear_contacts": False,
+                "hide_privacy": False,
+                "set_2fa_password": "",
+            },
+        }
+
+    def get_user_settings_path(self, user_id: int) -> Path:
+        user_dir = self.users_dir / str(user_id)
+        user_dir.mkdir(parents=True, exist_ok=True)
+        return user_dir / "settings.json"
+
+    def get_user_settings(self, user_id: int) -> dict[str, Any]:
+        defaults = self.default_user_settings()
+        path = self.get_user_settings_path(user_id)
+        if not path.exists():
+            return defaults
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if not isinstance(loaded, dict):
+                return defaults
+        except (OSError, ValueError, TypeError):
+            return defaults
+
+        merged = dict(defaults)
+        for k in (
+            "proxy_mode",
+            "proxy_rr_idx",
+            "monitor_enabled",
+            "monitor_interval_min",
+            "monitor_check_sessions",
+            "monitor_check_spamblock",
+            "last_monitor_ts",
+        ):
+            if k in loaded:
+                merged[k] = loaded[k]
+        if isinstance(loaded.get("proxy_pool"), list):
+            merged["proxy_pool"] = [
+                str(x).strip() for x in loaded["proxy_pool"] if str(x).strip()
+            ]
+        if isinstance(loaded.get("auto_setup"), dict):
+            auto = dict(defaults["auto_setup"])
+            auto.update(loaded["auto_setup"])
+            merged["auto_setup"] = auto
+        return merged
+
+    def update_user_settings(
+        self, user_id: int, updates: dict[str, Any]
+    ) -> dict[str, Any]:
+        current = self.get_user_settings(user_id)
+        for k, v in updates.items():
+            if k == "auto_setup" and isinstance(v, dict):
+                auto = dict(current.get("auto_setup") or {})
+                auto.update(v)
+                current["auto_setup"] = auto
+            else:
+                current[k] = v
+        path = self.get_user_settings_path(user_id)
+        self._write_json_sync(path, current)
+        return current
+
+    def pop_next_proxy_from_pool(
+        self, user_id: int, force: bool = False
+    ) -> Optional[str]:
+        settings = self.get_user_settings(user_id)
+        pool = list(settings.get("proxy_pool") or [])
+        if not pool:
+            return None
+        if not force and settings.get("proxy_mode") != "round_robin":
+            return None
+        idx = int(settings.get("proxy_rr_idx") or 0) % len(pool)
+        proxy_str = pool[idx]
+        self.update_user_settings(user_id, {"proxy_rr_idx": (idx + 1) % len(pool)})
+        return proxy_str
+
+    def list_all_user_ids_with_accounts(self) -> list[int]:
+        if not self.users_dir.exists():
+            return []
+        result: list[int] = []
+        for item in self.users_dir.iterdir():
+            if item.is_dir() and item.name.isdigit():
+                uid = int(item.name)
+                if self.count_user_accounts(uid) > 0:
+                    result.append(uid)
+        return result
+
     async def create_backup_zip(self, dest_zip_path: Path) -> Path:
         async with self._lock:
             dest_zip_path.parent.mkdir(parents=True, exist_ok=True)

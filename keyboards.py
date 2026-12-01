@@ -12,6 +12,7 @@ def main_menu_kb(is_owner: bool = False) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="➕ Добавить аккаунт", callback_data="menu:add"),
     )
     builder.row(
+        InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings:open"),
         InlineKeyboardButton(text="💬 Поддержка", callback_data="support:open"),
     )
     if is_owner:
@@ -167,9 +168,41 @@ def empty_accounts_kb() -> InlineKeyboardMarkup:
 
 
 def accounts_list_kb(
-    accounts: list[dict[str, Any]], page: int = 0, page_size: int = 5
+    accounts: list[dict[str, Any]],
+    page: int = 0,
+    page_size: int = 5,
+    filter_code: str = "all",
+    counts: Optional[dict[str, int]] = None,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
+    c = counts or {}
+
+    def _flabel(code: str, base: str) -> str:
+        cnt = c.get(code)
+        prefix = "• " if filter_code == code else ""
+        return f"{prefix}{base} ({cnt})" if cnt is not None else f"{prefix}{base}"
+
+    if c:
+        builder.row(
+            InlineKeyboardButton(
+                text=_flabel("all", "Все"), callback_data="menu:list:all:0"
+            ),
+            InlineKeyboardButton(
+                text=_flabel("alive", "🟢 Живые"), callback_data="menu:list:alive:0"
+            ),
+            InlineKeyboardButton(
+                text=_flabel("dead", "❌ Потерян"), callback_data="menu:list:dead:0"
+            ),
+        )
+        builder.row(
+            InlineKeyboardButton(
+                text=_flabel("clean", "🟡 Чистые"), callback_data="menu:list:clean:0"
+            ),
+            InlineKeyboardButton(
+                text=_flabel("spb", "🔴 СпамБлок"), callback_data="menu:list:spb:0"
+            ),
+        )
+
     total = len(accounts)
     total_pages = max(1, math.ceil(total / page_size))
     page = max(0, min(page, total_pages - 1))
@@ -231,7 +264,8 @@ def accounts_list_kb(
         if page > 0:
             nav_buttons.append(
                 InlineKeyboardButton(
-                    text="⬅️ Назад", callback_data=f"menu:list:{page - 1}"
+                    text="⬅️ Назад",
+                    callback_data=f"menu:list:{filter_code}:{page - 1}",
                 )
             )
         nav_buttons.append(
@@ -242,13 +276,75 @@ def accounts_list_kb(
         if page < total_pages - 1:
             nav_buttons.append(
                 InlineKeyboardButton(
-                    text="➡️ Дальше", callback_data=f"menu:list:{page + 1}"
+                    text="➡️ Дальше",
+                    callback_data=f"menu:list:{filter_code}:{page + 1}",
                 )
             )
         builder.row(*nav_buttons)
 
     builder.row(
+        InlineKeyboardButton(
+            text="⚡ Массовые действия",
+            callback_data=f"bulk:menu:{filter_code}:{page}",
+        )
+    )
+    builder.row(
         InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main")
+    )
+    return builder.as_markup()
+
+
+def bulk_actions_kb(
+    filter_code: str, page: int, dead_count: int = 0
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🔄 Проверить все сессии",
+            callback_data=f"bulk:check_all:{filter_code}:{page}",
+        ),
+        InlineKeyboardButton(
+            text="🛡 Проверить все СП",
+            callback_data=f"bulk:check_spb:{filter_code}:{page}",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="📦 Экспорт списка в .zip",
+            callback_data=f"bulk:export_zip:{filter_code}:{page}",
+        )
+    )
+    if dead_count > 0:
+        builder.row(
+            InlineKeyboardButton(
+                text=f"🗑 Удалить невалидные ❌ ({dead_count})",
+                callback_data=f"bulk:del_dead_ask:{filter_code}:{page}",
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 К списку", callback_data=f"menu:list:{filter_code}:{page}"
+        ),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def bulk_del_dead_confirm_kb(
+    filter_code: str, page: int, dead_count: int
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text=f"✅ Да, удалить ({dead_count} шт.)",
+            callback_data=f"bulk:del_dead_yes:{filter_code}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Нет, отмена",
+            callback_data=f"bulk:menu:{filter_code}:{page}",
+        )
     )
     return builder.as_markup()
 
@@ -258,6 +354,7 @@ def account_card_kb(
     page: int,
     has_password: Optional[bool] = None,
     has_recovery_email: Optional[bool] = None,
+    has_proxy: bool = False,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
@@ -268,19 +365,24 @@ def account_card_kb(
             text="📞 Получить номер", callback_data=f"acc:phone:{account_id}:{page}"
         ),
     )
+    proxy_lbl = "🌐 Прокси ✅" if has_proxy else "🌐 Прокси"
     builder.row(
         InlineKeyboardButton(
             text="📱 Список сессий",
             callback_data=f"acc:sessions:{account_id}:{page}",
         ),
+        InlineKeyboardButton(
+            text=proxy_lbl,
+            callback_data=f"acc:proxy:{account_id}:{page}",
+        ),
     )
     builder.row(
         InlineKeyboardButton(
-            text="🧹 Удалить все чаты",
+            text="🧹 Очистка чатов",
             callback_data=f"acc:clearchats_ask:{account_id}:{page}",
         ),
         InlineKeyboardButton(
-            text="👥 Очистить все контакты",
+            text="👥 Очистить контакты",
             callback_data=f"acc:clearcontacts_ask:{account_id}:{page}",
         ),
     )
@@ -297,6 +399,10 @@ def account_card_kb(
     )
 
     builder.row(
+        InlineKeyboardButton(
+            text="✏️ Профиль и приватность",
+            callback_data=f"acc:edit:{account_id}:{page}",
+        ),
         InlineKeyboardButton(
             text="📦 Упаковать аккаунт",
             callback_data=f"acc:pack:{account_id}:{page}",
@@ -333,18 +439,58 @@ def delete_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
-def clear_chats_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+def clear_chats_mode_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(
-            text="✅ Да, удалить все чаты",
-            callback_data=f"acc:clearchats_yes:{account_id}:{page}",
+            text="🗑 Все чаты (кроме 777000)",
+            callback_data=f"acc:clearchats_mode:all:{account_id}:{page}",
         )
     )
     builder.row(
         InlineKeyboardButton(
-            text="❌ Нет, отмена", callback_data=f"acc:view:{account_id}:{page}"
+            text="📢 Только каналы и группы",
+            callback_data=f"acc:clearchats_mode:groups:{account_id}:{page}",
         )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🤖 Только боты",
+            callback_data=f"acc:clearchats_mode:bots:{account_id}:{page}",
+        ),
+        InlineKeyboardButton(
+            text="💬 Только личные чаты",
+            callback_data=f"acc:clearchats_mode:users:{account_id}:{page}",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Отмена", callback_data=f"acc:view:{account_id}:{page}"
+        )
+    )
+    return builder.as_markup()
+
+
+def clear_chats_confirm_kb(
+    account_id: str, page: int, mode: str = "all"
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    cb_yes = (
+        f"acc:clearchats_yes:{account_id}:{page}"
+        if mode == "all"
+        else f"acc:clearchats_do:{mode}:{account_id}:{page}"
+    )
+    builder.row(
+        InlineKeyboardButton(text="✅ Да, выполнить очистку", callback_data=cb_yes)
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 Выбрать режим",
+            callback_data=f"acc:clearchats_ask:{account_id}:{page}",
+        ),
+        InlineKeyboardButton(
+            text="❌ Отмена", callback_data=f"acc:view:{account_id}:{page}"
+        ),
     )
     return builder.as_markup()
 
@@ -919,3 +1065,308 @@ def admin_ticket_notify_kb(
             )
         )
     return builder.as_markup()
+
+
+# ==============================================================================
+# НАСТРОЙКИ, ПРОКСИ, МОНИТОРИНГ, АВТОНАСТРОЙКА, РЕДАКТОР ПРОФИЛЯ
+# ==============================================================================
+
+
+def settings_menu_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="🌐 Пул прокси", callback_data="set:proxy"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="🔔 Мониторинг сессий", callback_data="set:monitor"),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="⚡ Автонастройка при входе", callback_data="set:auto"
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def proxy_pool_kb(proxy_mode: str, pool_count: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="➕ Добавить прокси в пул", callback_data="set:proxy:add"
+        ),
+    )
+    mode_lbl = (
+        "🔄 Автовыдача при входе: ВКЛ"
+        if proxy_mode == "round_robin"
+        else "🔄 Автовыдача при входе: ВЫКЛ"
+    )
+    builder.row(
+        InlineKeyboardButton(text=mode_lbl, callback_data="set:proxy:toggle_mode"),
+    )
+    if pool_count > 0:
+        builder.row(
+            InlineKeyboardButton(
+                text="🩺 Проверить пул", callback_data="set:proxy:check"
+            ),
+            InlineKeyboardButton(
+                text="📌 Выдать всем без прокси", callback_data="set:proxy:assign_all"
+            ),
+        )
+        builder.row(
+            InlineKeyboardButton(
+                text="🗑 Очистить пул", callback_data="set:proxy:clear"
+            ),
+        )
+    builder.row(
+        InlineKeyboardButton(text="🔙 Настройки", callback_data="settings:open"),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def account_proxy_kb(
+    account_id: str, page: int, has_proxy: bool, has_pool: bool
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="✏️ Задать прокси вручную",
+            callback_data=f"acc:proxy_set:{account_id}:{page}",
+        )
+    )
+    if has_pool:
+        builder.row(
+            InlineKeyboardButton(
+                text="🎲 Взять следующий из пула",
+                callback_data=f"acc:proxy_pool:{account_id}:{page}",
+            )
+        )
+    if has_proxy:
+        builder.row(
+            InlineKeyboardButton(
+                text="🩺 Проверить прокси",
+                callback_data=f"acc:proxy_test:{account_id}:{page}",
+            ),
+            InlineKeyboardButton(
+                text="🗑 Отвязать прокси",
+                callback_data=f"acc:proxy_del:{account_id}:{page}",
+            ),
+        )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 Назад к аккаунту", callback_data=f"acc:view:{account_id}:{page}"
+        ),
+    )
+    return builder.as_markup()
+
+
+def monitor_settings_kb(
+    enabled: bool,
+    interval_min: int,
+    check_sessions: bool,
+    check_spb: bool,
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text=("🟢 Мониторинг: ВКЛ" if enabled else "⚪ Мониторинг: ВЫКЛ"),
+            callback_data="set:mon:toggle",
+        )
+    )
+    intervals = [(15, "15м"), (30, "30м"), (60, "1ч"), (180, "3ч"), (360, "6ч")]
+    builder.row(
+        *[
+            InlineKeyboardButton(
+                text=(f"• {lbl}" if interval_min == val else lbl),
+                callback_data=f"set:mon:int:{val}",
+            )
+            for val, lbl in intervals
+        ]
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"{'✅' if check_sessions else '▫️'} Уведомлять о новых сессиях",
+            callback_data="set:mon:toggle_sess",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"{'✅' if check_spb else '▫️'} Проверять СпамБлок",
+            callback_data="set:mon:toggle_spb",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="▶️ Проверить все аккаунты сейчас",
+            callback_data="set:mon:run_now",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="🔙 Настройки", callback_data="settings:open"),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def auto_setup_kb(auto_cfg: dict[str, Any]) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    reset_s = bool(auto_cfg.get("reset_sessions"))
+    clear_c = bool(auto_cfg.get("clear_contacts"))
+    hide_p = bool(auto_cfg.get("hide_privacy"))
+    pwd_set = bool(str(auto_cfg.get("set_2fa_password") or "").strip())
+    chat_mode = str(auto_cfg.get("clear_chats_mode") or "none")
+
+    mode_names = {
+        "none": "Не очищать",
+        "groups": "Каналы и группы",
+        "bots": "Только боты",
+        "all": "Все (кроме 777000)",
+    }
+
+    builder.row(
+        InlineKeyboardButton(
+            text=f"{'✅' if reset_s else '▫️'} Сбросить чужие сессии",
+            callback_data="set:auto:toggle_reset",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"🧹 Чаты: {mode_names.get(chat_mode, 'Не очищать')}",
+            callback_data="set:auto:cycle_chats",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"{'✅' if clear_c else '▫️'} Очистить контакты",
+            callback_data="set:auto:toggle_contacts",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"{'✅' if hide_p else '▫️'} Скрыть номер и инвайты",
+            callback_data="set:auto:toggle_privacy",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=(
+                "🔐 Пароль 2FA: задан (изменить)"
+                if pwd_set
+                else "🔐 Задать пароль 2FA при входе"
+            ),
+            callback_data="set:auto:set_pwd",
+        )
+    )
+    if pwd_set:
+        builder.row(
+            InlineKeyboardButton(
+                text="🗑 Отключить авто-2FA",
+                callback_data="set:auto:clear_pwd",
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(text="🔙 Настройки", callback_data="settings:open"),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def profile_edit_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🪪 Имя / Фамилия",
+            callback_data=f"acc:edit_name:{account_id}:{page}",
+        ),
+        InlineKeyboardButton(
+            text="🔗 Юзернейм (@)",
+            callback_data=f"acc:edit_user:{account_id}:{page}",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="📝 Описание (Bio)",
+            callback_data=f"acc:edit_bio:{account_id}:{page}",
+        ),
+        InlineKeyboardButton(
+            text="🖼 Аватарка",
+            callback_data=f"acc:edit_photo:{account_id}:{page}",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔒 Настройки приватности",
+            callback_data=f"acc:privacy:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 Назад к аккаунту", callback_data=f"acc:view:{account_id}:{page}"
+        ),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def privacy_settings_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🛡 Макс. приватность (скрыть всё)",
+            callback_data=f"acc:priv_set:all_strict:nobody:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="📵 Номер: Никому",
+            callback_data=f"acc:priv_set:phone:nobody:{account_id}:{page}",
+        ),
+        InlineKeyboardButton(
+            text="👥 Номер: Контакты",
+            callback_data=f"acc:priv_set:phone:contacts:{account_id}:{page}",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🚫 Инвайты: Никому",
+            callback_data=f"acc:priv_set:invite:nobody:{account_id}:{page}",
+        ),
+        InlineKeyboardButton(
+            text="👥 Инвайты: Контакты",
+            callback_data=f"acc:priv_set:invite:contacts:{account_id}:{page}",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔇 Звонки: Никому",
+            callback_data=f"acc:priv_set:call:nobody:{account_id}:{page}",
+        ),
+        InlineKeyboardButton(
+            text="👥 Звонки: Контакты",
+            callback_data=f"acc:priv_set:call:contacts:{account_id}:{page}",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔙 К профилю", callback_data=f"acc:edit:{account_id}:{page}"
+        ),
+        InlineKeyboardButton(
+            text="👤 Карточка", callback_data=f"acc:view:{account_id}:{page}"
+        ),
+    )
+    return builder.as_markup()
+
+
+def monitor_alert_kb(account_id: str) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="📄 Открыть карточку", callback_data=f"acc:view:{account_id}:0"
+        ),
+        InlineKeyboardButton(text="📋 Список аккаунтов", callback_data="menu:list:0"),
+    )
+    return builder.as_markup()
+

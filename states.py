@@ -49,3 +49,18 @@ class AdminSupportState(StatesGroup):
 class SupportUserState(StatesGroup):
     chatting = State()
 
+
+class SettingsProxyState(StatesGroup):
+    waiting_pool_proxies = State()
+    waiting_account_proxy = State()
+
+
+class SettingsAutoSetupState(StatesGroup):
+    waiting_2fa_password = State()
+
+
+class AccountProfileState(StatesGroup):
+    waiting_name = State()
+    waiting_username = State()
+    waiting_bio = State()
+    waiting_photo = State()

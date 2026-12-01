@@ -12,6 +12,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
+from urllib.parse import quote, unquote, urlparse
 
 import qrcode
 from opentele.api import API, UseCurrentSession
@@ -35,6 +36,9 @@ from telethon.errors import (
     SessionRevokedError,
     UserDeactivatedBanError,
     UserDeactivatedError,
+    UsernameInvalidError,
+    UsernameNotModifiedError,
+    UsernameOccupiedError,
 )
 from telethon.password import compute_check
 from telethon.sessions import SQLiteSession, StringSession
@@ -43,9 +47,13 @@ from telethon.tl.functions.account import (
     ConfirmPasswordEmailRequest,
     GetAuthorizationsRequest,
     GetPasswordRequest,
+    GetPrivacyRequest,
     GetTmpPasswordRequest,
     ResendPasswordEmailRequest,
+    SetPrivacyRequest,
     UpdatePasswordSettingsRequest,
+    UpdateProfileRequest,
+    UpdateUsernameRequest,
 )
 from telethon.tl.functions.auth import ResetAuthorizationsRequest
 from telethon.tl.functions.contacts import (
@@ -55,9 +63,37 @@ from telethon.tl.functions.contacts import (
     UnblockRequest,
 )
 from telethon.tl.functions.messages import DeleteHistoryRequest
-from telethon.tl.functions.users import GetUsersRequest
-from telethon.tl.types import InputUser, InputUserSelf, User
+from telethon.tl.functions.photos import UploadProfilePhotoRequest
+from telethon.tl.functions.users import GetFullUserRequest, GetUsersRequest
+from telethon.tl.types import (
+    Channel,
+    Chat,
+    InputPrivacyKeyChatInvite,
+    InputPrivacyKeyPhoneCall,
+    InputPrivacyKeyPhoneNumber,
+    InputPrivacyValueAllowAll,
+    InputPrivacyValueAllowContacts,
+    InputPrivacyValueDisallowAll,
+    InputUser,
+    InputUserSelf,
+    PrivacyValueAllowAll,
+    PrivacyValueAllowContacts,
+    PrivacyValueDisallowAll,
+    User,
+)
 from telethon.tl.types.account import PasswordInputSettings
+
+try:
+    import python_socks  # type: ignore
+    from python_socks.async_.asyncio import Proxy as AsyncProxy  # type: ignore
+except ImportError:
+    python_socks = None  # type: ignore
+    AsyncProxy = None  # type: ignore
+
+try:
+    import socks as pysocks  # type: ignore
+except ImportError:
+    pysocks = None  # type: ignore
 
 logger = logging.getLogger("tg_account_manager")
 
@@ -217,21 +253,235 @@ def _sanitize_client_types(client: TelegramClient, params: dict[str, Any]) -> No
         init_req.lang_code = str(init_req.lang_code or params["lang_code"])
 
 
+def normalize_proxy_uri(raw: Any) -> Optional[str]:
+    """Нормализует прокси (строку, список или dict) к виду scheme://[user:pass@]host:port."""
+    if not raw:
+        return None
+
+    scheme = "socks5"
+    host = ""
+    port = 0
+    user = ""
+    password = ""
+
+    if isinstance(raw, (list, tuple)) and len(raw) >= 3:
+        ptype = raw[0]
+        if str(ptype).lower() in ("3", "http", "https"):
+            scheme = "http"
+        elif str(ptype).lower() in ("1", "socks4"):
+            scheme = "socks4"
+        else:
+            scheme = "socks5"
+        host = str(raw[1] or "").strip()
+        try:
+            port = int(raw[2])
+        except (ValueError, TypeError):
+            return None
+        if len(raw) >= 5 and raw[4] is not None:
+            user = str(raw[4])
+        if len(raw) >= 6 and raw[5] is not None:
+            password = str(raw[5])
+    elif isinstance(raw, dict):
+        ptype = str(raw.get("proxy_type") or raw.get("type") or raw.get("scheme") or "socks5").lower()
+        if ptype in ("3", "http", "https"):
+            scheme = "http"
+        elif ptype in ("1", "socks4"):
+            scheme = "socks4"
+        else:
+            scheme = "socks5"
+        host = str(raw.get("addr") or raw.get("host") or raw.get("ip") or "").strip()
+        try:
+            port = int(raw.get("port") or 0)
+        except (ValueError, TypeError):
+            return None
+        user = str(raw.get("username") or raw.get("user") or "")
+        password = str(raw.get("password") or raw.get("pass") or "")
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        if "://" in text:
+            parsed = urlparse(text)
+            scheme = (parsed.scheme or "socks5").lower()
+            if scheme not in ("socks5", "socks4", "http", "https"):
+                return None
+            if scheme == "https":
+                scheme = "http"
+            host = (parsed.hostname or "").strip()
+            try:
+                port = int(parsed.port or 0)
+            except ValueError:
+                return None
+            user = unquote(parsed.username) if parsed.username else ""
+            password = unquote(parsed.password) if parsed.password else ""
+        elif "@" in text:
+            auth_part, addr_part = text.rsplit("@", 1)
+            if ":" in addr_part:
+                host, port_s = addr_part.rsplit(":", 1)
+                try:
+                    port = int(port_s)
+                except ValueError:
+                    return None
+            if ":" in auth_part:
+                user, password = auth_part.split(":", 1)
+            else:
+                user = auth_part
+        else:
+            parts = text.split(":")
+            if len(parts) == 2:
+                host, port_s = parts
+                try:
+                    port = int(port_s)
+                except ValueError:
+                    return None
+            elif len(parts) == 4:
+                host, port_s, user, password = parts
+                try:
+                    port = int(port_s)
+                except ValueError:
+                    return None
+            else:
+                return None
+    else:
+        return None
+
+    if not host or not (1 <= port <= 65535):
+        return None
+
+    if user or password:
+        u_q = quote(user, safe="")
+        p_q = quote(password, safe="")
+        return f"{scheme}://{u_q}:{p_q}@{host}:{port}"
+    return f"{scheme}://{host}:{port}"
+
+
+def parse_proxy_input(raw: str) -> str:
+    uri = normalize_proxy_uri(raw)
+    if not uri:
+        raise ValueError(
+            "Некорректный формат прокси. Примеры:\n"
+            "• <code>socks5://user:pass@1.2.3.4:1080</code>\n"
+            "• <code>http://1.2.3.4:8080</code>\n"
+            "• <code>1.2.3.4:1080:user:pass</code>\n"
+            "• <code>1.2.3.4:1080</code>"
+        )
+    return uri
+
+
+def format_proxy_display(proxy_uri: Optional[str]) -> str:
+    if not proxy_uri:
+        return "не задан"
+    parsed = urlparse(proxy_uri)
+    scheme = (parsed.scheme or "socks5").lower()
+    host = parsed.hostname or ""
+    port = parsed.port or 0
+    if not host or not port:
+        return proxy_uri
+    if parsed.username:
+        uname = unquote(parsed.username)
+        return f"{scheme}://{uname}:***@{host}:{port}"
+    return f"{scheme}://{host}:{port}"
+
+
+def extract_proxy_from_json(raw_json: Optional[dict[str, Any]]) -> Optional[str]:
+    if not raw_json:
+        return None
+    for key in ("proxy", "Proxy", "socks5", "http_proxy"):
+        if key in raw_json and raw_json[key]:
+            uri = normalize_proxy_uri(raw_json[key])
+            if uri:
+                return uri
+    return None
+
+
+def resolve_telethon_proxy(proxy_uri: Optional[str]) -> Any:
+    if not proxy_uri:
+        return None
+    parsed = urlparse(proxy_uri)
+    scheme = (parsed.scheme or "socks5").lower()
+    host = parsed.hostname
+    port = parsed.port
+    if not host or not port:
+        return None
+    user = unquote(parsed.username) if parsed.username else None
+    password = unquote(parsed.password) if parsed.password else None
+
+    if python_socks is not None:
+        return {
+            "proxy_type": scheme,
+            "addr": host,
+            "port": int(port),
+            "username": user,
+            "password": password,
+            "rdns": True,
+        }
+    if pysocks is not None:
+        ptype = (
+            pysocks.HTTP
+            if scheme == "http"
+            else (pysocks.SOCKS4 if scheme == "socks4" else pysocks.SOCKS5)
+        )
+        return (ptype, host, int(port), True, user, password)
+    raise ValueError(
+        "Для подключения через прокси требуется библиотека python-socks (установите python-socks[asyncio])."
+    )
+
+
+async def check_proxy_connectivity(
+    proxy_uri: str, timeout: float = 6.0
+) -> tuple[bool, str]:
+    parsed = urlparse(proxy_uri)
+    host = parsed.hostname
+    port = parsed.port
+    if not host or not port:
+        return False, "Некорректный адрес прокси"
+
+    target_host, target_port = _PRODUCTION_DC_HOSTS[2]
+    try:
+        if AsyncProxy is not None:
+            proxy = AsyncProxy.from_url(proxy_uri)
+            sock = await asyncio.wait_for(
+                proxy.connect(dest_host=target_host, dest_port=target_port),
+                timeout=timeout,
+            )
+            sock.close()
+            return True, "OK (подключение к Telegram DC2 успешно)"
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, int(port)), timeout=timeout
+        )
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+        return True, "OK (TCP-порт прокси доступен)"
+    except asyncio.TimeoutError:
+        return False, "Таймаут ответа"
+    except Exception as exc:
+        return False, str(exc) or type(exc).__name__
+
+
 def build_client(session_path: Path, meta: Optional[dict[str, Any]] = None) -> TelegramClient:
     params = extract_api_params(meta)
+    proxy_arg = resolve_telethon_proxy((meta or {}).get("proxy"))
+    kwargs: dict[str, Any] = {
+        "device_model": str(params["device"]),
+        "system_version": str(params["sdk"]),
+        "app_version": str(params["app_version"]),
+        "lang_code": str(params["lang_code"]),
+        "system_lang_code": str(params["system_lang_code"]),
+        "connection_retries": 2,
+        "request_retries": 2,
+        "timeout": 15,
+        "flood_sleep_threshold": 5,
+    }
+    if proxy_arg is not None:
+        kwargs["proxy"] = proxy_arg
     client = TelegramClient(
         str(session_path),
         int(params["app_id"]),
         str(params["app_hash"]),
-        device_model=str(params["device"]),
-        system_version=str(params["sdk"]),
-        app_version=str(params["app_version"]),
-        lang_code=str(params["lang_code"]),
-        system_lang_code=str(params["system_lang_code"]),
-        connection_retries=2,
-        request_retries=2,
-        timeout=15,
-        flood_sleep_threshold=5,
+        **kwargs,
     )
     _sanitize_client_types(client, params)
     return client
@@ -333,6 +583,7 @@ def build_profile_metadata(
     else:
         resolved_spb_has = None
 
+    resolved_proxy = extract_proxy_from_json(meta)
     meta.update(
         {
             "user_id": int(me.id),
@@ -363,6 +614,8 @@ def build_profile_metadata(
             "session_active": True,
         }
     )
+    if resolved_proxy:
+        meta["proxy"] = resolved_proxy
     return meta
 
 
@@ -1512,18 +1765,24 @@ class TgManager:
         lock = self.lock_manager.get_lock(lock_key)
         async with lock:
             params = extract_api_params(meta)
+            proxy_arg = resolve_telethon_proxy((meta or {}).get("proxy"))
+            ot_kwargs: dict[str, Any] = {
+                "device_model": str(params["device"]),
+                "system_version": str(params["sdk"]),
+                "app_version": str(params["app_version"]),
+                "lang_code": str(params["lang_code"]),
+                "system_lang_code": str(params["system_lang_code"]),
+                "connection_retries": 2,
+                "request_retries": 2,
+                "timeout": 15,
+            }
+            if proxy_arg is not None:
+                ot_kwargs["proxy"] = proxy_arg
             client = OpenTeleClient(
                 str(session_path),
                 int(params["app_id"]),
                 str(params["app_hash"]),
-                device_model=str(params["device"]),
-                system_version=str(params["sdk"]),
-                app_version=str(params["app_version"]),
-                lang_code=str(params["lang_code"]),
-                system_lang_code=str(params["system_lang_code"]),
-                connection_retries=2,
-                request_retries=2,
-                timeout=15,
+                **ot_kwargs,
             )
             _sanitize_client_types(client, params)
 
@@ -1873,7 +2132,10 @@ class TgManager:
                     "last_name": getattr(me, "last_name", None) or "",
                     "username": getattr(me, "username", None) or None,
                     "phone": f"+{phone_raw.lstrip('+')}" if phone_raw else meta.get("phone", ""),
+                    "last_check_ts": int(datetime.now(timezone.utc).timestamp()),
                 }
+                if sessions_count is not None:
+                    updates["last_sessions_count"] = int(sessions_count)
                 if include_spamblock:
                     spb_state = classify_spamblock(spamblock_status)
                     if spb_state is not None:
@@ -2299,8 +2561,90 @@ class TgManager:
             finally:
                 await client.disconnect()
 
-    async def delete_all_chats_except_notifications(
-        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    async def _delete_chats_with_client(
+        self, client: TelegramClient, mode: str = "all"
+    ) -> dict[str, Any]:
+        dialogs = [d async for d in client.iter_dialogs()]
+        deleted_count = 0
+        failed_count = 0
+        kept_notifications = False
+
+        for dialog in dialogs:
+            entity = dialog.entity
+            entity_id = getattr(entity, "id", None)
+            if entity_id == 777000 or dialog.id == 777000:
+                kept_notifications = True
+                continue
+
+            is_user = isinstance(entity, User)
+            is_bot = bool(is_user and getattr(entity, "bot", False))
+            is_group_or_channel = isinstance(entity, (Chat, Channel)) or not is_user
+
+            if mode == "groups" and not is_group_or_channel:
+                continue
+            if mode == "bots" and not is_bot:
+                continue
+            if mode == "users" and not (is_user and not is_bot):
+                continue
+
+            for attempt in range(2):
+                try:
+                    if is_user:
+                        try:
+                            while True:
+                                res = await client(
+                                    DeleteHistoryRequest(
+                                        peer=dialog.input_entity,
+                                        max_id=0,
+                                        just_clear=False,
+                                        revoke=True,
+                                    )
+                                )
+                                if not getattr(res, "offset", 0):
+                                    break
+                        except RPCError:
+                            await client.delete_dialog(
+                                dialog.input_entity, revoke=False
+                            )
+                    else:
+                        try:
+                            await client.delete_dialog(
+                                dialog.input_entity, revoke=True
+                            )
+                        except RPCError:
+                            await client(
+                                DeleteHistoryRequest(
+                                    peer=dialog.input_entity,
+                                    max_id=0,
+                                    just_clear=False,
+                                    revoke=False,
+                                )
+                            )
+                    deleted_count += 1
+                    await asyncio.sleep(0.05)
+                    break
+                except FloodWaitError as exc:
+                    if attempt == 0 and exc.seconds <= 15:
+                        await asyncio.sleep(exc.seconds + 1)
+                        continue
+                    failed_count += 1
+                    break
+                except Exception:
+                    failed_count += 1
+                    break
+
+        return {
+            "deleted": deleted_count,
+            "failed": failed_count,
+            "kept_notifications": kept_notifications,
+        }
+
+    async def delete_chats_by_mode(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        mode: str = "all",
     ) -> dict[str, Any]:
         lock = self.lock_manager.get_lock(lock_key)
         async with lock:
@@ -2309,72 +2653,14 @@ class TgManager:
                 await client.connect()
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована. Удаление чатов невозможно.")
-
-                dialogs = [d async for d in client.iter_dialogs()]
-                deleted_count = 0
-                failed_count = 0
-                kept_notifications = False
-
-                for dialog in dialogs:
-                    entity = dialog.entity
-                    entity_id = getattr(entity, "id", None)
-                    if entity_id == 777000 or dialog.id == 777000:
-                        kept_notifications = True
-                        continue
-
-                    for attempt in range(2):
-                        try:
-                            if isinstance(entity, User):
-                                try:
-                                    while True:
-                                        res = await client(
-                                            DeleteHistoryRequest(
-                                                peer=dialog.input_entity,
-                                                max_id=0,
-                                                just_clear=False,
-                                                revoke=True,
-                                            )
-                                        )
-                                        if not getattr(res, "offset", 0):
-                                            break
-                                except RPCError:
-                                    await client.delete_dialog(
-                                        dialog.input_entity, revoke=False
-                                    )
-                            else:
-                                try:
-                                    await client.delete_dialog(
-                                        dialog.input_entity, revoke=True
-                                    )
-                                except RPCError:
-                                    await client(
-                                        DeleteHistoryRequest(
-                                            peer=dialog.input_entity,
-                                            max_id=0,
-                                            just_clear=False,
-                                            revoke=False,
-                                        )
-                                    )
-                            deleted_count += 1
-                            await asyncio.sleep(0.05)
-                            break
-                        except FloodWaitError as exc:
-                            if attempt == 0 and exc.seconds <= 15:
-                                await asyncio.sleep(exc.seconds + 1)
-                                continue
-                            failed_count += 1
-                            break
-                        except Exception:
-                            failed_count += 1
-                            break
-
-                return {
-                    "deleted": deleted_count,
-                    "failed": failed_count,
-                    "kept_notifications": kept_notifications,
-                }
+                return await self._delete_chats_with_client(client, mode=mode)
             finally:
-                await client.disconnect()
+                await self._safe_disconnect(client)
+
+    async def delete_all_chats_except_notifications(
+        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    ) -> dict[str, Any]:
+        return await self.delete_chats_by_mode(session_path, meta, lock_key, mode="all")
 
     async def delete_all_contacts(
         self, session_path: Path, meta: dict[str, Any], lock_key: str
@@ -2488,3 +2774,340 @@ class TgManager:
                 }
             finally:
                 session.close()
+
+    @staticmethod
+    def _describe_privacy_rules(rules: list[Any]) -> str:
+        has_allow_all = any(isinstance(r, PrivacyValueAllowAll) for r in rules)
+        has_contacts = any(isinstance(r, PrivacyValueAllowContacts) for r in rules)
+        has_disallow_all = any(isinstance(r, PrivacyValueDisallowAll) for r in rules)
+        if has_allow_all and not has_disallow_all:
+            return "Все"
+        if has_contacts:
+            return "Контакты"
+        if has_disallow_all:
+            return "Никто"
+        return "Настроено"
+
+    @staticmethod
+    def _privacy_mode_to_rules(mode: str) -> list[Any]:
+        if mode == "everybody":
+            return [InputPrivacyValueAllowAll()]
+        if mode == "contacts":
+            return [InputPrivacyValueAllowContacts()]
+        return [InputPrivacyValueDisallowAll()]
+
+    async def get_profile_and_privacy(
+        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    ) -> dict[str, Any]:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                me = await client.get_me()
+                if me is None:
+                    raise ValueError("Не удалось получить профиль.")
+
+                about = ""
+                try:
+                    full_res = await client(GetFullUserRequest(InputUserSelf()))
+                    full_user = getattr(full_res, "full_user", None)
+                    about = str(getattr(full_user, "about", None) or "")
+                except Exception:
+                    pass
+
+                phone_priv = "неизвестно"
+                invite_priv = "неизвестно"
+                call_priv = "неизвестно"
+                try:
+                    p_res = await client(GetPrivacyRequest(key=InputPrivacyKeyPhoneNumber()))
+                    phone_priv = self._describe_privacy_rules(list(getattr(p_res, "rules", []) or []))
+                except Exception:
+                    pass
+                try:
+                    i_res = await client(GetPrivacyRequest(key=InputPrivacyKeyChatInvite()))
+                    invite_priv = self._describe_privacy_rules(list(getattr(i_res, "rules", []) or []))
+                except Exception:
+                    pass
+                try:
+                    c_res = await client(GetPrivacyRequest(key=InputPrivacyKeyPhoneCall()))
+                    call_priv = self._describe_privacy_rules(list(getattr(c_res, "rules", []) or []))
+                except Exception:
+                    pass
+
+                return {
+                    "first_name": getattr(me, "first_name", None) or "Без имени",
+                    "last_name": getattr(me, "last_name", None) or "",
+                    "username": getattr(me, "username", None) or None,
+                    "about": about,
+                    "phone_privacy": phone_priv,
+                    "invite_privacy": invite_priv,
+                    "call_privacy": call_priv,
+                }
+            finally:
+                await self._safe_disconnect(client)
+
+    async def update_profile_name(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        first_name: str,
+        last_name: str = "",
+    ) -> dict[str, Any]:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                await client(
+                    UpdateProfileRequest(
+                        first_name=first_name.strip()[:64],
+                        last_name=last_name.strip()[:64],
+                    )
+                )
+                return {
+                    "first_name": first_name.strip()[:64],
+                    "last_name": last_name.strip()[:64],
+                }
+            except FloodWaitError as exc:
+                raise ValueError(f"Ограничение Telegram (FloodWait {exc.seconds} сек.).") from exc
+            finally:
+                await self._safe_disconnect(client)
+
+    async def update_profile_username(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        username: str,
+    ) -> Optional[str]:
+        clean = username.strip().lstrip("@")
+        if clean.lower() in ("-", "удалить", "none", "clear"):
+            clean = ""
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                try:
+                    await client(UpdateUsernameRequest(username=clean))
+                except UsernameNotModifiedError:
+                    pass
+                except UsernameOccupiedError as exc:
+                    raise ValueError("Этот юзернейм уже занят другим пользователем.") from exc
+                except UsernameInvalidError as exc:
+                    raise ValueError(
+                        "Некорректный юзернейм (используйте 5–32 латинских символа, цифры или _)."
+                    ) from exc
+                except FloodWaitError as exc:
+                    raise ValueError(f"Ограничение Telegram (FloodWait {exc.seconds} сек.).") from exc
+                return clean or None
+            finally:
+                await self._safe_disconnect(client)
+
+    async def update_profile_bio(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        about: str,
+    ) -> str:
+        clean = about.strip()
+        if clean.lower() in ("-", "удалить", "none", "clear"):
+            clean = ""
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                await client(UpdateProfileRequest(about=clean[:70]))
+                return clean[:70]
+            except FloodWaitError as exc:
+                raise ValueError(f"Ограничение Telegram (FloodWait {exc.seconds} сек.).") from exc
+            finally:
+                await self._safe_disconnect(client)
+
+    async def update_profile_photo(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        photo_path: Path,
+    ) -> None:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                uploaded = await client.upload_file(str(photo_path))
+                await client(UploadProfilePhotoRequest(file=uploaded))
+            except FloodWaitError as exc:
+                raise ValueError(f"Ограничение Telegram (FloodWait {exc.seconds} сек.).") from exc
+            except RPCError as exc:
+                raise ValueError(f"Не удалось обновить аватарку: {exc}") from exc
+            finally:
+                await self._safe_disconnect(client)
+
+    async def update_privacy_rule(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        target: str,
+        mode: str = "nobody",
+    ) -> None:
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована.")
+                rules = self._privacy_mode_to_rules(mode)
+                keys: list[Any] = []
+                if target in ("phone", "all_strict"):
+                    keys.append(InputPrivacyKeyPhoneNumber())
+                if target in ("invite", "all_strict"):
+                    keys.append(InputPrivacyKeyChatInvite())
+                if target in ("call", "all_strict"):
+                    keys.append(InputPrivacyKeyPhoneCall())
+                for k in keys:
+                    await client(SetPrivacyRequest(key=k, rules=rules))
+            except FloodWaitError as exc:
+                raise ValueError(f"Ограничение Telegram (FloodWait {exc.seconds} сек.).") from exc
+            finally:
+                await self._safe_disconnect(client)
+
+    async def run_auto_setup(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        auto_cfg: dict[str, Any],
+    ) -> dict[str, Any]:
+        reset_sessions = bool(auto_cfg.get("reset_sessions"))
+        clear_mode = str(auto_cfg.get("clear_chats_mode") or "none")
+        clear_contacts = bool(auto_cfg.get("clear_contacts"))
+        hide_privacy = bool(auto_cfg.get("hide_privacy"))
+        new_2fa = str(auto_cfg.get("set_2fa_password") or "").strip()
+
+        if not (
+            reset_sessions
+            or clear_mode != "none"
+            or clear_contacts
+            or hide_privacy
+            or new_2fa
+        ):
+            return {"actions": [], "warnings": [], "updates": {}}
+
+        actions: list[str] = []
+        warnings: list[str] = []
+        updates: dict[str, Any] = {}
+
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    return {"actions": [], "warnings": ["сессия не авторизована"], "updates": {}}
+
+                if reset_sessions:
+                    try:
+                        await client(ResetAuthorizationsRequest())
+                        actions.append("сброшены сторонние сессии")
+                    except RPCError as exc:
+                        if "FRESH_RESET_AUTHOR" in str(exc).upper() or "TOO NEW" in str(exc).upper():
+                            warnings.append("сброс сессий отложен (сессия слишком свежая)")
+                        else:
+                            warnings.append(f"сброс сессий: {type(exc).__name__}")
+
+                if clear_mode in ("all", "groups", "bots", "users"):
+                    try:
+                        res = await self._delete_chats_with_client(client, mode=clear_mode)
+                        actions.append(f"очищено чатов: {res.get('deleted', 0)}")
+                    except Exception as exc:
+                        warnings.append(f"очистка чатов: {type(exc).__name__}")
+
+                if clear_contacts:
+                    try:
+                        c_res = await client(GetContactsRequest(hash=0))
+                        contacts = list(getattr(c_res, "contacts", []) or [])
+                        users = list(getattr(c_res, "users", []) or [])
+                        u_map = {int(u.id): u for u in users if getattr(u, "id", None) is not None}
+                        inputs: list[Any] = []
+                        seen: set[int] = set()
+                        for c in contacts:
+                            uid = getattr(c, "user_id", None)
+                            if uid is None or int(uid) in seen:
+                                continue
+                            seen.add(int(uid))
+                            u = u_map.get(int(uid))
+                            if u is not None:
+                                inputs.append(
+                                    InputUser(
+                                        user_id=int(u.id),
+                                        access_hash=int(getattr(u, "access_hash", 0) or 0),
+                                    )
+                                )
+                        deleted_c = 0
+                        for i in range(0, len(inputs), 50):
+                            chunk = inputs[i : i + 50]
+                            await client(DeleteContactsRequest(id=chunk))
+                            deleted_c += len(chunk)
+                        try:
+                            await client(ResetSavedRequest())
+                        except Exception:
+                            pass
+                        actions.append(f"удалено контактов: {deleted_c}")
+                    except Exception as exc:
+                        warnings.append(f"контакты: {type(exc).__name__}")
+
+                if hide_privacy:
+                    try:
+                        nobody = [InputPrivacyValueDisallowAll()]
+                        for key_obj in (
+                            InputPrivacyKeyPhoneNumber(),
+                            InputPrivacyKeyChatInvite(),
+                            InputPrivacyKeyPhoneCall(),
+                        ):
+                            await client(SetPrivacyRequest(key=key_obj, rules=nobody))
+                        actions.append("скрыт номер/инвайты/звонки")
+                    except Exception as exc:
+                        warnings.append(f"приватность: {type(exc).__name__}")
+
+                if new_2fa:
+                    try:
+                        pwd = await client(GetPasswordRequest())
+                        if getattr(pwd, "has_password", False):
+                            existing_pwd = str(meta.get("twoFA") or "").strip()
+                            if existing_pwd and existing_pwd != new_2fa:
+                                await client.edit_2fa(
+                                    current_password=existing_pwd,
+                                    new_password=new_2fa,
+                                )
+                                updates["twoFA"] = new_2fa
+                                actions.append("обновлён пароль 2FA")
+                            else:
+                                warnings.append("2FA уже установлен")
+                        else:
+                            await client.edit_2fa(new_password=new_2fa)
+                            updates["twoFA"] = new_2fa
+                            actions.append("установлен пароль 2FA")
+                    except Exception as exc:
+                        warnings.append(f"2FA: {type(exc).__name__}")
+
+                return {"actions": actions, "warnings": warnings, "updates": updates}
+            finally:
+                await self._safe_disconnect(client)
