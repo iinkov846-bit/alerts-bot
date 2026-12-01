@@ -14,7 +14,10 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import quote, unquote, urlparse
 
-import qrcode
+try:
+    import qrcode  # type: ignore
+except ImportError:
+    qrcode = None  # type: ignore
 from opentele.api import API, UseCurrentSession
 from opentele.exception import OpenTeleException
 from opentele.td import TDesktop
@@ -639,6 +642,10 @@ def _extract_code_from_text(text: str, strict: bool = True) -> Optional[str]:
 
 
 def generate_qr_png_bytes(url: str) -> bytes:
+    if qrcode is None:
+        raise RuntimeError(
+            "Для генерации QR-кода требуется библиотека qrcode[pil]. Установите зависимости из requirements.txt."
+        )
     qr = qrcode.QRCode(
         version=None,
         error_correction=qrcode.constants.ERROR_CORRECT_M,
