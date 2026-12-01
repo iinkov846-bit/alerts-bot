@@ -481,32 +481,35 @@ async def show_account_card_cb(
     email_pattern = status_info.get("email_unconfirmed_pattern") or ""
 
     if has_recovery is True:
-        mail_display = "Привязана"
+        mail_display = "✅"
     elif email_pattern:
         mail_display = f"Ожидает кода ({html.escape(email_pattern)})"
     elif has_recovery is False:
-        mail_display = "Не привязана"
+        mail_display = "❎"
     else:
-        mail_display = "Неизвестно"
+        mail_display = "⚠️"
 
     if has_password is True:
-        twofa_display = "Установлен"
+        twofa_display = "✅"
     elif has_password is False:
-        twofa_display = "Не установлен"
+        twofa_display = "❎"
     else:
-        twofa_display = "Неизвестно"
+        twofa_display = "⚠️"
 
     text = (
         "👤 <b>Карточка аккаунта</b>\n"
+        "\n"
         f"▫️ 🪪 <b>Имя:</b> {full_name}\n"
         f"▫️ 🔗 <b>Юзернейм:</b> {username_str}\n"
         f"▫️ 🆔 <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n"
-        f"▫️ 📡 <b>Статус сессии:</b> {status_text}\n"
-        f"▫️ 💬 <b>Чатов:</b> {chats_str} | 👤 <b>Контактов:</b> {contacts_str}\n"
-        f"▫️ 📱 <b>Количество активных сессий:</b> {html.escape(sessions_count_str)}\n"
+        f"</b>\n"
+        f"▫️ 📡 <b>Сессия:</b> {status_text}\n"
         f"▫️ 🕒 <b>Сессия бота активна:</b> {session_age_str}\n"
+        f"▫️ 📱 <b>Активных сессий:</b> {html.escape(sessions_count_str)}\n"
         f"▫️ 🛡 <b>СпамБлок:</b> {spb_display}\n"
+        f"▫️ 💬 <b>{chats_str}</b> | 📞 <b>{contacts_str}</b>\n"
         f"▫️ 📧 <b>Mail:</b> {mail_display} | 🔐 <b>2FA:</b> {twofa_display}\n"
+        f"</b>\n"
         "👇 <i>Выберите действие:</i>"
     )
     await safe_edit_or_send(
