@@ -123,41 +123,18 @@ def retry_action_kb(
 def phone_wait_code_kb(
     has_resend: bool = True,
     next_type_label: Optional[str] = None,
-    current_platform: str = "desktop",
     has_proxy_pool: bool = False,
     using_proxy: bool = False,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if has_resend:
-        lbl = f" ({next_type_label})" if next_type_label else " (SMS / звонок)"
+        lbl = f" ({next_type_label})" if next_type_label else ""
         builder.row(
             InlineKeyboardButton(
                 text=f"📲 Запросить код{lbl}",
                 callback_data="add:phone:resend",
             )
         )
-    plat = (current_platform or "desktop").strip().lower()
-    switch_btns: list[InlineKeyboardButton] = []
-    if plat != "desktop":
-        switch_btns.append(
-            InlineKeyboardButton(
-                text="🖥 Desktop", callback_data="add:phone:plat:desktop"
-            )
-        )
-    if plat != "android":
-        switch_btns.append(
-            InlineKeyboardButton(
-                text="🤖 Android", callback_data="add:phone:plat:android"
-            )
-        )
-    if plat != "ios":
-        switch_btns.append(
-            InlineKeyboardButton(
-                text="📱 iOS", callback_data="add:phone:plat:ios"
-            )
-        )
-    if switch_btns:
-        builder.row(*switch_btns)
     if using_proxy:
         proxy_btns = []
         if has_proxy_pool:
@@ -175,7 +152,7 @@ def phone_wait_code_kb(
     elif has_proxy_pool:
         builder.row(
             InlineKeyboardButton(
-                text="🌐 Запросить через прокси из пула",
+                text="🌐 Запросить через прокси",
                 callback_data="add:phone:next_proxy",
             )
         )
@@ -1043,7 +1020,9 @@ def admin_cancel_kb(callback_data: str = "adm:menu") -> InlineKeyboardMarkup:
 
 
 def admin_panel_kb(
-    open_tickets: int = 0, licenses_count: int = 0
+    open_tickets: int = 0,
+    licenses_count: int = 0,
+    public_proxies_count: int = 0,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
@@ -1058,9 +1037,49 @@ def admin_panel_kb(
         ),
     )
     builder.row(
+        InlineKeyboardButton(
+            text=f"🌐 Публичные прокси ({public_proxies_count})",
+            callback_data="adm:pub_proxy:menu",
+        ),
+    )
+    builder.row(
         InlineKeyboardButton(text="🗄 База данных", callback_data="adm:db:menu"),
     )
     builder.row(
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
+def admin_public_proxy_kb(pool_count: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="➕ Добавить текстом", callback_data="adm:pub_proxy:add"
+        ),
+        InlineKeyboardButton(
+            text="📄 Загрузить файлом", callback_data="adm:pub_proxy:add_file"
+        ),
+    )
+    if pool_count > 0:
+        builder.row(
+            InlineKeyboardButton(
+                text="🩺 Проверить пул", callback_data="adm:pub_proxy:check"
+            ),
+            InlineKeyboardButton(
+                text="🧹 Удалить мёртвые", callback_data="adm:pub_proxy:prune"
+            ),
+        )
+        builder.row(
+            InlineKeyboardButton(
+                text="🌍 GeoIP пула", callback_data="adm:pub_proxy:geo"
+            ),
+            InlineKeyboardButton(
+                text="🗑 Очистить публичные", callback_data="adm:pub_proxy:clear"
+            ),
+        )
+    builder.row(
+        InlineKeyboardButton(text="🔙 В админ-панель", callback_data="adm:menu"),
         InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
     )
     return builder.as_markup()
@@ -1369,11 +1388,13 @@ def settings_menu_kb() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
-def proxy_pool_kb(proxy_mode: str, pool_count: int) -> InlineKeyboardMarkup:
+def proxy_pool_kb(
+    proxy_mode: str, pool_count: int, public_count: int = 0
+) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(
-            text="➕ Добавить текстом", callback_data="set:proxy:add"
+            text="➕ Добавить свой текстом", callback_data="set:proxy:add"
         ),
         InlineKeyboardButton(
             text="📄 Загрузить файлом", callback_data="set:proxy:add_file"
@@ -1406,7 +1427,14 @@ def proxy_pool_kb(proxy_mode: str, pool_count: int) -> InlineKeyboardMarkup:
         )
         builder.row(
             InlineKeyboardButton(
-                text="🗑 Очистить пул", callback_data="set:proxy:clear"
+                text="🗑 Очистить личный пул", callback_data="set:proxy:clear"
+            ),
+        )
+    elif public_count > 0:
+        builder.row(
+            InlineKeyboardButton(
+                text="📌 Выдать всем без прокси (публичные)",
+                callback_data="set:proxy:assign_all",
             ),
         )
     builder.row(
@@ -1417,16 +1445,20 @@ def proxy_pool_kb(proxy_mode: str, pool_count: int) -> InlineKeyboardMarkup:
 
 
 def account_proxy_kb(
-    account_id: str, page: int, has_proxy: bool, has_pool: bool
+    account_id: str,
+    page: int,
+    has_proxy: bool,
+    has_pool: bool,
+    has_public_pool: bool = False,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(
-            text="✏️ Задать прокси (текст / файл)",
+            text="✏️ Задать свой прокси (текст / файл)",
             callback_data=f"acc:proxy_set:{account_id}:{page}",
         )
     )
-    if has_pool:
+    if has_pool or has_public_pool:
         builder.row(
             InlineKeyboardButton(
                 text="🎲 Взять из пула",
@@ -1436,6 +1468,13 @@ def account_proxy_kb(
                 text="♻️ Автозамена на живой",
                 callback_data=f"acc:proxy_replace:{account_id}:{page}",
             ),
+        )
+    if has_public_pool:
+        builder.row(
+            InlineKeyboardButton(
+                text="🌍 Взять публичный прокси",
+                callback_data=f"acc:proxy_pub:{account_id}:{page}",
+            )
         )
     if has_proxy:
         builder.row(

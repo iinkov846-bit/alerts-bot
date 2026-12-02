@@ -3,28 +3,29 @@ import json
 import os
 import shutil
 import time
-import uuid
 import zipfile
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 
 class LocalStorage:
-    """Локальное файловое хранилище лицензий и аккаунтов в папке ./data/."""
+    """Локальное файловое хранилище лицензий, публичных прокси и аккаунтов в папке ./data/."""
 
     def __init__(self, data_dir: Path, owner_id: int) -> None:
         self.data_dir = data_dir
         self.owner_id = owner_id
         self.licenses_file = self.data_dir / "licenses.json"
         self.tickets_file = self.data_dir / "tickets.json"
+        self.public_proxies_file = self.data_dir / "public_proxies.json"
         self.users_dir = self.data_dir / "users"
         self._lock = asyncio.Lock()
         self._licenses: dict[str, list[dict[str, Any]]] = {"users": []}
         self._tickets: dict[str, Any] = {"next_id": 1, "tickets": []}
+        self._public_proxies: dict[str, Any] = {"proxies": [], "geo": {}}
         self.ensure_dirs()
         self._load_licenses_sync()
         self._load_tickets_sync()
+        self._load_public_proxies_sync()
 
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -33,6 +34,8 @@ class LocalStorage:
             self._write_json_sync(self.licenses_file, {"users": []})
         if not self.tickets_file.exists():
             self._write_json_sync(self.tickets_file, {"next_id": 1, "tickets": []})
+        if not self.public_proxies_file.exists():
+            self._write_json_sync(self.public_proxies_file, {"proxies": [], "geo": {}})
 
     def _write_json_sync(self, path: Path, payload: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -117,10 +120,125 @@ class LocalStorage:
     def _save_tickets_sync(self) -> None:
         self._write_json_sync(self.tickets_file, self._tickets)
 
+    def _load_public_proxies_sync(self) -> None:
+        self.ensure_dirs()
+        try:
+            with open(self.public_proxies_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                raw_proxies = data.get("proxies") or []
+                seen: set[str] = set()
+                proxies: list[str] = []
+                if isinstance(raw_proxies, list):
+                    for item in raw_proxies:
+                        uri = str(item).strip()
+                        if uri and uri not in seen:
+                            seen.add(uri)
+                            proxies.append(uri)
+                geo_raw = data.get("geo") or {}
+                geo: dict[str, str] = {}
+                if isinstance(geo_raw, dict):
+                    for k, v in geo_raw.items():
+                        ks = str(k).strip()
+                        vs = str(v).strip()
+                        if ks and vs:
+                            geo[ks] = vs
+                self._public_proxies = {"proxies": proxies, "geo": geo}
+            else:
+                self._public_proxies = {"proxies": [], "geo": {}}
+                self._write_json_sync(self.public_proxies_file, self._public_proxies)
+        except (OSError, ValueError, TypeError):
+            self._public_proxies = {"proxies": [], "geo": {}}
+            self._write_json_sync(self.public_proxies_file, self._public_proxies)
+
+    def _save_public_proxies_sync(self) -> None:
+        self._write_json_sync(self.public_proxies_file, self._public_proxies)
+
     async def reload(self) -> None:
         async with self._lock:
             self._load_licenses_sync()
             self._load_tickets_sync()
+            self._load_public_proxies_sync()
+
+    # --- Публичные прокси (управляются OWNER_ID, доступны всем с лицензией) ---
+
+    def get_public_proxies(self) -> list[str]:
+        return list(self._public_proxies.get("proxies") or [])
+
+    def get_public_proxy_geo(self) -> dict[str, str]:
+        return dict(self._public_proxies.get("geo") or {})
+
+    def get_public_proxies_data(self) -> dict[str, Any]:
+        return {
+            "proxies": self.get_public_proxies(),
+            "geo": self.get_public_proxy_geo(),
+        }
+
+    def set_public_proxies_data(
+        self, proxies: list[str], geo: Optional[dict[str, str]] = None
+    ) -> dict[str, Any]:
+        seen: set[str] = set()
+        clean_proxies: list[str] = []
+        for p in proxies:
+            s = str(p).strip()
+            if s and s not in seen:
+                seen.add(s)
+                clean_proxies.append(s)
+        clean_geo = (
+            {
+                str(k).strip(): str(v).strip()
+                for k, v in geo.items()
+                if str(k).strip() and str(v).strip()
+            }
+            if geo is not None
+            else self.get_public_proxy_geo()
+        )
+        self._public_proxies = {"proxies": clean_proxies, "geo": clean_geo}
+        self._save_public_proxies_sync()
+        return self.get_public_proxies_data()
+
+    def add_public_proxies(self, uris: list[str]) -> tuple[int, int, list[str]]:
+        pool = self.get_public_proxies()
+        existing = set(pool)
+        added = 0
+        duplicates = 0
+        for uri in uris:
+            clean = str(uri).strip()
+            if not clean:
+                continue
+            if clean not in existing:
+                pool.append(clean)
+                existing.add(clean)
+                added += 1
+            else:
+                duplicates += 1
+        if added > 0:
+            self._public_proxies["proxies"] = pool
+            self._save_public_proxies_sync()
+        return added, duplicates, pool
+
+    def clear_public_proxies(self) -> int:
+        count = len(self._public_proxies.get("proxies") or [])
+        self._public_proxies = {"proxies": [], "geo": {}}
+        self._save_public_proxies_sync()
+        return count
+
+    def get_effective_proxy_pool(
+        self, user_id: int
+    ) -> tuple[list[str], dict[str, str]]:
+        """Возвращает объединённый пул (сначала личные прокси пользователя, затем публичные) и карту GeoIP."""
+        settings = self.get_user_settings(user_id)
+        personal = list(settings.get("proxy_pool") or [])
+        public = self.get_public_proxies()
+        combined: list[str] = []
+        seen: set[str] = set()
+        for uri in personal + public:
+            if uri and uri not in seen:
+                seen.add(uri)
+                combined.append(uri)
+        geo = self.get_public_proxy_geo()
+        geo.update(dict(settings.get("proxy_geo") or {}))
+        return combined, geo
 
     @staticmethod
     def parse_target(target: str) -> tuple[Optional[int], Optional[str]]:
@@ -664,8 +782,6 @@ class LocalStorage:
             "proxy_rr_idx": 0,
             "proxy_geo": {},
             "active_tag_filter": "",
-            "ovpn_profiles": [],
-            "active_ovpn_id": None,
             "monitor_enabled": False,
             "monitor_interval_min": 30,
             "monitor_check_sessions": True,
@@ -703,7 +819,6 @@ class LocalStorage:
             "proxy_mode",
             "proxy_rr_idx",
             "active_tag_filter",
-            "active_ovpn_id",
             "monitor_enabled",
             "monitor_interval_min",
             "monitor_check_sessions",
@@ -719,10 +834,6 @@ class LocalStorage:
         if isinstance(loaded.get("proxy_pool"), list):
             merged["proxy_pool"] = [
                 str(x).strip() for x in loaded["proxy_pool"] if str(x).strip()
-            ]
-        if isinstance(loaded.get("ovpn_profiles"), list):
-            merged["ovpn_profiles"] = [
-                dict(x) for x in loaded["ovpn_profiles"] if isinstance(x, dict) and x.get("id")
             ]
         if isinstance(loaded.get("auto_setup"), dict):
             auto = dict(defaults["auto_setup"])
@@ -746,10 +857,13 @@ class LocalStorage:
         return current
 
     def pop_next_proxy_from_pool(
-        self, user_id: int, force: bool = False
+        self, user_id: int, force: bool = False, include_public: bool = True
     ) -> Optional[str]:
         settings = self.get_user_settings(user_id)
-        pool = list(settings.get("proxy_pool") or [])
+        if include_public:
+            pool, _ = self.get_effective_proxy_pool(user_id)
+        else:
+            pool = list(settings.get("proxy_pool") or [])
         if not pool:
             return None
         if not force and settings.get("proxy_mode") != "round_robin":
@@ -759,106 +873,15 @@ class LocalStorage:
         self.update_user_settings(user_id, {"proxy_rr_idx": (idx + 1) % len(pool)})
         return proxy_str
 
-    def get_user_ovpn_dir(self, user_id: int) -> Path:
-        ovpn_dir = self.users_dir / str(user_id) / "ovpn"
-        ovpn_dir.mkdir(parents=True, exist_ok=True)
-        return ovpn_dir
-
-    def get_ovpn_paths(self, user_id: int, ovpn_id: str) -> tuple[Path, Path]:
-        safe_id = "".join(c for c in str(ovpn_id) if c.isalnum() or c in ("_", "-"))
-        ovpn_dir = self.get_user_ovpn_dir(user_id)
-        return ovpn_dir / f"{safe_id}.ovpn", ovpn_dir / f"{safe_id}.auth"
-
-    def list_ovpn_profiles(self, user_id: int) -> list[dict[str, Any]]:
-        s = self.get_user_settings(user_id)
-        return list(s.get("ovpn_profiles") or [])
-
-    def get_ovpn_profile(self, user_id: int, ovpn_id: str) -> Optional[dict[str, Any]]:
-        for prof in self.list_ovpn_profiles(user_id):
-            if str(prof.get("id")) == str(ovpn_id):
-                return prof
-        return None
-
-    def save_ovpn_profile(
-        self,
-        user_id: int,
-        name: str,
-        raw_ovpn: str,
-        parsed_meta: dict[str, Any],
-        username: str = "",
-        password: str = "",
-    ) -> dict[str, Any]:
-        ovpn_id = f"ovpn_{uuid.uuid4().hex[:8]}"
-        ovpn_path, auth_path = self.get_ovpn_paths(user_id, ovpn_id)
-        ovpn_path.write_text(raw_ovpn, encoding="utf-8")
-        has_creds = False
-        if username or password:
-            auth_path.write_text(f"{username}\n{password}\n", encoding="utf-8")
-            try:
-                os.chmod(auth_path, 0o600)
-            except OSError:
-                pass
-            has_creds = True
-
-        profile: dict[str, Any] = {
-            "id": ovpn_id,
-            "name": str(name or f"{ovpn_id}.ovpn").strip()[:80],
-            "remotes": list(parsed_meta.get("remotes") or []),
-            "proto": str(parsed_meta.get("proto") or "udp"),
-            "dev": str(parsed_meta.get("dev") or "tun"),
-            "cipher": str(parsed_meta.get("cipher") or ""),
-            "requires_auth": bool(parsed_meta.get("requires_auth")),
-            "has_inline_auth": bool(parsed_meta.get("has_inline_auth")),
-            "has_creds": has_creds,
-            "auth_username": str(username or ""),
-            "embedded_proxy": parsed_meta.get("embedded_proxy"),
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }
-        profiles = self.list_ovpn_profiles(user_id)
-        profiles.append(profile)
-        self.update_user_settings(user_id, {"ovpn_profiles": profiles})
-        return profile
-
-    def set_ovpn_credentials(
-        self, user_id: int, ovpn_id: str, username: str, password: str
-    ) -> Optional[dict[str, Any]]:
-        profiles = self.list_ovpn_profiles(user_id)
-        target: Optional[dict[str, Any]] = None
-        for prof in profiles:
-            if str(prof.get("id")) == str(ovpn_id):
-                target = prof
-                break
-        if target is None:
+    def pop_next_public_proxy(self, user_id: int) -> Optional[str]:
+        pool = self.get_public_proxies()
+        if not pool:
             return None
-        _, auth_path = self.get_ovpn_paths(user_id, ovpn_id)
-        auth_path.write_text(f"{username}\n{password}\n", encoding="utf-8")
-        try:
-            os.chmod(auth_path, 0o600)
-        except OSError:
-            pass
-        target["has_creds"] = True
-        target["auth_username"] = str(username)
-        self.update_user_settings(user_id, {"ovpn_profiles": profiles})
-        return target
-
-    def delete_ovpn_profile(self, user_id: int, ovpn_id: str) -> bool:
-        s = self.get_user_settings(user_id)
-        profiles = list(s.get("ovpn_profiles") or [])
-        new_profiles = [p for p in profiles if str(p.get("id")) != str(ovpn_id)]
-        if len(new_profiles) == len(profiles):
-            return False
-        ovpn_path, auth_path = self.get_ovpn_paths(user_id, ovpn_id)
-        for p in (ovpn_path, auth_path):
-            if p.exists():
-                try:
-                    p.unlink()
-                except OSError:
-                    pass
-        updates: dict[str, Any] = {"ovpn_profiles": new_profiles}
-        if str(s.get("active_ovpn_id") or "") == str(ovpn_id):
-            updates["active_ovpn_id"] = None
-        self.update_user_settings(user_id, updates)
-        return True
+        settings = self.get_user_settings(user_id)
+        idx = int(settings.get("proxy_rr_idx") or 0) % len(pool)
+        proxy_str = pool[idx]
+        self.update_user_settings(user_id, {"proxy_rr_idx": (idx + 1) % len(pool)})
+        return proxy_str
 
     def list_all_user_ids_with_accounts(self) -> list[int]:
         if not self.users_dir.exists():
@@ -913,8 +936,6 @@ class LocalStorage:
                         raise ValueError("Обнаружен небезопасный путь в архиве (ZipSlip).")
                 zf.extractall(staging_dir)
 
-            # Поддерживаем как архив с корнем ./data/ (licenses.json на верхнем уровне),
-            # так и архив, внутри которого лежит папка data/
             source_root = staging_dir
             if not (staging_dir / "licenses.json").exists():
                 nested_data = staging_dir / "data"
@@ -925,7 +946,6 @@ class LocalStorage:
                         "Некорректная структура архива: отсутствует файл licenses.json."
                     )
 
-            # Проверяем валидность JSON до замены текущей базы
             try:
                 with open(source_root / "licenses.json", "r", encoding="utf-8") as f:
                     parsed = json.load(f)
@@ -934,7 +954,6 @@ class LocalStorage:
             except (OSError, ValueError, TypeError) as exc:
                 raise ValueError(f"Ошибка чтения licenses.json: {exc}") from exc
 
-            # Очищаем содержимое self.data_dir (не удаляя саму точку монтирования ./data)
             self.data_dir.mkdir(parents=True, exist_ok=True)
             for item in list(self.data_dir.iterdir()):
                 if item.is_dir():
@@ -942,7 +961,6 @@ class LocalStorage:
                 else:
                     item.unlink()
 
-            # Переносим восстановленные данные в self.data_dir
             for item in source_root.iterdir():
                 dest = self.data_dir / item.name
                 if item.is_dir():
@@ -952,3 +970,4 @@ class LocalStorage:
 
             self._load_licenses_sync()
             self._load_tickets_sync()
+            self._load_public_proxies_sync()

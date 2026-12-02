@@ -55,6 +55,10 @@ class SettingsProxyState(StatesGroup):
     waiting_account_proxy = State()
 
 
+class AdminPublicProxyState(StatesGroup):
+    waiting_proxies = State()
+
+
 class SettingsAutoSetupState(StatesGroup):
     waiting_2fa_password = State()
 

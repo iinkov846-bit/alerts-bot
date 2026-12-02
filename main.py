@@ -45,6 +45,7 @@ from keyboards import (
     admin_license_limit_presets_kb,
     admin_licenses_menu_kb,
     admin_panel_kb,
+    admin_public_proxy_kb,
     admin_ticket_card_kb,
     admin_ticket_notify_kb,
     admin_tickets_list_kb,
@@ -100,6 +101,7 @@ from states import (
     AddAccountQrState,
     AddAccountTdataState,
     AdminLicenseState,
+    AdminPublicProxyState,
     AdminSupportState,
     BulkActionState,
     DatabaseUploadState,
@@ -834,11 +836,15 @@ async def check_owner_cb(callback: CallbackQuery) -> bool:
 
 
 def format_admin_panel_text(
-    open_tickets: int, closed_tickets: int, licenses_count: int
+    open_tickets: int,
+    closed_tickets: int,
+    licenses_count: int,
+    public_proxies_count: int = 0,
 ) -> str:
     return (
         "🛠 <b>Админ-панель</b>\n\n"
         f"🔑 Выданных лицензий: <b>{licenses_count}</b>\n"
+        f"🌐 Публичных прокси: <b>{public_proxies_count}</b>\n"
         f"🟢 Открытых тикетов: <b>{open_tickets}</b>\n"
         f"🔒 Закрытых тикетов: <b>{closed_tickets}</b>\n\n"
         "Выберите раздел для управления:"
@@ -943,10 +949,13 @@ def format_support_user_text(ticket: Optional[dict[str, Any]]) -> str:
 async def show_admin_panel_msg(message: Message) -> None:
     open_cnt, closed_cnt = await storage.count_tickets()
     licenses = await storage.list_licenses()
+    pub_cnt = len(storage.get_public_proxies())
     await message.answer(
-        format_admin_panel_text(open_cnt, closed_cnt, len(licenses)),
+        format_admin_panel_text(open_cnt, closed_cnt, len(licenses), pub_cnt),
         reply_markup=admin_panel_kb(
-            open_tickets=open_cnt, licenses_count=len(licenses)
+            open_tickets=open_cnt,
+            licenses_count=len(licenses),
+            public_proxies_count=pub_cnt,
         ),
     )
 
@@ -954,11 +963,14 @@ async def show_admin_panel_msg(message: Message) -> None:
 async def show_admin_panel_cb(callback: CallbackQuery) -> None:
     open_cnt, closed_cnt = await storage.count_tickets()
     licenses = await storage.list_licenses()
+    pub_cnt = len(storage.get_public_proxies())
     await safe_edit_or_send(
         callback,
-        format_admin_panel_text(open_cnt, closed_cnt, len(licenses)),
+        format_admin_panel_text(open_cnt, closed_cnt, len(licenses), pub_cnt),
         reply_markup=admin_panel_kb(
-            open_tickets=open_cnt, licenses_count=len(licenses)
+            open_tickets=open_cnt,
+            licenses_count=len(licenses),
+            public_proxies_count=pub_cnt,
         ),
     )
 
@@ -1587,6 +1599,260 @@ async def cb_adm_db_upload(callback: CallbackQuery, state: FSMContext) -> None:
         "Отправьте ранее скачанный файл <code>backup_data_*.zip</code>.\n"
         "⚠️ Текущие данные в папке <code>./data/</code> будут заменены содержимым архива.",
         reply_markup=admin_cancel_kb("adm:db:menu"),
+    )
+
+
+_PUBLIC_PROXY_HELP_TEXT = (
+    "Отправьте список публичных прокси <b>текстом</b> или <b>файлом</b> "
+    "(<code>.txt</code>, <code>.csv</code>, <code>.list</code>, <code>.json</code>, <code>.zip</code>).\n"
+    "Эти прокси будут доступны всем пользователям бота с лицензией.\n\n"
+    "Поддерживаемые форматы:\n"
+    "• <code>socks5://user:pass@1.2.3.4:1080</code>\n"
+    "• <code>http://user:pass@1.2.3.4:8080</code>\n"
+    "• <code>1.2.3.4:1080:user:pass</code>\n"
+    "• <code>user:pass:1.2.3.4:1080</code>\n"
+    "• <code>host:user:pass</code> (порт 1080 по умолчанию)\n"
+    "• <code>1.2.3.4:1080</code>"
+)
+
+
+async def _render_admin_public_proxies(
+    target: CallbackQuery | Message, notice: str = ""
+) -> None:
+    pub_data = storage.get_public_proxies_data()
+    pool = list(pub_data.get("proxies") or [])
+    geo_map = dict(pub_data.get("geo") or {})
+    if pool:
+        preview = "\n".join(
+            f"{idx}. {html.escape(geo_map.get(p) or '🌐')} <code>{html.escape(format_proxy_display(p))}</code>"
+            for idx, p in enumerate(pool[:15], start=1)
+        )
+        if len(pool) > 15:
+            preview += f"\n<i>…и ещё {len(pool) - 15} прокси</i>"
+    else:
+        preview = "<i>Публичный пул пуст.</i>"
+
+    text = (
+        f"{notice}\n\n" if notice else ""
+    ) + (
+        f"🌐 <b>Публичные прокси ({len(pool)} шт.)</b>\n"
+        "Доступны всем лицензированным пользователям бота (включая возможность добавлять свои личные прокси).\n\n"
+        f"{preview}"
+    )
+    kb = admin_public_proxy_kb(len(pool))
+    if isinstance(target, CallbackQuery):
+        await safe_edit_or_send(target, text, reply_markup=kb)
+    else:
+        await target.answer(text, reply_markup=kb)
+
+
+@router.callback_query(F.data == "adm:pub_proxy:menu")
+async def cb_adm_pub_proxy_menu(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    await state.clear()
+    await callback.answer()
+    await _render_admin_public_proxies(callback)
+
+
+@router.callback_query(F.data == "adm:pub_proxy:add")
+async def cb_adm_pub_proxy_add(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    await state.clear()
+    await state.set_state(AdminPublicProxyState.waiting_proxies)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "➕ <b>Добавление публичных прокси</b>\n\n" + _PUBLIC_PROXY_HELP_TEXT,
+        reply_markup=admin_cancel_kb("adm:pub_proxy:menu"),
+    )
+
+
+@router.callback_query(F.data == "adm:pub_proxy:add_file")
+async def cb_adm_pub_proxy_add_file(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    await state.clear()
+    await state.set_state(AdminPublicProxyState.waiting_proxies)
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "📄 <b>Загрузка публичных прокси файлом</b>\n\n"
+        "Пришлите документ с прокси: <code>.txt</code>, <code>.csv</code>, <code>.list</code>, "
+        "<code>.json</code> или <code>.zip</code> (по одному прокси на строку).",
+        reply_markup=admin_cancel_kb("adm:pub_proxy:menu"),
+    )
+
+
+@router.message(AdminPublicProxyState.waiting_proxies)
+async def handle_admin_public_proxies_input(
+    message: Message, state: FSMContext, bot: Bot
+) -> None:
+    if not message.from_user or message.from_user.id != cfg.owner_id:
+        await state.clear()
+        return
+
+    parsed_uris: list[str] = []
+    invalid = 0
+
+    if message.document:
+        doc = message.document
+        fname = str(doc.file_name or "proxies.txt")
+        try:
+            raw_bytes = await _download_doc_bytes(bot, doc)
+        except Exception as exc:
+            await message.answer(
+                f"❌ Не удалось скачать файл: {html.escape(str(exc))}",
+                reply_markup=admin_cancel_kb("adm:pub_proxy:menu"),
+            )
+            return
+        parsed_uris, invalid = parse_proxies_from_file_bytes(raw_bytes, fname)
+    elif message.text:
+        parsed_uris, invalid = parse_proxies_from_text(message.text)
+    else:
+        await message.answer(
+            "⚠️ Отправьте прокси текстом или прикрепите файл (<code>.txt</code>, <code>.json</code>, <code>.zip</code>).",
+            reply_markup=admin_cancel_kb("adm:pub_proxy:menu"),
+        )
+        return
+
+    if not parsed_uris:
+        await message.answer(
+            "❌ Не удалось распознать ни одного прокси.\n\n"
+            "Примеры: <code>host:user:pass</code>, <code>1.2.3.4:1080:user:pass</code>, "
+            "<code>socks5://user:pass@1.2.3.4:1080</code>.",
+            reply_markup=admin_cancel_kb("adm:pub_proxy:menu"),
+        )
+        return
+
+    added, duplicates, _ = storage.add_public_proxies(parsed_uris)
+    await state.clear()
+    if added > 0:
+        parts_n = [f"✅ Добавлено публичных прокси: <b>{added}</b>"]
+        if duplicates:
+            parts_n.append(f"дублей: {duplicates}")
+        if invalid:
+            parts_n.append(f"пропущено некорректных: {invalid}")
+        notice = parts_n[0] + (
+            f" ({', '.join(parts_n[1:])})" if len(parts_n) > 1 else ""
+        )
+    else:
+        notice = f"ℹ️ Все распознанные прокси ({duplicates} шт.) уже есть в публичном пуле."
+    await _render_admin_public_proxies(message, notice=notice)
+
+
+@router.callback_query(F.data == "adm:pub_proxy:check")
+async def cb_adm_pub_proxy_check(callback: CallbackQuery) -> None:
+    if not await check_owner_cb(callback):
+        return
+    pool = storage.get_public_proxies()
+    if not pool:
+        await callback.answer("Публичный пул пуст.", show_alert=True)
+        return
+
+    await callback.answer("Проверяю публичные прокси...")
+    await safe_edit_or_send(
+        callback, f"⏳ <b>Проверяю доступность {len(pool)} публичных прокси...</b>"
+    )
+    sem = asyncio.Semaphore(5)
+
+    async def _test_one(uri: str) -> tuple[str, bool, str]:
+        async with sem:
+            ok, msg = await check_proxy_connectivity(uri)
+            return uri, ok, msg
+
+    results = await asyncio.gather(*(_test_one(u) for u in pool))
+    ok_cnt = sum(1 for _, ok, _ in results if ok)
+    lines = []
+    for uri, ok, msg in results[:15]:
+        icon = "🟢" if ok else "🔴"
+        lines.append(
+            f"{icon} <code>{html.escape(format_proxy_display(uri))}</code> — {html.escape(msg)}"
+        )
+    if len(results) > 15:
+        lines.append(f"<i>…и ещё {len(results) - 15}</i>")
+
+    await safe_edit_or_send(
+        callback,
+        f"🩺 <b>Проверка публичных прокси</b> (рабочих: {ok_cnt}/{len(pool)})\n\n"
+        + "\n".join(lines),
+        reply_markup=admin_public_proxy_kb(len(pool)),
+    )
+
+
+@router.callback_query(F.data == "adm:pub_proxy:prune")
+async def cb_adm_pub_proxy_prune(callback: CallbackQuery) -> None:
+    if not await check_owner_cb(callback):
+        return
+    pool = storage.get_public_proxies()
+    if not pool:
+        await callback.answer("Публичный пул пуст.", show_alert=True)
+        return
+    await callback.answer("Проверяю и удаляю мёртвые прокси...")
+    await safe_edit_or_send(
+        callback, f"🧹 <b>Очищаю публичный пул ({len(pool)} прокси)...</b>"
+    )
+    sem = asyncio.Semaphore(5)
+
+    async def _test_one(uri: str) -> tuple[str, bool]:
+        async with sem:
+            ok, _ = await check_proxy_connectivity(uri)
+            return uri, ok
+
+    results = await asyncio.gather(*(_test_one(u) for u in pool))
+    alive = [uri for uri, ok in results if ok]
+    removed = len(pool) - len(alive)
+    geo_map = storage.get_public_proxy_geo()
+    alive_set = set(alive)
+    cleaned_geo = {k: v for k, v in geo_map.items() if k in alive_set}
+    storage.set_public_proxies_data(alive, cleaned_geo)
+    await _render_admin_public_proxies(
+        callback,
+        notice=f"🧹 Удалено мёртвых публичных прокси: <b>{removed}</b>. Осталось рабочих: <b>{len(alive)}</b>.",
+    )
+
+
+@router.callback_query(F.data == "adm:pub_proxy:geo")
+async def cb_adm_pub_proxy_geo(callback: CallbackQuery) -> None:
+    if not await check_owner_cb(callback):
+        return
+    pool = storage.get_public_proxies()
+    if not pool:
+        await callback.answer("Публичный пул пуст.", show_alert=True)
+        return
+    await callback.answer("Определяю страны публичных прокси (GeoIP)...")
+    await safe_edit_or_send(
+        callback, f"🌍 <b>Определяю GeoIP для {len(pool)} публичных прокси...</b>"
+    )
+    sem = asyncio.Semaphore(5)
+
+    async def _geo_one(uri: str) -> tuple[str, Optional[str]]:
+        async with sem:
+            return uri, await resolve_proxy_geo(uri)
+
+    results = await asyncio.gather(*(_geo_one(u) for u in pool))
+    geo_map = storage.get_public_proxy_geo()
+    detected = 0
+    for uri, label in results:
+        if label:
+            geo_map[uri] = label
+            detected += 1
+    storage.set_public_proxies_data(pool, geo_map)
+    await _render_admin_public_proxies(
+        callback,
+        notice=f"🌍 GeoIP определён для <b>{detected}</b> из <b>{len(pool)}</b> публичных прокси.",
+    )
+
+
+@router.callback_query(F.data == "adm:pub_proxy:clear")
+async def cb_adm_pub_proxy_clear(callback: CallbackQuery) -> None:
+    if not await check_owner_cb(callback):
+        return
+    removed = storage.clear_public_proxies()
+    await callback.answer("Публичные прокси очищены.")
+    await _render_admin_public_proxies(
+        callback, notice=f"🗑 Публичный пул прокси очищен (удалено: {removed})."
     )
 
 
@@ -4573,23 +4839,12 @@ async def cb_menu_add(callback: CallbackQuery, state: FSMContext) -> None:
 # --- Способ 1: По номеру телефона и коду ---
 
 
-def _phone_platform_label(platform: str) -> str:
-    p = (platform or "desktop").strip().lower()
-    if p == "android":
-        return "Android"
-    if p == "ios":
-        return "iOS"
-    return "Telegram Desktop"
-
-
 def _format_phone_code_prompt(
     phone: str,
     res: dict[str, Any],
-    platform: str = "desktop",
     proxy_uri: Optional[str] = None,
     notice: str = "",
 ) -> str:
-    plat_label = html.escape(_phone_platform_label(platform))
     delivery = html.escape(str(res.get("delivery") or "Telegram / SMS"))
     is_app_code = bool(res.get("is_app_code"))
     sms_blocked = bool(res.get("sms_possibly_blocked"))
@@ -4606,24 +4861,15 @@ def _format_phone_code_prompt(
     extra_notes: list[str] = []
     if needs_email:
         extra_notes.append(
-            "\n\n⚠️ <b>Требуется привязка Email:</b> Telegram требует привязать Email к этому аккаунту. "
-            "Откройте официальное приложение Telegram на телефоне, выполните вход/привязку Email, или переключите профиль / прокси."
+            "\n\n⚠️ Требуется привязка Email (откройте официальный Telegram или смените прокси)."
         )
     elif is_app_code:
-        hint = (
-            f" (таймер ~{int(timeout)} сек.)" if timeout else ""
-        )
-        next_str = f" ({html.escape(str(next_lbl))})" if next_lbl else ""
         extra_notes.append(
-            "\n\n💡 <b>Код отправлен в открытую сессию Telegram</b> (чат от <b>Telegram / 777000</b>), а не по SMS.\n"
-            f"Если доступа к другому устройству нет — нажмите «📲 Запросить код{next_str}» ниже{hint}."
+            "\n\n💡 Код отправлен в открытую сессию Telegram"
         )
     elif sms_blocked:
         extra_notes.append(
-            "\n\n🚨 <b>Внимание (next_type=None):</b> Telegram вернул статус <code>SentCodeTypeSms</code> без таймера и резервного канала.\n"
-            "С прямого IP сервера / профиля Desktop Telegram часто не доставляет реальное SMS.\n"
-            "• Попробуйте переключить профиль (<b>🤖 Android</b> / <b>📱 iOS</b>) или нажмите «🌐 Запросить через прокси из пула».\n"
-            "• Также можно войти по <b>📷 QR-коду</b>, если аккаунт открыт на другом устройстве."
+            "\n\n⚠️ Telegram вернул SMS без резервного канала — с IP сервера SMS может не прийти (попробуйте прокси или вход по QR)."
         )
     elif next_lbl or timeout:
         parts: list[str] = []
@@ -4638,7 +4884,7 @@ def _format_phone_code_prompt(
         f"{prefix}"
         "📩 <b>Запрос кода подтверждения выполнен</b>\n\n"
         f"📱 Номер: <code>{html.escape(phone)}</code>\n"
-        f"🧩 Профиль: <b>{plat_label}</b>\n"
+        "🧩 Профиль: <b>Telegram Desktop</b>\n"
         f"{proxy_line}\n"
         f"📡 Канал доставки: <b>{delivery}</b>"
         f"{''.join(extra_notes)}\n\n"
@@ -4651,7 +4897,6 @@ async def _send_phone_code_step(
     state: FSMContext,
     user_id: int,
     phone: str,
-    platform: str = "desktop",
     proxy_uri: Optional[str] = None,
     proxy_idx: int = -1,
     notice: str = "",
@@ -4661,17 +4906,15 @@ async def _send_phone_code_step(
     work_dir.mkdir(parents=True, exist_ok=True)
     temp_session = work_dir / f"login_{uuid.uuid4().hex[:8]}.session"
 
-    settings = storage.get_user_settings(user_id)
-    proxy_pool = list(settings.get("proxy_pool") or [])
+    effective_pool, _ = storage.get_effective_proxy_pool(user_id)
 
-    plat_label = _phone_platform_label(platform)
     via_proxy = (
         f"\n🌐 Через прокси <code>{html.escape(format_proxy_display(proxy_uri))}</code>..."
         if proxy_uri
         else ""
     )
     await target_msg.edit_text(
-        f"⏳ Отправляю запрос кода ({html.escape(plat_label)}) на <code>{html.escape(phone)}</code>...{via_proxy}"
+        f"⏳ Отправляю запрос кода на <code>{html.escape(phone)}</code>...{via_proxy}"
     )
 
     try:
@@ -4679,21 +4922,18 @@ async def _send_phone_code_step(
             temp_session,
             phone,
             proxy_uri=proxy_uri,
-            platform=platform,
         )
     except ValueError as exc:
         await target_msg.edit_text(
-            f"❌ {html.escape(str(exc))}\n\nПопробуйте другой профиль, прокси или номер.",
+            f"❌ {html.escape(str(exc))}\n\nПопробуйте прокси или другой номер.",
             reply_markup=phone_wait_code_kb(
                 has_resend=False,
-                current_platform=platform,
-                has_proxy_pool=bool(proxy_pool),
+                has_proxy_pool=bool(effective_pool),
                 using_proxy=bool(proxy_uri),
             ),
         )
         await state.update_data(
             phone=phone,
-            platform=platform,
             proxy_uri=proxy_uri,
             proxy_idx=proxy_idx,
         )
@@ -4705,14 +4945,12 @@ async def _send_phone_code_step(
             f"❌ Ошибка соединения с Telegram: {html.escape(str(exc))}",
             reply_markup=phone_wait_code_kb(
                 has_resend=False,
-                current_platform=platform,
-                has_proxy_pool=bool(proxy_pool),
+                has_proxy_pool=bool(effective_pool),
                 using_proxy=bool(proxy_uri),
             ),
         )
         await state.update_data(
             phone=phone,
-            platform=platform,
             proxy_uri=proxy_uri,
             proxy_idx=proxy_idx,
         )
@@ -4724,7 +4962,6 @@ async def _send_phone_code_step(
         phone_code_hash=res["phone_code_hash"],
         api_meta=res["api_meta"],
         temp_session=str(temp_session),
-        platform=platform,
         proxy_uri=proxy_uri,
         proxy_idx=proxy_idx,
         last_sent_info={
@@ -4744,15 +4981,13 @@ async def _send_phone_code_step(
         _format_phone_code_prompt(
             phone,
             res,
-            platform=platform,
             proxy_uri=proxy_uri,
             notice=notice,
         ),
         reply_markup=phone_wait_code_kb(
             has_resend=True,
             next_type_label=res.get("next_type_label"),
-            current_platform=platform,
-            has_proxy_pool=bool(proxy_pool),
+            has_proxy_pool=bool(effective_pool),
             using_proxy=bool(proxy_uri),
         ),
     )
@@ -4811,16 +5046,14 @@ async def handle_phone_input(message: Message, state: FSMContext) -> None:
         return
 
     user_id = message.from_user.id
-    settings = storage.get_user_settings(user_id)
-    proxy_pool = list(settings.get("proxy_pool") or [])
-    proxy_geo = dict(settings.get("proxy_geo") or {})
+    effective_pool, effective_geo = storage.get_effective_proxy_pool(user_id)
 
     chosen_proxy: Optional[str] = None
     chosen_idx = -1
     phone_cc = extract_country_code_from_geo(infer_phone_country(phone))
-    if phone_cc and proxy_pool:
-        for idx, p_uri in enumerate(proxy_pool):
-            if extract_country_code_from_geo(proxy_geo.get(p_uri)) == phone_cc:
+    if phone_cc and effective_pool:
+        for idx, p_uri in enumerate(effective_pool):
+            if extract_country_code_from_geo(effective_geo.get(p_uri)) == phone_cc:
                 ok, _ = await check_proxy_connectivity(p_uri, timeout=4.0)
                 if ok:
                     chosen_proxy = p_uri
@@ -4833,7 +5066,6 @@ async def handle_phone_input(message: Message, state: FSMContext) -> None:
         state,
         user_id,
         phone=phone,
-        platform="desktop",
         proxy_uri=chosen_proxy,
         proxy_idx=chosen_idx,
         notice=(
@@ -4855,10 +5087,8 @@ async def cb_add_phone_resend(callback: CallbackQuery, state: FSMContext) -> Non
     phone_code_hash = data.get("phone_code_hash")
     api_meta = data.get("api_meta")
     temp_session_raw = data.get("temp_session")
-    plat = str(data.get("platform") or "desktop")
     proxy_uri = data.get("proxy_uri")
-    settings = storage.get_user_settings(user_id)
-    proxy_pool = list(settings.get("proxy_pool") or [])
+    effective_pool, _ = storage.get_effective_proxy_pool(user_id)
 
     if not phone or not phone_code_hash or not api_meta or not temp_session_raw:
         await callback.answer("Сессия устарела. Введите номер заново.", show_alert=True)
@@ -4879,15 +5109,13 @@ async def cb_add_phone_resend(callback: CallbackQuery, state: FSMContext) -> Non
             _format_phone_code_prompt(
                 phone,
                 prev,
-                platform=plat,
                 proxy_uri=proxy_uri,
                 notice=f"⚠️ <b>Не удалось переотправить код:</b> {html.escape(str(exc))}",
             ),
             reply_markup=phone_wait_code_kb(
                 has_resend=True,
                 next_type_label=prev.get("next_type_label"),
-                current_platform=plat,
-                has_proxy_pool=bool(proxy_pool),
+                has_proxy_pool=bool(effective_pool),
                 using_proxy=bool(proxy_uri),
             ),
         )
@@ -4899,15 +5127,13 @@ async def cb_add_phone_resend(callback: CallbackQuery, state: FSMContext) -> Non
             _format_phone_code_prompt(
                 phone,
                 prev,
-                platform=plat,
                 proxy_uri=proxy_uri,
                 notice=f"❌ <b>Ошибка повторного запроса:</b> {html.escape(str(exc))}",
             ),
             reply_markup=phone_wait_code_kb(
                 has_resend=True,
                 next_type_label=prev.get("next_type_label"),
-                current_platform=plat,
-                has_proxy_pool=bool(proxy_pool),
+                has_proxy_pool=bool(effective_pool),
                 using_proxy=bool(proxy_uri),
             ),
         )
@@ -4931,45 +5157,15 @@ async def cb_add_phone_resend(callback: CallbackQuery, state: FSMContext) -> Non
         _format_phone_code_prompt(
             phone,
             res,
-            platform=plat,
             proxy_uri=proxy_uri,
             notice="🔄 <b>Повторный запрос кода выполнен!</b>",
         ),
         reply_markup=phone_wait_code_kb(
             has_resend=True,
             next_type_label=res.get("next_type_label"),
-            current_platform=plat,
-            has_proxy_pool=bool(proxy_pool),
+            has_proxy_pool=bool(effective_pool),
             using_proxy=bool(proxy_uri),
         ),
-    )
-
-
-@router.callback_query(
-    F.data.startswith("add:phone:plat:"), AddAccountPhoneState.waiting_code
-)
-async def cb_add_phone_platform(callback: CallbackQuery, state: FSMContext) -> None:
-    lic = await check_user_access_cb(callback)
-    if lic is None or not callback.message:
-        return
-    new_plat = (callback.data or "").split(":")[-1].strip().lower()
-    if new_plat not in ("desktop", "android", "ios"):
-        new_plat = "desktop"
-    data = await state.get_data()
-    phone = data.get("phone")
-    if not phone:
-        await callback.answer("Сессия устарела.", show_alert=True)
-        await cb_add_phone(callback, state)
-        return
-    await callback.answer(f"Переключаю профиль на {_phone_platform_label(new_plat)}...")
-    await _send_phone_code_step(
-        callback.message,
-        state,
-        callback.from_user.id,
-        phone=phone,
-        platform=new_plat,
-        proxy_uri=data.get("proxy_uri"),
-        proxy_idx=int(data.get("proxy_idx", -1)),
     )
 
 
@@ -4986,19 +5182,18 @@ async def cb_add_phone_next_proxy(callback: CallbackQuery, state: FSMContext) ->
         await cb_add_phone(callback, state)
         return
 
-    settings = storage.get_user_settings(user_id)
-    proxy_pool = list(settings.get("proxy_pool") or [])
-    if not proxy_pool:
-        await callback.answer("Прокси-пул пуст. Добавьте прокси в настройках.", show_alert=True)
+    effective_pool, _ = storage.get_effective_proxy_pool(user_id)
+    if not effective_pool:
+        await callback.answer("Нет доступных прокси (добавьте в настройках или в админ-панели).", show_alert=True)
         return
 
-    start_idx = (int(data.get("proxy_idx", -1)) + 1) % len(proxy_pool)
+    start_idx = (int(data.get("proxy_idx", -1)) + 1) % len(effective_pool)
     chosen_proxy: Optional[str] = None
     chosen_idx = start_idx
-    await callback.answer("Ищу рабочий прокси в пуле...")
-    for offset in range(len(proxy_pool)):
-        idx = (start_idx + offset) % len(proxy_pool)
-        candidate = proxy_pool[idx]
+    await callback.answer("Ищу рабочий прокси...")
+    for offset in range(len(effective_pool)):
+        idx = (start_idx + offset) % len(effective_pool)
+        candidate = effective_pool[idx]
         ok, _ = await check_proxy_connectivity(candidate, timeout=4.5)
         if ok:
             chosen_proxy = candidate
@@ -5007,24 +5202,24 @@ async def cb_add_phone_next_proxy(callback: CallbackQuery, state: FSMContext) ->
 
     if not chosen_proxy:
         prev = dict(data.get("last_sent_info") or {})
-        plat = str(data.get("platform") or "desktop")
         cur_proxy = data.get("proxy_uri")
-        await callback.message.edit_text(
-            _format_phone_code_prompt(
-                phone,
-                prev,
-                platform=plat,
-                proxy_uri=cur_proxy,
-                notice="⚠️ <b>Ни один прокси из пула не ответил.</b> Проверьте прокси в настройках.",
-            ),
-            reply_markup=phone_wait_code_kb(
-                has_resend=bool(data.get("phone_code_hash")),
-                next_type_label=prev.get("next_type_label"),
-                current_platform=plat,
-                has_proxy_pool=bool(proxy_pool),
-                using_proxy=bool(cur_proxy),
-            ),
-        )
+        try:
+            await callback.message.edit_text(
+                _format_phone_code_prompt(
+                    phone,
+                    prev,
+                    proxy_uri=cur_proxy,
+                    notice="⚠️ <b>Ни один прокси из пула не ответил.</b> Проверьте прокси в настройках.",
+                ),
+                reply_markup=phone_wait_code_kb(
+                    has_resend=bool(data.get("phone_code_hash")),
+                    next_type_label=prev.get("next_type_label"),
+                    has_proxy_pool=bool(effective_pool),
+                    using_proxy=bool(cur_proxy),
+                ),
+            )
+        except TelegramBadRequest:
+            pass
         return
 
     await _send_phone_code_step(
@@ -5032,7 +5227,6 @@ async def cb_add_phone_next_proxy(callback: CallbackQuery, state: FSMContext) ->
         state,
         user_id,
         phone=phone,
-        platform=str(data.get("platform") or "desktop"),
         proxy_uri=chosen_proxy,
         proxy_idx=chosen_idx,
     )
@@ -5055,7 +5249,6 @@ async def cb_add_phone_no_proxy(callback: CallbackQuery, state: FSMContext) -> N
         state,
         callback.from_user.id,
         phone=phone,
-        platform=str(data.get("platform") or "desktop"),
         proxy_uri=None,
         proxy_idx=-1,
     )
@@ -5070,16 +5263,13 @@ async def handle_code_input(message: Message, state: FSMContext) -> None:
         return
 
     data = await state.get_data()
-    plat = str(data.get("platform") or "desktop")
     proxy_uri = data.get("proxy_uri")
-    settings = storage.get_user_settings(message.from_user.id)
-    proxy_pool = list(settings.get("proxy_pool") or [])
+    effective_pool, _ = storage.get_effective_proxy_pool(message.from_user.id)
     prev = dict(data.get("last_sent_info") or {})
     wait_kb = phone_wait_code_kb(
         has_resend=bool(data.get("phone_code_hash")),
         next_type_label=prev.get("next_type_label"),
-        current_platform=plat,
-        has_proxy_pool=bool(proxy_pool),
+        has_proxy_pool=bool(effective_pool),
         using_proxy=bool(proxy_uri),
     )
 
@@ -6351,7 +6541,22 @@ async def _process_tdata_batch(
             f"⏳ Распаковываю tdata (<code>{fname_esc}</code>) и конвертирую в сессию...",
         )
         try:
-            await asyncio.wait_for(bot.download(doc, destination=zip_path), timeout=60)
+            with open(zip_path, "wb") as zf_out:
+                await asyncio.wait_for(bot.download(doc, destination=zf_out), timeout=60)
+                zf_out.flush()
+            dl_size = zip_path.stat().st_size if zip_path.exists() else 0
+            expected_size = getattr(doc, "file_size", None)
+            logger.info(
+                "Downloaded tdata archive for user %s: name=%s doc_size=%s disk_size=%s",
+                user_id,
+                fname,
+                expected_size,
+                dl_size,
+            )
+            if dl_size == 0 or (expected_size and dl_size < int(expected_size)):
+                raise ValueError(
+                    f"Не удалось полностью скачать архив с серверов Telegram (получено {dl_size} из {expected_size or '?'} байт)."
+                )
             profile = await asyncio.wait_for(
                 tg_manager.convert_tdata_zip_to_session(
                     zip_path, job_dir, out_session_path
@@ -6428,7 +6633,15 @@ async def _process_tdata_batch(
             zip_path = job_dir / "tdata.zip"
             out_session_path = job_dir / "converted.session"
             try:
-                await asyncio.wait_for(bot.download(doc, destination=zip_path), timeout=60)
+                with open(zip_path, "wb") as zf_out:
+                    await asyncio.wait_for(bot.download(doc, destination=zf_out), timeout=60)
+                    zf_out.flush()
+                dl_size = zip_path.stat().st_size if zip_path.exists() else 0
+                expected_size = getattr(doc, "file_size", None)
+                if dl_size == 0 or (expected_size and dl_size < int(expected_size)):
+                    raise ValueError(
+                        f"Неполное скачивание файла ({dl_size}/{expected_size or '?'} байт)."
+                    )
                 profile = await asyncio.wait_for(
                     tg_manager.convert_tdata_zip_to_session(
                         zip_path, job_dir, out_session_path
@@ -7555,6 +7768,8 @@ async def _render_proxy_pool(
     s = storage.get_user_settings(user_id)
     pool = list(s.get("proxy_pool") or [])
     geo_map = dict(s.get("proxy_geo") or {})
+    pub_pool = storage.get_public_proxies()
+    pub_geo = storage.get_public_proxy_geo()
     mode = str(s.get("proxy_mode") or "off")
     if pool:
         preview = "\n".join(
@@ -7564,17 +7779,27 @@ async def _render_proxy_pool(
         if len(pool) > 12:
             preview += f"\n<i>…и ещё {len(pool) - 12} прокси</i>"
     else:
-        preview = "<i>Пул пуст.</i>"
+        preview = "<i>Личный пул пуст (можно добавить свои прокси в любой момент).</i>"
+
+    pub_section = ""
+    if pub_pool:
+        pub_lines = "\n".join(
+            f"• {html.escape(pub_geo.get(p) or '🌐')} <code>{html.escape(format_proxy_display(p))}</code>"
+            for p in pub_pool[:6]
+        )
+        if len(pub_pool) > 6:
+            pub_lines += f"\n<i>…и ещё {len(pub_pool) - 6} публичных прокси</i>"
+        pub_section = f"\n\n🌍 <b>Публичные прокси от администратора ({len(pub_pool)} шт.):</b>\n{pub_lines}"
 
     mode_str = "🟢 Автовыдача по кругу" if mode == "round_robin" else "⚪ Выключена"
     text = (
         f"{notice}\n\n" if notice else ""
     ) + (
-        f"🌐 <b>Пул прокси ({len(pool)} шт.)</b>\n"
+        f"🌐 <b>Личный пул прокси ({len(pool)} шт.)</b>\n"
         f"🔄 Режим автовыдачи при входе: <b>{mode_str}</b>\n\n"
-        f"{preview}"
+        f"{preview}{pub_section}"
     )
-    kb = proxy_pool_kb(mode, len(pool))
+    kb = proxy_pool_kb(mode, len(pool), public_count=len(pub_pool))
     if isinstance(target, CallbackQuery):
         await safe_edit_or_send(target, text, reply_markup=kb)
     else:
@@ -7614,7 +7839,7 @@ async def cb_set_proxy_add(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
     await safe_edit_or_send(
         callback,
-        "➕ <b>Добавление прокси в пул</b>\n\n" + _PROXY_ADD_HELP_TEXT,
+        "➕ <b>Добавление прокси в личный пул</b>\n\n" + _PROXY_ADD_HELP_TEXT,
         reply_markup=admin_cancel_kb("set:proxy"),
     )
 
@@ -7732,8 +7957,9 @@ async def cb_set_proxy_check(callback: CallbackQuery) -> None:
     user_id = callback.from_user.id
     s = storage.get_user_settings(user_id)
     pool = list(s.get("proxy_pool") or [])
+    pub_cnt = len(storage.get_public_proxies())
     if not pool:
-        await callback.answer("Пул прокси пуст.", show_alert=True)
+        await callback.answer("Личный пул прокси пуст.", show_alert=True)
         return
 
     await callback.answer("Проверяю прокси...")
@@ -7760,9 +7986,11 @@ async def cb_set_proxy_check(callback: CallbackQuery) -> None:
 
     await safe_edit_or_send(
         callback,
-        f"🩺 <b>Проверка пула прокси</b> (рабочих: {ok_cnt}/{len(pool)})\n\n"
+        f"🩺 <b>Проверка личного пула прокси</b> (рабочих: {ok_cnt}/{len(pool)})\n\n"
         + "\n".join(lines),
-        reply_markup=proxy_pool_kb(str(s.get("proxy_mode") or "off"), len(pool)),
+        reply_markup=proxy_pool_kb(
+            str(s.get("proxy_mode") or "off"), len(pool), public_count=pub_cnt
+        ),
     )
 
 
@@ -7775,7 +8003,7 @@ async def cb_set_proxy_prune(callback: CallbackQuery) -> None:
     s = storage.get_user_settings(user_id)
     pool = list(s.get("proxy_pool") or [])
     if not pool:
-        await callback.answer("Пул прокси пуст.", show_alert=True)
+        await callback.answer("Личный пул прокси пуст.", show_alert=True)
         return
     await callback.answer("Проверяю и удаляю мёртвые прокси...")
     await safe_edit_or_send(
@@ -7813,7 +8041,7 @@ async def cb_set_proxy_geo(callback: CallbackQuery) -> None:
     s = storage.get_user_settings(user_id)
     pool = list(s.get("proxy_pool") or [])
     if not pool:
-        await callback.answer("Пул прокси пуст.", show_alert=True)
+        await callback.answer("Личный пул прокси пуст.", show_alert=True)
         return
     await callback.answer("Определяю страны прокси (GeoIP)...")
     await safe_edit_or_send(
@@ -7870,8 +8098,8 @@ async def cb_set_proxy_clear(callback: CallbackQuery) -> None:
     storage.update_user_settings(
         user_id, {"proxy_pool": [], "proxy_rr_idx": 0, "proxy_mode": "off"}
     )
-    await callback.answer("Пул прокси очищен.")
-    await _render_proxy_pool(callback, user_id, notice="🗑 Пул прокси очищен.")
+    await callback.answer("Личный пул прокси очищен.")
+    await _render_proxy_pool(callback, user_id, notice="🗑 Личный пул прокси очищен.")
 
 
 async def _render_account_proxy(
@@ -7890,16 +8118,21 @@ async def _render_account_proxy(
     proxy_uri = acc.get("proxy")
     s = storage.get_user_settings(user_id)
     pool_cnt = len(s.get("proxy_pool") or [])
+    pub_cnt = len(storage.get_public_proxies())
     first_name = html.escape(str(acc.get("first_name") or "Без имени"))
     text = (
         f"{notice}\n\n" if notice else ""
     ) + (
         f"🌐 <b>Прокси аккаунта {first_name}</b>\n\n"
         f"🔹 Текущий прокси: <code>{html.escape(format_proxy_display(proxy_uri))}</code>\n"
-        f"📦 Прокси в пуле: <b>{pool_cnt}</b>"
+        f"📦 Личный пул: <b>{pool_cnt}</b> | 🌍 Публичные: <b>{pub_cnt}</b>"
     )
     kb = account_proxy_kb(
-        account_id, page, has_proxy=bool(proxy_uri), has_pool=(pool_cnt > 0)
+        account_id,
+        page,
+        has_proxy=bool(proxy_uri),
+        has_pool=(pool_cnt > 0),
+        has_public_pool=(pub_cnt > 0),
     )
     if isinstance(target, CallbackQuery):
         await safe_edit_or_send(target, text, reply_markup=kb)
@@ -7938,7 +8171,7 @@ async def cb_acc_proxy_set(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
     await safe_edit_or_send(
         callback,
-        "✏️ <b>Установка прокси для аккаунта</b>\n\n"
+        "✏️ <b>Установка своего прокси для аккаунта</b>\n\n"
         "Отправьте строку прокси или файл (<code>.txt</code> / <code>.json</code>):\n"
         "• <code>socks5://user:pass@1.2.3.4:1080</code>\n"
         "• <code>http://1.2.3.4:8080</code>\n"
@@ -8001,7 +8234,7 @@ async def handle_account_proxy_input(
     storage.update_account_metadata(user_id, account_id, {"proxy": uri})
     await state.clear()
     await _render_account_proxy(
-        message, user_id, account_id, page, notice="✅ Прокси успешно привязан!"
+        message, user_id, account_id, page, notice="✅ Свой прокси успешно привязан!"
     )
 
 
@@ -8030,6 +8263,35 @@ async def cb_acc_proxy_pool(callback: CallbackQuery) -> None:
     )
 
 
+@router.callback_query(F.data.startswith("acc:proxy_pub:"))
+async def cb_acc_proxy_pub(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+    uri = storage.pop_next_public_proxy(user_id)
+    if not uri:
+        await callback.answer("Публичные прокси пока не добавлены.", show_alert=True)
+        return
+    storage.update_account_metadata(user_id, account_id, {"proxy": uri})
+    storage.append_account_event(
+        user_id, account_id, "Назначен публичный прокси", format_proxy_display(uri)
+    )
+    await callback.answer("Публичный прокси назначен.")
+    await _render_account_proxy(
+        callback,
+        user_id,
+        account_id,
+        page,
+        notice="🌍 Назначен публичный прокси.",
+    )
+
+
 @router.callback_query(F.data.startswith("acc:proxy_replace:"))
 async def cb_acc_proxy_replace(callback: CallbackQuery) -> None:
     lic = await check_user_access_cb(callback)
@@ -8047,9 +8309,9 @@ async def cb_acc_proxy_replace(callback: CallbackQuery) -> None:
         return
 
     s = storage.get_user_settings(user_id)
-    pool = list(s.get("proxy_pool") or [])
+    pool, geo_map = storage.get_effective_proxy_pool(user_id)
     if not pool:
-        await callback.answer("Пул прокси пуст.", show_alert=True)
+        await callback.answer("Нет доступных прокси.", show_alert=True)
         return
 
     await callback.answer("Подбираю живой прокси из пула...")
@@ -8060,7 +8322,6 @@ async def cb_acc_proxy_replace(callback: CallbackQuery) -> None:
     )
 
     cur_proxy = acc.get("proxy")
-    geo_map = dict(s.get("proxy_geo") or {})
     phone_cc = infer_phone_country(acc.get("phone"))
 
     other_uris = [u for u in pool if u != cur_proxy]
@@ -8078,6 +8339,8 @@ async def cb_acc_proxy_replace(callback: CallbackQuery) -> None:
     chosen: Optional[str] = None
     chosen_msg = ""
     matched_geo = False
+    personal_geo = dict(s.get("proxy_geo") or {})
+    personal_set = set(s.get("proxy_pool") or [])
 
     for uri in candidates[:25]:
         ok, msg = await check_proxy_connectivity(uri)
@@ -8088,7 +8351,9 @@ async def cb_acc_proxy_replace(callback: CallbackQuery) -> None:
                 lbl = await resolve_proxy_geo(uri)
                 if lbl:
                     geo_map[uri] = lbl
-                    storage.update_user_settings(user_id, {"proxy_geo": geo_map})
+                    if uri in personal_set:
+                        personal_geo[uri] = lbl
+                        storage.update_user_settings(user_id, {"proxy_geo": personal_geo})
             matched_geo = bool(
                 phone_cc and extract_country_code_from_geo(geo_map.get(uri)) == phone_cc
             )

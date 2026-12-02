@@ -12,8 +12,10 @@ import re
 import shutil
 import sqlite3
 import struct
+import subprocess
 import urllib.request
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
@@ -215,32 +217,6 @@ def generate_desktop_api_dict() -> dict[str, Any]:
         "system_lang_code": str(api.system_lang_code),
         "lang_pack": str(getattr(api, "lang_pack", "tdesktop")),
     }
-
-
-def generate_api_dict_for_platform(platform: str = "desktop") -> dict[str, Any]:
-    plat = (platform or "desktop").strip().lower()
-    if plat == "android":
-        api_cls = getattr(API, "TelegramAndroid", None)
-        default_lp = "android"
-    elif plat == "ios":
-        api_cls = getattr(API, "TelegramIOS", None)
-        default_lp = "ios"
-    else:
-        return generate_desktop_api_dict()
-
-    if api_cls is not None and hasattr(api_cls, "Generate"):
-        api = api_cls.Generate()
-        return {
-            "app_id": int(api.api_id),
-            "app_hash": str(api.api_hash),
-            "device": str(api.device_model),
-            "sdk": str(api.system_version),
-            "app_version": str(api.app_version),
-            "lang_code": str(api.lang_code),
-            "system_lang_code": str(api.system_lang_code),
-            "lang_pack": str(getattr(api, "lang_pack", "") or default_lp),
-        }
-    return generate_desktop_api_dict()
 
 
 def extract_api_params(meta: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -993,7 +969,7 @@ class TgManager:
         elif "Sms" in type_name:
             delivery = "SMS на номер телефона"
         elif "App" in type_name:
-            delivery = "Приложение Telegram (чат 777000, НЕ SMS)"
+            delivery = "Приложение Telegram (чат notifications)"
         elif "Call" in type_name:
             delivery = "Звонок / пропущенный вызов"
         elif "Fragment" in type_name:
@@ -1084,9 +1060,8 @@ class TgManager:
         temp_session_path: Path,
         phone: str,
         proxy_uri: Optional[str] = None,
-        platform: str = "desktop",
     ) -> dict[str, Any]:
-        api_meta = generate_api_dict_for_platform(platform)
+        api_meta = generate_desktop_api_dict()
         if proxy_uri:
             api_meta["proxy"] = proxy_uri
         client = build_client(temp_session_path, api_meta)
@@ -1103,7 +1078,6 @@ class TgManager:
             return {
                 "phone_code_hash": str(sent.phone_code_hash),
                 "api_meta": api_meta,
-                "platform": platform,
                 "proxy_uri": proxy_uri,
                 **info,
             }
@@ -1120,7 +1094,7 @@ class TgManager:
             if "SEND_CODE_UNAVAILABLE" in msg_up:
                 raise ValueError(
                     "Telegram отклонил отправку кода (SEND_CODE_UNAVAILABLE). "
-                    "Попробуйте сменить профиль (Android / iOS) или запросить код через прокси."
+                    "Попробуйте запросить код через прокси или войти по QR-коду."
                 ) from exc
             raise ValueError(f"Ошибка Telegram API: {exc}") from exc
         finally:
@@ -1162,12 +1136,12 @@ class TgManager:
             msg_up = str(exc).upper()
             if "SEND_CODE_UNAVAILABLE" in msg_up:
                 raise ValueError(
-                    "Telegram не разрешил повторную отправку SMS/звонка (SEND_CODE_UNAVAILABLE). "
-                    "Попробуйте сменить профиль устройства (Android / iOS) или прокси."
+                    "Telegram не разрешил повторную отправку кода (SEND_CODE_UNAVAILABLE). "
+                    "Попробуйте другой прокси или вход по QR-коду."
                 ) from exc
             if "PHONE_CODE_EXPIRED" in msg_up:
                 raise ValueError(
-                    "Срок действия предыдущего кода истёк. Нажмите на смену профиля или введите номер заново."
+                    "Срок действия предыдущего кода истёк. Введите номер заново."
                 ) from exc
             raise ValueError(f"Ошибка повторного запроса кода: {exc}") from exc
         finally:
@@ -2086,29 +2060,260 @@ class TgManager:
         return cls._extract_tdata_auth_fallback_all(tdata_dir)[0]
 
     @staticmethod
-    def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
+    def _extract_zip_local_headers_fallback(raw: bytes, dest_dir: Path) -> int:
+        """Резервная распаковка ZIP напрямую по локальным заголовкам PK\\x03\\x04."""
         dest_resolved = dest_dir.resolve()
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            infolist = zf.infolist()
-            if not infolist:
-                raise ValueError("ZIP-архив пуст.")
-            total_size = 0
-            for member in infolist:
-                total_size += member.file_size
-                if total_size > 512 * 1024 * 1024:
+        extracted_files = 0
+        total_out = 0
+        pos = 0
+        sig = b"PK\x03\x04"
+        n = len(raw)
+
+        while pos + 30 <= n:
+            idx = raw.find(sig, pos)
+            if idx == -1 or idx + 30 > n:
+                break
+            (
+                _ver,
+                flags,
+                comp_method,
+                _mtime,
+                _mdate,
+                _crc,
+                comp_size,
+                uncomp_size,
+                fname_len,
+                extra_len,
+            ) = struct.unpack_from("<HHHHHIIIHH", raw, idx + 4)
+
+            name_start = idx + 30
+            data_start = name_start + fname_len + extra_len
+            if data_start > n:
+                pos = idx + 4
+                continue
+
+            raw_name = raw[name_start : name_start + fname_len]
+            encoding = "utf-8" if (flags & 0x800) else "cp437"
+            try:
+                member_name = raw_name.decode(encoding, errors="replace")
+            except Exception:
+                member_name = raw_name.decode("utf-8", errors="replace")
+
+            rel_name = member_name.replace("\\", "/").lstrip("/")
+            if not rel_name or rel_name == ".":
+                pos = data_start + (comp_size if comp_size else 0)
+                continue
+
+            target = (dest_dir / rel_name).resolve()
+            if target != dest_resolved and dest_resolved not in target.parents:
+                pos = idx + 4
+                continue
+
+            if member_name.endswith(("/", "\\")):
+                target.mkdir(parents=True, exist_ok=True)
+                pos = data_start + (comp_size if comp_size else 0)
+                continue
+
+            # Пропускаем шифрованные записи, чтобы не записать битые байты
+            if flags & 0x01:
+                pos = data_start + (comp_size if comp_size else 0)
+                continue
+
+            file_bytes: Optional[bytes] = None
+            next_pos = data_start
+
+            if comp_method == 0:  # ZIP_STORED
+                if comp_size > 0 and data_start + comp_size <= n:
+                    file_bytes = raw[data_start : data_start + comp_size]
+                    next_pos = data_start + comp_size
+                elif flags & 0x08:
+                    dd_idx = raw.find(b"PK\x07\x08", data_start)
+                    if dd_idx != -1:
+                        file_bytes = raw[data_start:dd_idx]
+                        next_pos = dd_idx + 16
+                    elif uncomp_size == 0 and comp_size == 0:
+                        file_bytes = b""
+                        next_pos = data_start
+                elif comp_size == 0 and uncomp_size == 0:
+                    file_bytes = b""
+                    next_pos = data_start
+            elif comp_method == 8:  # ZIP_DEFLATED
+                if comp_size > 0 and data_start + comp_size <= n and not (flags & 0x08):
+                    try:
+                        file_bytes = zlib.decompress(
+                            raw[data_start : data_start + comp_size], -zlib.MAX_WBITS
+                        )
+                        next_pos = data_start + comp_size
+                    except zlib.error:
+                        file_bytes = None
+                if file_bytes is None:
+                    try:
+                        d = zlib.decompressobj(-zlib.MAX_WBITS)
+                        chunk = d.decompress(raw[data_start:], 64 * 1024 * 1024)
+                        consumed = len(raw[data_start:]) - len(d.unused_data)
+                        if d.eof or consumed > 0:
+                            file_bytes = chunk
+                            next_pos = data_start + max(1, consumed)
+                    except zlib.error:
+                        file_bytes = None
+
+            if file_bytes is not None:
+                total_out += len(file_bytes)
+                if total_out > 512 * 1024 * 1024:
                     raise ValueError("Размер распакованного архива превышает 512 МБ.")
-                rel_name = member.filename.replace("\\", "/").lstrip("/")
-                if not rel_name or rel_name == ".":
-                    continue
-                target = (dest_dir / rel_name).resolve()
-                if target != dest_resolved and dest_resolved not in target.parents:
-                    raise ValueError("Архив содержит небезопасный путь.")
-                if member.is_dir() or member.filename.endswith(("/", "\\")):
-                    target.mkdir(parents=True, exist_ok=True)
-                else:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with zf.open(member, "r") as src, open(target, "wb") as dst:
-                        shutil.copyfileobj(src, dst)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(file_bytes)
+                extracted_files += 1
+                pos = max(idx + 4, next_pos)
+            else:
+                pos = idx + 4
+
+        return extracted_files
+
+    @staticmethod
+    def _extract_zip_cli_fallback(zip_path: Path, dest_dir: Path) -> int:
+        """Резервная распаковка через unzip / 7z при нестандартных ZIP-архивах."""
+        dest_resolved = dest_dir.resolve()
+        cmds: list[list[str]] = []
+        if shutil.which("unzip"):
+            cmds.append(["unzip", "-o", "-qq", str(zip_path), "-d", str(dest_dir)])
+        for bin_name in ("7z", "7za"):
+            if shutil.which(bin_name):
+                cmds.append([bin_name, "x", "-y", f"-o{dest_dir}", str(zip_path)])
+                break
+
+        for cmd in cmds:
+            try:
+                subprocess.run(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=30,
+                    check=False,
+                )
+            except Exception:
+                continue
+
+            # Удаляем любые симлинки / выходы за пределы dest_dir на всякий случай
+            count = 0
+            for root, dirs, files in os.walk(dest_dir):
+                root_p = Path(root)
+                for name in list(dirs) + list(files):
+                    p = root_p / name
+                    if p.is_symlink():
+                        p.unlink(missing_ok=True)
+                        continue
+                    try:
+                        rp = p.resolve()
+                        if rp != dest_resolved and dest_resolved not in rp.parents:
+                            if p.is_dir():
+                                shutil.rmtree(p, ignore_errors=True)
+                            else:
+                                p.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                for fname in files:
+                    if (root_p / fname).is_file():
+                        count += 1
+            if count > 0:
+                return count
+        return 0
+
+    @classmethod
+    def _safe_extract_zip(cls, zip_path: Path, dest_dir: Path) -> None:
+        dest_resolved = dest_dir.resolve()
+        zip_size = zip_path.stat().st_size if zip_path.exists() else 0
+        infolist_count = 0
+        extracted_files = 0
+        zip_error: Optional[Exception] = None
+
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                infolist = zf.infolist()
+                infolist_count = len(infolist)
+                total_size = 0
+                for member in infolist:
+                    total_size += member.file_size
+                    if total_size > 512 * 1024 * 1024:
+                        raise ValueError("Размер распакованного архива превышает 512 МБ.")
+                    rel_name = member.filename.replace("\\", "/").lstrip("/")
+                    if not rel_name or rel_name == ".":
+                        continue
+                    target = (dest_dir / rel_name).resolve()
+                    if target != dest_resolved and dest_resolved not in target.parents:
+                        raise ValueError("Архив содержит небезопасный путь.")
+                    if member.is_dir() or member.filename.endswith(("/", "\\")):
+                        target.mkdir(parents=True, exist_ok=True)
+                    else:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        with zf.open(member, "r") as src, open(target, "wb") as dst:
+                            shutil.copyfileobj(src, dst)
+                        extracted_files += 1
+        except ValueError:
+            raise
+        except Exception as exc:
+            zip_error = exc
+
+        if extracted_files > 0:
+            return
+
+        raw_head = b""
+        pk_local_count = 0
+        if zip_size > 22:
+            try:
+                raw_bytes = zip_path.read_bytes()
+                raw_head = raw_bytes[:16]
+                pk_local_count = raw_bytes.count(b"PK\x03\x04")
+                extracted_files = cls._extract_zip_local_headers_fallback(
+                    raw_bytes, dest_dir
+                )
+            except ValueError:
+                raise
+            except Exception as exc:
+                logger.warning("Local header ZIP fallback failed: %s", exc)
+
+        if extracted_files > 0:
+            logger.info(
+                "Extracted %s file(s) from %s via local ZIP header fallback",
+                extracted_files,
+                zip_path,
+            )
+            return
+
+        if zip_size > 22:
+            extracted_files = cls._extract_zip_cli_fallback(zip_path, dest_dir)
+            if extracted_files > 0:
+                logger.info(
+                    "Extracted %s file(s) from %s via CLI unzip/7z fallback",
+                    extracted_files,
+                    zip_path,
+                )
+                return
+
+        logger.warning(
+            "Empty/unreadable archive %s: size=%s infolist=%s pk0304=%s head=%s zip_err=%s",
+            zip_path,
+            zip_size,
+            infolist_count,
+            pk_local_count,
+            raw_head.hex(),
+            zip_error,
+        )
+        if zip_size <= 64:
+            raise ValueError(
+                f"ZIP-архив пуст (размер файла: {zip_size} байт, 0 записей внутри). "
+                "Архиватор на ПК создал пустой архив (часто бывает при упаковке скрытых папок на Linux). "
+                "На Linux Mint заархивируйте папку через терминал:\n"
+                "zip -r ~/tdata.zip ~/.local/share/TelegramDesktop/tdata\n"
+                "(или для Flatpak: zip -r ~/tdata.zip ~/.var/app/org.telegram.desktop/data/TelegramDesktop/tdata)"
+            )
+        if zip_error is not None:
+            raise ValueError(
+                f"Не удалось прочитать содержимое архива (размер: {zip_size} байт, {zip_error})."
+            )
+        raise ValueError(
+            f"Не удалось извлечь файлы из архива (размер: {zip_size} байт, записей в оглавлении: {infolist_count}, локальных заголовков: {pk_local_count})."
+        )
 
     @staticmethod
     def _unlink_session_files(session_path: Path) -> None:
@@ -2123,8 +2328,22 @@ class TgManager:
     async def convert_tdata_zip_to_session(
         self, zip_path: Path, work_dir: Path, out_session_path: Path
     ) -> dict[str, Any]:
-        if not zipfile.is_zipfile(zip_path):
-            raise ValueError("Отправленный файл не является корректным ZIP-архивом.")
+        zip_size = zip_path.stat().st_size if zip_path.exists() else 0
+        raw_magic = b""
+        if zip_size >= 4:
+            try:
+                with open(zip_path, "rb") as mf:
+                    raw_magic = mf.read(8)
+            except OSError:
+                raw_magic = b""
+
+        looks_like_zip = zipfile.is_zipfile(zip_path) or raw_magic.startswith(
+            (b"PK\x03\x04", b"PK\x05\x06")
+        )
+        if not looks_like_zip:
+            raise ValueError(
+                f"Отправленный файл не является корректным ZIP-архивом (размер: {zip_size} байт)."
+            )
 
         extract_dir = work_dir / "extracted"
         if extract_dir.exists():
