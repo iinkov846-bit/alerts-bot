@@ -51,6 +51,7 @@ from keyboards import (
     auto_setup_kb,
     autoreg_input_kb,
     autoreg_name_kb,
+    autoreg_phone_code_kb,
     autoreg_retry_kb,
     autoreg_vpn_warn_kb,
     back_to_account_kb,
@@ -6636,11 +6637,13 @@ def _format_autoreg_prompt_text(
             "или <b>почту (Email)</b> для авторегистрации:"
         )
 
+    checked_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
     return (
         "🤖 <b>Авторег — авторегистрация аккаунта</b>\n\n"
         f"{ovpn_line}\n"
         f"{ip_line}\n"
-        f"{pool_line}\n\n"
+        f"{pool_line}\n"
+        f"🕒 <i>Обновлено: {checked_at}</i>\n\n"
         "⚠️ <b>Важно:</b> перед регистрацией обязательно подключите ВПН "
         "(или прокси) в той стране, номер которой регистрируете — иначе "
         "<b>аккаунт может быть заблокирован</b>!"
@@ -6666,16 +6669,64 @@ def _format_autoreg_vpn_warning_text(
         proxy_hint = (
             f"\n💡 В вашем пуле найден прокси страны {cc_label} — можете выбрать его кнопкой ниже."
         )
+    checked_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
     return (
         "⚠️ <b>Предупреждение: отсутствует ВПН в стране аккаунта!</b>\n\n"
         f"📱 <b>Номер:</b> <code>{html.escape(phone)}</code> ({cc_label})\n"
         f"🌍 <b>Текущий IP:</b> {ip_info}\n"
-        f"❗ <b>Причина:</b> {vpn_ctx.get('warning_reason')}\n\n"
+        f"❗ <b>Причина:</b> {vpn_ctx.get('warning_reason')}\n"
+        f"🕒 <i>Проверено: {checked_at}</i>\n\n"
         "🚨 <b>Без активного ВПН/прокси в стране создаваемого аккаунта "
         "аккаунт может быть заблокирован Telegram!</b>"
         f"{proxy_hint}\n\n"
         "Подключите OpenVPN / прокси нужной страны и нажмите «Проверить ВПН снова», "
         "либо продолжите на свой риск."
+    )
+
+
+def _format_autoreg_code_prompt(
+    phone: str,
+    info: dict[str, Any],
+    platform: str = "android",
+    notice: str = "",
+) -> str:
+    plat_label = "iOS" if (platform or "android").lower() == "ios" else "Android"
+    delivery = html.escape(str(info.get("delivery") or "Telegram / SMS"))
+    is_app_code = bool(info.get("is_app_code"))
+    next_label = info.get("next_type_label")
+    timeout = info.get("resend_timeout")
+    checked_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
+
+    if is_app_code:
+        if next_label:
+            wait_hint = f" (таймер Telegram: ~{timeout} сек.)" if timeout else ""
+            hint_block = (
+                "\n\n⚠️ <b>Внимание:</b> Telegram отправил код <b>в открытое приложение Telegram, а не по SMS!</b>\n"
+                f"Нажмите «📲 Запросить код ({html.escape(str(next_label))})» ниже{wait_hint} "
+                "или переключите профиль устройства (Android / iOS)."
+            )
+        else:
+            hint_block = (
+                "\n\n⚠️ <b>Внимание:</b> Telegram отправил код <b>в активное приложение Telegram, а не по SMS!</b>\n"
+                "Нажмите «📲 Запросить код» ниже или попробуйте переключить профиль устройства (Android / iOS)."
+            )
+    else:
+        wait_hint = f" (повтор возможен через ~{timeout} сек.)" if timeout else ""
+        hint_block = (
+            f"\n\n⏳ Если код не приходит{wait_hint}, нажмите «📲 Запросить код» ниже "
+            "или переключите профиль устройства (Android / iOS)."
+        )
+
+    prefix = f"{notice}\n\n" if notice else ""
+    return (
+        f"{prefix}"
+        "📩 <b>Запрос кода выполнен</b>\n\n"
+        f"📱 Номер: <code>{html.escape(phone)}</code>\n"
+        f"📲 Устройство: <b>{plat_label}</b>\n"
+        f"📬 Канал доставки: <b>{delivery}</b>\n"
+        f"🕒 <i>Запрос: {checked_at}</i>"
+        f"{hint_block}\n\n"
+        "Введите полученный код (можно через пробел, дефис или словами):"
     )
 
 
@@ -6686,12 +6737,18 @@ async def _begin_autoreg_send_code(
     phone: str,
     proxy_uri: Optional[str] = None,
     preset_email: Optional[str] = None,
+    platform: str = "android",
     edit_target: bool = False,
 ) -> None:
     if user_id in autoreg_busy:
         return
     autoreg_busy.add(user_id)
     try:
+        plat = (platform or "android").strip().lower()
+        if plat not in ("android", "ios"):
+            plat = "android"
+        plat_label = "iOS" if plat == "ios" else "Android"
+
         data = await state.get_data()
         work_dir_raw = data.get("work_dir")
         work_dir = Path(work_dir_raw) if work_dir_raw else (cfg.tmp_dir / f"autoreg_{user_id}_{uuid.uuid4().hex}")
@@ -6701,7 +6758,10 @@ async def _begin_autoreg_send_code(
         client_old = autoreg_clients.pop(user_id, None)
         await _safe_disconnect_autoreg_obj(client_old)
 
-        wait_txt = f"⏳ Подключаюсь к Telegram и запрашиваю код для <code>{html.escape(phone)}</code>..."
+        wait_txt = (
+            f"⏳ Подключаюсь к Telegram ({plat_label}) и запрашиваю код для "
+            f"<code>{html.escape(phone)}</code>..."
+        )
         if edit_target:
             wait_msg = await _safe_edit_autoreg_msg(target_msg, wait_txt)
         else:
@@ -6712,6 +6772,7 @@ async def _begin_autoreg_send_code(
                 temp_session_path=temp_session,
                 phone=phone,
                 proxy_uri=proxy_uri,
+                platform=plat,
             )
         except ValueError as exc:
             await _safe_edit_autoreg_msg(
@@ -6741,8 +6802,15 @@ async def _begin_autoreg_send_code(
             temp_session=str(temp_session),
             phone=phone,
             proxy_uri=proxy_uri,
+            platform=plat,
             api_meta=api_meta,
             phone_code_hash=phone_code_hash,
+            delivery=res.get("delivery"),
+            sent_type_name=res.get("sent_type_name"),
+            is_app_code=bool(res.get("is_app_code")),
+            next_type_name=res.get("next_type_name"),
+            next_type_label=res.get("next_type_label"),
+            resend_timeout=res.get("resend_timeout"),
             is_email_code=is_email_code,
             email_pattern=email_pattern,
             preset_email=preset_email,
@@ -6783,14 +6851,14 @@ async def _begin_autoreg_send_code(
             return
 
         await state.set_state(AutoRegState.waiting_phone_code)
-        delivery = html.escape(str(res.get("delivery") or "Telegram / SMS"))
         await _safe_edit_autoreg_msg(
             wait_msg,
-            f"📩 <b>Запрос кода выполнен</b>\n\n"
-            f"📱 Номер: <code>{html.escape(phone)}</code>\n"
-            f"📬 Канал доставки: <b>{delivery}</b>\n\n"
-            "Введите полученный код (можно через пробел, дефис или словами):",
-            reply_markup=cancel_kb("main"),
+            _format_autoreg_code_prompt(phone, res, platform=plat),
+            reply_markup=autoreg_phone_code_kb(
+                has_resend=True,
+                next_type_label=res.get("next_type_label"),
+                current_platform=plat,
+            ),
         )
     finally:
         autoreg_busy.discard(user_id)
@@ -6820,6 +6888,7 @@ async def cb_autoreg_start(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(work_dir=str(work_dir), preset_email=None)
 
     await callback.answer("Проверяю статус ВПН...")
+    await safe_edit_or_send(callback, "⏳ <b>Проверяю статус ВПН и внешний IP...</b>")
     vpn_ctx = await _collect_autoreg_vpn_context(user_id)
     await safe_edit_or_send(
         callback,
@@ -6840,7 +6909,8 @@ async def cb_autoreg_refresh_input(callback: CallbackQuery, state: FSMContext) -
         work_dir.mkdir(parents=True, exist_ok=True)
         await state.set_state(AutoRegState.waiting_contact)
         await state.update_data(work_dir=str(work_dir))
-    await callback.answer("Статус ВПН обновлён")
+    await callback.answer("Обновляю статус ВПН...")
+    await safe_edit_or_send(callback, "⏳ <b>Обновляю статус ВПН и внешний IP...</b>")
     vpn_ctx = await _collect_autoreg_vpn_context(callback.from_user.id)
     await safe_edit_or_send(
         callback,
@@ -6949,6 +7019,7 @@ async def cb_autoreg_recheck_vpn(callback: CallbackQuery, state: FSMContext) -> 
         return
 
     await callback.answer("Перепроверяю ВПН...")
+    await safe_edit_or_send(callback, "⏳ <b>Перепроверяю ВПН и внешний IP...</b>")
     vpn_ctx = await _collect_autoreg_vpn_context(user_id, target_cc=target_cc)
     await state.update_data(
         matching_proxy_idx=vpn_ctx.get("matching_proxy_idx"),
@@ -6998,13 +7069,18 @@ async def cb_autoreg_use_proxy(callback: CallbackQuery, state: FSMContext) -> No
         return
 
     proxy_uri = pool[int(idx_raw)]
+    proxy_disp = html.escape(format_proxy_display(proxy_uri))
     await callback.answer("Проверяю прокси...")
+    await safe_edit_or_send(
+        callback,
+        f"⏳ <b>Проверяю подключение к Telegram через прокси</b>\n<code>{proxy_disp}</code>...",
+    )
     ok_proxy, proxy_msg = await check_proxy_connectivity(proxy_uri, timeout=5.0)
     if not ok_proxy:
         vpn_ctx = await _collect_autoreg_vpn_context(user_id, target_cc=target_cc)
         await safe_edit_or_send(
             callback,
-            f"❌ <b>Выбранный прокси не отвечает:</b> {html.escape(proxy_msg)}\n\n"
+            f"❌ <b>Выбранный прокси не отвечает</b> (<code>{proxy_disp}</code>): {html.escape(proxy_msg)}\n\n"
             + _format_autoreg_vpn_warning_text(phone, target_cc, vpn_ctx),
             reply_markup=autoreg_vpn_warn_kb(
                 matching_proxy_idx=vpn_ctx.get("matching_proxy_idx"),
@@ -7187,21 +7263,163 @@ async def handle_autoreg_email_code(message: Message, state: FSMContext) -> None
         )
         return
 
+    platform = data.get("platform") or "android"
     await state.update_data(
         phone_code_hash=res["phone_code_hash"],
         email_code=email_code,
+        delivery=res.get("delivery"),
+        sent_type_name=res.get("sent_type_name"),
+        is_app_code=bool(res.get("is_app_code")),
+        next_type_name=res.get("next_type_name"),
+        next_type_label=res.get("next_type_label"),
+        resend_timeout=res.get("resend_timeout"),
         is_email_code=bool(res.get("is_email_code")),
         email_pattern=res.get("email_pattern"),
     )
     await state.set_state(AutoRegState.waiting_phone_code)
-    delivery = html.escape(str(res.get("delivery") or "SMS / Telegram"))
     await _safe_edit_autoreg_msg(
         wait_msg,
-        "✅ <b>Email подтверждён!</b>\n\n"
-        f"📩 Теперь отправлен код на номер <code>{html.escape(phone)}</code>.\n"
-        f"📬 Канал: <b>{delivery}</b>\n\n"
-        "Введите полученный код подтверждения:",
-        reply_markup=cancel_kb("main"),
+        _format_autoreg_code_prompt(
+            phone,
+            res,
+            platform=platform,
+            notice="✅ <b>Email подтверждён!</b>",
+        ),
+        reply_markup=autoreg_phone_code_kb(
+            has_resend=True,
+            next_type_label=res.get("next_type_label"),
+            current_platform=platform,
+        ),
+    )
+
+
+@router.callback_query(F.data == "autoreg:resend_code", AutoRegState.waiting_phone_code)
+async def cb_autoreg_resend_code(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    if user_id in autoreg_busy:
+        await callback.answer("Запрос уже выполняется...")
+        return
+    autoreg_busy.add(user_id)
+    try:
+        client = autoreg_clients.get(user_id)
+        data = await state.get_data()
+        phone = data.get("phone")
+        phone_code_hash = data.get("phone_code_hash")
+        platform = data.get("platform") or "android"
+        if client is None or not phone or not phone_code_hash or callback.message is None:
+            await cleanup_autoreg_client(user_id)
+            await cleanup_fsm_work_dir(state)
+            await state.clear()
+            await callback.answer("Сессия устарела.", show_alert=True)
+            await safe_edit_or_send(
+                callback,
+                "⚠️ Сессия авторегистрации истекла. Запустите заново.",
+                reply_markup=autoreg_retry_kb(),
+            )
+            return
+
+        await callback.answer("Запрашиваю повторную отправку...")
+        wait_msg = await _safe_edit_autoreg_msg(
+            callback.message,
+            f"⏳ <b>Повторно запрашиваю код для <code>{html.escape(phone)}</code>...</b>",
+        )
+        try:
+            res = await tg_manager.autoreg_resend_code(client, phone, phone_code_hash)
+        except ValueError as exc:
+            await _safe_edit_autoreg_msg(
+                wait_msg,
+                _format_autoreg_code_prompt(
+                    phone,
+                    data,
+                    platform=platform,
+                    notice=f"⚠️ <b>Не удалось переотправить код:</b> {html.escape(str(exc))}",
+                ),
+                reply_markup=autoreg_phone_code_kb(
+                    has_resend=True,
+                    next_type_label=data.get("next_type_label"),
+                    current_platform=platform,
+                ),
+            )
+            return
+        except Exception as exc:
+            logger.exception("Error in autoreg_resend_code for user %s", user_id)
+            await _safe_edit_autoreg_msg(
+                wait_msg,
+                f"❌ Ошибка повторного запроса кода: {html.escape(str(exc))}",
+                reply_markup=autoreg_retry_kb(),
+            )
+            return
+
+        await state.update_data(
+            phone_code_hash=res["phone_code_hash"],
+            delivery=res.get("delivery"),
+            sent_type_name=res.get("sent_type_name"),
+            is_app_code=bool(res.get("is_app_code")),
+            next_type_name=res.get("next_type_name"),
+            next_type_label=res.get("next_type_label"),
+            resend_timeout=res.get("resend_timeout"),
+            is_email_code=bool(res.get("is_email_code")),
+            email_pattern=res.get("email_pattern"),
+        )
+        await _safe_edit_autoreg_msg(
+            wait_msg,
+            _format_autoreg_code_prompt(
+                phone,
+                res,
+                platform=platform,
+                notice="🔄 <b>Повторный запрос кода выполнен!</b>",
+            ),
+            reply_markup=autoreg_phone_code_kb(
+                has_resend=True,
+                next_type_label=res.get("next_type_label"),
+                current_platform=platform,
+            ),
+        )
+    finally:
+        autoreg_busy.discard(user_id)
+
+
+@router.callback_query(F.data.startswith("autoreg:switch_api:"), AutoRegState.waiting_phone_code)
+async def cb_autoreg_switch_api(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    if user_id in autoreg_busy:
+        await callback.answer("Запрос уже выполняется...")
+        return
+    raw_plat = (callback.data or "").split(":")[-1].strip().lower()
+    new_platform = "ios" if raw_plat == "ios" else "android"
+    data = await state.get_data()
+    phone = data.get("phone")
+    proxy_uri = data.get("proxy_uri")
+    preset_email = data.get("preset_email")
+    if not phone or callback.message is None:
+        await callback.answer("Сессия устарела.", show_alert=True)
+        await cleanup_autoreg_client(user_id)
+        await cleanup_fsm_work_dir(state)
+        await state.clear()
+        await safe_edit_or_send(
+            callback,
+            "⚠️ Сессия авторегистрации истекла. Запустите заново.",
+            reply_markup=autoreg_retry_kb(),
+        )
+        return
+    await callback.answer(
+        f"Переключаю устройство на {'iOS' if new_platform == 'ios' else 'Android'}..."
+    )
+    await _begin_autoreg_send_code(
+        callback.message,
+        state,
+        user_id,
+        phone=phone,
+        proxy_uri=proxy_uri,
+        preset_email=preset_email,
+        platform=new_platform,
+        edit_target=True,
     )
 
 
@@ -7215,18 +7433,28 @@ async def handle_autoreg_phone_code(message: Message, state: FSMContext) -> None
         return
 
     if not message.text:
+        data = await state.get_data()
         await message.answer(
             "⚠️ Введите код подтверждения текстом.",
-            reply_markup=cancel_kb("main"),
+            reply_markup=autoreg_phone_code_kb(
+                has_resend=True,
+                next_type_label=data.get("next_type_label"),
+                current_platform=data.get("platform") or "android",
+            ),
         )
         return
 
     try:
         code = parse_login_code(message.text)
     except ValueError as exc:
+        data = await state.get_data()
         await message.answer(
             f"⚠️ {html.escape(str(exc))}",
-            reply_markup=cancel_kb("main"),
+            reply_markup=autoreg_phone_code_kb(
+                has_resend=True,
+                next_type_label=data.get("next_type_label"),
+                current_platform=data.get("platform") or "android",
+            ),
         )
         return
 
@@ -7263,7 +7491,11 @@ async def handle_autoreg_phone_code(message: Message, state: FSMContext) -> None
         await _safe_edit_autoreg_msg(
             wait_msg,
             f"❌ {html.escape(str(exc))}",
-            reply_markup=cancel_kb("main"),
+            reply_markup=autoreg_phone_code_kb(
+                has_resend=True,
+                next_type_label=data.get("next_type_label"),
+                current_platform=data.get("platform") or "android",
+            ),
         )
         return
     except Exception as exc:
@@ -8875,15 +9107,21 @@ async def cb_acc_proxy_test(callback: CallbackQuery) -> None:
     if not acc or not acc.get("proxy"):
         await callback.answer("Прокси не привязан.", show_alert=True)
         return
+    proxy_str = str(acc["proxy"])
     await callback.answer("Проверяю прокси...")
-    ok, msg = await check_proxy_connectivity(str(acc["proxy"]))
+    await safe_edit_or_send(
+        callback,
+        f"⏳ <b>Проверяю прокси</b> <code>{html.escape(format_proxy_display(proxy_str))}</code>...",
+    )
+    ok, msg = await check_proxy_connectivity(proxy_str)
     badge = "🟢" if ok else "🔴"
+    ts = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
     await _render_account_proxy(
         callback,
         user_id,
         account_id,
         page,
-        notice=f"{badge} <b>Тест прокси:</b> {html.escape(msg)}",
+        notice=f"{badge} <b>Тест прокси</b> ({ts}): {html.escape(msg)}",
     )
 
 

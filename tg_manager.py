@@ -81,6 +81,7 @@ except ImportError:
     SendVerifyEmailCodeRequest = None  # type: ignore
     VerifyEmailRequest = None  # type: ignore
 from telethon.tl.functions.auth import (
+    ResendCodeRequest,
     ResetAuthorizationsRequest,
     SignInRequest,
     SignUpRequest,
@@ -233,6 +234,33 @@ def generate_desktop_api_dict() -> dict[str, Any]:
     }
 
 
+def generate_mobile_api_dict(platform: str = "android") -> dict[str, Any]:
+    plat = (platform or "android").strip().lower()
+    if plat == "ios":
+        api_cls = getattr(API, "TelegramIOS", None)
+        default_lp = "ios"
+    elif plat in ("android_x", "androidx", "telegramx"):
+        api_cls = getattr(API, "TelegramAndroidX", None)
+        default_lp = "android"
+    else:
+        api_cls = getattr(API, "TelegramAndroid", None)
+        default_lp = "android"
+
+    if api_cls is not None and hasattr(api_cls, "Generate"):
+        api = api_cls.Generate()
+        return {
+            "app_id": int(api.api_id),
+            "app_hash": str(api.api_hash),
+            "device": str(api.device_model),
+            "sdk": str(api.system_version),
+            "app_version": str(api.app_version),
+            "lang_code": str(api.lang_code),
+            "system_lang_code": str(api.system_lang_code),
+            "lang_pack": str(getattr(api, "lang_pack", "") or default_lp),
+        }
+    return generate_desktop_api_dict()
+
+
 def extract_api_params(meta: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     fallback = generate_desktop_api_dict()
     if not meta:
@@ -301,7 +329,11 @@ def _sanitize_client_types(client: TelegramClient, params: dict[str, Any]) -> No
         init_req.system_lang_code = str(
             init_req.system_lang_code or params["system_lang_code"]
         )
-        init_req.lang_pack = str(getattr(init_req, "lang_pack", "") or "")
+        lp = str(params.get("lang_pack") or "").strip()
+        if lp in ("android", "ios"):
+            init_req.lang_pack = lp
+        else:
+            init_req.lang_pack = str(getattr(init_req, "lang_pack", "") or "")
         init_req.lang_code = str(init_req.lang_code or params["lang_code"])
 
 
@@ -3945,10 +3977,22 @@ class TgManager:
                 await self._safe_disconnect(client)
 
     @staticmethod
-    def _describe_sent_code(sent_obj: Any) -> tuple[str, bool, bool, Optional[str]]:
-        """Возвращает (описание канала доставки, needs_email_setup, is_email_code, email_pattern)."""
+    def _describe_sent_code(sent_obj: Any) -> dict[str, Any]:
+        """Разбирает ответ auth.SentCode (тип доставки, next_type, timeout)."""
         sent_type = getattr(sent_obj, "type", None)
         type_name = type(sent_type).__name__ if sent_type is not None else ""
+        next_type = getattr(sent_obj, "next_type", None)
+        next_type_name = type(next_type).__name__ if next_type is not None else None
+        raw_timeout = getattr(sent_obj, "timeout", None)
+        resend_timeout = int(raw_timeout) if raw_timeout is not None else None
+
+        logger.info(
+            "Autoreg SentCode: type=%s next_type=%s timeout=%s",
+            type_name or None,
+            next_type_name,
+            resend_timeout,
+        )
+
         needs_email_setup = bool(
             (SentCodeTypeSetUpEmailRequired is not None and isinstance(sent_type, SentCodeTypeSetUpEmailRequired))
             or "SetUpEmailRequired" in type_name
@@ -3960,19 +4004,41 @@ class TgManager:
         email_pattern = getattr(sent_type, "email_pattern", None)
 
         if needs_email_setup:
-            return "Требуется привязка и подтверждение Email", True, False, None
-        if is_email_code:
+            delivery = "Требуется привязка и подтверждение Email"
+        elif is_email_code:
             pat = f" ({email_pattern})" if email_pattern else ""
-            return f"Email{pat}", False, True, email_pattern
-        if "Sms" in type_name:
-            return "SMS на номер телефона", False, False, None
-        if "App" in type_name:
-            return "Приложение Telegram", False, False, None
-        if "Call" in type_name:
-            return "Звонок / пропущенный вызов", False, False, None
-        if "Fragment" in type_name:
-            return "Fragment", False, False, None
-        return type_name or "Telegram", False, False, None
+            delivery = f"Email{pat}"
+        elif "Sms" in type_name:
+            delivery = "SMS на номер телефона"
+        elif "App" in type_name:
+            delivery = "Приложение Telegram (НЕ SMS)"
+        elif "Call" in type_name:
+            delivery = "Звонок / пропущенный вызов"
+        elif "Fragment" in type_name:
+            delivery = "Fragment"
+        else:
+            delivery = type_name or "Telegram"
+
+        next_type_label: Optional[str] = None
+        if next_type_name:
+            if "Sms" in next_type_name:
+                next_type_label = "SMS"
+            elif "Call" in next_type_name:
+                next_type_label = "Звонок"
+            else:
+                next_type_label = next_type_name
+
+        return {
+            "delivery": delivery,
+            "sent_type_name": type_name,
+            "is_app_code": ("App" in type_name and not is_email_code),
+            "needs_email_setup": needs_email_setup,
+            "is_email_code": is_email_code,
+            "email_pattern": email_pattern,
+            "next_type_name": next_type_name,
+            "next_type_label": next_type_label,
+            "resend_timeout": resend_timeout,
+        }
 
     async def autoreg_start_send_code(
         self,
@@ -3980,16 +4046,17 @@ class TgManager:
         phone: str,
         proxy_uri: Optional[str] = None,
         api_meta: Optional[dict[str, Any]] = None,
+        platform: str = "android",
     ) -> dict[str, Any]:
-        """Создаёт клиент для авторегистрации и отправляет запрос кода подтверждения."""
-        meta = dict(api_meta) if api_meta else generate_desktop_api_dict()
+        """Создаёт мобильный клиент для авторегистрации и отправляет запрос кода подтверждения."""
+        meta = dict(api_meta) if api_meta else generate_mobile_api_dict(platform)
         if proxy_uri:
             meta["proxy"] = proxy_uri
         client = build_client(temp_session_path, meta)
         try:
             await client.connect()
             sent = await client.send_code_request(str(phone))
-            delivery, needs_email_setup, is_email_code, email_pattern = self._describe_sent_code(sent)
+            info = self._describe_sent_code(sent)
             try:
                 client.session.save()
             except Exception:
@@ -3997,11 +4064,9 @@ class TgManager:
             return {
                 "client": client,
                 "api_meta": meta,
+                "platform": platform,
                 "phone_code_hash": str(sent.phone_code_hash),
-                "delivery": delivery,
-                "needs_email_setup": needs_email_setup,
-                "is_email_code": is_email_code,
-                "email_pattern": email_pattern,
+                **info,
             }
         except PhoneNumberInvalidError as exc:
             await self._safe_disconnect(client)
@@ -4016,10 +4081,59 @@ class TgManager:
             ) from exc
         except RPCError as exc:
             await self._safe_disconnect(client)
+            msg_up = str(exc).upper()
+            if "SEND_CODE_UNAVAILABLE" in msg_up:
+                raise ValueError(
+                    "Telegram отклонил отправку SMS/кода (SEND_CODE_UNAVAILABLE). "
+                    "Для новых номеров Telegram часто требует первичную регистрацию через официальное мобильное приложение или другой IP/прокси."
+                ) from exc
             raise ValueError(f"Ошибка Telegram API: {exc}") from exc
         except Exception:
             await self._safe_disconnect(client)
             raise
+
+    async def autoreg_resend_code(
+        self,
+        client: TelegramClient,
+        phone: str,
+        phone_code_hash: str,
+    ) -> dict[str, Any]:
+        """Запрашивает повторную отправку кода (например, переключение с App на SMS через ResendCodeRequest)."""
+        if not client.is_connected():
+            await client.connect()
+        try:
+            sent = await client(
+                ResendCodeRequest(
+                    phone_number=str(phone),
+                    phone_code_hash=str(phone_code_hash),
+                )
+            )
+            info = self._describe_sent_code(sent)
+            new_hash = getattr(sent, "phone_code_hash", None) or phone_code_hash
+            try:
+                client.session.save()
+            except Exception:
+                pass
+            return {
+                "phone_code_hash": str(new_hash),
+                **info,
+            }
+        except FloodWaitError as exc:
+            raise ValueError(
+                f"Рано или слишком часто: повторите запрос кода через {exc.seconds} сек."
+            ) from exc
+        except RPCError as exc:
+            msg_up = str(exc).upper()
+            if "SEND_CODE_UNAVAILABLE" in msg_up:
+                raise ValueError(
+                    "Telegram не разрешил повторную отправку SMS (SEND_CODE_UNAVAILABLE). "
+                    "Попробуйте сменить устройство (Android/iOS) или прокси."
+                ) from exc
+            if "PHONE_CODE_EXPIRED" in msg_up:
+                raise ValueError(
+                    "Срок действия предыдущего запроса истёк. Начните заново или переключите устройство."
+                ) from exc
+            raise ValueError(f"Ошибка повторной отправки кода: {exc}") from exc
 
     async def autoreg_send_email_code(
         self,
@@ -4102,23 +4216,29 @@ class TgManager:
             raise ValueError(f"Ошибка подтверждения Email: {exc}") from exc
 
         new_hash = phone_code_hash
-        delivery = "SMS / Telegram"
-        is_email_code = False
-        email_pattern = None
+        info: dict[str, Any] = {
+            "delivery": "SMS / Telegram",
+            "sent_type_name": "",
+            "is_app_code": False,
+            "needs_email_setup": False,
+            "is_email_code": False,
+            "email_pattern": None,
+            "next_type_name": None,
+            "next_type_label": None,
+            "resend_timeout": None,
+        }
         sent_code = getattr(res, "sent_code", None)
         if sent_code is not None:
             if getattr(sent_code, "phone_code_hash", None):
                 new_hash = str(sent_code.phone_code_hash)
-            delivery, _, is_email_code, email_pattern = self._describe_sent_code(sent_code)
+            info = self._describe_sent_code(sent_code)
         try:
             client.session.save()
         except Exception:
             pass
         return {
             "phone_code_hash": new_hash,
-            "delivery": delivery,
-            "is_email_code": is_email_code,
-            "email_pattern": email_pattern,
+            **info,
         }
 
     async def autoreg_submit_code(

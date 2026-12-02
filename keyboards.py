@@ -1780,3 +1780,39 @@ def autoreg_retry_kb() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
+def autoreg_phone_code_kb(
+    has_resend: bool = True,
+    next_type_label: Optional[str] = None,
+    current_platform: str = "android",
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    if has_resend:
+        lbl = f" ({next_type_label})" if next_type_label else " (SMS / повторно)"
+        builder.row(
+            InlineKeyboardButton(
+                text=f"📲 Запросить код{lbl}",
+                callback_data="autoreg:resend_code",
+            )
+        )
+    if (current_platform or "android").lower() == "ios":
+        builder.row(
+            InlineKeyboardButton(
+                text="🤖 Переотправить как Android",
+                callback_data="autoreg:switch_api:android",
+            )
+        )
+    else:
+        builder.row(
+            InlineKeyboardButton(
+                text="📱 Переотправить как iOS",
+                callback_data="autoreg:switch_api:ios",
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(text="🔙 Другой номер", callback_data="autoreg:start"),
+        InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:main"),
+    )
+    return builder.as_markup()
+
+
+
