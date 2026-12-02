@@ -6624,11 +6624,19 @@ async def _download_and_convert_tdata_item(
     doc = doc_info["doc"]
     fname = Path(str(doc_info.get("file_name") or "tdata.zip")).name or "tdata.zip"
     arc_path = job_dir / fname
-    with open(arc_path, "wb") as zf_out:
-        await asyncio.wait_for(bot.download(doc, destination=zf_out), timeout=60)
-        zf_out.flush()
-    dl_size = arc_path.stat().st_size if arc_path.exists() else 0
     expected_size = getattr(doc, "file_size", None)
+    try:
+        with open(arc_path, "wb") as zf_out:
+            await asyncio.wait_for(bot.download(doc, destination=zf_out), timeout=60)
+            zf_out.flush()
+    except TelegramBadRequest as exc:
+        if "file is too big" in str(exc).lower():
+            raise ValueError(
+                f"Архив {fname} слишком большой для скачивания через Telegram Bot API (лимит 20 МБ из-за кэша user_data/emoji).\n\n"
+                "Откройте папку tdata и отправьте боту без архива только 2 файла: key_datas и файл вида D877F783D5D3EF8Cs (они весят пару килобайт)."
+            ) from exc
+        raise
+    dl_size = arc_path.stat().st_size if arc_path.exists() else 0
     logger.info(
         "Downloaded tdata archive for user %s: name=%s doc_size=%s disk_size=%s",
         user_id,
@@ -6643,11 +6651,11 @@ async def _download_and_convert_tdata_item(
     if dl_size <= 64 and fname.lower().endswith(".zip"):
         tg_sz = expected_size if expected_size is not None else dl_size
         raise ValueError(
-            f"Telegram получил пустой ZIP-архив (размер в Telegram: {tg_sz} байт, скачано: {dl_size} байт, 0 файлов внутри). "
-            "Архиватор на ПК создал пустой файл.\n\n"
-            "Отправьте боту напрямую без архива 2 файла из папки tdata: "
-            "key_datas и файл сессии (16 символов с s на конце, например D877F783D5D3EF8Cs), "
-            "либо упакуйте папку в .tar.gz / .7z."
+            f"Ваш файл {fname} весит {tg_sz} байт — внутри физически 0 файлов (пустой архив, созданный на ПК).\n\n"
+            "На Linux Mint откройте непустую папку tdata "
+            "(для Flatpak: ~/.var/app/org.telegram.desktop/data/TelegramDesktop/tdata, "
+            "обычная установка: ~/.local/share/TelegramDesktop/tdata) "
+            "и перетащите в бот напрямую файлы key_datas и <16 символов>s без архива."
         )
     return await asyncio.wait_for(
         tg_manager.convert_tdata_zip_to_session(arc_path, job_dir, out_session_path),

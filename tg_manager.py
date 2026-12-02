@@ -2230,21 +2230,74 @@ class TgManager:
                 return count
         return 0
 
-    @staticmethod
-    def _safe_extract_tar(tar_path: Path, dest_dir: Path) -> int:
+    _TDATA_SKIP_CACHE_DIRS: set[str] = {
+        "emoji",
+        "dumps",
+        "temp",
+        "webview",
+        "media_cache",
+        "cache",
+        "__macosx",
+    }
+
+    @classmethod
+    def _is_bloat_cache_member(cls, rel_name: str) -> bool:
+        parts = [p.lower() for p in rel_name.replace("\\", "/").split("/") if p]
+        for dir_part in parts[:-1]:
+            if dir_part in cls._TDATA_SKIP_CACHE_DIRS or dir_part.startswith("user_data"):
+                return True
+        return False
+
+    @classmethod
+    def _is_tdata_essential_member(cls, rel_name: str) -> bool:
+        base = rel_name.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        low = base.lower()
+        if low in {
+            "key_datas",
+            "key_data",
+            "key_data0",
+            "key_data1",
+            "settingss",
+            "settings",
+            "usertag",
+            "prefix",
+            "countries",
+        }:
+            return True
+        if re.match(r"^[0-9A-Fa-f]{16}[s01]?$", base):
+            return True
+        if low.endswith((".zip", ".tar.gz", ".tgz", ".tar.xz", ".7z", ".rar")):
+            return True
+        return False
+
+    @classmethod
+    def _safe_extract_tar(
+        cls, tar_path: Path, dest_dir: Path, skip_cache: bool = False
+    ) -> int:
         dest_resolved = dest_dir.resolve()
         extracted_files = 0
         total_size = 0
         with tarfile.open(tar_path, "r:*") as tf:
-            for member in tf.getmembers():
+            members = tf.getmembers()
+            reg_members = [m for m in members if m.isreg()]
+            selective = (
+                skip_cache
+                and len(reg_members) > 50
+                and any(cls._is_tdata_essential_member(m.name) for m in reg_members)
+            )
+            for member in members:
                 if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                    continue
+                rel_name = member.name.replace("\\", "/").lstrip("/")
+                if not rel_name or rel_name == ".":
+                    continue
+                if skip_cache and cls._is_bloat_cache_member(rel_name):
+                    continue
+                if selective and member.isreg() and not cls._is_tdata_essential_member(rel_name):
                     continue
                 total_size += max(0, int(member.size or 0))
                 if total_size > 512 * 1024 * 1024:
                     raise ValueError("Размер распакованного архива превышает 512 МБ.")
-                rel_name = member.name.replace("\\", "/").lstrip("/")
-                if not rel_name or rel_name == ".":
-                    continue
                 target = (dest_dir / rel_name).resolve()
                 if target != dest_resolved and dest_resolved not in target.parents:
                     raise ValueError("Архив содержит небезопасный путь.")
@@ -2260,7 +2313,9 @@ class TgManager:
         return extracted_files
 
     @classmethod
-    def _safe_extract_zip(cls, zip_path: Path, dest_dir: Path) -> None:
+    def _safe_extract_zip(
+        cls, zip_path: Path, dest_dir: Path, skip_cache: bool = False
+    ) -> None:
         dest_resolved = dest_dir.resolve()
         zip_size = zip_path.stat().st_size if zip_path.exists() else 0
         infolist_count = 0
@@ -2271,18 +2326,31 @@ class TgManager:
             with zipfile.ZipFile(zip_path, "r") as zf:
                 infolist = zf.infolist()
                 infolist_count = len(infolist)
+                file_members = [
+                    m for m in infolist if not (m.is_dir() or m.filename.endswith(("/", "\\")))
+                ]
+                selective = (
+                    skip_cache
+                    and len(file_members) > 50
+                    and any(cls._is_tdata_essential_member(m.filename) for m in file_members)
+                )
                 total_size = 0
                 for member in infolist:
-                    total_size += member.file_size
-                    if total_size > 512 * 1024 * 1024:
-                        raise ValueError("Размер распакованного архива превышает 512 МБ.")
                     rel_name = member.filename.replace("\\", "/").lstrip("/")
                     if not rel_name or rel_name == ".":
                         continue
+                    is_dir_entry = member.is_dir() or member.filename.endswith(("/", "\\"))
+                    if skip_cache and cls._is_bloat_cache_member(rel_name):
+                        continue
+                    if selective and not is_dir_entry and not cls._is_tdata_essential_member(rel_name):
+                        continue
+                    total_size += member.file_size
+                    if total_size > 512 * 1024 * 1024:
+                        raise ValueError("Размер распакованного архива превышает 512 МБ.")
                     target = (dest_dir / rel_name).resolve()
                     if target != dest_resolved and dest_resolved not in target.parents:
                         raise ValueError("Архив содержит небезопасный путь.")
-                    if member.is_dir() or member.filename.endswith(("/", "\\")):
+                    if is_dir_entry:
                         target.mkdir(parents=True, exist_ok=True)
                     else:
                         target.parent.mkdir(parents=True, exist_ok=True)
@@ -2341,11 +2409,9 @@ class TgManager:
         )
         if zip_size <= 64:
             raise ValueError(
-                f"В Telegram был отправлен пустой ZIP-архив (размер: {zip_size} байт, 0 файлов внутри). "
-                "Файловый менеджер на ПК создал пустой файл.\n\n"
-                "Отправьте боту напрямую без архива 2 файла из папки tdata: "
-                "key_datas и файл сессии (16 символов, например D877F783D5D3EF8Cs), "
-                "либо упакуйте через .tar.gz / .7z."
+                f"Файл архива весит всего {zip_size} байт (0 файлов внутри — пустой ZIP с компьютера).\n\n"
+                "Откройте на ПК непустую папку tdata (на Linux Mint с Flatpak это ~/.var/app/org.telegram.desktop/data/TelegramDesktop/tdata, иначе ~/.local/share/TelegramDesktop/tdata) "
+                "и отправьте боту напрямую файлы key_datas и <16 символов>s без архива (или сожмите в .tar.gz / рабочий .zip)."
             )
         if zip_error is not None:
             raise ValueError(
@@ -2356,7 +2422,9 @@ class TgManager:
         )
 
     @classmethod
-    def _safe_extract_archive(cls, archive_path: Path, dest_dir: Path) -> None:
+    def _safe_extract_archive(
+        cls, archive_path: Path, dest_dir: Path, skip_cache: bool = False
+    ) -> None:
         size = archive_path.stat().st_size if archive_path.exists() else 0
         if size == 0:
             raise ValueError(
@@ -2389,7 +2457,7 @@ class TgManager:
         if is_tar_ext or (is_tar_sig and not is_zip_sig):
             tar_err: Optional[Exception] = None
             try:
-                cnt = cls._safe_extract_tar(archive_path, dest_dir)
+                cnt = cls._safe_extract_tar(archive_path, dest_dir, skip_cache=skip_cache)
                 if cnt > 0:
                     return
                 raise ValueError(
@@ -2408,7 +2476,7 @@ class TgManager:
             )
 
         if is_zip_sig or low_name.endswith(".zip"):
-            cls._safe_extract_zip(archive_path, dest_dir)
+            cls._safe_extract_zip(archive_path, dest_dir, skip_cache=skip_cache)
             return
 
         if is_7z_or_rar:
@@ -2422,7 +2490,7 @@ class TgManager:
 
         # Fallback: пробуем tar -> zip -> cli
         try:
-            if tarfile.is_tarfile(archive_path) and cls._safe_extract_tar(archive_path, dest_dir) > 0:
+            if tarfile.is_tarfile(archive_path) and cls._safe_extract_tar(archive_path, dest_dir, skip_cache=skip_cache) > 0:
                 return
         except ValueError:
             raise
@@ -2453,7 +2521,7 @@ class TgManager:
             shutil.rmtree(extract_dir, ignore_errors=True)
         extract_dir.mkdir(parents=True, exist_ok=True)
 
-        await asyncio.to_thread(self._safe_extract_archive, zip_path, extract_dir)
+        await asyncio.to_thread(self._safe_extract_archive, zip_path, extract_dir, True)
 
         try:
             tdata_dir = self._find_tdata_dir(extract_dir)
@@ -2472,7 +2540,7 @@ class TgManager:
                 sub = nested_dir / f"arc_{idx}"
                 sub.mkdir(parents=True, exist_ok=True)
                 try:
-                    await asyncio.to_thread(self._safe_extract_archive, nz, sub)
+                    await asyncio.to_thread(self._safe_extract_archive, nz, sub, True)
                 except Exception:
                     continue
             tdata_dir = self._find_tdata_dir(nested_dir)
