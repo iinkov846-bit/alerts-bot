@@ -120,6 +120,72 @@ def retry_action_kb(
     return builder.as_markup()
 
 
+def phone_wait_code_kb(
+    has_resend: bool = True,
+    next_type_label: Optional[str] = None,
+    current_platform: str = "desktop",
+    has_proxy_pool: bool = False,
+    using_proxy: bool = False,
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    if has_resend:
+        lbl = f" ({next_type_label})" if next_type_label else " (SMS / звонок)"
+        builder.row(
+            InlineKeyboardButton(
+                text=f"📲 Запросить код{lbl}",
+                callback_data="add:phone:resend",
+            )
+        )
+    plat = (current_platform or "desktop").strip().lower()
+    switch_btns: list[InlineKeyboardButton] = []
+    if plat != "desktop":
+        switch_btns.append(
+            InlineKeyboardButton(
+                text="🖥 Desktop", callback_data="add:phone:plat:desktop"
+            )
+        )
+    if plat != "android":
+        switch_btns.append(
+            InlineKeyboardButton(
+                text="🤖 Android", callback_data="add:phone:plat:android"
+            )
+        )
+    if plat != "ios":
+        switch_btns.append(
+            InlineKeyboardButton(
+                text="📱 iOS", callback_data="add:phone:plat:ios"
+            )
+        )
+    if switch_btns:
+        builder.row(*switch_btns)
+    if using_proxy:
+        proxy_btns = []
+        if has_proxy_pool:
+            proxy_btns.append(
+                InlineKeyboardButton(
+                    text="🔄 Другой прокси", callback_data="add:phone:next_proxy"
+                )
+            )
+        proxy_btns.append(
+            InlineKeyboardButton(
+                text="🌐 Без прокси", callback_data="add:phone:no_proxy"
+            )
+        )
+        builder.row(*proxy_btns)
+    elif has_proxy_pool:
+        builder.row(
+            InlineKeyboardButton(
+                text="🌐 Запросить через прокси из пула",
+                callback_data="add:phone:next_proxy",
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(text="🔙 Другой номер", callback_data="add:phone"),
+        InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:add"),
+    )
+    return builder.as_markup()
+
+
 def _plural_acc_word(n: int) -> str:
     if 11 <= n % 100 <= 19:
         return "аккаунтов"

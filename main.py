@@ -72,6 +72,7 @@ from keyboards import (
     monitor_settings_kb,
     new_password_kb,
     pack_account_kb,
+    phone_wait_code_kb,
     privacy_settings_kb,
     profile_edit_kb,
     proxy_pool_kb,
@@ -4572,6 +4573,191 @@ async def cb_menu_add(callback: CallbackQuery, state: FSMContext) -> None:
 # --- Способ 1: По номеру телефона и коду ---
 
 
+def _phone_platform_label(platform: str) -> str:
+    p = (platform or "desktop").strip().lower()
+    if p == "android":
+        return "Android"
+    if p == "ios":
+        return "iOS"
+    return "Telegram Desktop"
+
+
+def _format_phone_code_prompt(
+    phone: str,
+    res: dict[str, Any],
+    platform: str = "desktop",
+    proxy_uri: Optional[str] = None,
+    notice: str = "",
+) -> str:
+    plat_label = html.escape(_phone_platform_label(platform))
+    delivery = html.escape(str(res.get("delivery") or "Telegram / SMS"))
+    is_app_code = bool(res.get("is_app_code"))
+    sms_blocked = bool(res.get("sms_possibly_blocked"))
+    needs_email = bool(res.get("needs_email_setup"))
+    next_lbl = res.get("next_type_label")
+    timeout = res.get("resend_timeout")
+
+    proxy_line = (
+        f"🌐 Подключение: <code>{html.escape(format_proxy_display(proxy_uri))}</code>"
+        if proxy_uri
+        else "🌐 Подключение: <b>Прямое (IP сервера)</b>"
+    )
+
+    extra_notes: list[str] = []
+    if needs_email:
+        extra_notes.append(
+            "\n\n⚠️ <b>Требуется привязка Email:</b> Telegram требует привязать Email к этому аккаунту. "
+            "Откройте официальное приложение Telegram на телефоне, выполните вход/привязку Email, или переключите профиль / прокси."
+        )
+    elif is_app_code:
+        hint = (
+            f" (таймер ~{int(timeout)} сек.)" if timeout else ""
+        )
+        next_str = f" ({html.escape(str(next_lbl))})" if next_lbl else ""
+        extra_notes.append(
+            "\n\n💡 <b>Код отправлен в открытую сессию Telegram</b> (чат от <b>Telegram / 777000</b>), а не по SMS.\n"
+            f"Если доступа к другому устройству нет — нажмите «📲 Запросить код{next_str}» ниже{hint}."
+        )
+    elif sms_blocked:
+        extra_notes.append(
+            "\n\n🚨 <b>Внимание (next_type=None):</b> Telegram вернул статус <code>SentCodeTypeSms</code> без таймера и резервного канала.\n"
+            "С прямого IP сервера / профиля Desktop Telegram часто не доставляет реальное SMS.\n"
+            "• Попробуйте переключить профиль (<b>🤖 Android</b> / <b>📱 iOS</b>) или нажмите «🌐 Запросить через прокси из пула».\n"
+            "• Также можно войти по <b>📷 QR-коду</b>, если аккаунт открыт на другом устройстве."
+        )
+    elif next_lbl or timeout:
+        parts: list[str] = []
+        if next_lbl:
+            parts.append(f"резервный канал: <b>{html.escape(str(next_lbl))}</b>")
+        if timeout:
+            parts.append(f"таймер: <b>{int(timeout)} сек.</b>")
+        extra_notes.append(f"\n\nℹ️ {', '.join(parts)}")
+
+    prefix = f"{notice}\n\n" if notice else ""
+    return (
+        f"{prefix}"
+        "📩 <b>Запрос кода подтверждения выполнен</b>\n\n"
+        f"📱 Номер: <code>{html.escape(phone)}</code>\n"
+        f"🧩 Профиль: <b>{plat_label}</b>\n"
+        f"{proxy_line}\n"
+        f"📡 Канал доставки: <b>{delivery}</b>"
+        f"{''.join(extra_notes)}\n\n"
+        "Введите код (можно через пробел, дефис или словами, например: <code>1 2 3 4 5</code>):"
+    )
+
+
+async def _send_phone_code_step(
+    target_msg: Message,
+    state: FSMContext,
+    user_id: int,
+    phone: str,
+    platform: str = "desktop",
+    proxy_uri: Optional[str] = None,
+    proxy_idx: int = -1,
+    notice: str = "",
+) -> None:
+    data = await state.get_data()
+    work_dir = Path(data["work_dir"])
+    work_dir.mkdir(parents=True, exist_ok=True)
+    temp_session = work_dir / f"login_{uuid.uuid4().hex[:8]}.session"
+
+    settings = storage.get_user_settings(user_id)
+    proxy_pool = list(settings.get("proxy_pool") or [])
+
+    plat_label = _phone_platform_label(platform)
+    via_proxy = (
+        f"\n🌐 Через прокси <code>{html.escape(format_proxy_display(proxy_uri))}</code>..."
+        if proxy_uri
+        else ""
+    )
+    await target_msg.edit_text(
+        f"⏳ Отправляю запрос кода ({html.escape(plat_label)}) на <code>{html.escape(phone)}</code>...{via_proxy}"
+    )
+
+    try:
+        res = await tg_manager.send_phone_code(
+            temp_session,
+            phone,
+            proxy_uri=proxy_uri,
+            platform=platform,
+        )
+    except ValueError as exc:
+        await target_msg.edit_text(
+            f"❌ {html.escape(str(exc))}\n\nПопробуйте другой профиль, прокси или номер.",
+            reply_markup=phone_wait_code_kb(
+                has_resend=False,
+                current_platform=platform,
+                has_proxy_pool=bool(proxy_pool),
+                using_proxy=bool(proxy_uri),
+            ),
+        )
+        await state.update_data(
+            phone=phone,
+            platform=platform,
+            proxy_uri=proxy_uri,
+            proxy_idx=proxy_idx,
+        )
+        await state.set_state(AddAccountPhoneState.waiting_code)
+        return
+    except Exception as exc:
+        logger.exception("Error in send_phone_code for user %s", user_id)
+        await target_msg.edit_text(
+            f"❌ Ошибка соединения с Telegram: {html.escape(str(exc))}",
+            reply_markup=phone_wait_code_kb(
+                has_resend=False,
+                current_platform=platform,
+                has_proxy_pool=bool(proxy_pool),
+                using_proxy=bool(proxy_uri),
+            ),
+        )
+        await state.update_data(
+            phone=phone,
+            platform=platform,
+            proxy_uri=proxy_uri,
+            proxy_idx=proxy_idx,
+        )
+        await state.set_state(AddAccountPhoneState.waiting_code)
+        return
+
+    await state.update_data(
+        phone=phone,
+        phone_code_hash=res["phone_code_hash"],
+        api_meta=res["api_meta"],
+        temp_session=str(temp_session),
+        platform=platform,
+        proxy_uri=proxy_uri,
+        proxy_idx=proxy_idx,
+        last_sent_info={
+            k: res.get(k)
+            for k in (
+                "delivery",
+                "is_app_code",
+                "sms_possibly_blocked",
+                "needs_email_setup",
+                "next_type_label",
+                "resend_timeout",
+            )
+        },
+    )
+    await state.set_state(AddAccountPhoneState.waiting_code)
+    await target_msg.edit_text(
+        _format_phone_code_prompt(
+            phone,
+            res,
+            platform=platform,
+            proxy_uri=proxy_uri,
+            notice=notice,
+        ),
+        reply_markup=phone_wait_code_kb(
+            has_resend=True,
+            next_type_label=res.get("next_type_label"),
+            current_platform=platform,
+            has_proxy_pool=bool(proxy_pool),
+            using_proxy=bool(proxy_uri),
+        ),
+    )
+
+
 @router.callback_query(F.data == "add:phone")
 async def cb_add_phone(callback: CallbackQuery, state: FSMContext) -> None:
     lic = await check_user_access_cb(callback)
@@ -4624,39 +4810,254 @@ async def handle_phone_input(message: Message, state: FSMContext) -> None:
         )
         return
 
-    data = await state.get_data()
-    work_dir = Path(data["work_dir"])
-    work_dir.mkdir(parents=True, exist_ok=True)
-    temp_session = work_dir / "login.session"
+    user_id = message.from_user.id
+    settings = storage.get_user_settings(user_id)
+    proxy_pool = list(settings.get("proxy_pool") or [])
+    proxy_geo = dict(settings.get("proxy_geo") or {})
+
+    chosen_proxy: Optional[str] = None
+    chosen_idx = -1
+    phone_cc = extract_country_code_from_geo(infer_phone_country(phone))
+    if phone_cc and proxy_pool:
+        for idx, p_uri in enumerate(proxy_pool):
+            if extract_country_code_from_geo(proxy_geo.get(p_uri)) == phone_cc:
+                ok, _ = await check_proxy_connectivity(p_uri, timeout=4.0)
+                if ok:
+                    chosen_proxy = p_uri
+                    chosen_idx = idx
+                    break
 
     wait_msg = await message.answer("⏳ Отправляю запрос кода подтверждения...")
+    await _send_phone_code_step(
+        wait_msg,
+        state,
+        user_id,
+        phone=phone,
+        platform="desktop",
+        proxy_uri=chosen_proxy,
+        proxy_idx=chosen_idx,
+        notice=(
+            f"🌐 Автоматически выбран прокси страны {country_code_to_flag(phone_cc)} {phone_cc}."
+            if chosen_proxy and phone_cc
+            else ""
+        ),
+    )
+
+
+@router.callback_query(F.data == "add:phone:resend", AddAccountPhoneState.waiting_code)
+async def cb_add_phone_resend(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None or not callback.message:
+        return
+    user_id = callback.from_user.id
+    data = await state.get_data()
+    phone = data.get("phone")
+    phone_code_hash = data.get("phone_code_hash")
+    api_meta = data.get("api_meta")
+    temp_session_raw = data.get("temp_session")
+    plat = str(data.get("platform") or "desktop")
+    proxy_uri = data.get("proxy_uri")
+    settings = storage.get_user_settings(user_id)
+    proxy_pool = list(settings.get("proxy_pool") or [])
+
+    if not phone or not phone_code_hash or not api_meta or not temp_session_raw:
+        await callback.answer("Сессия устарела. Введите номер заново.", show_alert=True)
+        await cb_add_phone(callback, state)
+        return
+
+    await callback.answer("Запрашиваю повторную отправку...")
+    await callback.message.edit_text(
+        f"⏳ Повторно запрашиваю код для <code>{html.escape(phone)}</code>..."
+    )
     try:
-        res = await tg_manager.send_phone_code(temp_session, phone)
+        res = await tg_manager.resend_phone_code(
+            Path(temp_session_raw), api_meta, phone, phone_code_hash
+        )
     except ValueError as exc:
-        await wait_msg.edit_text(
-            f"❌ {html.escape(str(exc))}\n\nВведите другой номер или отмените операцию.",
-            reply_markup=cancel_kb("add"),
+        prev = dict(data.get("last_sent_info") or {})
+        await callback.message.edit_text(
+            _format_phone_code_prompt(
+                phone,
+                prev,
+                platform=plat,
+                proxy_uri=proxy_uri,
+                notice=f"⚠️ <b>Не удалось переотправить код:</b> {html.escape(str(exc))}",
+            ),
+            reply_markup=phone_wait_code_kb(
+                has_resend=True,
+                next_type_label=prev.get("next_type_label"),
+                current_platform=plat,
+                has_proxy_pool=bool(proxy_pool),
+                using_proxy=bool(proxy_uri),
+            ),
         )
         return
     except Exception as exc:
-        logger.exception("Error in send_phone_code for user %s", message.from_user.id)
-        await wait_msg.edit_text(
-            f"❌ Ошибка соединения с Telegram: {html.escape(str(exc))}",
-            reply_markup=cancel_kb("add"),
+        logger.exception("Error in resend_phone_code for user %s", user_id)
+        prev = dict(data.get("last_sent_info") or {})
+        await callback.message.edit_text(
+            _format_phone_code_prompt(
+                phone,
+                prev,
+                platform=plat,
+                proxy_uri=proxy_uri,
+                notice=f"❌ <b>Ошибка повторного запроса:</b> {html.escape(str(exc))}",
+            ),
+            reply_markup=phone_wait_code_kb(
+                has_resend=True,
+                next_type_label=prev.get("next_type_label"),
+                current_platform=plat,
+                has_proxy_pool=bool(proxy_pool),
+                using_proxy=bool(proxy_uri),
+            ),
         )
         return
 
     await state.update_data(
-        phone=phone,
         phone_code_hash=res["phone_code_hash"],
-        api_meta=res["api_meta"],
-        temp_session=str(temp_session),
+        last_sent_info={
+            k: res.get(k)
+            for k in (
+                "delivery",
+                "is_app_code",
+                "sms_possibly_blocked",
+                "needs_email_setup",
+                "next_type_label",
+                "resend_timeout",
+            )
+        },
     )
-    await state.set_state(AddAccountPhoneState.waiting_code)
-    await wait_msg.edit_text(
-        f"📩 Код подтверждения отправлен на номер <code>{html.escape(phone)}</code>.\n\n"
-        "Введите код (можно через пробел, дефис или словами, например: <code>1 2 3 4 5</code> или <code>один два три четыре пять</code>):",
-        reply_markup=cancel_kb("add"),
+    await callback.message.edit_text(
+        _format_phone_code_prompt(
+            phone,
+            res,
+            platform=plat,
+            proxy_uri=proxy_uri,
+            notice="🔄 <b>Повторный запрос кода выполнен!</b>",
+        ),
+        reply_markup=phone_wait_code_kb(
+            has_resend=True,
+            next_type_label=res.get("next_type_label"),
+            current_platform=plat,
+            has_proxy_pool=bool(proxy_pool),
+            using_proxy=bool(proxy_uri),
+        ),
+    )
+
+
+@router.callback_query(
+    F.data.startswith("add:phone:plat:"), AddAccountPhoneState.waiting_code
+)
+async def cb_add_phone_platform(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None or not callback.message:
+        return
+    new_plat = (callback.data or "").split(":")[-1].strip().lower()
+    if new_plat not in ("desktop", "android", "ios"):
+        new_plat = "desktop"
+    data = await state.get_data()
+    phone = data.get("phone")
+    if not phone:
+        await callback.answer("Сессия устарела.", show_alert=True)
+        await cb_add_phone(callback, state)
+        return
+    await callback.answer(f"Переключаю профиль на {_phone_platform_label(new_plat)}...")
+    await _send_phone_code_step(
+        callback.message,
+        state,
+        callback.from_user.id,
+        phone=phone,
+        platform=new_plat,
+        proxy_uri=data.get("proxy_uri"),
+        proxy_idx=int(data.get("proxy_idx", -1)),
+    )
+
+
+@router.callback_query(F.data == "add:phone:next_proxy", AddAccountPhoneState.waiting_code)
+async def cb_add_phone_next_proxy(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None or not callback.message:
+        return
+    user_id = callback.from_user.id
+    data = await state.get_data()
+    phone = data.get("phone")
+    if not phone:
+        await callback.answer("Сессия устарела.", show_alert=True)
+        await cb_add_phone(callback, state)
+        return
+
+    settings = storage.get_user_settings(user_id)
+    proxy_pool = list(settings.get("proxy_pool") or [])
+    if not proxy_pool:
+        await callback.answer("Прокси-пул пуст. Добавьте прокси в настройках.", show_alert=True)
+        return
+
+    start_idx = (int(data.get("proxy_idx", -1)) + 1) % len(proxy_pool)
+    chosen_proxy: Optional[str] = None
+    chosen_idx = start_idx
+    await callback.answer("Ищу рабочий прокси в пуле...")
+    for offset in range(len(proxy_pool)):
+        idx = (start_idx + offset) % len(proxy_pool)
+        candidate = proxy_pool[idx]
+        ok, _ = await check_proxy_connectivity(candidate, timeout=4.5)
+        if ok:
+            chosen_proxy = candidate
+            chosen_idx = idx
+            break
+
+    if not chosen_proxy:
+        prev = dict(data.get("last_sent_info") or {})
+        plat = str(data.get("platform") or "desktop")
+        cur_proxy = data.get("proxy_uri")
+        await callback.message.edit_text(
+            _format_phone_code_prompt(
+                phone,
+                prev,
+                platform=plat,
+                proxy_uri=cur_proxy,
+                notice="⚠️ <b>Ни один прокси из пула не ответил.</b> Проверьте прокси в настройках.",
+            ),
+            reply_markup=phone_wait_code_kb(
+                has_resend=bool(data.get("phone_code_hash")),
+                next_type_label=prev.get("next_type_label"),
+                current_platform=plat,
+                has_proxy_pool=bool(proxy_pool),
+                using_proxy=bool(cur_proxy),
+            ),
+        )
+        return
+
+    await _send_phone_code_step(
+        callback.message,
+        state,
+        user_id,
+        phone=phone,
+        platform=str(data.get("platform") or "desktop"),
+        proxy_uri=chosen_proxy,
+        proxy_idx=chosen_idx,
+    )
+
+
+@router.callback_query(F.data == "add:phone:no_proxy", AddAccountPhoneState.waiting_code)
+async def cb_add_phone_no_proxy(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None or not callback.message:
+        return
+    data = await state.get_data()
+    phone = data.get("phone")
+    if not phone:
+        await callback.answer("Сессия устарела.", show_alert=True)
+        await cb_add_phone(callback, state)
+        return
+    await callback.answer("Переключаю на прямое соединение...")
+    await _send_phone_code_step(
+        callback.message,
+        state,
+        callback.from_user.id,
+        phone=phone,
+        platform=str(data.get("platform") or "desktop"),
+        proxy_uri=None,
+        proxy_idx=-1,
     )
 
 
@@ -4668,9 +5069,23 @@ async def handle_code_input(message: Message, state: FSMContext) -> None:
         await state.clear()
         return
 
+    data = await state.get_data()
+    plat = str(data.get("platform") or "desktop")
+    proxy_uri = data.get("proxy_uri")
+    settings = storage.get_user_settings(message.from_user.id)
+    proxy_pool = list(settings.get("proxy_pool") or [])
+    prev = dict(data.get("last_sent_info") or {})
+    wait_kb = phone_wait_code_kb(
+        has_resend=bool(data.get("phone_code_hash")),
+        next_type_label=prev.get("next_type_label"),
+        current_platform=plat,
+        has_proxy_pool=bool(proxy_pool),
+        using_proxy=bool(proxy_uri),
+    )
+
     if not message.text:
         await message.answer(
-            "⚠️ Отправьте код подтверждения текстом.", reply_markup=cancel_kb("add")
+            "⚠️ Отправьте код подтверждения текстом.", reply_markup=wait_kb
         )
         return
 
@@ -4678,15 +5093,21 @@ async def handle_code_input(message: Message, state: FSMContext) -> None:
         code = parse_login_code(message.text)
     except ValueError as exc:
         await message.answer(
-            f"⚠️ {html.escape(str(exc))}", reply_markup=cancel_kb("add")
+            f"⚠️ {html.escape(str(exc))}", reply_markup=wait_kb
         )
         return
 
-    data = await state.get_data()
-    temp_session = Path(data["temp_session"])
-    api_meta = data["api_meta"]
-    phone = data["phone"]
-    phone_code_hash = data["phone_code_hash"]
+    temp_session_raw = data.get("temp_session")
+    api_meta = data.get("api_meta")
+    phone = data.get("phone")
+    phone_code_hash = data.get("phone_code_hash")
+    if not temp_session_raw or not api_meta or not phone or not phone_code_hash:
+        await message.answer(
+            "⚠️ Сессия входа устарела. Нажмите «Другой номер», чтобы запросить код заново.",
+            reply_markup=wait_kb,
+        )
+        return
+    temp_session = Path(temp_session_raw)
 
     wait_msg = await message.answer("⏳ Проверяю код...")
     try:
@@ -4695,14 +5116,14 @@ async def handle_code_input(message: Message, state: FSMContext) -> None:
         )
     except ValueError as exc:
         await wait_msg.edit_text(
-            f"❌ {html.escape(str(exc))}", reply_markup=cancel_kb("add")
+            f"❌ {html.escape(str(exc))}", reply_markup=wait_kb
         )
         return
     except Exception as exc:
         logger.exception("Error in sign_in_with_code for user %s", message.from_user.id)
         await wait_msg.edit_text(
             f"❌ Ошибка авторизации: {html.escape(str(exc))}",
-            reply_markup=cancel_kb("add"),
+            reply_markup=wait_kb,
         )
         return
 

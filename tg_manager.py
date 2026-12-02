@@ -1,6 +1,7 @@
 import asyncio
 import csv
 import hashlib
+import inspect
 import io
 import ipaddress
 import json
@@ -47,6 +48,14 @@ from telethon.errors import (
     UsernameNotModifiedError,
     UsernameOccupiedError,
 )
+try:
+    from telethon.errors import PhoneMigrateError  # type: ignore
+except ImportError:
+    PhoneMigrateError = None  # type: ignore
+try:
+    from telethon.errors import PhoneNumberUnoccupiedError  # type: ignore
+except ImportError:
+    PhoneNumberUnoccupiedError = None  # type: ignore
 from telethon.password import compute_check
 from telethon.sessions import SQLiteSession, StringSession
 from telethon.tl.functions.account import (
@@ -63,7 +72,12 @@ from telethon.tl.functions.account import (
     UpdateStatusRequest,
     UpdateUsernameRequest,
 )
-from telethon.tl.functions.auth import ResetAuthorizationsRequest
+from telethon.tl.functions.auth import (
+    ResendCodeRequest,
+    ResetAuthorizationsRequest,
+    SendCodeRequest,
+    SignInRequest,
+)
 from telethon.tl.functions.contacts import (
     DeleteContactsRequest,
     GetContactsRequest,
@@ -89,6 +103,20 @@ from telethon.tl.types import (
     PrivacyValueDisallowAll,
     User,
 )
+try:
+    from telethon.tl.types import CodeSettings  # type: ignore
+except ImportError:
+    CodeSettings = None  # type: ignore
+try:
+    from telethon.tl.types.auth import (  # type: ignore
+        AuthorizationSignUpRequired,
+        SentCodeTypeEmailCode,
+        SentCodeTypeSetUpEmailRequired,
+    )
+except ImportError:
+    AuthorizationSignUpRequired = None  # type: ignore
+    SentCodeTypeEmailCode = None  # type: ignore
+    SentCodeTypeSetUpEmailRequired = None  # type: ignore
 from telethon.tl.types.account import PasswordInputSettings
 
 try:
@@ -189,6 +217,32 @@ def generate_desktop_api_dict() -> dict[str, Any]:
     }
 
 
+def generate_api_dict_for_platform(platform: str = "desktop") -> dict[str, Any]:
+    plat = (platform or "desktop").strip().lower()
+    if plat == "android":
+        api_cls = getattr(API, "TelegramAndroid", None)
+        default_lp = "android"
+    elif plat == "ios":
+        api_cls = getattr(API, "TelegramIOS", None)
+        default_lp = "ios"
+    else:
+        return generate_desktop_api_dict()
+
+    if api_cls is not None and hasattr(api_cls, "Generate"):
+        api = api_cls.Generate()
+        return {
+            "app_id": int(api.api_id),
+            "app_hash": str(api.api_hash),
+            "device": str(api.device_model),
+            "sdk": str(api.system_version),
+            "app_version": str(api.app_version),
+            "lang_code": str(api.lang_code),
+            "system_lang_code": str(api.system_lang_code),
+            "lang_pack": str(getattr(api, "lang_pack", "") or default_lp),
+        }
+    return generate_desktop_api_dict()
+
+
 def extract_api_params(meta: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     fallback = generate_desktop_api_dict()
     if not meta:
@@ -257,7 +311,11 @@ def _sanitize_client_types(client: TelegramClient, params: dict[str, Any]) -> No
         init_req.system_lang_code = str(
             init_req.system_lang_code or params["system_lang_code"]
         )
-        init_req.lang_pack = str(getattr(init_req, "lang_pack", "") or "")
+        lp = str(params.get("lang_pack") or "").strip().lower()
+        if lp in ("android", "ios"):
+            init_req.lang_pack = lp
+        else:
+            init_req.lang_pack = str(getattr(init_req, "lang_pack", "") or "")
         init_req.lang_code = str(init_req.lang_code or params["lang_code"])
 
 
@@ -889,15 +947,165 @@ class TgManager:
     def __init__(self, lock_manager: AccountLockManager) -> None:
         self.lock_manager = lock_manager
 
-    async def send_phone_code(self, temp_session_path: Path, phone: str) -> dict[str, Any]:
-        api_meta = generate_desktop_api_dict()
+    @staticmethod
+    def _describe_phone_sent_code(
+        sent_obj: Any,
+        api_meta: Optional[dict[str, Any]] = None,
+        proxy_uri: Optional[str] = None,
+    ) -> dict[str, Any]:
+        sent_type = getattr(sent_obj, "type", None)
+        type_name = type(sent_type).__name__ if sent_type is not None else ""
+        next_type = getattr(sent_obj, "next_type", None)
+        next_type_name = type(next_type).__name__ if next_type is not None else None
+        raw_timeout = getattr(sent_obj, "timeout", None)
+        resend_timeout = int(raw_timeout) if raw_timeout is not None else None
+
+        logger.info(
+            "PhoneLogin SentCode: type=%s next_type=%s timeout=%s api_id=%s proxy=%s",
+            type_name or None,
+            next_type_name,
+            resend_timeout,
+            (api_meta or {}).get("app_id"),
+            bool(proxy_uri or (api_meta or {}).get("proxy")),
+        )
+
+        needs_email_setup = bool(
+            (
+                SentCodeTypeSetUpEmailRequired is not None
+                and isinstance(sent_type, SentCodeTypeSetUpEmailRequired)
+            )
+            or "SetUpEmailRequired" in type_name
+        )
+        is_email_code = bool(
+            (
+                SentCodeTypeEmailCode is not None
+                and isinstance(sent_type, SentCodeTypeEmailCode)
+            )
+            or "EmailCode" in type_name
+        )
+        email_pattern = getattr(sent_type, "email_pattern", None)
+
+        if needs_email_setup:
+            delivery = "Требуется привязка Email"
+        elif is_email_code:
+            pat = f" ({email_pattern})" if email_pattern else ""
+            delivery = f"Email{pat}"
+        elif "Sms" in type_name:
+            delivery = "SMS на номер телефона"
+        elif "App" in type_name:
+            delivery = "Приложение Telegram (чат 777000, НЕ SMS)"
+        elif "Call" in type_name:
+            delivery = "Звонок / пропущенный вызов"
+        elif "Fragment" in type_name:
+            delivery = "Fragment"
+        else:
+            delivery = type_name or "Telegram"
+
+        next_type_label: Optional[str] = None
+        if next_type_name:
+            if "Sms" in next_type_name:
+                next_type_label = "SMS"
+            elif "Call" in next_type_name:
+                next_type_label = "Звонок"
+            else:
+                next_type_label = next_type_name
+
+        sms_possibly_blocked = bool(
+            "Sms" in type_name and next_type_name is None and resend_timeout is None
+        )
+
+        return {
+            "delivery": delivery,
+            "sent_type_name": type_name,
+            "is_app_code": ("App" in type_name and not is_email_code),
+            "sms_possibly_blocked": sms_possibly_blocked,
+            "needs_email_setup": needs_email_setup,
+            "is_email_code": is_email_code,
+            "email_pattern": email_pattern,
+            "next_type_name": next_type_name,
+            "next_type_label": next_type_label,
+            "resend_timeout": resend_timeout,
+        }
+
+    @staticmethod
+    def _build_phone_code_settings() -> Any:
+        if CodeSettings is None:
+            return None
+        kwargs: dict[str, Any] = {}
+        try:
+            sig = inspect.signature(CodeSettings.__init__)
+            params = sig.parameters
+            for flag in (
+                "allow_flashcall",
+                "current_number",
+                "allow_app_hash",
+                "allow_missed_call",
+            ):
+                if flag in params:
+                    kwargs[flag] = True
+            if "allow_firebase" in params:
+                kwargs["allow_firebase"] = False
+        except Exception:
+            pass
+        return CodeSettings(**kwargs)
+
+    async def _send_phone_code_req(
+        self,
+        client: TelegramClient,
+        phone: str,
+        api_meta: dict[str, Any],
+    ) -> Any:
+        settings = self._build_phone_code_settings()
+        if settings is None:
+            return await client.send_code_request(str(phone))
+        req = SendCodeRequest(
+            phone_number=str(phone),
+            api_id=int(api_meta["app_id"]),
+            api_hash=str(api_meta["app_hash"]),
+            settings=settings,
+        )
+        for _ in range(3):
+            try:
+                return await client(req)
+            except RPCError as exc:
+                is_migrate = (
+                    (PhoneMigrateError is not None and isinstance(exc, PhoneMigrateError))
+                    or "PHONE_MIGRATE" in str(exc).upper()
+                )
+                new_dc = getattr(exc, "new_dc", None)
+                if is_migrate and new_dc:
+                    await client._switch_dc(int(new_dc))
+                    continue
+                raise
+        return await client.send_code_request(str(phone))
+
+    async def send_phone_code(
+        self,
+        temp_session_path: Path,
+        phone: str,
+        proxy_uri: Optional[str] = None,
+        platform: str = "desktop",
+    ) -> dict[str, Any]:
+        api_meta = generate_api_dict_for_platform(platform)
+        if proxy_uri:
+            api_meta["proxy"] = proxy_uri
         client = build_client(temp_session_path, api_meta)
         try:
             await client.connect()
-            sent = await client.send_code_request(str(phone))
+            sent = await self._send_phone_code_req(client, str(phone), api_meta)
+            info = self._describe_phone_sent_code(
+                sent, api_meta=api_meta, proxy_uri=proxy_uri
+            )
+            try:
+                client.session.save()
+            except Exception:
+                pass
             return {
-                "phone_code_hash": sent.phone_code_hash,
+                "phone_code_hash": str(sent.phone_code_hash),
                 "api_meta": api_meta,
+                "platform": platform,
+                "proxy_uri": proxy_uri,
+                **info,
             }
         except PhoneNumberInvalidError as exc:
             raise ValueError("Неверный номер телефона. Проверьте формат и код страны.") from exc
@@ -907,8 +1115,63 @@ class TgManager:
             raise ValueError(
                 f"Слишком много попыток входа. Повторите через {exc.seconds} сек."
             ) from exc
+        except RPCError as exc:
+            msg_up = str(exc).upper()
+            if "SEND_CODE_UNAVAILABLE" in msg_up:
+                raise ValueError(
+                    "Telegram отклонил отправку кода (SEND_CODE_UNAVAILABLE). "
+                    "Попробуйте сменить профиль (Android / iOS) или запросить код через прокси."
+                ) from exc
+            raise ValueError(f"Ошибка Telegram API: {exc}") from exc
         finally:
-            await client.disconnect()
+            await self._safe_disconnect(client)
+
+    async def resend_phone_code(
+        self,
+        temp_session_path: Path,
+        api_meta: dict[str, Any],
+        phone: str,
+        phone_code_hash: str,
+    ) -> dict[str, Any]:
+        client = build_client(temp_session_path, api_meta)
+        try:
+            await client.connect()
+            sent = await client(
+                ResendCodeRequest(
+                    phone_number=str(phone),
+                    phone_code_hash=str(phone_code_hash),
+                )
+            )
+            info = self._describe_phone_sent_code(
+                sent, api_meta=api_meta, proxy_uri=api_meta.get("proxy")
+            )
+            new_hash = getattr(sent, "phone_code_hash", None) or phone_code_hash
+            try:
+                client.session.save()
+            except Exception:
+                pass
+            return {
+                "phone_code_hash": str(new_hash),
+                **info,
+            }
+        except FloodWaitError as exc:
+            raise ValueError(
+                f"Слишком рано или часто: повторите запрос кода через {exc.seconds} сек."
+            ) from exc
+        except RPCError as exc:
+            msg_up = str(exc).upper()
+            if "SEND_CODE_UNAVAILABLE" in msg_up:
+                raise ValueError(
+                    "Telegram не разрешил повторную отправку SMS/звонка (SEND_CODE_UNAVAILABLE). "
+                    "Попробуйте сменить профиль устройства (Android / iOS) или прокси."
+                ) from exc
+            if "PHONE_CODE_EXPIRED" in msg_up:
+                raise ValueError(
+                    "Срок действия предыдущего кода истёк. Нажмите на смену профиля или введите номер заново."
+                ) from exc
+            raise ValueError(f"Ошибка повторного запроса кода: {exc}") from exc
+        finally:
+            await self._safe_disconnect(client)
 
     async def sign_in_with_code(
         self,
@@ -922,12 +1185,18 @@ class TgManager:
         try:
             await client.connect()
             try:
-                await client.sign_in(
-                    phone=str(phone),
-                    code=str(code),
-                    phone_code_hash=str(phone_code_hash),
+                res = await client(
+                    SignInRequest(
+                        phone_number=str(phone),
+                        phone_code_hash=str(phone_code_hash),
+                        phone_code=str(code),
+                    )
                 )
             except SessionPasswordNeededError:
+                try:
+                    client.session.save()
+                except Exception:
+                    pass
                 return {"status": "2fa_required"}
             except PhoneCodeInvalidError as exc:
                 raise ValueError("Неверный код подтверждения. Попробуйте ввести код ещё раз.") from exc
@@ -939,17 +1208,47 @@ class TgManager:
                 raise ValueError(
                     f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
                 ) from exc
+            except RPCError as exc:
+                is_unoccupied = (
+                    (
+                        PhoneNumberUnoccupiedError is not None
+                        and isinstance(exc, PhoneNumberUnoccupiedError)
+                    )
+                    or "PHONE_NUMBER_UNOCCUPIED" in str(exc).upper()
+                )
+                if is_unoccupied:
+                    raise ValueError(
+                        "На этот номер ещё не зарегистрирован аккаунт Telegram. "
+                        "Сначала создайте аккаунт в официальном приложении Telegram, затем войдите здесь."
+                    ) from exc
+                raise ValueError(f"Ошибка проверки кода: {exc}") from exc
+
+            if (
+                AuthorizationSignUpRequired is not None
+                and isinstance(res, AuthorizationSignUpRequired)
+            ) or "AuthorizationSignUpRequired" in type(res).__name__:
+                raise ValueError(
+                    "На этот номер ещё не зарегистрирован аккаунт Telegram. "
+                    "Сначала создайте аккаунт в официальном приложении Telegram, затем войдите здесь."
+                )
 
             me = await client.get_me()
             if me is None:
+                me = getattr(res, "user", None)
+            if me is None:
                 raise ValueError("Не удалось получить данные аккаунта после входа.")
             spb_status = await self._check_spamblock_best_effort(client)
+            extra = {"proxy": api_meta["proxy"]} if api_meta.get("proxy") else None
             profile = build_profile_metadata(
-                me, api_meta, two_fa=None, spamblock_status=spb_status
+                me, api_meta, two_fa=None, extra=extra, spamblock_status=spb_status
             )
+            try:
+                client.session.save()
+            except Exception:
+                pass
             return {"status": "ok", "profile": profile}
         finally:
-            await client.disconnect()
+            await self._safe_disconnect(client)
 
     async def sign_in_with_2fa(
         self,
@@ -973,12 +1272,17 @@ class TgManager:
             if me is None:
                 raise ValueError("Не удалось получить данные аккаунта после ввода 2FA.")
             spb_status = await self._check_spamblock_best_effort(client)
+            extra = {"proxy": api_meta["proxy"]} if api_meta.get("proxy") else None
             profile = build_profile_metadata(
-                me, api_meta, two_fa=password, spamblock_status=spb_status
+                me, api_meta, two_fa=password, extra=extra, spamblock_status=spb_status
             )
+            try:
+                client.session.save()
+            except Exception:
+                pass
             return {"status": "ok", "profile": profile}
         finally:
-            await client.disconnect()
+            await self._safe_disconnect(client)
 
     async def qr_login_flow(
         self,
@@ -1442,11 +1746,12 @@ class TgManager:
             j_files: list[Path] = []
             has_tdata_keys = False
             key_names = {"key_datas", "key_data", "key_data0", "key_data1"}
+            skip_dirs = {"__MACOSX", ".git", ".svn", ".hg"}
             for root, dirs, files in os.walk(root_dir):
-                dirs[:] = [d for d in dirs if d != "__MACOSX" and not d.startswith(".")]
+                dirs[:] = [d for d in dirs if d not in skip_dirs]
                 root_path = Path(root)
                 for fname in sorted(files):
-                    if fname.startswith("."):
+                    if fname in (".DS_Store", "Thumbs.db"):
                         continue
                     low = fname.lower()
                     if low in key_names:
@@ -1494,18 +1799,21 @@ class TgManager:
     def _find_tdata_dir(extract_dir: Path) -> Path:
         key_names = {"key_datas", "key_data", "key_data0", "key_data1"}
         hex16_re = re.compile(r"^[0-9A-Fa-f]{16}[s01]?$")
+        skip_dirs = {"__MACOSX", ".git", ".svn", ".hg"}
 
         candidates: list[tuple[int, Path]] = []
         named_tdata: list[Path] = []
         all_files: list[str] = []
 
         for root, dirs, files in os.walk(extract_dir):
-            dirs[:] = [d for d in dirs if d != "__MACOSX" and not d.startswith(".")]
+            dirs[:] = [d for d in dirs if d not in skip_dirs]
             root_path = Path(root)
             if root_path.name.lower() == "tdata":
                 named_tdata.append(root_path)
 
             for fname in files:
+                if fname in (".DS_Store", "Thumbs.db"):
+                    continue
                 rel = str((root_path / fname).relative_to(extract_dir))
                 all_files.append(rel)
 
@@ -1527,8 +1835,9 @@ class TgManager:
             candidates.sort(key=lambda item: item[0], reverse=True)
             return candidates[0][1]
 
-        if named_tdata:
-            return named_tdata[0]
+        for td_dir in named_tdata:
+            if any(td_dir.iterdir()):
+                return td_dir
 
         if any(f.lower().endswith(".session") for f in all_files):
             raise ValueError(
@@ -1536,11 +1845,24 @@ class TgManager:
                 "Используйте способ загрузки «📄 Загрузка .session + .json»."
             )
 
+        top_entries = (
+            [p.name for p in sorted(extract_dir.iterdir())]
+            if extract_dir.exists()
+            else []
+        )
         logger.warning(
-            "tdata not found in %s; extracted entries sample: %s",
+            "tdata not found in %s; top_entries=%s; extracted entries sample: %s",
             extract_dir,
+            top_entries[:15],
             all_files[:20],
         )
+        if not all_files:
+            raise ValueError(
+                "В архиве нет файлов (возможно, заархивирована пустая папка TelegramDesktop без данных или скрытые файлы). "
+                "На Linux Mint папка tdata обычно находится в ~/.local/share/TelegramDesktop/tdata "
+                "или ~/.var/app/org.telegram.desktop/data/TelegramDesktop/tdata (Flatpak) — "
+                "заархивируйте именно папку tdata с файлом key_datas."
+            )
         raise ValueError(
             "В архиве не найдена папка tdata (отсутствует key_datas). Проверьте структуру архива."
         )
@@ -1767,15 +2089,26 @@ class TgManager:
     def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
         dest_resolved = dest_dir.resolve()
         with zipfile.ZipFile(zip_path, "r") as zf:
+            infolist = zf.infolist()
+            if not infolist:
+                raise ValueError("ZIP-архив пуст.")
             total_size = 0
-            for member in zf.infolist():
+            for member in infolist:
                 total_size += member.file_size
                 if total_size > 512 * 1024 * 1024:
                     raise ValueError("Размер распакованного архива превышает 512 МБ.")
-                target = (dest_dir / member.filename).resolve()
+                rel_name = member.filename.replace("\\", "/").lstrip("/")
+                if not rel_name or rel_name == ".":
+                    continue
+                target = (dest_dir / rel_name).resolve()
                 if target != dest_resolved and dest_resolved not in target.parents:
                     raise ValueError("Архив содержит небезопасный путь.")
-            zf.extractall(dest_dir)
+                if member.is_dir() or member.filename.endswith(("/", "\\")):
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(member, "r") as src, open(target, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
 
     @staticmethod
     def _unlink_session_files(session_path: Path) -> None:
