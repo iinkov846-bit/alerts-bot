@@ -3,8 +3,7 @@ FROM python:3.10-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    QT_QPA_PLATFORM=offscreen \
-    DEBIAN_FRONTEND=noninteractive
+    QT_QPA_PLATFORM=offscreen
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
@@ -13,8 +12,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
     libxkbcommon0 \
     libdbus-1-3 \
-    openvpn \
-    iproute2 \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

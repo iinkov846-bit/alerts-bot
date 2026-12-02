@@ -1296,7 +1296,6 @@ def settings_menu_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(text="🌐 Пул прокси", callback_data="set:proxy"),
-        InlineKeyboardButton(text="🛡 OpenVPN (.ovpn)", callback_data="set:ovpn"),
     )
     builder.row(
         InlineKeyboardButton(text="🔔 Мониторинг сессий", callback_data="set:monitor"),
@@ -1320,11 +1319,6 @@ def proxy_pool_kb(proxy_mode: str, pool_count: int) -> InlineKeyboardMarkup:
         ),
         InlineKeyboardButton(
             text="📄 Загрузить файлом", callback_data="set:proxy:add_file"
-        ),
-    )
-    builder.row(
-        InlineKeyboardButton(
-            text="🛡 Конфигурации OpenVPN (.ovpn)", callback_data="set:ovpn"
         ),
     )
     mode_lbl = (
@@ -1359,94 +1353,6 @@ def proxy_pool_kb(proxy_mode: str, pool_count: int) -> InlineKeyboardMarkup:
         )
     builder.row(
         InlineKeyboardButton(text="🔙 Настройки", callback_data="settings:open"),
-        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
-    )
-    return builder.as_markup()
-
-
-def ovpn_menu_kb(
-    profiles: list[dict[str, Any]],
-    active_ovpn_id: Optional[str],
-    is_running: bool,
-) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    builder.row(
-        InlineKeyboardButton(
-            text="➕ Загрузить .ovpn (файл / текст)", callback_data="set:ovpn:add"
-        )
-    )
-    if is_running:
-        builder.row(
-            InlineKeyboardButton(
-                text="⏹ Отключить активный OpenVPN", callback_data="set:ovpn:disconnect"
-            )
-        )
-    for prof in profiles[:10]:
-        pid = str(prof.get("id") or "")
-        pname = str(prof.get("name") or pid)
-        if len(pname) > 28:
-            pname = pname[:25] + "..."
-        badge = "🟢 " if (is_running and active_ovpn_id == pid) else "🛡 "
-        builder.row(
-            InlineKeyboardButton(
-                text=f"{badge}{pname}",
-                callback_data=f"set:ovpn:view:{pid}",
-            )
-        )
-    builder.row(
-        InlineKeyboardButton(text="🔄 Обновить статус", callback_data="set:ovpn"),
-        InlineKeyboardButton(text="🌐 Пул прокси", callback_data="set:proxy"),
-    )
-    builder.row(
-        InlineKeyboardButton(text="🔙 Настройки", callback_data="settings:open"),
-        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
-    )
-    return builder.as_markup()
-
-
-def ovpn_profile_kb(
-    ovpn_id: str,
-    is_active: bool,
-    requires_auth: bool,
-    has_creds: bool,
-    has_embedded_proxy: bool,
-) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    if is_active:
-        builder.row(
-            InlineKeyboardButton(
-                text="⏹ Отключить OpenVPN", callback_data="set:ovpn:disconnect"
-            )
-        )
-    else:
-        builder.row(
-            InlineKeyboardButton(
-                text="▶️ Подключить OpenVPN", callback_data=f"set:ovpn:connect:{ovpn_id}"
-            )
-        )
-    builder.row(
-        InlineKeyboardButton(
-            text="🩺 Проверить сервер", callback_data=f"set:ovpn:test:{ovpn_id}"
-        ),
-        InlineKeyboardButton(
-            text=("🔑 Изменить логин/пароль" if has_creds else "🔑 Задать логин/пароль"),
-            callback_data=f"set:ovpn:auth:{ovpn_id}",
-        ),
-    )
-    if has_embedded_proxy:
-        builder.row(
-            InlineKeyboardButton(
-                text="🌐 Добавить embedded-прокси в пул",
-                callback_data=f"set:ovpn:to_proxy:{ovpn_id}",
-            )
-        )
-    builder.row(
-        InlineKeyboardButton(
-            text="🗑 Удалить конфиг", callback_data=f"set:ovpn:del:{ovpn_id}"
-        )
-    )
-    builder.row(
-        InlineKeyboardButton(text="🔙 К списку OpenVPN", callback_data="set:ovpn"),
         InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
     )
     return builder.as_markup()
@@ -1703,13 +1609,10 @@ def monitor_alert_kb(account_id: str) -> InlineKeyboardMarkup:
 def autoreg_input_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="🛡 OpenVPN", callback_data="set:ovpn"),
         InlineKeyboardButton(text="🌐 Прокси-пул", callback_data="set:proxy"),
-    )
-    builder.row(
         InlineKeyboardButton(
-            text="🔄 Обновить статус ВПН", callback_data="autoreg:refresh_input"
-        )
+            text="🔄 Обновить статус", callback_data="autoreg:refresh_input"
+        ),
     )
     builder.row(
         InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:main")
@@ -1737,17 +1640,14 @@ def autoreg_vpn_warn_kb(
             )
         )
     builder.row(
-        InlineKeyboardButton(text="🛡 Подключить OpenVPN", callback_data="set:ovpn"),
         InlineKeyboardButton(text="🌐 Настроить прокси", callback_data="set:proxy"),
+        InlineKeyboardButton(
+            text="🔄 Проверить прокси снова", callback_data="autoreg:recheck_vpn"
+        ),
     )
     builder.row(
         InlineKeyboardButton(
-            text="🔄 Проверить ВПН снова", callback_data="autoreg:recheck_vpn"
-        )
-    )
-    builder.row(
-        InlineKeyboardButton(
-            text="⚠️ Продолжить без ВПН (на свой риск)",
+            text="⚠️ Продолжить без прокси (на свой риск)",
             callback_data="autoreg:proceed_anyway",
         )
     )
