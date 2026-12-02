@@ -86,7 +86,7 @@ def add_method_kb() -> InlineKeyboardMarkup:
     )
     builder.row(
         InlineKeyboardButton(
-            text="📁 Загрузка архива tdata (.zip)", callback_data="add:tdata"
+            text="📁 Загрузка tdata (папка / .zip)", callback_data="add:tdata"
         )
     )
     builder.row(InlineKeyboardButton(text="🔙 Назад", callback_data="menu:main"))

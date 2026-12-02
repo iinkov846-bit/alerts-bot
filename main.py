@@ -6339,6 +6339,15 @@ async def handle_session_json_upload(
     is_json = fname.endswith(".json")
 
     if not (is_zip or is_session or is_json):
+        if _classify_tdata_raw_file(raw_name, getattr(doc, "file_size", None)) is not None:
+            await message.answer(
+                "ℹ️ Похоже, вы отправляете файлы из папки <code>tdata</code>.\n\n"
+                "Для них используйте способ <b>«📁 Загрузка tdata (папка / .zip)»</b>:",
+                reply_markup=retry_action_kb(
+                    "add:tdata", retry_text="📁 Перейти к загрузке tdata"
+                ),
+            )
+            return
         await message.answer(
             "⚠️ Поддерживаются только файлы <code>.session</code>, <code>.json</code> и архивы <code>.zip</code>.",
             reply_markup=cancel_kb("add"),
@@ -6444,7 +6453,66 @@ async def handle_session_json_invalid(message: Message) -> None:
     )
 
 
-# --- Способ 4: Загрузка архива tdata (.zip) ---
+# --- Способ 4: Загрузка tdata (архив или файлы напрямую) ---
+
+_TDATA_ARCHIVE_EXTS: tuple[str, ...] = (
+    ".tar.gz",
+    ".tar.bz2",
+    ".tar.xz",
+    ".tgz",
+    ".tbz2",
+    ".txz",
+    ".zip",
+    ".tar",
+    ".7z",
+    ".rar",
+)
+_TDATA_RAW_KEY_NAMES: set[str] = {"key_datas", "key_data", "key_data0", "key_data1"}
+_TDATA_RAW_EXTRA_NAMES: set[str] = {
+    "settingss",
+    "settings",
+    "usertag",
+    "prefix",
+    "countries",
+    "working",
+    "tdummy",
+    "maps",
+    "configs",
+    "binlog",
+    "shortcuts-custom.json",
+    "shortcuts-default.json",
+}
+_TDATA_RAW_HEX_RE = re.compile(r"^([0-9A-Fa-f]{16})([s01]?)$")
+
+
+def _is_tdata_archive_name(file_name: Optional[str]) -> bool:
+    low = Path(file_name or "").name.lower()
+    return any(low.endswith(ext) for ext in _TDATA_ARCHIVE_EXTS)
+
+
+def _classify_tdata_raw_file(
+    file_name: Optional[str], file_size: Optional[int] = None
+) -> Optional[tuple[str, str]]:
+    """Возвращает (нормализованное_имя, kind='key'|'hex'|'other') для файла из папки tdata."""
+    raw = Path(file_name or "").name.strip()
+    if not raw:
+        return None
+    cleaned = re.sub(r"\s*\(\d+\)$", "", raw).strip()
+    low = cleaned.lower()
+    if low in _TDATA_RAW_KEY_NAMES:
+        return low, "key"
+    m_hex = _TDATA_RAW_HEX_RE.match(cleaned)
+    if m_hex:
+        return f"{m_hex.group(1).upper()}{m_hex.group(2).lower()}", "hex"
+    if low in _TDATA_RAW_EXTRA_NAMES:
+        return low, "other"
+    # Внутри tdata также лежат служебные файлы без расширения или log*.txt (не .session/.json-аккаунт)
+    if file_size is None or int(file_size) <= 5 * 1024 * 1024:
+        if "." not in cleaned and not cleaned.startswith("."):
+            return cleaned, "other"
+        if low.startswith(("log", "shortcuts")) and low.endswith((".txt", ".json")):
+            return low, "other"
+    return None
 
 
 def _plural_accounts_text(n: int) -> str:
@@ -6505,6 +6573,88 @@ async def _edit_or_send_msg(
         raise
 
 
+async def _download_and_convert_tdata_item(
+    bot: Bot,
+    user_id: int,
+    doc_info: dict[str, Any],
+    job_dir: Path,
+    out_session_path: Path,
+) -> dict[str, Any]:
+    if doc_info.get("kind") == "raw_dir":
+        raw_tdata_dir = job_dir / "tdata"
+        raw_tdata_dir.mkdir(parents=True, exist_ok=True)
+        for f_item in doc_info.get("files") or []:
+            f_doc = f_item["doc"]
+            raw_kind = str(f_item.get("raw_kind") or "other")
+            clean_name = Path(str(f_item["file_name"])).name
+            expected_size = getattr(f_doc, "file_size", None)
+            if raw_kind == "other" and expected_size == 0:
+                continue
+            dest_path = raw_tdata_dir / clean_name
+            try:
+                with open(dest_path, "wb") as rf_out:
+                    await asyncio.wait_for(bot.download(f_doc, destination=rf_out), timeout=60)
+                    rf_out.flush()
+                dl_size = dest_path.stat().st_size if dest_path.exists() else 0
+                logger.info(
+                    "Downloaded raw tdata file for user %s: name=%s kind=%s doc_size=%s disk_size=%s",
+                    user_id,
+                    clean_name,
+                    raw_kind,
+                    expected_size,
+                    dl_size,
+                )
+                if raw_kind in ("key", "hex") and (
+                    dl_size == 0 or (expected_size and dl_size < int(expected_size))
+                ):
+                    raise ValueError(
+                        f"Не удалось скачать файл {clean_name} (получено {dl_size} из {expected_size or '?'} байт)."
+                    )
+            except ValueError:
+                raise
+            except Exception as exc:
+                if raw_kind in ("key", "hex"):
+                    raise ValueError(f"Ошибка скачивания файла {clean_name}: {exc}") from exc
+                logger.warning("Skipping optional raw tdata file %s: %s", clean_name, exc)
+        return await asyncio.wait_for(
+            tg_manager.convert_tdata_dir_to_session(raw_tdata_dir, out_session_path),
+            timeout=45,
+        )
+
+    doc = doc_info["doc"]
+    fname = Path(str(doc_info.get("file_name") or "tdata.zip")).name or "tdata.zip"
+    arc_path = job_dir / fname
+    with open(arc_path, "wb") as zf_out:
+        await asyncio.wait_for(bot.download(doc, destination=zf_out), timeout=60)
+        zf_out.flush()
+    dl_size = arc_path.stat().st_size if arc_path.exists() else 0
+    expected_size = getattr(doc, "file_size", None)
+    logger.info(
+        "Downloaded tdata archive for user %s: name=%s doc_size=%s disk_size=%s",
+        user_id,
+        fname,
+        expected_size,
+        dl_size,
+    )
+    if dl_size == 0 or (expected_size and dl_size < int(expected_size)):
+        raise ValueError(
+            f"Не удалось полностью скачать архив с серверов Telegram (получено {dl_size} из {expected_size or '?'} байт)."
+        )
+    if dl_size <= 64 and fname.lower().endswith(".zip"):
+        tg_sz = expected_size if expected_size is not None else dl_size
+        raise ValueError(
+            f"Telegram получил пустой ZIP-архив (размер в Telegram: {tg_sz} байт, скачано: {dl_size} байт, 0 файлов внутри). "
+            "Архиватор на ПК создал пустой файл.\n\n"
+            "Отправьте боту напрямую без архива 2 файла из папки tdata: "
+            "key_datas и файл сессии (16 символов с s на конце, например D877F783D5D3EF8Cs), "
+            "либо упакуйте папку в .tar.gz / .7z."
+        )
+    return await asyncio.wait_for(
+        tg_manager.convert_tdata_zip_to_session(arc_path, job_dir, out_session_path),
+        timeout=45,
+    )
+
+
 async def _process_tdata_batch(
     user_id: int,
     username: Optional[str],
@@ -6526,42 +6676,30 @@ async def _process_tdata_batch(
 
     if total == 1:
         doc_info = docs_to_process[0]
-        doc = doc_info["doc"]
-        fname = doc_info["file_name"]
+        fname = str(doc_info.get("file_name") or "tdata")
         fname_esc = html.escape(fname)
         job_dir = cfg.tmp_dir / f"tdata_{user_id}_{uuid.uuid4().hex}"
         job_dir.mkdir(parents=True, exist_ok=True)
-        zip_path = job_dir / "tdata.zip"
         out_session_path = job_dir / "converted.session"
 
+        action_label = (
+            "Читаю файлы tdata и конвертирую в сессию..."
+            if doc_info.get("kind") == "raw_dir"
+            else f"⏳ Распаковываю tdata (<code>{fname_esc}</code>) и конвертирую в сессию..."
+        )
         wait_msg = await _edit_or_send_msg(
             bot,
             chat_id,
             status_msg,
-            f"⏳ Распаковываю tdata (<code>{fname_esc}</code>) и конвертирую в сессию...",
+            f"⏳ {action_label}" if doc_info.get("kind") == "raw_dir" else action_label,
         )
         try:
-            with open(zip_path, "wb") as zf_out:
-                await asyncio.wait_for(bot.download(doc, destination=zf_out), timeout=60)
-                zf_out.flush()
-            dl_size = zip_path.stat().st_size if zip_path.exists() else 0
-            expected_size = getattr(doc, "file_size", None)
-            logger.info(
-                "Downloaded tdata archive for user %s: name=%s doc_size=%s disk_size=%s",
-                user_id,
-                fname,
-                expected_size,
-                dl_size,
-            )
-            if dl_size == 0 or (expected_size and dl_size < int(expected_size)):
-                raise ValueError(
-                    f"Не удалось полностью скачать архив с серверов Telegram (получено {dl_size} из {expected_size or '?'} байт)."
-                )
-            profile = await asyncio.wait_for(
-                tg_manager.convert_tdata_zip_to_session(
-                    zip_path, job_dir, out_session_path
-                ),
-                timeout=45,
+            profile = await _download_and_convert_tdata_item(
+                bot=bot,
+                user_id=user_id,
+                doc_info=doc_info,
+                job_dir=job_dir,
+                out_session_path=out_session_path,
             )
             actual_session = (
                 out_session_path
@@ -6582,7 +6720,7 @@ async def _process_tdata_batch(
                 cleanup_work_dir=False,
             )
         except asyncio.TimeoutError:
-            logger.warning("Timed out importing tdata zip for user %s", user_id)
+            logger.warning("Timed out importing tdata for user %s", user_id)
             await state.clear()
             await _edit_or_send_msg(
                 bot,
@@ -6593,7 +6731,7 @@ async def _process_tdata_batch(
                 reply_markup=retry_action_kb("add:tdata"),
             )
         except Exception as exc:
-            logger.exception("Error importing tdata zip for user %s", user_id)
+            logger.exception("Error importing tdata for user %s", user_id)
             await state.clear()
             await _edit_or_send_msg(
                 bot,
@@ -6617,8 +6755,7 @@ async def _process_tdata_batch(
 
     try:
         for idx, doc_info in enumerate(docs_to_process, start=1):
-            doc = doc_info["doc"]
-            fname = doc_info["file_name"]
+            fname = str(doc_info.get("file_name") or f"tdata_{idx}")
             fname_esc = html.escape(fname)
             cur_msg = await _edit_or_send_msg(
                 bot,
@@ -6630,23 +6767,14 @@ async def _process_tdata_batch(
 
             job_dir = cfg.tmp_dir / f"tdata_{user_id}_{uuid.uuid4().hex}"
             job_dir.mkdir(parents=True, exist_ok=True)
-            zip_path = job_dir / "tdata.zip"
             out_session_path = job_dir / "converted.session"
             try:
-                with open(zip_path, "wb") as zf_out:
-                    await asyncio.wait_for(bot.download(doc, destination=zf_out), timeout=60)
-                    zf_out.flush()
-                dl_size = zip_path.stat().st_size if zip_path.exists() else 0
-                expected_size = getattr(doc, "file_size", None)
-                if dl_size == 0 or (expected_size and dl_size < int(expected_size)):
-                    raise ValueError(
-                        f"Неполное скачивание файла ({dl_size}/{expected_size or '?'} байт)."
-                    )
-                profile = await asyncio.wait_for(
-                    tg_manager.convert_tdata_zip_to_session(
-                        zip_path, job_dir, out_session_path
-                    ),
-                    timeout=45,
+                profile = await _download_and_convert_tdata_item(
+                    bot=bot,
+                    user_id=user_id,
+                    doc_info=doc_info,
+                    job_dir=job_dir,
+                    out_session_path=out_session_path,
                 )
                 actual_session = (
                     out_session_path
@@ -6693,12 +6821,12 @@ async def _process_tdata_batch(
                     f"✅ <code>{fname_esc}</code> → {first_name}{uname_str} (<code>{account_id}</code>){html.escape(short_note)}"
                 )
             except asyncio.TimeoutError:
-                logger.warning("Timed out importing tdata zip (%s) for user %s", fname, user_id)
+                logger.warning("Timed out importing tdata (%s) for user %s", fname, user_id)
                 report_lines.append(
                     f"⏱ <code>{fname_esc}</code> — таймаут ответа Telegram"
                 )
             except Exception as exc:
-                logger.exception("Error importing tdata zip (%s) for user %s", fname, user_id)
+                logger.exception("Error importing tdata (%s) for user %s", fname, user_id)
                 err_short = html.escape(str(exc))
                 if len(err_short) > 120:
                     err_short = err_short[:117] + "..."
@@ -6761,10 +6889,48 @@ async def _flush_tdata_batch(
         ):
             return
 
-        batch_docs = list(sess.get("docs") or [])
-        if not batch_docs:
+        batch_archives = list(sess.get("docs") or [])
+        raw_files = list(sess.get("raw_files") or [])
+        if not batch_archives and not raw_files:
             return
         status_msg = sess.get("status_msg")
+
+        has_raw_key = any(item.get("raw_kind") == "key" for item in raw_files)
+        has_raw_hex = any(item.get("raw_kind") == "hex" for item in raw_files)
+
+        if raw_files and not batch_archives and not (has_raw_key and has_raw_hex):
+            if has_raw_key:
+                prompt = (
+                    "✅ Получен файл <code>key_datas</code>.\n\n"
+                    "Теперь отправьте файл сессии из этой же папки <code>tdata</code> "
+                    "(16 символов с <code>s</code> на конце, например <code>D877F783D5D3EF8Cs</code>):"
+                )
+            else:
+                hex_names = ", ".join(
+                    f"<code>{html.escape(str(item.get('file_name')))}</code>"
+                    for item in raw_files[:2]
+                )
+                prompt = (
+                    f"✅ Получен файл {hex_names}.\n\n"
+                    "Теперь отправьте файл <code>key_datas</code> из этой же папки <code>tdata</code>:"
+                )
+            sess["status_msg"] = await _edit_or_send_msg(
+                bot, chat_id, status_msg, prompt, reply_markup=cancel_kb("add")
+            )
+            return
+
+        batch_docs: list[dict[str, Any]] = list(batch_archives)
+        if raw_files and has_raw_key and has_raw_hex:
+            batch_docs.append(
+                {
+                    "kind": "raw_dir",
+                    "files": raw_files,
+                    "file_name": "tdata (файлы)",
+                }
+            )
+
+        if not batch_docs:
+            return
 
         lic = await storage.resolve_and_bind_user(user_id, username)
         if lic is None:
@@ -6788,11 +6954,11 @@ async def _flush_tdata_batch(
                     word = _plural_accounts_text(free_slots)
                     limit_warning_text = (
                         "⚠️ <b>Недостаточно места в списке аккаунтов</b>\n\n"
-                        f"Вы загрузили архивов: <b>{len(batch_docs)}</b>\n"
+                        f"Найдено источников tdata: <b>{len(batch_docs)}</b>\n"
                         f"Занято мест: <b>{current} из {limit}</b> (свободно: <b>{free_slots}</b>)\n\n"
                         f"Бот может загрузить только <b>{free_slots} {word}</b> "
                         f"(остальные {skipped} будут пропущены).\n\n"
-                        f"Загрузить доступные или отменить действие?"
+                        "Загрузить доступные или отменить действие?"
                     )
                 else:
                     sess["processing"] = True
@@ -6865,6 +7031,7 @@ async def cb_add_tdata(callback: CallbackQuery, state: FSMContext) -> None:
     active_tdata_sessions[user_id] = {
         "token": token,
         "docs": [],
+        "raw_files": [],
         "pending_docs": [],
         "status_msg": None,
         "debounce_task": None,
@@ -6878,23 +7045,26 @@ async def cb_add_tdata(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(tdata_token=token)
     await callback.answer()
     if user_id == cfg.owner_id:
-        prompt_text = (
-            "📁 <b>Загрузка архива tdata (.zip)</b>\n\n"
-            "Отправьте <code>.zip</code> архив(ы), содержащие папку <code>tdata</code>.\n"
-            "👑 Вы можете отправить любое количество архивов за один раз:"
-        )
+        limit_hint = "👑 Можно отправлять сразу несколько архивов или файлы из папки <code>tdata</code> напрямую."
     else:
-        if limit is not None:
-            remaining = max(0, limit - current)
-            slots_note = f" (свободно слотов: <b>{remaining}</b> из {limit})"
-        else:
-            slots_note = ""
-        prompt_text = (
-            "📁 <b>Загрузка архива tdata (.zip)</b>\n\n"
-            "Отправьте <code>.zip</code> архив(ы), содержащие папку <code>tdata</code>.\n"
-            f"📦 Вы можете загружать <b>до {USER_TDATA_MAX_BATCH} <code>.zip</code> архивов</b> "
-            f"за один раз{slots_note}:"
+        slots_note = (
+            f" (свободно слотов: <b>{max(0, limit - current)}</b> из {limit})"
+            if limit is not None
+            else ""
         )
+        limit_hint = (
+            f"📦 Можно отправить до <b>{USER_TDATA_MAX_BATCH} архивов</b> за раз "
+            f"или файлы из папки <code>tdata</code> напрямую{slots_note}."
+        )
+    prompt_text = (
+        "📁 <b>Загрузка аккаунта через tdata (папка / .zip)</b>\n\n"
+        "<b>1. Из папки <code>tdata</code> без архива:</b>\n"
+        "Откройте папку <code>tdata</code> и отправьте файлы боту "
+        "(обязательно <code>key_datas</code> и файл вида <code>D877F783D5D3EF8Cs</code> — остальные файлы папки можно отправлять вместе с ними).\n\n"
+        "<b>2. Из архива:</b>\n"
+        "Отправьте архив <code>.zip</code> (или <code>.tar.gz</code>, <code>.tar.xz</code>, <code>.7z</code>, <code>.rar</code>) с папкой <code>tdata</code>.\n\n"
+        f"{limit_hint}"
+    )
     await safe_edit_or_send(callback, prompt_text, reply_markup=cancel_kb("add"))
 
 
@@ -6978,7 +7148,7 @@ async def cb_tdata_limit_cancel(callback: CallbackQuery, state: FSMContext) -> N
     await callback.answer("Действие отменено.")
     await safe_edit_or_send(
         callback,
-        "❌ <b>Загрузка архивов tdata отменена.</b>",
+        "❌ <b>Загрузка tdata отменена.</b>",
         reply_markup=retry_action_kb("add:tdata", retry_text="📁 Загрузить tdata снова"),
     )
 
@@ -6991,16 +7161,33 @@ async def handle_tdata_zip_upload(
         return
     user_id = message.from_user.id
     doc = message.document
-    if not doc.file_name or not doc.file_name.lower().endswith(".zip"):
+    orig_name = Path(doc.file_name or "").name
+    is_archive = _is_tdata_archive_name(orig_name)
+    raw_info = (
+        None
+        if is_archive
+        else _classify_tdata_raw_file(orig_name, getattr(doc, "file_size", None))
+    )
+
+    if not is_archive and raw_info is None:
+        if orig_name.lower().endswith(".session"):
+            await message.answer(
+                "ℹ️ Вы отправили файл <code>.session</code>. Для него выберите способ <b>«📄 Загрузка .session + .json»</b>:",
+                reply_markup=retry_action_kb(
+                    "add:files", retry_text="📄 Загрузить .session + .json"
+                ),
+            )
+            return
         await message.answer(
-            "⚠️ Пожалуйста, отправьте архив в формате <code>.zip</code>.",
+            "⚠️ Отправьте архив (<code>.zip</code>, <code>.tar.gz</code>, <code>.tar.xz</code>, <code>.7z</code>) "
+            "<b>или</b> файлы из папки <code>tdata</code> напрямую (<code>key_datas</code> и файл вида <code>D877F783D5D3EF8Cs</code>).",
             reply_markup=cancel_kb("add"),
         )
         return
 
     if doc.file_size and doc.file_size > 100 * 1024 * 1024:
         await message.answer(
-            "⚠️ Размер архива не должен превышать 100 МБ.",
+            "⚠️ Размер файла не должен превышать 100 МБ.",
             reply_markup=cancel_kb("add"),
         )
         return
@@ -7020,29 +7207,50 @@ async def handle_tdata_zip_upload(
             if not sess.get("warned_busy"):
                 sess["warned_busy"] = True
                 await message.answer(
-                    "⚠️ Текущая пачка архивов уже обрабатывается или ожидает подтверждения.",
+                    "⚠️ Текущая загрузка уже обрабатывается или ожидает подтверждения.",
                 )
             return
 
         is_owner = user_id == cfg.owner_id
-        if not is_owner and len(sess["docs"]) >= USER_TDATA_MAX_BATCH:
-            if not sess.get("warned_batch_limit"):
-                sess["warned_batch_limit"] = True
-                await message.answer(
-                    f"⚠️ За один раз можно загрузить максимум <b>{USER_TDATA_MAX_BATCH}</b> "
-                    "архивов <code>tdata (.zip)</code>. Приняты первые 5, остальные пропущены.",
-                )
-            return
-
-        sess["docs"].append(
-            {
-                "doc": doc,
-                "file_name": doc.file_name or "tdata.zip",
-            }
-        )
+        if is_archive:
+            if not is_owner and len(sess["docs"]) >= USER_TDATA_MAX_BATCH:
+                if not sess.get("warned_batch_limit"):
+                    sess["warned_batch_limit"] = True
+                    await message.answer(
+                        f"⚠️ За один раз можно загрузить максимум <b>{USER_TDATA_MAX_BATCH}</b> "
+                        "архивов <code>tdata</code>. Приняты первые 5, остальные пропущены.",
+                    )
+                return
+            sess["docs"].append(
+                {
+                    "kind": "archive",
+                    "doc": doc,
+                    "file_name": orig_name or "tdata.zip",
+                }
+            )
+        else:
+            assert raw_info is not None
+            clean_name, raw_kind = raw_info
+            raw_list = sess.setdefault("raw_files", [])
+            other_count = sum(1 for item in raw_list if item.get("raw_kind") == "other")
+            if raw_kind == "other" and other_count >= 25:
+                return
+            raw_list[:] = [
+                item
+                for item in raw_list
+                if str(item.get("file_name") or "").lower() != clean_name.lower()
+            ]
+            raw_list.append(
+                {
+                    "doc": doc,
+                    "file_name": clean_name,
+                    "orig_name": orig_name,
+                    "raw_kind": raw_kind,
+                }
+            )
 
         if sess.get("status_msg") is None:
-            sess["status_msg"] = await message.answer("⏳ Получаю архивы tdata...")
+            sess["status_msg"] = await message.answer("⏳ Получаю файлы tdata...")
 
         prev_task = sess.get("debounce_task")
         if prev_task is not None and not prev_task.done():
@@ -7050,7 +7258,7 @@ async def handle_tdata_zip_upload(
 
         delay = (
             0.05
-            if (not is_owner and len(sess["docs"]) >= USER_TDATA_MAX_BATCH)
+            if (is_archive and not is_owner and len(sess["docs"]) >= USER_TDATA_MAX_BATCH)
             else 1.2
         )
         sess["debounce_task"] = asyncio.create_task(
@@ -7076,7 +7284,9 @@ async def handle_tdata_zip_invalid(message: Message) -> None:
             )
             return
     await message.answer(
-        "⚠️ Ожидается <code>.zip</code> архив с папкой <code>tdata</code>. Отправьте файл или нажмите «Отмена».",
+        "⚠️ Ожидается архив (<code>.zip</code>, <code>.tar.gz</code>, <code>.7z</code>) "
+        "или файлы <code>key_datas</code> и <code>&lt;16 символов&gt;s</code> из папки <code>tdata</code>. "
+        "Отправьте файл как документ или нажмите «Отмена».",
         reply_markup=cancel_kb("add"),
     )
 

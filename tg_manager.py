@@ -13,6 +13,7 @@ import shutil
 import sqlite3
 import struct
 import subprocess
+import tarfile
 import urllib.request
 import zipfile
 import zlib
@@ -1011,14 +1012,6 @@ class TgManager:
         try:
             sig = inspect.signature(CodeSettings.__init__)
             params = sig.parameters
-            for flag in (
-                "allow_flashcall",
-                "current_number",
-                "allow_app_hash",
-                "allow_missed_call",
-            ):
-                if flag in params:
-                    kwargs[flag] = True
             if "allow_firebase" in params:
                 kwargs["allow_firebase"] = False
         except Exception:
@@ -1321,14 +1314,19 @@ class TgManager:
                         "Не удалось получить данные аккаунта после QR-входа."
                     )
                 spb_status = await self._check_spamblock_best_effort(client)
+                extra = {"proxy": api_meta["proxy"]} if api_meta.get("proxy") else None
                 profile = build_profile_metadata(
-                    me, api_meta, two_fa=None, spamblock_status=spb_status
+                    me, api_meta, two_fa=None, extra=extra, spamblock_status=spb_status
                 )
+                try:
+                    client.session.save()
+                except Exception:
+                    pass
                 return {"status": "ok", "profile": profile}
 
             return {"status": "expired"}
         finally:
-            await client.disconnect()
+            await self._safe_disconnect(client)
 
     @staticmethod
     def _normalize_session_file(session_path: Path) -> None:
@@ -1761,7 +1759,7 @@ class TgManager:
             if has_tdata:
                 raise ValueError(
                     "В архиве обнаружена папка tdata, а не файлы .session + .json. "
-                    "Используйте способ загрузки «📁 Загрузка архива tdata (.zip)»."
+                    "Используйте способ загрузки «📁 Загрузка tdata (папка / .zip)»."
                 )
             raise ValueError(
                 "В ZIP-архиве не найдены файлы .session. Проверьте содержимое архива."
@@ -1939,14 +1937,18 @@ class TgManager:
     def _extract_tdata_auth_fallback_all(
         cls, tdata_dir: Path
     ) -> list[tuple[int, int, bytes]]:
-        key_candidates = [
-            tdata_dir / "key_datas",
-            tdata_dir / "key_data",
-            tdata_dir / "key_data1",
-            tdata_dir / "key_data0",
-        ]
+        file_by_lower: dict[str, Path] = {}
+        try:
+            for entry in sorted(tdata_dir.iterdir()):
+                if entry.is_file():
+                    file_by_lower.setdefault(entry.name.lower(), entry)
+        except OSError:
+            pass
+
+        key_names_order = ("key_datas", "key_data", "key_data1", "key_data0")
         key_payload: Optional[bytes] = None
-        for kp in key_candidates:
+        for kname in key_names_order:
+            kp = file_by_lower.get(kname) or (tdata_dir / kname)
             if kp.is_file():
                 try:
                     key_payload = cls._read_tdf_payload(kp)
@@ -2007,7 +2009,8 @@ class TgManager:
         seen_keys: set[bytes] = set()
         for stem in stems:
             for suffix in ("s", "", "1", "0"):
-                acc_file = tdata_dir / f"{stem}{suffix}"
+                cand_name = f"{stem}{suffix}"
+                acc_file = file_by_lower.get(cand_name.lower()) or (tdata_dir / cand_name)
                 if not acc_file.is_file():
                     continue
                 try:
@@ -2172,11 +2175,19 @@ class TgManager:
 
     @staticmethod
     def _extract_zip_cli_fallback(zip_path: Path, dest_dir: Path) -> int:
-        """Резервная распаковка через unzip / 7z при нестандартных ZIP-архивах."""
+        """Резервная распаковка через unzip / 7z / unrar при нестандартных архивах."""
         dest_resolved = dest_dir.resolve()
         cmds: list[list[str]] = []
-        if shutil.which("unzip"):
+        low_name = zip_path.name.lower()
+        if low_name.endswith(".zip") and shutil.which("unzip"):
             cmds.append(["unzip", "-o", "-qq", str(zip_path), "-d", str(dest_dir)])
+        if low_name.endswith(".rar"):
+            for rar_bin in ("unrar", "unar"):
+                if shutil.which(rar_bin):
+                    if rar_bin == "unrar":
+                        cmds.append(["unrar", "x", "-o+", "-inul", str(zip_path), f"{dest_dir}/"])
+                    else:
+                        cmds.append(["unar", "-q", "-f", "-o", str(dest_dir), str(zip_path)])
         for bin_name in ("7z", "7za"):
             if shutil.which(bin_name):
                 cmds.append([bin_name, "x", "-y", f"-o{dest_dir}", str(zip_path)])
@@ -2218,6 +2229,35 @@ class TgManager:
             if count > 0:
                 return count
         return 0
+
+    @staticmethod
+    def _safe_extract_tar(tar_path: Path, dest_dir: Path) -> int:
+        dest_resolved = dest_dir.resolve()
+        extracted_files = 0
+        total_size = 0
+        with tarfile.open(tar_path, "r:*") as tf:
+            for member in tf.getmembers():
+                if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                    continue
+                total_size += max(0, int(member.size or 0))
+                if total_size > 512 * 1024 * 1024:
+                    raise ValueError("Размер распакованного архива превышает 512 МБ.")
+                rel_name = member.name.replace("\\", "/").lstrip("/")
+                if not rel_name or rel_name == ".":
+                    continue
+                target = (dest_dir / rel_name).resolve()
+                if target != dest_resolved and dest_resolved not in target.parents:
+                    raise ValueError("Архив содержит небезопасный путь.")
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                elif member.isreg():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    src = tf.extractfile(member)
+                    if src is not None:
+                        with src, open(target, "wb") as dst:
+                            shutil.copyfileobj(src, dst)
+                        extracted_files += 1
+        return extracted_files
 
     @classmethod
     def _safe_extract_zip(cls, zip_path: Path, dest_dir: Path) -> None:
@@ -2301,11 +2341,11 @@ class TgManager:
         )
         if zip_size <= 64:
             raise ValueError(
-                f"ZIP-архив пуст (размер файла: {zip_size} байт, 0 записей внутри). "
-                "Архиватор на ПК создал пустой архив (часто бывает при упаковке скрытых папок на Linux). "
-                "На Linux Mint заархивируйте папку через терминал:\n"
-                "zip -r ~/tdata.zip ~/.local/share/TelegramDesktop/tdata\n"
-                "(или для Flatpak: zip -r ~/tdata.zip ~/.var/app/org.telegram.desktop/data/TelegramDesktop/tdata)"
+                f"В Telegram был отправлен пустой ZIP-архив (размер: {zip_size} байт, 0 файлов внутри). "
+                "Файловый менеджер на ПК создал пустой файл.\n\n"
+                "Отправьте боту напрямую без архива 2 файла из папки tdata: "
+                "key_datas и файл сессии (16 символов, например D877F783D5D3EF8Cs), "
+                "либо упакуйте через .tar.gz / .7z."
             )
         if zip_error is not None:
             raise ValueError(
@@ -2313,6 +2353,86 @@ class TgManager:
             )
         raise ValueError(
             f"Не удалось извлечь файлы из архива (размер: {zip_size} байт, записей в оглавлении: {infolist_count}, локальных заголовков: {pk_local_count})."
+        )
+
+    @classmethod
+    def _safe_extract_archive(cls, archive_path: Path, dest_dir: Path) -> None:
+        size = archive_path.stat().st_size if archive_path.exists() else 0
+        if size == 0:
+            raise ValueError(
+                "Отправленный архив пуст (0 байт). "
+                "Вы можете отправить файлы key_datas и <16 символов>s из папки tdata напрямую без архива."
+            )
+
+        raw_magic = b""
+        try:
+            with open(archive_path, "rb") as mf:
+                raw_magic = mf.read(8)
+        except OSError:
+            raw_magic = b""
+
+        low_name = archive_path.name.lower()
+        is_zip_sig = zipfile.is_zipfile(archive_path) or raw_magic.startswith(
+            (b"PK\x03\x04", b"PK\x05\x06")
+        )
+        is_tar_ext = low_name.endswith(
+            (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
+        )
+        is_tar_sig = raw_magic.startswith(
+            (b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00")
+        )
+        is_7z_or_rar = (
+            low_name.endswith((".7z", ".rar"))
+            or raw_magic.startswith((b"7z\xbc\xaf\x27\x1c", b"Rar!"))
+        )
+
+        if is_tar_ext or (is_tar_sig and not is_zip_sig):
+            tar_err: Optional[Exception] = None
+            try:
+                cnt = cls._safe_extract_tar(archive_path, dest_dir)
+                if cnt > 0:
+                    return
+                raise ValueError(
+                    f"В архиве {archive_path.name} нет файлов (размер: {size} байт). "
+                    "Отправьте файлы key_datas и <16 символов>s напрямую без архива."
+                )
+            except ValueError:
+                raise
+            except Exception as exc:
+                tar_err = exc
+            cnt_cli = cls._extract_zip_cli_fallback(archive_path, dest_dir)
+            if cnt_cli > 0:
+                return
+            raise ValueError(
+                f"Не удалось распаковать архив {archive_path.name} ({tar_err or 'повреждённый архив'})."
+            )
+
+        if is_zip_sig or low_name.endswith(".zip"):
+            cls._safe_extract_zip(archive_path, dest_dir)
+            return
+
+        if is_7z_or_rar:
+            cnt_cli = cls._extract_zip_cli_fallback(archive_path, dest_dir)
+            if cnt_cli > 0:
+                return
+            raise ValueError(
+                f"Не удалось распаковать архив {archive_path.name} (размер: {size} байт). "
+                "Убедитесь, что архив не повреждён и без пароля, или отправьте файлы key_datas и <16 символов>s напрямую."
+            )
+
+        # Fallback: пробуем tar -> zip -> cli
+        try:
+            if tarfile.is_tarfile(archive_path) and cls._safe_extract_tar(archive_path, dest_dir) > 0:
+                return
+        except ValueError:
+            raise
+        except Exception:
+            pass
+        if cls._extract_zip_cli_fallback(archive_path, dest_dir) > 0:
+            return
+        raise ValueError(
+            f"Неподдерживаемый или повреждённый формат архива ({archive_path.name}, размер: {size} байт). "
+            "Поддерживаются .zip, .tar.gz, .tar.xz, .7z, а также прямая отправка файлов key_datas + ...s."
         )
 
     @staticmethod
@@ -2328,46 +2448,47 @@ class TgManager:
     async def convert_tdata_zip_to_session(
         self, zip_path: Path, work_dir: Path, out_session_path: Path
     ) -> dict[str, Any]:
-        zip_size = zip_path.stat().st_size if zip_path.exists() else 0
-        raw_magic = b""
-        if zip_size >= 4:
-            try:
-                with open(zip_path, "rb") as mf:
-                    raw_magic = mf.read(8)
-            except OSError:
-                raw_magic = b""
-
-        looks_like_zip = zipfile.is_zipfile(zip_path) or raw_magic.startswith(
-            (b"PK\x03\x04", b"PK\x05\x06")
-        )
-        if not looks_like_zip:
-            raise ValueError(
-                f"Отправленный файл не является корректным ZIP-архивом (размер: {zip_size} байт)."
-            )
-
         extract_dir = work_dir / "extracted"
         if extract_dir.exists():
             shutil.rmtree(extract_dir, ignore_errors=True)
         extract_dir.mkdir(parents=True, exist_ok=True)
 
-        await asyncio.to_thread(self._safe_extract_zip, zip_path, extract_dir)
+        await asyncio.to_thread(self._safe_extract_archive, zip_path, extract_dir)
 
         try:
             tdata_dir = self._find_tdata_dir(extract_dir)
         except ValueError:
-            nested_zips = [
-                p for p in extract_dir.rglob("*.zip")
-                if p.is_file() and zipfile.is_zipfile(p)
-            ]
-            if not nested_zips:
+            nested_patterns = ("*.zip", "*.tar.gz", "*.tgz", "*.tar.xz", "*.7z", "*.rar")
+            nested_archives: list[Path] = []
+            for pat in nested_patterns:
+                nested_archives.extend(
+                    p for p in extract_dir.rglob(pat) if p.is_file()
+                )
+            if not nested_archives:
                 raise
             nested_dir = extract_dir / "_nested"
             nested_dir.mkdir(parents=True, exist_ok=True)
-            for idx, nz in enumerate(nested_zips[:5]):
+            for idx, nz in enumerate(nested_archives[:5]):
                 sub = nested_dir / f"arc_{idx}"
                 sub.mkdir(parents=True, exist_ok=True)
-                await asyncio.to_thread(self._safe_extract_zip, nz, sub)
+                try:
+                    await asyncio.to_thread(self._safe_extract_archive, nz, sub)
+                except Exception:
+                    continue
             tdata_dir = self._find_tdata_dir(nested_dir)
+
+        return await self.convert_tdata_dir_to_session(tdata_dir, out_session_path)
+
+    async def convert_tdata_archive_to_session(
+        self, archive_path: Path, work_dir: Path, out_session_path: Path
+    ) -> dict[str, Any]:
+        return await self.convert_tdata_zip_to_session(
+            archive_path, work_dir, out_session_path
+        )
+
+    async def convert_tdata_dir_to_session(
+        self, tdata_dir: Path, out_session_path: Path
+    ) -> dict[str, Any]:
 
         api = API.TelegramDesktop.Generate()
         api_params = {
@@ -2417,6 +2538,10 @@ class TgManager:
 
                 me = await asyncio.wait_for(_check_opentele(), timeout=18)
                 if me is not None:
+                    try:
+                        client.session.save()
+                    except Exception:
+                        pass
                     spb_status = await self._check_spamblock_best_effort(client)
                     return build_profile_metadata(
                         me, api_params, two_fa=None, spamblock_status=spb_status
@@ -2497,6 +2622,10 @@ class TgManager:
 
                 me = await asyncio.wait_for(_check_fb(), timeout=18)
                 if me is not None:
+                    try:
+                        fb_client.session.save()
+                    except Exception:
+                        pass
                     spb_status = await self._check_spamblock_best_effort(fb_client)
                     return build_profile_metadata(
                         me, api_params, two_fa=None, spamblock_status=spb_status
