@@ -14,8 +14,9 @@ from typing import Any, Optional
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -146,6 +147,44 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("tg_account_manager")
+
+
+class ResilientAiohttpSession(AiohttpSession):
+    """Автоматически сбрасывает застрявший keep-alive пул (например, после смены маршрута OpenVPN) и повторяет запрос."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._reset_lock = asyncio.Lock()
+
+    async def make_request(
+        self,
+        bot: Bot,
+        method: Any,
+        timeout: Optional[int] = None,
+    ) -> Any:
+        last_exc: Optional[Exception] = None
+        for attempt in range(3):
+            try:
+                return await super().make_request(bot, method, timeout=timeout)
+            except TelegramNetworkError as exc:
+                last_exc = exc
+                if attempt >= 2:
+                    raise
+                logger.warning(
+                    "TelegramNetworkError on %s (attempt %s/3): %s",
+                    type(method).__name__,
+                    attempt + 1,
+                    exc,
+                )
+                async with self._reset_lock:
+                    try:
+                        await self.close()
+                    except Exception:
+                        pass
+                await asyncio.sleep(0.25 * (attempt + 1))
+        if last_exc is not None:
+            raise last_exc
+
 
 router = Router()
 
@@ -6445,7 +6484,7 @@ async def handle_tdata_zip_invalid(message: Message) -> None:
     )
 
 
-# --- Способ 5: Автор (авторегистрация аккаунтов) ---
+# --- Способ 5: Авторег (авторегистрация аккаунтов) ---
 
 
 async def _collect_autoreg_vpn_context(
@@ -6570,7 +6609,7 @@ def _format_autoreg_prompt_text(
         )
 
     return (
-        "🤖 <b>Автор — авторегистрация аккаунта</b>\n\n"
+        "🤖 <b>Авторег — авторегистрация аккаунта</b>\n\n"
         f"{ovpn_line}\n"
         f"{ip_line}\n"
         f"{pool_line}\n\n"
@@ -9210,6 +9249,11 @@ async def cb_set_ovpn_connect(callback: CallbackQuery) -> None:
     ok, msg = await ovpn_manager.start(
         user_id, prof, ovpn_path, auth_path=(auth_path if auth_path.exists() else None)
     )
+    if callback.bot is not None:
+        try:
+            await callback.bot.session.close()
+        except Exception:
+            pass
     if ok:
         storage.update_user_settings(user_id, {"active_ovpn_id": ovpn_id})
         ext_ip = await ovpn_manager.check_external_ip(timeout=4.0)
@@ -9228,6 +9272,11 @@ async def cb_set_ovpn_disconnect(callback: CallbackQuery) -> None:
     user_id = callback.from_user.id
     await callback.answer("Отключаю OpenVPN...")
     _, msg = await ovpn_manager.stop()
+    if callback.bot is not None:
+        try:
+            await callback.bot.session.close()
+        except Exception:
+            pass
     storage.update_user_settings(user_id, {"active_ovpn_id": None})
     ext_ip = await ovpn_manager.check_external_ip(timeout=3.0)
     await _render_ovpn_menu(
@@ -10092,6 +10141,7 @@ async def main() -> None:
 
     bot = Bot(
         token=cfg.bot_token,
+        session=ResilientAiohttpSession(),
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dp = Dispatcher(storage=MemoryStorage())

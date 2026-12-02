@@ -49,7 +49,7 @@ def main_menu_kb(is_owner: bool = False) -> InlineKeyboardMarkup:
     )
     builder.row(
         InlineKeyboardButton(text="➕ Добавить аккаунт", callback_data="menu:add"),
-        InlineKeyboardButton(text="🤖 Автор", callback_data="autoreg:start"),
+        InlineKeyboardButton(text="🤖 Авторег", callback_data="autoreg:start"),
     )
     builder.row(
         InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings:open"),
@@ -94,7 +94,7 @@ def add_method_kb() -> InlineKeyboardMarkup:
     )
     builder.row(
         InlineKeyboardButton(
-            text="🤖 Автор (авторегистрация)", callback_data="autoreg:start"
+            text="🤖 Авторег (авторегистрация)", callback_data="autoreg:start"
         )
     )
     builder.row(InlineKeyboardButton(text="🔙 Назад", callback_data="menu:main"))
