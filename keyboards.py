@@ -1787,27 +1787,38 @@ def autoreg_phone_code_kb(
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if has_resend:
-        lbl = f" ({next_type_label})" if next_type_label else " (SMS / повторно)"
+        lbl = f" ({next_type_label})" if next_type_label else " (SMS / звонок)"
         builder.row(
             InlineKeyboardButton(
                 text=f"📲 Запросить код{lbl}",
                 callback_data="autoreg:resend_code",
             )
         )
-    if (current_platform or "android").lower() == "ios":
-        builder.row(
+    plat = (current_platform or "android").strip().lower()
+    switch_btns: list[InlineKeyboardButton] = []
+    if plat != "android":
+        switch_btns.append(
             InlineKeyboardButton(
-                text="🤖 Переотправить как Android",
+                text="🤖 Android",
                 callback_data="autoreg:switch_api:android",
             )
         )
-    else:
-        builder.row(
+    if plat != "ios":
+        switch_btns.append(
             InlineKeyboardButton(
-                text="📱 Переотправить как iOS",
+                text="📱 iOS",
                 callback_data="autoreg:switch_api:ios",
             )
         )
+    if plat not in ("android_x", "androidx"):
+        switch_btns.append(
+            InlineKeyboardButton(
+                text="⚡ Telegram X",
+                callback_data="autoreg:switch_api:android_x",
+            )
+        )
+    if switch_btns:
+        builder.row(*switch_btns)
     builder.row(
         InlineKeyboardButton(text="🔙 Другой номер", callback_data="autoreg:start"),
         InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:main"),

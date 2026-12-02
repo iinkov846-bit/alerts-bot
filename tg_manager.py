@@ -49,6 +49,10 @@ from telethon.errors import (
     UsernameOccupiedError,
 )
 try:
+    from telethon.errors import PhoneMigrateError  # type: ignore
+except ImportError:
+    PhoneMigrateError = None  # type: ignore
+try:
     from telethon.errors import PhoneNumberUnoccupiedError  # type: ignore
 except ImportError:
     PhoneNumberUnoccupiedError = None  # type: ignore
@@ -83,6 +87,7 @@ except ImportError:
 from telethon.tl.functions.auth import (
     ResendCodeRequest,
     ResetAuthorizationsRequest,
+    SendCodeRequest,
     SignInRequest,
     SignUpRequest,
 )
@@ -114,10 +119,12 @@ from telethon.tl.types import (
 )
 try:
     from telethon.tl.types import (  # type: ignore
+        CodeSettings,
         EmailVerificationCode,
         EmailVerifyPurposeLoginSetup,
     )
 except ImportError:
+    CodeSettings = None  # type: ignore
     EmailVerificationCode = None  # type: ignore
     EmailVerifyPurposeLoginSetup = None  # type: ignore
 try:
@@ -3977,7 +3984,10 @@ class TgManager:
                 await self._safe_disconnect(client)
 
     @staticmethod
-    def _describe_sent_code(sent_obj: Any) -> dict[str, Any]:
+    def _describe_sent_code(
+        sent_obj: Any,
+        api_meta: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
         """Разбирает ответ auth.SentCode (тип доставки, next_type, timeout)."""
         sent_type = getattr(sent_obj, "type", None)
         type_name = type(sent_type).__name__ if sent_type is not None else ""
@@ -3987,10 +3997,12 @@ class TgManager:
         resend_timeout = int(raw_timeout) if raw_timeout is not None else None
 
         logger.info(
-            "Autoreg SentCode: type=%s next_type=%s timeout=%s",
+            "Autoreg SentCode: type=%s next_type=%s timeout=%s api_id=%s lang_pack=%s",
             type_name or None,
             next_type_name,
             resend_timeout,
+            (api_meta or {}).get("app_id"),
+            (api_meta or {}).get("lang_pack"),
         )
 
         needs_email_setup = bool(
@@ -4028,10 +4040,17 @@ class TgManager:
             else:
                 next_type_label = next_type_name
 
+        sms_possibly_blocked = bool(
+            "Sms" in type_name
+            and next_type_name is None
+            and resend_timeout is None
+        )
+
         return {
             "delivery": delivery,
             "sent_type_name": type_name,
             "is_app_code": ("App" in type_name and not is_email_code),
+            "sms_possibly_blocked": sms_possibly_blocked,
             "needs_email_setup": needs_email_setup,
             "is_email_code": is_email_code,
             "email_pattern": email_pattern,
@@ -4039,6 +4058,58 @@ class TgManager:
             "next_type_label": next_type_label,
             "resend_timeout": resend_timeout,
         }
+
+    @staticmethod
+    def _build_autoreg_code_settings() -> Any:
+        if CodeSettings is None:
+            return None
+        kwargs: dict[str, Any] = {}
+        try:
+            sig = inspect.signature(CodeSettings.__init__)
+            params = sig.parameters
+            for flag in (
+                "allow_flashcall",
+                "current_number",
+                "allow_app_hash",
+                "allow_missed_call",
+            ):
+                if flag in params:
+                    kwargs[flag] = True
+            if "allow_firebase" in params:
+                kwargs["allow_firebase"] = False
+        except Exception:
+            pass
+        return CodeSettings(**kwargs)
+
+    async def _send_code_with_settings(
+        self,
+        client: TelegramClient,
+        phone: str,
+        meta: dict[str, Any],
+    ) -> Any:
+        settings = self._build_autoreg_code_settings()
+        if settings is None:
+            return await client.send_code_request(str(phone))
+        req = SendCodeRequest(
+            phone_number=str(phone),
+            api_id=int(meta["app_id"]),
+            api_hash=str(meta["app_hash"]),
+            settings=settings,
+        )
+        for _ in range(3):
+            try:
+                return await client(req)
+            except RPCError as exc:
+                is_migrate = (
+                    (PhoneMigrateError is not None and isinstance(exc, PhoneMigrateError))
+                    or "PHONE_MIGRATE" in str(exc).upper()
+                )
+                new_dc = getattr(exc, "new_dc", None)
+                if is_migrate and new_dc:
+                    await client._switch_dc(int(new_dc))
+                    continue
+                raise
+        return await client.send_code_request(str(phone))
 
     async def autoreg_start_send_code(
         self,
@@ -4055,8 +4126,8 @@ class TgManager:
         client = build_client(temp_session_path, meta)
         try:
             await client.connect()
-            sent = await client.send_code_request(str(phone))
-            info = self._describe_sent_code(sent)
+            sent = await self._send_code_with_settings(client, str(phone), meta)
+            info = self._describe_sent_code(sent, api_meta=meta)
             try:
                 client.session.save()
             except Exception:
@@ -4097,8 +4168,9 @@ class TgManager:
         client: TelegramClient,
         phone: str,
         phone_code_hash: str,
+        api_meta: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
-        """Запрашивает повторную отправку кода (например, переключение с App на SMS через ResendCodeRequest)."""
+        """Запрашивает повторную отправку кода (например, переключение с App на SMS/звонок через ResendCodeRequest)."""
         if not client.is_connected():
             await client.connect()
         try:
@@ -4108,7 +4180,7 @@ class TgManager:
                     phone_code_hash=str(phone_code_hash),
                 )
             )
-            info = self._describe_sent_code(sent)
+            info = self._describe_sent_code(sent, api_meta=api_meta)
             new_hash = getattr(sent, "phone_code_hash", None) or phone_code_hash
             try:
                 client.session.save()

@@ -6684,15 +6684,25 @@ def _format_autoreg_vpn_warning_text(
     )
 
 
+def _autoreg_platform_label(platform: str) -> str:
+    p = (platform or "android").strip().lower()
+    if p == "ios":
+        return "iOS"
+    if p in ("android_x", "androidx", "telegramx"):
+        return "Telegram X"
+    return "Android"
+
+
 def _format_autoreg_code_prompt(
     phone: str,
     info: dict[str, Any],
     platform: str = "android",
     notice: str = "",
 ) -> str:
-    plat_label = "iOS" if (platform or "android").lower() == "ios" else "Android"
+    plat_label = _autoreg_platform_label(platform)
     delivery = html.escape(str(info.get("delivery") or "Telegram / SMS"))
     is_app_code = bool(info.get("is_app_code"))
+    sms_blocked = bool(info.get("sms_possibly_blocked"))
     next_label = info.get("next_type_label")
     timeout = info.get("resend_timeout")
     checked_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
@@ -6703,18 +6713,29 @@ def _format_autoreg_code_prompt(
             hint_block = (
                 "\n\n⚠️ <b>Внимание:</b> Telegram отправил код <b>в открытое приложение Telegram, а не по SMS!</b>\n"
                 f"Нажмите «📲 Запросить код ({html.escape(str(next_label))})» ниже{wait_hint} "
-                "или переключите профиль устройства (Android / iOS)."
+                "или переключите профиль устройства."
             )
         else:
             hint_block = (
                 "\n\n⚠️ <b>Внимание:</b> Telegram отправил код <b>в активное приложение Telegram, а не по SMS!</b>\n"
-                "Нажмите «📲 Запросить код» ниже или попробуйте переключить профиль устройства (Android / iOS)."
+                "Нажмите «📲 Запросить код» ниже или попробуйте другой профиль устройства."
             )
+    elif sms_blocked:
+        hint_block = (
+            "\n\n🚨 <b>Важно (next_type=None):</b> Telegram вернул статус <code>SentCodeTypeSms</code> "
+            "<b>без таймера и резервного канала</b>.\n"
+            "При первичной регистрации нового номера через сторонний клиент Telegram часто "
+            "<b>блокирует реальную отправку SMS</b> (требует официальное приложение Play Integrity / DeviceCheck, "
+            "чистый резидентный IP страны номера или не-виртуальный номер).\n"
+            "• Попробуйте переключить профиль (<b>iOS</b> / <b>Telegram X</b>) или сменить прокси.\n"
+            "• Если SMS всё равно не приходит — создайте аккаунт в официальном приложении Telegram на телефоне, "
+            "а затем добавьте его сюда через вход по коду из приложения."
+        )
     else:
         wait_hint = f" (повтор возможен через ~{timeout} сек.)" if timeout else ""
         hint_block = (
             f"\n\n⏳ Если код не приходит{wait_hint}, нажмите «📲 Запросить код» ниже "
-            "или переключите профиль устройства (Android / iOS)."
+            "или переключите профиль устройства."
         )
 
     prefix = f"{notice}\n\n" if notice else ""
@@ -6745,9 +6766,9 @@ async def _begin_autoreg_send_code(
     autoreg_busy.add(user_id)
     try:
         plat = (platform or "android").strip().lower()
-        if plat not in ("android", "ios"):
+        if plat not in ("android", "ios", "android_x"):
             plat = "android"
-        plat_label = "iOS" if plat == "ios" else "Android"
+        plat_label = _autoreg_platform_label(plat)
 
         data = await state.get_data()
         work_dir_raw = data.get("work_dir")
@@ -6808,6 +6829,7 @@ async def _begin_autoreg_send_code(
             delivery=res.get("delivery"),
             sent_type_name=res.get("sent_type_name"),
             is_app_code=bool(res.get("is_app_code")),
+            sms_possibly_blocked=bool(res.get("sms_possibly_blocked")),
             next_type_name=res.get("next_type_name"),
             next_type_label=res.get("next_type_label"),
             resend_timeout=res.get("resend_timeout"),
@@ -7327,7 +7349,12 @@ async def cb_autoreg_resend_code(callback: CallbackQuery, state: FSMContext) -> 
             f"⏳ <b>Повторно запрашиваю код для <code>{html.escape(phone)}</code>...</b>",
         )
         try:
-            res = await tg_manager.autoreg_resend_code(client, phone, phone_code_hash)
+            res = await tg_manager.autoreg_resend_code(
+                client,
+                phone,
+                phone_code_hash,
+                api_meta=data.get("api_meta"),
+            )
         except ValueError as exc:
             await _safe_edit_autoreg_msg(
                 wait_msg,
@@ -7358,6 +7385,7 @@ async def cb_autoreg_resend_code(callback: CallbackQuery, state: FSMContext) -> 
             delivery=res.get("delivery"),
             sent_type_name=res.get("sent_type_name"),
             is_app_code=bool(res.get("is_app_code")),
+            sms_possibly_blocked=bool(res.get("sms_possibly_blocked")),
             next_type_name=res.get("next_type_name"),
             next_type_label=res.get("next_type_label"),
             resend_timeout=res.get("resend_timeout"),
@@ -7392,7 +7420,7 @@ async def cb_autoreg_switch_api(callback: CallbackQuery, state: FSMContext) -> N
         await callback.answer("Запрос уже выполняется...")
         return
     raw_plat = (callback.data or "").split(":")[-1].strip().lower()
-    new_platform = "ios" if raw_plat == "ios" else "android"
+    new_platform = raw_plat if raw_plat in ("ios", "android_x", "android") else "android"
     data = await state.get_data()
     phone = data.get("phone")
     proxy_uri = data.get("proxy_uri")
@@ -7409,7 +7437,7 @@ async def cb_autoreg_switch_api(callback: CallbackQuery, state: FSMContext) -> N
         )
         return
     await callback.answer(
-        f"Переключаю устройство на {'iOS' if new_platform == 'ios' else 'Android'}..."
+        f"Переключаю устройство на {_autoreg_platform_label(new_platform)}..."
     )
     await _begin_autoreg_send_code(
         callback.message,
