@@ -46,10 +46,7 @@ def main_menu_kb(is_owner: bool = False) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(text="📋 Список аккаунтов", callback_data="menu:list:0"),
-    )
-    builder.row(
         InlineKeyboardButton(text="➕ Добавить аккаунт", callback_data="menu:add"),
-        InlineKeyboardButton(text="🤖 Авторег", callback_data="autoreg:start"),
     )
     builder.row(
         InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings:open"),
@@ -90,11 +87,6 @@ def add_method_kb() -> InlineKeyboardMarkup:
     builder.row(
         InlineKeyboardButton(
             text="📁 Загрузка архива tdata (.zip)", callback_data="add:tdata"
-        )
-    )
-    builder.row(
-        InlineKeyboardButton(
-            text="🤖 Авторег (авторегистрация)", callback_data="autoreg:start"
         )
     )
     builder.row(InlineKeyboardButton(text="🔙 Назад", callback_data="menu:main"))
@@ -1604,126 +1596,3 @@ def monitor_alert_kb(account_id: str) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="📋 Список аккаунтов", callback_data="menu:list:0"),
     )
     return builder.as_markup()
-
-
-def autoreg_input_kb() -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    builder.row(
-        InlineKeyboardButton(text="🌐 Прокси-пул", callback_data="set:proxy"),
-        InlineKeyboardButton(
-            text="🔄 Обновить статус", callback_data="autoreg:refresh_input"
-        ),
-    )
-    builder.row(
-        InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:main")
-    )
-    return builder.as_markup()
-
-
-def autoreg_vpn_warn_kb(
-    matching_proxy_idx: Optional[int] = None,
-    target_cc: Optional[str] = None,
-) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    if matching_proxy_idx is not None and target_cc:
-        cc = target_cc.strip().upper()
-        flag = (
-            chr(0x1F1E6 + ord(cc[0]) - ord("A"))
-            + chr(0x1F1E6 + ord(cc[1]) - ord("A"))
-            if len(cc) == 2 and cc.isalpha()
-            else "🌐"
-        )
-        builder.row(
-            InlineKeyboardButton(
-                text=f"🌐 Взять прокси {flag} {cc} из пула",
-                callback_data=f"autoreg:use_proxy:{matching_proxy_idx}",
-            )
-        )
-    builder.row(
-        InlineKeyboardButton(text="🌐 Настроить прокси", callback_data="set:proxy"),
-        InlineKeyboardButton(
-            text="🔄 Проверить прокси снова", callback_data="autoreg:recheck_vpn"
-        ),
-    )
-    builder.row(
-        InlineKeyboardButton(
-            text="⚠️ Продолжить без прокси (на свой риск)",
-            callback_data="autoreg:proceed_anyway",
-        )
-    )
-    builder.row(
-        InlineKeyboardButton(text="🔙 Ввести заново", callback_data="autoreg:start"),
-        InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:main"),
-    )
-    return builder.as_markup()
-
-
-def autoreg_name_kb() -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    builder.row(
-        InlineKeyboardButton(
-            text="🎲 Использовать случайное имя", callback_data="autoreg:random_name"
-        )
-    )
-    builder.row(
-        InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:main")
-    )
-    return builder.as_markup()
-
-
-def autoreg_retry_kb() -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    builder.row(
-        InlineKeyboardButton(text="🤖 Попробовать снова", callback_data="autoreg:start"),
-        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
-    )
-    return builder.as_markup()
-
-
-def autoreg_phone_code_kb(
-    has_resend: bool = True,
-    next_type_label: Optional[str] = None,
-    current_platform: str = "android",
-) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    if has_resend:
-        lbl = f" ({next_type_label})" if next_type_label else " (SMS / звонок)"
-        builder.row(
-            InlineKeyboardButton(
-                text=f"📲 Запросить код{lbl}",
-                callback_data="autoreg:resend_code",
-            )
-        )
-    plat = (current_platform or "android").strip().lower()
-    switch_btns: list[InlineKeyboardButton] = []
-    if plat != "android":
-        switch_btns.append(
-            InlineKeyboardButton(
-                text="🤖 Android",
-                callback_data="autoreg:switch_api:android",
-            )
-        )
-    if plat != "ios":
-        switch_btns.append(
-            InlineKeyboardButton(
-                text="📱 iOS",
-                callback_data="autoreg:switch_api:ios",
-            )
-        )
-    if plat not in ("android_x", "androidx"):
-        switch_btns.append(
-            InlineKeyboardButton(
-                text="⚡ Telegram X",
-                callback_data="autoreg:switch_api:android_x",
-            )
-        )
-    if switch_btns:
-        builder.row(*switch_btns)
-    builder.row(
-        InlineKeyboardButton(text="🔙 Другой номер", callback_data="autoreg:start"),
-        InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:main"),
-    )
-    return builder.as_markup()
-
-
-

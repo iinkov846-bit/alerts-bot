@@ -77,14 +77,3 @@ class AccountMetaState(StatesGroup):
 
 class BulkActionState(StatesGroup):
     waiting_2fa_password = State()
-
-
-class AutoRegState(StatesGroup):
-    waiting_contact = State()
-    confirm_vpn = State()
-    waiting_email = State()
-    waiting_email_code = State()
-    waiting_phone_code = State()
-    waiting_name = State()
-    waiting_2fa = State()
-
