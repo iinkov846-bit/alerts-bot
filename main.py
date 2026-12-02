@@ -200,6 +200,33 @@ wait_code_context: dict[str, dict[str, str]] = {}
 active_tdata_sessions: dict[int, dict[str, Any]] = {}
 active_files_batches: dict[int, dict[str, Any]] = {}
 autoreg_clients: dict[int, Any] = {}
+autoreg_busy: set[int] = set()
+
+
+async def _safe_edit_autoreg_msg(
+    msg: Message,
+    text: str,
+    reply_markup: Optional[InlineKeyboardMarkup] = None,
+) -> Message:
+    try:
+        await msg.edit_text(text=text, reply_markup=reply_markup)
+        return msg
+    except TelegramBadRequest as exc:
+        err_lower = str(exc).lower()
+        if "message is not modified" in err_lower:
+            return msg
+        if _is_entity_parse_error(exc):
+            try:
+                await msg.edit_text(
+                    text=_strip_html_tags(text),
+                    reply_markup=reply_markup,
+                    parse_mode=None,
+                )
+                return msg
+            except TelegramBadRequest as exc2:
+                if "message is not modified" in str(exc2).lower():
+                    return msg
+        return await msg.answer(text=text, reply_markup=reply_markup)
 
 
 async def _safe_disconnect_autoreg_obj(client: Any) -> None:
@@ -213,6 +240,7 @@ async def _safe_disconnect_autoreg_obj(client: Any) -> None:
 
 
 async def cleanup_autoreg_client(user_id: int) -> None:
+    autoreg_busy.discard(user_id)
     client = autoreg_clients.pop(user_id, None)
     await _safe_disconnect_autoreg_obj(client)
 
@@ -6660,103 +6688,112 @@ async def _begin_autoreg_send_code(
     preset_email: Optional[str] = None,
     edit_target: bool = False,
 ) -> None:
-    data = await state.get_data()
-    work_dir_raw = data.get("work_dir")
-    work_dir = Path(work_dir_raw) if work_dir_raw else (cfg.tmp_dir / f"autoreg_{user_id}_{uuid.uuid4().hex}")
-    work_dir.mkdir(parents=True, exist_ok=True)
-    temp_session = work_dir / "reg.session"
-
-    await cleanup_autoreg_client(user_id)
-
-    wait_txt = f"⏳ Подключаюсь к Telegram и запрашиваю код для <code>{html.escape(phone)}</code>..."
-    if edit_target:
-        try:
-            await target_msg.edit_text(wait_txt)
-            wait_msg = target_msg
-        except TelegramBadRequest:
-            wait_msg = await target_msg.answer(wait_txt)
-    else:
-        wait_msg = await target_msg.answer(wait_txt)
-
+    if user_id in autoreg_busy:
+        return
+    autoreg_busy.add(user_id)
     try:
-        res = await tg_manager.autoreg_start_send_code(
-            temp_session_path=temp_session,
+        data = await state.get_data()
+        work_dir_raw = data.get("work_dir")
+        work_dir = Path(work_dir_raw) if work_dir_raw else (cfg.tmp_dir / f"autoreg_{user_id}_{uuid.uuid4().hex}")
+        work_dir.mkdir(parents=True, exist_ok=True)
+        temp_session = work_dir / "reg.session"
+
+        client_old = autoreg_clients.pop(user_id, None)
+        await _safe_disconnect_autoreg_obj(client_old)
+
+        wait_txt = f"⏳ Подключаюсь к Telegram и запрашиваю код для <code>{html.escape(phone)}</code>..."
+        if edit_target:
+            wait_msg = await _safe_edit_autoreg_msg(target_msg, wait_txt)
+        else:
+            wait_msg = await target_msg.answer(wait_txt)
+
+        try:
+            res = await tg_manager.autoreg_start_send_code(
+                temp_session_path=temp_session,
+                phone=phone,
+                proxy_uri=proxy_uri,
+            )
+        except ValueError as exc:
+            await _safe_edit_autoreg_msg(
+                wait_msg,
+                f"❌ {html.escape(str(exc))}",
+                reply_markup=autoreg_retry_kb(),
+            )
+            return
+        except Exception as exc:
+            logger.exception("Error in autoreg_start_send_code for user %s", user_id)
+            await _safe_edit_autoreg_msg(
+                wait_msg,
+                f"❌ Ошибка соединения с Telegram: {html.escape(str(exc))}",
+                reply_markup=autoreg_retry_kb(),
+            )
+            return
+
+        client = res["client"]
+        autoreg_clients[user_id] = client
+        phone_code_hash = res["phone_code_hash"]
+        api_meta = res["api_meta"]
+        is_email_code = bool(res.get("is_email_code"))
+        email_pattern = res.get("email_pattern")
+
+        await state.update_data(
+            work_dir=str(work_dir),
+            temp_session=str(temp_session),
             phone=phone,
             proxy_uri=proxy_uri,
+            api_meta=api_meta,
+            phone_code_hash=phone_code_hash,
+            is_email_code=is_email_code,
+            email_pattern=email_pattern,
+            preset_email=preset_email,
         )
-    except ValueError as exc:
-        await wait_msg.edit_text(
-            f"❌ {html.escape(str(exc))}",
-            reply_markup=autoreg_retry_kb(),
-        )
-        return
-    except Exception as exc:
-        logger.exception("Error in autoreg_start_send_code for user %s", user_id)
-        await wait_msg.edit_text(
-            f"❌ Ошибка соединения с Telegram: {html.escape(str(exc))}",
-            reply_markup=autoreg_retry_kb(),
-        )
-        return
 
-    client = res["client"]
-    autoreg_clients[user_id] = client
-    phone_code_hash = res["phone_code_hash"]
-    api_meta = res["api_meta"]
-    is_email_code = bool(res.get("is_email_code"))
-    email_pattern = res.get("email_pattern")
+        if res.get("needs_email_setup"):
+            if preset_email:
+                try:
+                    em_res = await tg_manager.autoreg_send_email_code(
+                        client, phone, phone_code_hash, preset_email
+                    )
+                    await state.set_state(AutoRegState.waiting_email_code)
+                    pat = em_res.get("email_pattern") or preset_email
+                    await _safe_edit_autoreg_msg(
+                        wait_msg,
+                        "📧 <b>Требуется подтверждение Email</b>\n\n"
+                        f"Код подтверждения отправлен на указанную почту <code>{html.escape(str(pat))}</code>.\n\n"
+                        "Введите код из письма:",
+                        reply_markup=cancel_kb("main"),
+                    )
+                    return
+                except ValueError as exc:
+                    await state.set_state(AutoRegState.waiting_email)
+                    await _safe_edit_autoreg_msg(
+                        wait_msg,
+                        f"⚠️ Не удалось отправить код на <code>{html.escape(preset_email)}</code>: "
+                        f"{html.escape(str(exc))}\n\nВведите другой Email:",
+                        reply_markup=cancel_kb("main"),
+                    )
+                    return
+            await state.set_state(AutoRegState.waiting_email)
+            await _safe_edit_autoreg_msg(
+                wait_msg,
+                "📧 <b>Telegram требует привязать Email при регистрации</b>\n\n"
+                "Введите адрес электронной почты (Email), на который придет код подтверждения:",
+                reply_markup=cancel_kb("main"),
+            )
+            return
 
-    await state.update_data(
-        work_dir=str(work_dir),
-        temp_session=str(temp_session),
-        phone=phone,
-        proxy_uri=proxy_uri,
-        api_meta=api_meta,
-        phone_code_hash=phone_code_hash,
-        is_email_code=is_email_code,
-        email_pattern=email_pattern,
-        preset_email=preset_email,
-    )
-
-    if res.get("needs_email_setup"):
-        if preset_email:
-            try:
-                em_res = await tg_manager.autoreg_send_email_code(
-                    client, phone, phone_code_hash, preset_email
-                )
-                await state.set_state(AutoRegState.waiting_email_code)
-                pat = em_res.get("email_pattern") or preset_email
-                await wait_msg.edit_text(
-                    "📧 <b>Требуется подтверждение Email</b>\n\n"
-                    f"Код подтверждения отправлен на указанную почту <code>{html.escape(str(pat))}</code>.\n\n"
-                    "Введите код из письма:",
-                    reply_markup=cancel_kb("main"),
-                )
-                return
-            except ValueError as exc:
-                await state.set_state(AutoRegState.waiting_email)
-                await wait_msg.edit_text(
-                    f"⚠️ Не удалось отправить код на <code>{html.escape(preset_email)}</code>: "
-                    f"{html.escape(str(exc))}\n\nВведите другой Email:",
-                    reply_markup=cancel_kb("main"),
-                )
-                return
-        await state.set_state(AutoRegState.waiting_email)
-        await wait_msg.edit_text(
-            "📧 <b>Telegram требует привязать Email при регистрации</b>\n\n"
-            "Введите адрес электронной почты (Email), на который придет код подтверждения:",
+        await state.set_state(AutoRegState.waiting_phone_code)
+        delivery = html.escape(str(res.get("delivery") or "Telegram / SMS"))
+        await _safe_edit_autoreg_msg(
+            wait_msg,
+            f"📩 <b>Запрос кода выполнен</b>\n\n"
+            f"📱 Номер: <code>{html.escape(phone)}</code>\n"
+            f"📬 Канал доставки: <b>{delivery}</b>\n\n"
+            "Введите полученный код (можно через пробел, дефис или словами):",
             reply_markup=cancel_kb("main"),
         )
-        return
-
-    await state.set_state(AutoRegState.waiting_phone_code)
-    delivery = html.escape(str(res.get("delivery") or "Telegram / SMS"))
-    await wait_msg.edit_text(
-        f"📩 <b>Запрос кода выполнен</b>\n\n"
-        f"📱 Номер: <code>{html.escape(phone)}</code>\n"
-        f"📬 Канал доставки: <b>{delivery}</b>\n\n"
-        "Введите полученный код (можно через пробел, дефис или словами):",
-        reply_markup=cancel_kb("main"),
-    )
+    finally:
+        autoreg_busy.discard(user_id)
 
 
 @router.callback_query(F.data == "autoreg:start")
@@ -6883,7 +6920,8 @@ async def handle_autoreg_contact(message: Message, state: FSMContext) -> None:
         return
 
     await state.set_state(AutoRegState.confirm_vpn)
-    await check_msg.edit_text(
+    await _safe_edit_autoreg_msg(
+        check_msg,
         _format_autoreg_vpn_warning_text(phone, target_cc, vpn_ctx),
         reply_markup=autoreg_vpn_warn_kb(
             matching_proxy_idx=vpn_ctx.get("matching_proxy_idx"),
@@ -6898,6 +6936,9 @@ async def cb_autoreg_recheck_vpn(callback: CallbackQuery, state: FSMContext) -> 
     if lic is None:
         return
     user_id = callback.from_user.id
+    if user_id in autoreg_busy:
+        await callback.answer("Запрос уже выполняется...")
+        return
     data = await state.get_data()
     phone = data.get("phone")
     target_cc = data.get("target_cc")
@@ -6941,6 +6982,9 @@ async def cb_autoreg_use_proxy(callback: CallbackQuery, state: FSMContext) -> No
     if lic is None:
         return
     user_id = callback.from_user.id
+    if user_id in autoreg_busy:
+        await callback.answer("Запрос уже выполняется...")
+        return
     idx_raw = callback.data.split(":")[-1]
     data = await state.get_data()
     phone = data.get("phone")
@@ -6987,6 +7031,9 @@ async def cb_autoreg_proceed_anyway(callback: CallbackQuery, state: FSMContext) 
     if lic is None:
         return
     user_id = callback.from_user.id
+    if user_id in autoreg_busy:
+        await callback.answer("Запрос уже выполняется...")
+        return
     data = await state.get_data()
     phone = data.get("phone")
     preset_email = data.get("preset_email")
@@ -7053,14 +7100,16 @@ async def handle_autoreg_email(message: Message, state: FSMContext) -> None:
             client, phone, phone_code_hash, email
         )
     except ValueError as exc:
-        await wait_msg.edit_text(
+        await _safe_edit_autoreg_msg(
+            wait_msg,
             f"❌ {html.escape(str(exc))}\n\nВведите другой Email:",
             reply_markup=cancel_kb("main"),
         )
         return
     except Exception as exc:
         logger.exception("Error in autoreg_send_email_code for user %s", user_id)
-        await wait_msg.edit_text(
+        await _safe_edit_autoreg_msg(
+            wait_msg,
             f"❌ Ошибка привязки Email: {html.escape(str(exc))}",
             reply_markup=autoreg_retry_kb(),
         )
@@ -7069,7 +7118,8 @@ async def handle_autoreg_email(message: Message, state: FSMContext) -> None:
     await state.update_data(preset_email=email)
     await state.set_state(AutoRegState.waiting_email_code)
     pat = res.get("email_pattern") or email
-    await wait_msg.edit_text(
+    await _safe_edit_autoreg_msg(
+        wait_msg,
         f"📧 Код отправлен на <code>{html.escape(str(pat))}</code>.\n\n"
         "Введите код из письма:",
         reply_markup=cancel_kb("main"),
@@ -7122,14 +7172,16 @@ async def handle_autoreg_email_code(message: Message, state: FSMContext) -> None
             client, phone, phone_code_hash, email_code
         )
     except ValueError as exc:
-        await wait_msg.edit_text(
+        await _safe_edit_autoreg_msg(
+            wait_msg,
             f"❌ {html.escape(str(exc))}",
             reply_markup=cancel_kb("main"),
         )
         return
     except Exception as exc:
         logger.exception("Error in autoreg_verify_email_code for user %s", user_id)
-        await wait_msg.edit_text(
+        await _safe_edit_autoreg_msg(
+            wait_msg,
             f"❌ Ошибка проверки Email: {html.escape(str(exc))}",
             reply_markup=autoreg_retry_kb(),
         )
@@ -7143,7 +7195,8 @@ async def handle_autoreg_email_code(message: Message, state: FSMContext) -> None
     )
     await state.set_state(AutoRegState.waiting_phone_code)
     delivery = html.escape(str(res.get("delivery") or "SMS / Telegram"))
-    await wait_msg.edit_text(
+    await _safe_edit_autoreg_msg(
+        wait_msg,
         "✅ <b>Email подтверждён!</b>\n\n"
         f"📩 Теперь отправлен код на номер <code>{html.escape(phone)}</code>.\n"
         f"📬 Канал: <b>{delivery}</b>\n\n"
@@ -7207,7 +7260,8 @@ async def handle_autoreg_phone_code(message: Message, state: FSMContext) -> None
             is_email_code_type=bool(data.get("is_email_code")),
         )
     except ValueError as exc:
-        await wait_msg.edit_text(
+        await _safe_edit_autoreg_msg(
+            wait_msg,
             f"❌ {html.escape(str(exc))}",
             reply_markup=cancel_kb("main"),
         )
@@ -7215,7 +7269,8 @@ async def handle_autoreg_phone_code(message: Message, state: FSMContext) -> None
     except Exception as exc:
         logger.exception("Error in autoreg_submit_code for user %s", user_id)
         await cleanup_autoreg_client(user_id)
-        await wait_msg.edit_text(
+        await _safe_edit_autoreg_msg(
+            wait_msg,
             f"❌ Ошибка проверки кода: {html.escape(str(exc))}",
             reply_markup=autoreg_retry_kb(),
         )
@@ -7225,7 +7280,8 @@ async def handle_autoreg_phone_code(message: Message, state: FSMContext) -> None
     if status == "signup_required":
         await state.update_data(tos_id=res.get("tos_id"))
         await state.set_state(AutoRegState.waiting_name)
-        await wait_msg.edit_text(
+        await _safe_edit_autoreg_msg(
+            wait_msg,
             "🆕 <b>Номер свободен — создаём новый аккаунт!</b>\n\n"
             "Введите <b>Имя</b> или <b>Имя Фамилия</b> через пробел "
             "(либо нажмите кнопку для случайного имени):",
@@ -7235,7 +7291,8 @@ async def handle_autoreg_phone_code(message: Message, state: FSMContext) -> None
 
     if status == "2fa_required":
         await state.set_state(AutoRegState.waiting_2fa)
-        await wait_msg.edit_text(
+        await _safe_edit_autoreg_msg(
+            wait_msg,
             "🔐 Этот номер уже зарегистрирован и защищён облачным паролем (2FA).\n\n"
             "Введите пароль 2FA для добавления аккаунта:",
             reply_markup=cancel_kb("main"),
@@ -7264,80 +7321,84 @@ async def _finish_autoreg_signup(
     last_name: str,
     edit_target: bool = False,
 ) -> None:
-    client = autoreg_clients.get(user_id)
-    data = await state.get_data()
-    temp_session_raw = data.get("temp_session")
-    api_meta = data.get("api_meta")
-    phone = data.get("phone")
-    phone_code_hash = data.get("phone_code_hash")
-    if client is None or not temp_session_raw or not api_meta or not phone or not phone_code_hash:
-        await cleanup_autoreg_client(user_id)
-        await cleanup_fsm_work_dir(state)
-        await state.clear()
-        err_text = "⚠️ Сессия авторегистрации истекла. Запустите заново."
-        if edit_target:
-            try:
-                await target_msg.edit_text(err_text, reply_markup=autoreg_retry_kb())
-                return
-            except TelegramBadRequest:
-                pass
-        await bot.send_message(chat_id, err_text, reply_markup=autoreg_retry_kb())
+    if user_id in autoreg_busy:
         return
-
-    wait_txt = f"⏳ Регистрирую аккаунт <b>{html.escape(first_name)}</b>..."
-    if edit_target:
-        try:
-            await target_msg.edit_text(wait_txt)
-            wait_msg = target_msg
-        except TelegramBadRequest:
-            wait_msg = await bot.send_message(chat_id, wait_txt)
-    else:
-        wait_msg = await target_msg.answer(wait_txt)
-
+    autoreg_busy.add(user_id)
     try:
-        res = await tg_manager.autoreg_complete_signup(
-            client=client,
-            api_meta=api_meta,
-            phone=phone,
-            phone_code_hash=phone_code_hash,
-            first_name=first_name,
-            last_name=last_name,
-            tos_id=data.get("tos_id"),
-            email=data.get("preset_email"),
-        )
-    except ValueError as exc:
-        await wait_msg.edit_text(
-            f"❌ {html.escape(str(exc))}",
-            reply_markup=autoreg_name_kb(),
-        )
-        return
-    except Exception as exc:
-        logger.exception("Error in autoreg_complete_signup for user %s", user_id)
-        await cleanup_autoreg_client(user_id)
-        await wait_msg.edit_text(
-            f"❌ Ошибка при создании аккаунта: {html.escape(str(exc))}",
-            reply_markup=autoreg_retry_kb(),
-        )
-        return
+        client = autoreg_clients.get(user_id)
+        data = await state.get_data()
+        temp_session_raw = data.get("temp_session")
+        api_meta = data.get("api_meta")
+        phone = data.get("phone")
+        phone_code_hash = data.get("phone_code_hash")
+        if client is None or not temp_session_raw or not api_meta or not phone or not phone_code_hash:
+            await cleanup_autoreg_client(user_id)
+            await cleanup_fsm_work_dir(state)
+            await state.clear()
+            err_text = "⚠️ Сессия авторегистрации истекла. Запустите заново."
+            if edit_target:
+                await _safe_edit_autoreg_msg(target_msg, err_text, reply_markup=autoreg_retry_kb())
+            else:
+                await bot.send_message(chat_id, err_text, reply_markup=autoreg_retry_kb())
+            return
 
-    autoreg_clients.pop(user_id, None)
-    await _save_account_and_reply(
-        bot=bot,
-        chat_id=chat_id,
-        user_id=user_id,
-        username=username,
-        state=state,
-        temp_session=Path(temp_session_raw),
-        profile=res["profile"],
-        wait_msg=wait_msg,
-        retry_callback="autoreg:start",
-    )
+        wait_txt = f"⏳ Регистрирую аккаунт <b>{html.escape(first_name)}</b>..."
+        if edit_target:
+            wait_msg = await _safe_edit_autoreg_msg(target_msg, wait_txt)
+        else:
+            wait_msg = await target_msg.answer(wait_txt)
+
+        try:
+            res = await tg_manager.autoreg_complete_signup(
+                client=client,
+                api_meta=api_meta,
+                phone=phone,
+                phone_code_hash=phone_code_hash,
+                first_name=first_name,
+                last_name=last_name,
+                tos_id=data.get("tos_id"),
+                email=data.get("preset_email"),
+            )
+        except ValueError as exc:
+            await _safe_edit_autoreg_msg(
+                wait_msg,
+                f"❌ {html.escape(str(exc))}",
+                reply_markup=autoreg_name_kb(),
+            )
+            return
+        except Exception as exc:
+            logger.exception("Error in autoreg_complete_signup for user %s", user_id)
+            await cleanup_autoreg_client(user_id)
+            await _safe_edit_autoreg_msg(
+                wait_msg,
+                f"❌ Ошибка при создании аккаунта: {html.escape(str(exc))}",
+                reply_markup=autoreg_retry_kb(),
+            )
+            return
+
+        autoreg_clients.pop(user_id, None)
+        await _save_account_and_reply(
+            bot=bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            username=username,
+            state=state,
+            temp_session=Path(temp_session_raw),
+            profile=res["profile"],
+            wait_msg=wait_msg,
+            retry_callback="autoreg:start",
+        )
+    finally:
+        autoreg_busy.discard(user_id)
 
 
 @router.callback_query(F.data == "autoreg:random_name", AutoRegState.waiting_name)
 async def cb_autoreg_random_name(callback: CallbackQuery, state: FSMContext, bot: Bot) -> None:
     lic = await check_user_access_cb(callback)
     if lic is None or callback.message is None:
+        return
+    if callback.from_user.id in autoreg_busy:
+        await callback.answer("Аккаунт уже создаётся...")
         return
     await callback.answer("Создаю аккаунт...")
     first_name, last_name = generate_random_reg_name()
@@ -7426,7 +7487,8 @@ async def handle_autoreg_2fa(message: Message, state: FSMContext) -> None:
             email=data.get("preset_email"),
         )
     except ValueError as exc:
-        await wait_msg.edit_text(
+        await _safe_edit_autoreg_msg(
+            wait_msg,
             f"❌ {html.escape(str(exc))}",
             reply_markup=cancel_kb("main"),
         )
@@ -7434,7 +7496,8 @@ async def handle_autoreg_2fa(message: Message, state: FSMContext) -> None:
     except Exception as exc:
         logger.exception("Error in autoreg_sign_in_2fa for user %s", user_id)
         await cleanup_autoreg_client(user_id)
-        await wait_msg.edit_text(
+        await _safe_edit_autoreg_msg(
+            wait_msg,
             f"❌ Ошибка проверки 2FA: {html.escape(str(exc))}",
             reply_markup=autoreg_retry_kb(),
         )
