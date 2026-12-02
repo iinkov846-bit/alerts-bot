@@ -1767,18 +1767,22 @@ class TgManager:
 
         return self._pair_session_and_json_files(session_files, json_files, search_root)
 
-    @staticmethod
-    def _find_tdata_dir(extract_dir: Path) -> Path:
+    @classmethod
+    def _find_all_tdata_dirs(cls, extract_dir: Path) -> list[Path]:
         key_names = {"key_datas", "key_data", "key_data0", "key_data1"}
-        hex16_re = re.compile(r"^[0-9A-Fa-f]{16}[s01]?$")
-        skip_dirs = {"__MACOSX", ".git", ".svn", ".hg"}
+        hex16_re = re.compile(r"^[0-9A-Fa-f]{16}[s01]{0,2}$")
+        skip_dirs = {"__macosx", ".git", ".svn", ".hg"} | cls._TDATA_SKIP_CACHE_DIRS
 
         candidates: list[tuple[int, Path]] = []
         named_tdata: list[Path] = []
         all_files: list[str] = []
 
         for root, dirs, files in os.walk(extract_dir):
-            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            dirs[:] = [
+                d
+                for d in dirs
+                if d.lower() not in skip_dirs and not d.lower().startswith("user_data")
+            ]
             root_path = Path(root)
             if root_path.name.lower() == "tdata":
                 named_tdata.append(root_path)
@@ -1804,17 +1808,23 @@ class TgManager:
                 candidates.append((score, root_path))
 
         if candidates:
-            candidates.sort(key=lambda item: item[0], reverse=True)
-            return candidates[0][1]
+            candidates.sort(key=lambda item: (item[0], -len(item[1].parts)), reverse=True)
+            seen_dirs: set[Path] = set()
+            result: list[Path] = []
+            for _, dpath in candidates:
+                rd = dpath.resolve()
+                if rd not in seen_dirs:
+                    seen_dirs.add(rd)
+                    result.append(dpath)
+            return result
 
-        for td_dir in named_tdata:
-            if any(td_dir.iterdir()):
-                return td_dir
+        non_empty_tdata = [td_dir for td_dir in named_tdata if any(td_dir.iterdir())]
+        if non_empty_tdata:
+            return non_empty_tdata
 
         if any(f.lower().endswith(".session") for f in all_files):
             raise ValueError(
-                "В архиве обнаружен файл .session, а не папка tdata. "
-                "Используйте способ загрузки «📄 Загрузка .session + .json»."
+                "В архиве файлы .session, а не tdata. Выберите загрузку «.session + .json»."
             )
 
         top_entries = (
@@ -1829,15 +1839,14 @@ class TgManager:
             all_files[:20],
         )
         if not all_files:
-            raise ValueError(
-                "В архиве нет файлов (возможно, заархивирована пустая папка TelegramDesktop без данных или скрытые файлы). "
-                "На Linux Mint папка tdata обычно находится в ~/.local/share/TelegramDesktop/tdata "
-                "или ~/.var/app/org.telegram.desktop/data/TelegramDesktop/tdata (Flatpak) — "
-                "заархивируйте именно папку tdata с файлом key_datas."
-            )
+            raise ValueError("В архиве нет файлов.")
         raise ValueError(
-            "В архиве не найдена папка tdata (отсутствует key_datas). Проверьте структуру архива."
+            "В архиве не найдены файлы tdata (отсутствует key_datas)."
         )
+
+    @classmethod
+    def _find_tdata_dir(cls, extract_dir: Path) -> Path:
+        return cls._find_all_tdata_dirs(extract_dir)[0]
 
     @staticmethod
     def _read_tdf_payload(path: Path) -> bytes:
@@ -1956,9 +1965,7 @@ class TgManager:
                 except ValueError:
                     continue
         if key_payload is None:
-            raise ValueError(
-                "В папке tdata отсутствует корректный файл key_datas."
-            )
+            raise ValueError("Отсутствует корректный файл key_datas.")
 
         pos = 0
         salt, pos = cls._read_qt_bytes(key_payload, pos)
@@ -1972,7 +1979,7 @@ class TgManager:
             local_key = cls._decrypt_tdf_local(key_encrypted, pass_key)
         except ValueError as exc:
             raise ValueError(
-                "Папка tdata защищена локальным код-паролем (passcode) или файл key_datas поврежден."
+                "Папка tdata защищена код-паролем или key_datas повреждён."
             ) from exc
 
         account_indices: list[int] = []
@@ -2052,10 +2059,7 @@ class TgManager:
                     break
 
         if not results:
-            raise ValueError(
-                "Не удалось загрузить аккаунт из tdata: в архиве нет активной сессии, "
-                "папка tdata повреждена или защищена локальным код-паролем."
-            )
+            raise ValueError("В tdata не найдено активных авторизованных аккаунтов.")
         return results
 
     @classmethod
@@ -2264,7 +2268,7 @@ class TgManager:
             "countries",
         }:
             return True
-        if re.match(r"^[0-9A-Fa-f]{16}[s01]?$", base):
+        if re.match(r"^[0-9A-Fa-f]{16}[s01]{0,2}$", base):
             return True
         if low.endswith((".zip", ".tar.gz", ".tgz", ".tar.xz", ".7z", ".rar")):
             return True
@@ -2282,7 +2286,7 @@ class TgManager:
             reg_members = [m for m in members if m.isreg()]
             selective = (
                 skip_cache
-                and len(reg_members) > 50
+                and len(reg_members) > 20
                 and any(cls._is_tdata_essential_member(m.name) for m in reg_members)
             )
             for member in members:
@@ -2331,7 +2335,7 @@ class TgManager:
                 ]
                 selective = (
                     skip_cache
-                    and len(file_members) > 50
+                    and len(file_members) > 20
                     and any(cls._is_tdata_essential_member(m.filename) for m in file_members)
                 )
                 total_size = 0
@@ -2408,18 +2412,10 @@ class TgManager:
             zip_error,
         )
         if zip_size <= 64:
-            raise ValueError(
-                f"Файл архива весит всего {zip_size} байт (0 файлов внутри — пустой ZIP с компьютера).\n\n"
-                "Откройте на ПК непустую папку tdata (на Linux Mint с Flatpak это ~/.var/app/org.telegram.desktop/data/TelegramDesktop/tdata, иначе ~/.local/share/TelegramDesktop/tdata) "
-                "и отправьте боту напрямую файлы key_datas и <16 символов>s без архива (или сожмите в .tar.gz / рабочий .zip)."
-            )
+            raise ValueError(f"Архив пуст ({zip_size} байт, 0 файлов внутри).")
         if zip_error is not None:
-            raise ValueError(
-                f"Не удалось прочитать содержимое архива (размер: {zip_size} байт, {zip_error})."
-            )
-        raise ValueError(
-            f"Не удалось извлечь файлы из архива (размер: {zip_size} байт, записей в оглавлении: {infolist_count}, локальных заголовков: {pk_local_count})."
-        )
+            raise ValueError(f"Не удалось прочитать архив ({zip_error}).")
+        raise ValueError("В архиве не найдены подходящие файлы tdata.")
 
     @classmethod
     def _safe_extract_archive(
@@ -2427,10 +2423,7 @@ class TgManager:
     ) -> None:
         size = archive_path.stat().st_size if archive_path.exists() else 0
         if size == 0:
-            raise ValueError(
-                "Отправленный архив пуст (0 байт). "
-                "Вы можете отправить файлы key_datas и <16 символов>s из папки tdata напрямую без архива."
-            )
+            raise ValueError("Архив пуст (0 байт).")
 
         raw_magic = b""
         try:
@@ -2460,10 +2453,7 @@ class TgManager:
                 cnt = cls._safe_extract_tar(archive_path, dest_dir, skip_cache=skip_cache)
                 if cnt > 0:
                     return
-                raise ValueError(
-                    f"В архиве {archive_path.name} нет файлов (размер: {size} байт). "
-                    "Отправьте файлы key_datas и <16 символов>s напрямую без архива."
-                )
+                raise ValueError(f"Архив {archive_path.name} пуст (0 файлов внутри).")
             except ValueError:
                 raise
             except Exception as exc:
@@ -2472,7 +2462,7 @@ class TgManager:
             if cnt_cli > 0:
                 return
             raise ValueError(
-                f"Не удалось распаковать архив {archive_path.name} ({tar_err or 'повреждённый архив'})."
+                f"Не удалось распаковать архив {archive_path.name} ({tar_err or 'повреждён'})."
             )
 
         if is_zip_sig or low_name.endswith(".zip"):
@@ -2484,8 +2474,7 @@ class TgManager:
             if cnt_cli > 0:
                 return
             raise ValueError(
-                f"Не удалось распаковать архив {archive_path.name} (размер: {size} байт). "
-                "Убедитесь, что архив не повреждён и без пароля, или отправьте файлы key_datas и <16 символов>s напрямую."
+                f"Не удалось распаковать архив {archive_path.name} (возможно, повреждён или под паролем)."
             )
 
         # Fallback: пробуем tar -> zip -> cli
@@ -2499,8 +2488,7 @@ class TgManager:
         if cls._extract_zip_cli_fallback(archive_path, dest_dir) > 0:
             return
         raise ValueError(
-            f"Неподдерживаемый или повреждённый формат архива ({archive_path.name}, размер: {size} байт). "
-            "Поддерживаются .zip, .tar.gz, .tar.xz, .7z, а также прямая отправка файлов key_datas + ...s."
+            f"Не удалось прочитать архив {archive_path.name} (поддерживаются .zip, .rar, .7z, .tar.gz)."
         )
 
     @staticmethod
@@ -2513,18 +2501,220 @@ class TgManager:
         ):
             sidecar.unlink(missing_ok=True)
 
-    async def convert_tdata_zip_to_session(
-        self, zip_path: Path, work_dir: Path, out_session_path: Path
-    ) -> dict[str, Any]:
+    @staticmethod
+    def _extract_opentele_candidates(tdata_dir: Path) -> list[tuple[int, int, bytes]]:
+        tdesk = TDesktop(str(tdata_dir))
+        if not tdesk.isLoaded():
+            return []
+        candidates: list[tuple[int, int, bytes]] = []
+        seen: set[bytes] = set()
+        raw_accounts = list(getattr(tdesk, "accounts", None) or [])
+        main_acc = getattr(tdesk, "mainAccount", None)
+        if main_acc is not None and main_acc not in raw_accounts:
+            raw_accounts.insert(0, main_acc)
+        for acc in raw_accounts:
+            ak_obj = getattr(acc, "authKey", None)
+            raw_key = getattr(ak_obj, "key", None) if ak_obj is not None else None
+            if not raw_key:
+                continue
+            key_bytes = bytes(raw_key)
+            if len(key_bytes) != 256 or key_bytes in seen:
+                continue
+            dc_id = int(
+                getattr(acc, "MainDcId", None)
+                or getattr(acc, "mainDcId", None)
+                or getattr(ak_obj, "dcId", 0)
+                or 0
+            )
+            if dc_id not in _PRODUCTION_DC_HOSTS:
+                continue
+            uid = int(getattr(acc, "UserId", None) or getattr(acc, "userId", 0) or 0)
+            seen.add(key_bytes)
+            candidates.append((uid, dc_id, key_bytes))
+        return candidates
+
+    async def discover_tdata_dirs_accounts(
+        self,
+        tdata_dirs: list[Path],
+        sessions_dir: Path,
+        prefix: str = "acc",
+    ) -> list[dict[str, Any]]:
+        if not tdata_dirs:
+            raise ValueError("Папка tdata не найдена.")
+        sessions_dir.mkdir(parents=True, exist_ok=True)
+
+        candidates: list[tuple[int, int, bytes]] = []
+        seen_keys: set[bytes] = set()
+        first_err: Optional[BaseException] = None
+
+        for tdata_dir in tdata_dirs:
+            ot_list: list[tuple[int, int, bytes]] = []
+            fb_list: list[tuple[int, int, bytes]] = []
+            try:
+                ot_list = await asyncio.to_thread(
+                    self._extract_opentele_candidates, tdata_dir
+                )
+            except (Exception, OpenTeleException) as exc:
+                if first_err is None:
+                    first_err = exc
+                logger.warning("opentele TDesktop failed on %s: %s", tdata_dir, exc)
+
+            try:
+                fb_list = await asyncio.to_thread(
+                    self._extract_tdata_auth_fallback_all, tdata_dir
+                )
+            except ValueError as exc:
+                if first_err is None:
+                    first_err = exc
+            except Exception as exc:
+                if first_err is None:
+                    first_err = exc
+
+            for uid, dc_id, key_bytes in ot_list + fb_list:
+                if key_bytes not in seen_keys:
+                    seen_keys.add(key_bytes)
+                    candidates.append((uid, dc_id, key_bytes))
+
+        if not candidates:
+            if first_err is not None:
+                if isinstance(first_err, ValueError):
+                    raise first_err
+                raise ValueError(str(first_err)) from first_err
+            raise ValueError("В tdata не найдено активных авторизованных аккаунтов.")
+
+        sem = asyncio.Semaphore(4)
+        last_auth_error: Optional[BaseException] = None
+
+        async def _probe_candidate(
+            idx: int, uid_hint: int, main_dc_id: int, auth_key_bytes: bytes
+        ) -> Optional[dict[str, Any]]:
+            nonlocal last_auth_error
+            async with sem:
+                sess_path = sessions_dir / f"{prefix}_{idx}.session"
+                self._unlink_session_files(sess_path)
+                api_params = generate_desktop_api_dict()
+                ip, port = _PRODUCTION_DC_HOSTS.get(main_dc_id, _PRODUCTION_DC_HOSTS[2])
+                session = SQLiteSession(str(sess_path))
+                session.set_dc(main_dc_id, ip, port)
+                session.auth_key = AuthKey(data=auth_key_bytes)
+                session.save()
+                session.close()
+                client = build_client(sess_path, api_params)
+                try:
+                    async def _check() -> Optional[User]:
+                        await client.connect()
+                        return await self._get_me_strict(client)
+
+                    me = await asyncio.wait_for(_check(), timeout=16)
+                    if me is not None:
+                        try:
+                            client.session.save()
+                        except Exception:
+                            pass
+                        profile = build_profile_metadata(
+                            me, api_params, two_fa=None, spamblock_status=None
+                        )
+                        return {
+                            "index": idx,
+                            "session_path": sess_path,
+                            "profile": profile,
+                        }
+                    if last_auth_error is None:
+                        last_auth_error = ValueError("Сессия в tdata неавторизована или устарела.")
+                except asyncio.TimeoutError:
+                    if last_auth_error is None:
+                        last_auth_error = ValueError(
+                            "Сервер Telegram не ответил вовремя (таймаут)."
+                        )
+                    logger.warning("tdata candidate #%s (uid=%s dc=%s) timed out", idx, uid_hint, main_dc_id)
+                except (
+                    AuthKeyDuplicatedError,
+                    AuthKeyUnregisteredError,
+                    SessionRevokedError,
+                    SessionExpiredError,
+                    UserDeactivatedBanError,
+                    UserDeactivatedError,
+                    FloodWaitError,
+                ) as exc:
+                    last_auth_error = exc
+                    logger.warning(
+                        "tdata candidate #%s (uid=%s dc=%s) failed (%s: %s)",
+                        idx,
+                        uid_hint,
+                        main_dc_id,
+                        type(exc).__name__,
+                        exc,
+                    )
+                except Exception as exc:
+                    if last_auth_error is None:
+                        last_auth_error = exc
+                    logger.warning(
+                        "tdata candidate #%s unexpected error (%s: %s)",
+                        idx,
+                        type(exc).__name__,
+                        exc,
+                    )
+                finally:
+                    await self._safe_disconnect(client)
+
+                self._unlink_session_files(sess_path)
+                return None
+
+        probed = await asyncio.gather(
+            *[
+                _probe_candidate(idx, uid_hint, dc_id, key_bytes)
+                for idx, (uid_hint, dc_id, key_bytes) in enumerate(candidates)
+            ]
+        )
+
+        valid_accounts: list[dict[str, Any]] = []
+        seen_uids: set[str] = set()
+        for item in probed:
+            if not item:
+                continue
+            uid_str = str(item["profile"]["user_id"])
+            if uid_str in seen_uids:
+                self._unlink_session_files(item["session_path"])
+                continue
+            seen_uids.add(uid_str)
+            valid_accounts.append(item)
+
+        if not valid_accounts:
+            if last_auth_error is not None:
+                if isinstance(last_auth_error, ValueError):
+                    raise last_auth_error
+                raise ValueError(
+                    self._format_tg_auth_error(last_auth_error, "из tdata")
+                ) from last_auth_error
+            raise ValueError("В tdata не найдено активных авторизованных аккаунтов.")
+
+        return valid_accounts
+
+    async def discover_tdata_dir_accounts(
+        self,
+        tdata_dir: Path,
+        sessions_dir: Path,
+        prefix: str = "acc",
+    ) -> list[dict[str, Any]]:
+        return await self.discover_tdata_dirs_accounts(
+            [tdata_dir], sessions_dir, prefix=prefix
+        )
+
+    async def discover_tdata_archive_accounts(
+        self,
+        archive_path: Path,
+        work_dir: Path,
+        prefix: str = "acc",
+    ) -> list[dict[str, Any]]:
         extract_dir = work_dir / "extracted"
         if extract_dir.exists():
             shutil.rmtree(extract_dir, ignore_errors=True)
         extract_dir.mkdir(parents=True, exist_ok=True)
 
-        await asyncio.to_thread(self._safe_extract_archive, zip_path, extract_dir, True)
+        await asyncio.to_thread(self._safe_extract_archive, archive_path, extract_dir, True)
 
         try:
-            tdata_dir = self._find_tdata_dir(extract_dir)
+            tdata_dirs = self._find_all_tdata_dirs(extract_dir)
         except ValueError:
             nested_patterns = ("*.zip", "*.tar.gz", "*.tgz", "*.tar.xz", "*.7z", "*.rar")
             nested_archives: list[Path] = []
@@ -2543,9 +2733,43 @@ class TgManager:
                     await asyncio.to_thread(self._safe_extract_archive, nz, sub, True)
                 except Exception:
                     continue
-            tdata_dir = self._find_tdata_dir(nested_dir)
+            tdata_dirs = self._find_all_tdata_dirs(nested_dir)
 
-        return await self.convert_tdata_dir_to_session(tdata_dir, out_session_path)
+        sessions_dir = work_dir / "sessions"
+        return await self.discover_tdata_dirs_accounts(
+            tdata_dirs, sessions_dir, prefix=prefix
+        )
+
+    async def check_session_spamblock_best_effort(
+        self, session_path: Path, profile: dict[str, Any], timeout: float = 4.0
+    ) -> Optional[str]:
+        if profile.get("spamblock_status"):
+            return str(profile["spamblock_status"])
+        params = extract_api_params(profile)
+        client = build_client(session_path, params)
+        try:
+            async def _run() -> Optional[str]:
+                await client.connect()
+                return await self._check_spamblock_best_effort(client, timeout=timeout)
+
+            spb = await asyncio.wait_for(_run(), timeout=timeout + 2.0)
+            if spb is not None:
+                profile["spamblock_status"] = spb
+            return spb
+        except Exception:
+            return None
+        finally:
+            await self._safe_disconnect(client)
+
+    async def convert_tdata_zip_to_session(
+        self, zip_path: Path, work_dir: Path, out_session_path: Path
+    ) -> dict[str, Any]:
+        accounts = await self.discover_tdata_archive_accounts(zip_path, work_dir, prefix="single")
+        chosen = accounts[0]
+        self._unlink_session_files(out_session_path)
+        shutil.copy2(chosen["session_path"], out_session_path)
+        await self.check_session_spamblock_best_effort(out_session_path, chosen["profile"])
+        return chosen["profile"]
 
     async def convert_tdata_archive_to_session(
         self, archive_path: Path, work_dir: Path, out_session_path: Path
@@ -2557,183 +2781,13 @@ class TgManager:
     async def convert_tdata_dir_to_session(
         self, tdata_dir: Path, out_session_path: Path
     ) -> dict[str, Any]:
-
-        api = API.TelegramDesktop.Generate()
-        api_params = {
-            "app_id": int(api.api_id),
-            "app_hash": str(api.api_hash),
-            "device": str(api.device_model),
-            "sdk": str(api.system_version),
-            "app_version": str(api.app_version),
-            "lang_code": str(api.lang_code),
-            "system_lang_code": str(api.system_lang_code),
-            "lang_pack": str(getattr(api, "lang_pack", "tdesktop")),
-        }
-
-        client: Optional[TelegramClient] = None
-        opentele_error: Optional[BaseException] = None
-        last_auth_error: Optional[BaseException] = None
-        rejected_keys: set[bytes] = set()
-
-        try:
-            tdesk = await asyncio.to_thread(TDesktop, str(tdata_dir))
-            if tdesk.isLoaded():
-                client = await tdesk.ToTelethon(
-                    session=str(out_session_path),
-                    flag=UseCurrentSession,
-                    api=api,
-                )
-        except (Exception, OpenTeleException) as exc:
-            opentele_error = exc
-
-        if client is not None:
-            try:
-                client.flood_sleep_threshold = 5
-            except Exception:
-                pass
-            opentele_auth_key: Optional[bytes] = None
-            try:
-                ak = getattr(getattr(client, "session", None), "auth_key", None)
-                if ak is not None and getattr(ak, "key", None):
-                    opentele_auth_key = bytes(ak.key)
-            except Exception:
-                opentele_auth_key = None
-
-            try:
-                async def _check_opentele() -> Optional[User]:
-                    await client.connect()
-                    return await self._get_me_strict(client)
-
-                me = await asyncio.wait_for(_check_opentele(), timeout=18)
-                if me is not None:
-                    try:
-                        client.session.save()
-                    except Exception:
-                        pass
-                    spb_status = await self._check_spamblock_best_effort(client)
-                    return build_profile_metadata(
-                        me, api_params, two_fa=None, spamblock_status=spb_status
-                    )
-                last_auth_error = ValueError("Сессия из tdata не авторизована или устарела.")
-                if opentele_auth_key:
-                    rejected_keys.add(opentele_auth_key)
-            except asyncio.TimeoutError as exc:
-                last_auth_error = ValueError(
-                    "Сервер Telegram не ответил вовремя при проверке tdata."
-                )
-                logger.warning("opentele tdata session check timed out: %s", exc)
-            except (
-                AuthKeyDuplicatedError,
-                AuthKeyUnregisteredError,
-                SessionRevokedError,
-                SessionExpiredError,
-                UserDeactivatedBanError,
-                UserDeactivatedError,
-                FloodWaitError,
-            ) as exc:
-                last_auth_error = exc
-                if opentele_auth_key:
-                    rejected_keys.add(opentele_auth_key)
-                logger.warning(
-                    "opentele tdata session failed auth check (%s: %s)",
-                    type(exc).__name__,
-                    exc,
-                )
-            except Exception as exc:
-                last_auth_error = exc
-                logger.warning(
-                    "opentele tdata session unexpected error (%s: %s)",
-                    type(exc).__name__,
-                    exc,
-                )
-            finally:
-                await self._safe_disconnect(client)
-
-        # Fallback: прямое извлечение всех доступных аккаунтов/ключей из tdata
-        if opentele_error is not None:
-            entries = sorted(p.name for p in tdata_dir.iterdir())[:30]
-            logger.warning(
-                "opentele TDesktop failed (%s); using native tdata fallback on %s (files=%s)",
-                opentele_error,
-                tdata_dir,
-                entries,
-            )
-
-        try:
-            candidates = await asyncio.to_thread(
-                self._extract_tdata_auth_fallback_all, tdata_dir
-            )
-        except ValueError:
-            if last_auth_error is not None:
-                if isinstance(last_auth_error, ValueError):
-                    raise last_auth_error
-                raise ValueError(
-                    self._format_tg_auth_error(last_auth_error, "из tdata")
-                ) from last_auth_error
-            raise
-
-        for _, main_dc_id, auth_key_bytes in candidates:
-            if auth_key_bytes in rejected_keys:
-                continue
-            self._unlink_session_files(out_session_path)
-            ip, port = _PRODUCTION_DC_HOSTS.get(main_dc_id, _PRODUCTION_DC_HOSTS[2])
-            session = SQLiteSession(str(out_session_path))
-            session.set_dc(main_dc_id, ip, port)
-            session.auth_key = AuthKey(data=auth_key_bytes)
-            session.save()
-            session.close()
-            fb_client = build_client(out_session_path, api_params)
-            try:
-                async def _check_fb() -> Optional[User]:
-                    await fb_client.connect()
-                    return await self._get_me_strict(fb_client)
-
-                me = await asyncio.wait_for(_check_fb(), timeout=18)
-                if me is not None:
-                    try:
-                        fb_client.session.save()
-                    except Exception:
-                        pass
-                    spb_status = await self._check_spamblock_best_effort(fb_client)
-                    return build_profile_metadata(
-                        me, api_params, two_fa=None, spamblock_status=spb_status
-                    )
-                if last_auth_error is None:
-                    last_auth_error = ValueError(
-                        "Сессия из tdata не авторизована или устарела."
-                    )
-            except asyncio.TimeoutError:
-                if last_auth_error is None:
-                    last_auth_error = ValueError(
-                        "Сервер Telegram не ответил вовремя (таймаут). Попробуйте снова."
-                    )
-                logger.warning("fallback tdata candidate (dc=%s) timed out", main_dc_id)
-            except (
-                AuthKeyDuplicatedError,
-                AuthKeyUnregisteredError,
-                SessionRevokedError,
-                SessionExpiredError,
-                UserDeactivatedBanError,
-                UserDeactivatedError,
-                FloodWaitError,
-            ) as exc:
-                last_auth_error = exc
-                logger.warning(
-                    "fallback tdata candidate (dc=%s) failed auth check (%s: %s)",
-                    main_dc_id,
-                    type(exc).__name__,
-                    exc,
-                )
-            finally:
-                await self._safe_disconnect(fb_client)
-
-        if last_auth_error is not None:
-            if isinstance(last_auth_error, ValueError):
-                raise last_auth_error
-            raise ValueError(
-                self._format_tg_auth_error(last_auth_error, "из tdata")
-            ) from last_auth_error
-        raise ValueError("Сессия из tdata не авторизована или устарела.")
+        sessions_dir = out_session_path.parent / "_tdata_probe"
+        accounts = await self.discover_tdata_dir_accounts(tdata_dir, sessions_dir, prefix="single")
+        chosen = accounts[0]
+        self._unlink_session_files(out_session_path)
+        shutil.copy2(chosen["session_path"], out_session_path)
+        await self.check_session_spamblock_best_effort(out_session_path, chosen["profile"])
+        return chosen["profile"]
 
     async def export_session_to_tdata_zip(
         self,

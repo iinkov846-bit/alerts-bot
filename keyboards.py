@@ -205,6 +205,82 @@ def tdata_batch_result_kb() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
+_NUM_EMOJIS = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟")
+
+
+def tdata_pick_accounts_kb(
+    token: str, accounts: list[dict[str, Any]]
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    remaining = 0
+    for idx, acc in enumerate(accounts):
+        num = _NUM_EMOJIS[idx] if idx < len(_NUM_EMOJIS) else f"{idx + 1}."
+        prof = acc.get("profile") or {}
+        name = str(prof.get("first_name") or "").strip()
+        last = str(prof.get("last_name") or "").strip()
+        full_name = f"{name} {last}".strip() or f"ID {prof.get('user_id', idx + 1)}"
+        uname = str(prof.get("username") or "").strip()
+        phone = str(prof.get("phone") or "").strip()
+        extra = f"@{uname}" if uname else (phone if phone else "")
+        label = f"{full_name} ({extra})" if extra else full_name
+        if len(label) > 36:
+            label = label[:33] + "..."
+
+        if acc.get("imported"):
+            builder.row(
+                InlineKeyboardButton(
+                    text=f"✅ {num} {label}",
+                    callback_data=f"tdata:pick_done:{token}:{idx}",
+                )
+            )
+        else:
+            remaining += 1
+            builder.row(
+                InlineKeyboardButton(
+                    text=f"{num} {label}",
+                    callback_data=f"tdata:pick:{token}:{idx}",
+                )
+            )
+
+    if remaining >= 2:
+        builder.row(
+            InlineKeyboardButton(
+                text=f"📥 Загрузить все ({remaining})",
+                callback_data=f"tdata:pick_all:{token}",
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Отмена",
+            callback_data=f"tdata:pick_cancel:{token}",
+        )
+    )
+    return builder.as_markup()
+
+
+def tdata_pick_after_single_kb(
+    account_id: str, token: str, remaining: int
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="👤 Открыть аккаунт", callback_data=f"acc:view:{account_id}:0"
+        )
+    )
+    if remaining > 0:
+        builder.row(
+            InlineKeyboardButton(
+                text=f"📁 Выбрать ещё из tdata (осталось {remaining})",
+                callback_data=f"tdata:pick_back:{token}",
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(text="📋 Список аккаунтов", callback_data="menu:list:0"),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+    )
+    return builder.as_markup()
+
+
 def files_limit_confirm_kb(token: str, count: int) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(

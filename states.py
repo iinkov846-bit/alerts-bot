@@ -13,6 +13,7 @@ class AddAccountFilesState(StatesGroup):
 
 class AddAccountTdataState(StatesGroup):
     waiting_zip = State()
+    picking_accounts = State()
 
 
 class AddAccountQrState(StatesGroup):
