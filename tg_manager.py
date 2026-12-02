@@ -4868,8 +4868,18 @@ class OvpnManager:
         self._lock = asyncio.Lock()
 
     @staticmethod
+    def _find_openvpn_bin() -> Optional[str]:
+        found = shutil.which("openvpn")
+        if found:
+            return found
+        for candidate in ("/usr/sbin/openvpn", "/sbin/openvpn", "/usr/local/sbin/openvpn"):
+            if Path(candidate).is_file() and os.access(candidate, os.X_OK):
+                return candidate
+        return None
+
+    @staticmethod
     def check_system_support() -> tuple[bool, str]:
-        ovpn_bin = shutil.which("openvpn")
+        ovpn_bin = OvpnManager._find_openvpn_bin()
         if not ovpn_bin:
             return (
                 False,
@@ -4879,7 +4889,7 @@ class OvpnManager:
         if not tun_dev.exists():
             return (
                 False,
-                "Устройство /dev/net/tun недоступно (требуется --cap-add=NET_ADMIN и --device=/dev/net/tun).",
+                "Устройство /dev/net/tun недоступно в контейнере (требуется --cap-add=NET_ADMIN и --device=/dev/net/tun; на Railway TUN-интерфейс обычно заблокирован платформой — используйте SOCKS5/HTTP прокси).",
             )
         return True, f"Готов к запуску ({ovpn_bin})"
 
@@ -4969,6 +4979,20 @@ class OvpnManager:
         ovpn_path: Path,
         auth_path: Optional[Path] = None,
     ) -> tuple[bool, str]:
+        ovpn_bin = self._find_openvpn_bin()
+        if not ovpn_bin:
+            return (
+                False,
+                "Бинарник openvpn не установлен в контейнере (добавьте apt-get install -y openvpn в Dockerfile).",
+            )
+        tun_dev = Path("/dev/net/tun")
+        if not tun_dev.exists() and hasattr(os, "mknod") and hasattr(os, "geteuid") and os.geteuid() == 0:
+            try:
+                import stat as _stat
+                tun_dev.parent.mkdir(parents=True, exist_ok=True)
+                os.mknod(str(tun_dev), 0o666 | _stat.S_IFCHR, os.makedev(10, 200))
+            except Exception:
+                pass
         ok_sys, sys_msg = self.check_system_support()
         if not ok_sys:
             return False, sys_msg
@@ -5009,7 +5033,7 @@ class OvpnManager:
             runtime_cfg.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
 
             proc = await asyncio.create_subprocess_exec(
-                "openvpn",
+                ovpn_bin,
                 "--config",
                 str(runtime_cfg),
                 "--log",

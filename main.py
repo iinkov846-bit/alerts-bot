@@ -9575,6 +9575,10 @@ async def cb_set_ovpn_connect(callback: CallbackQuery) -> None:
         return
     ovpn_path, auth_path = storage.get_ovpn_paths(user_id, ovpn_id)
     await callback.answer("Запускаю OpenVPN...")
+    await safe_edit_or_send(
+        callback,
+        f"⏳ <b>Подключаю OpenVPN-туннель</b> (<code>{html.escape(prof.get('name') or ovpn_id)}</code>)...",
+    )
     ok, msg = await ovpn_manager.start(
         user_id, prof, ovpn_path, auth_path=(auth_path if auth_path.exists() else None)
     )
@@ -9583,13 +9587,14 @@ async def cb_set_ovpn_connect(callback: CallbackQuery) -> None:
             await callback.bot.session.close()
         except Exception:
             pass
+    checked_at = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
     if ok:
         storage.update_user_settings(user_id, {"active_ovpn_id": ovpn_id})
         ext_ip = await ovpn_manager.check_external_ip(timeout=4.0)
         ip_note = f" (IP: <code>{html.escape(ext_ip)}</code>)" if ext_ip else ""
-        notice = f"🟢 {html.escape(msg)}{ip_note}"
+        notice = f"🟢 {html.escape(msg)}{ip_note} [{checked_at}]"
     else:
-        notice = f"⚠️ {html.escape(msg)}"
+        notice = f"⚠️ {html.escape(msg)} [{checked_at}]"
     await _render_ovpn_profile(callback, user_id, ovpn_id, notice=notice)
 
 
