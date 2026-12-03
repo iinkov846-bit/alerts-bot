@@ -1298,20 +1298,31 @@ class WebAppServer:
                 or (user_geo.get(p_uri) if p_uri else None)
                 or (pub_geo.get(p_uri) if p_uri else None)
             )
+            phone_str = str(a.get("phone") or "")
+            phone_cc = infer_phone_country(phone_str) if phone_str else None
+            phone_flag = country_code_to_flag(phone_cc) if phone_cc else None
+            raw_tag_label = str(a.get("tag_label") or "").strip()[:8]
+            raw_tag_color = str(a.get("tag_color") or "").strip()
+            tag_color = raw_tag_color.lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", raw_tag_color) else ""
             out.append(
                 {
                     "account_id": acc_id,
                     "first_name": str(a.get("first_name") or "Без имени"),
                     "last_name": str(a.get("last_name") or ""),
                     "username": a.get("username") or None,
-                    "phone": str(a.get("phone") or ""),
+                    "phone": phone_str,
+                    "phone_country": phone_cc,
+                    "phone_flag": phone_flag,
                     "session_active": bool(a.get("session_active", True)),
                     "has_proxy": bool(p_uri),
                     "proxy_country": str(p_geo) if p_geo else None,
                     "proxy_display": format_proxy_display(p_uri) if p_uri else None,
                     "spamblock_status": a.get("spamblock_status") or None,
                     "spamblock_state": a.get("spamblock_state") or classify_spamblock(a.get("spamblock_status")),
+                    "spamblock_has": a.get("spamblock_has") if isinstance(a.get("spamblock_has"), bool) else None,
                     "tags": list(a.get("tags") or []),
+                    "tag_label": raw_tag_label,
+                    "tag_color": tag_color,
                     "note": str(a.get("note") or ""),
                     "is_premium": bool(a.get("is_premium", False)),
                     "unread_total": int(entry.unread_total) if entry is not None else 0,
@@ -4014,12 +4025,38 @@ class WebAppServer:
             res = self.storage.remove_account_tag(uid, acc_id, str(body.get("tag") or ""))
         elif action == "set_note":
             res = self.storage.set_account_note(uid, acc_id, str(body.get("note") or ""))
+        elif action == "set_badge":
+            raw_label = str(body.get("label") or "").strip().lstrip("#").strip()
+            if len(raw_label) > 8:
+                return web.json_response(
+                    {"ok": False, "error": "Тег не должен превышать 8 символов."},
+                    status=400,
+                )
+            raw_color = str(body.get("color") or "").strip()
+            if raw_label:
+                if raw_color and not re.fullmatch(r"#[0-9a-fA-F]{6}", raw_color):
+                    return web.json_response(
+                        {"ok": False, "error": "Укажите корректный HEX-цвет обводки."},
+                        status=400,
+                    )
+                clean_color = raw_color.lower() if raw_color else "#38bdf8"
+            else:
+                clean_color = ""
+            res = self.storage.update_account_metadata(
+                uid, acc_id, {"tag_label": raw_label, "tag_color": clean_color}
+            )
         else:
             return web.json_response({"ok": False, "error": "Неизвестное действие."}, status=400)
         if res is None:
             return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
         return web.json_response(
-            {"ok": True, "tags": list(res.get("tags") or []), "note": str(res.get("note") or "")}
+            {
+                "ok": True,
+                "tags": list(res.get("tags") or []),
+                "note": str(res.get("note") or ""),
+                "tag_label": str(res.get("tag_label") or ""),
+                "tag_color": str(res.get("tag_color") or ""),
+            }
         )
 
     async def handle_password_get(self, request: web.Request) -> web.Response:
