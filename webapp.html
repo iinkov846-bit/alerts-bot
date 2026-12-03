@@ -7,6 +7,7 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
+      color-scheme: dark;
       --bg: #000000;
       --glass-card: linear-gradient(155deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.022) 48%, rgba(8, 12, 18, 0.86) 100%);
       --glass-card-active: linear-gradient(155deg, rgba(56, 189, 248, 0.22) 0%, rgba(14, 165, 233, 0.09) 55%, rgba(6, 16, 28, 0.90) 100%);
@@ -29,6 +30,7 @@
 
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
+      color-scheme: dark;
       margin: 0;
       padding: 0;
       height: var(--app-h);
@@ -42,6 +44,7 @@
     }
 
     button, input, textarea, select {
+      color-scheme: dark;
       font-family: inherit;
       font-size: inherit;
       color: inherit;
@@ -515,12 +518,26 @@
       width: 100%;
       padding: 10px 12px;
       border-radius: 13px;
-      background: rgba(8, 11, 16, 0.92);
-      border: 1px solid rgba(255, 255, 255, 0.13);
-      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.65);
-      color: var(--text);
+      background-color: #0b1018;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.72);
+      color: #f4f7fb;
+      color-scheme: dark;
       font-size: 13.5px;
       transition: border-color 0.2s ease;
+    }
+    .field-select {
+      -webkit-appearance: none;
+      appearance: none;
+      padding-right: 32px;
+      background-image: linear-gradient(45deg, transparent 50%, #8e9bab 50%), linear-gradient(135deg, #8e9bab 50%, transparent 50%);
+      background-position: calc(100% - 17px) center, calc(100% - 12px) center;
+      background-size: 5px 5px, 5px 5px;
+      background-repeat: no-repeat;
+    }
+    select option, .field-select option {
+      background-color: #0b1018;
+      color: #f4f7fb;
     }
     .field-inp:focus, .field-area:focus, .field-select:focus {
       border-color: var(--glass-active-border);
@@ -564,12 +581,36 @@
       border: 1px solid rgba(255, 255, 255, 0.11);
       transition: all 0.18s ease;
     }
+    .seg-btn.sm {
+      padding: 6px 10px;
+      border-radius: 10px;
+      font-size: 12px;
+    }
     .seg-btn.active {
       color: var(--accent);
       background: rgba(56, 189, 248, 0.18);
       border-color: var(--glass-active-border);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
     }
+
+    .rule-card {
+      padding: 11px 12px;
+      border-radius: 15px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .rule-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .rule-title { font-size: 13px; font-weight: 600; color: var(--text); }
+    .rule-val { font-size: 11.5px; font-weight: 600; color: var(--accent); flex-shrink: 0; }
+    .rule-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 
     .toggle-row {
       display: flex;
@@ -3003,6 +3044,72 @@
         return { wrap, cb };
       }
 
+      function makeToggleRow(titleText, initialOn, onToggle, subText) {
+        const row = document.createElement("div");
+        row.className = "toggle-row";
+        const left = document.createElement("div");
+        left.style.minWidth = "0";
+        left.style.flex = "1";
+        const t = document.createElement("div");
+        t.style.fontSize = "13px";
+        t.style.fontWeight = "600";
+        t.textContent = titleText;
+        left.appendChild(t);
+        if (subText) {
+          const s = document.createElement("div");
+          s.style.fontSize = "11.5px";
+          s.style.color = "var(--text-sec)";
+          s.style.marginTop = "2px";
+          s.textContent = subText;
+          left.appendChild(s);
+        }
+        const sw = document.createElement("button");
+        sw.type = "button";
+        sw.className = "switch-btn" + (initialOn ? " on" : "");
+        let isOn = !!initialOn;
+        sw.addEventListener("click", async () => {
+          const next = !isOn;
+          sw.disabled = true;
+          try {
+            await onToggle(next);
+            isOn = next;
+            sw.classList.toggle("on", isOn);
+          } catch (err) {
+            showToast(err && err.message ? err.message : "Ошибка сохранения");
+          } finally {
+            sw.disabled = false;
+          }
+        });
+        row.appendChild(left);
+        row.appendChild(sw);
+        return row;
+      }
+
+      function formatTtlPeriod(sec) {
+        const s = Number(sec || 0);
+        if (!s) return "Выкл";
+        if (s < 86400) return Math.round(s / 3600) + " ч";
+        const d = Math.round(s / 86400);
+        if (d === 1) return "24 часа";
+        if (d === 7) return "7 дней";
+        if (d >= 28 && d <= 31) return "1 месяц";
+        if (d >= 89 && d <= 92) return "3 месяца";
+        if (d >= 364 && d <= 366) return "1 год";
+        return d + " дн.";
+      }
+
+      function formatLastSeenRu(ts) {
+        if (!ts) return "Нет активности";
+        const d = new Date(Number(ts) * 1000);
+        const now = new Date();
+        const tm = d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        if (d.toDateString() === now.toDateString()) return "Сегодня " + tm;
+        const y = new Date(now);
+        y.setDate(now.getDate() - 1);
+        if (d.toDateString() === y.toDateString()) return "Вчера " + tm;
+        return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" }) + " " + tm;
+      }
+
       async function renderAccountTab() {
         const root = el("tabAccount");
         root.textContent = "";
@@ -3197,54 +3304,231 @@
         }
 
         if (state.accountSub === "privacy") {
-          const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Читаю настройки приватности...";
+          const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Читаю все настройки приватности Telegram...";
           panel.appendChild(note);
           try {
             const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/privacy");
             panel.textContent = "";
             const priv = res.privacy || {};
-            const labels = [
-              ["phone", "Номер телефона"],
-              ["last_seen", "Был(а) в сети"],
-              ["profile_photo", "Фото профиля"],
-              ["forwards", "Пересылка сообщений"],
-              ["calls", "Звонки"],
-              ["invites", "Приглашения в группы"],
-            ];
-            const modeText = { everybody: "Все", contacts: "Контакты", nobody: "Никто", custom: "Своё" };
+            const globalPriv = res.global_privacy || {};
+            let curDefaultTtl = Number(res.default_ttl || 0);
+            let curAccountTtl = Number(res.account_ttl || 180);
+
+            // 1. Быстрые кнопки
             const bulkRow = document.createElement("div"); bulkRow.className = "lg-tile-grid";
             const lockBtn = document.createElement("button"); lockBtn.type = "button"; lockBtn.className = "btn-glass primary"; lockBtn.textContent = "🛡 Скрыть всё (Никто)";
             const openBtn = document.createElement("button"); openBtn.type = "button"; openBtn.className = "btn-glass"; openBtn.textContent = "🌐 Открыть всё (Все)";
             const applyBulk = async (m) => {
-              await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/privacy", {
-                method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ target: "all_strict", mode: m }),
-              });
-              showToast("Приватность обновлена");
-              renderAccountTab();
+              lockBtn.disabled = true; openBtn.disabled = true;
+              try {
+                await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/privacy", {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ target: "all_strict", mode: m }),
+                });
+                showToast("Все правила приватности обновлены");
+                renderAccountTab();
+              } catch (err) {
+                showToast(err.message);
+                lockBtn.disabled = false; openBtn.disabled = false;
+              }
             };
             lockBtn.addEventListener("click", () => applyBulk("nobody"));
             openBtn.addEventListener("click", () => applyBulk("everybody"));
-            bulkRow.appendChild(lockBtn); bulkRow.appendChild(openBtn); panel.appendChild(bulkRow);
+            bulkRow.appendChild(lockBtn); bulkRow.appendChild(openBtn);
+            panel.appendChild(bulkRow);
 
-            for (const [k, lbl] of labels) {
-              const row = document.createElement("div"); row.className = "toggle-row";
-              const lt = document.createElement("div"); lt.textContent = lbl + " (" + (modeText[priv[k]] || "?") + ")";
-              const sel = document.createElement("select"); sel.className = "field-select"; sel.style.width = "130px";
-              for (const [val, txt] of [["everybody", "Все"], ["contacts", "Контакты"], ["nobody", "Никто"]]) {
-                const o = document.createElement("option"); o.value = val; o.textContent = txt;
-                if (priv[k] === val) o.selected = true;
-                sel.appendChild(o);
-              }
-              sel.addEventListener("change", async () => {
-                await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/privacy", {
-                  method: "POST", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ key: k, mode: sel.value }),
+            // 2. Автоудаление сообщений в новых чатах (Default History TTL)
+            const ttlSecTitle = document.createElement("div");
+            ttlSecTitle.className = "lg-section-title";
+            ttlSecTitle.style.marginTop = "6px";
+            ttlSecTitle.textContent = "Автоудаление сообщений и аккаунта";
+            panel.appendChild(ttlSecTitle);
+
+            if (res.default_ttl !== null && res.default_ttl !== undefined) {
+              const autoDelCard = document.createElement("div");
+              autoDelCard.className = "rule-card";
+              const adHead = document.createElement("div"); adHead.className = "rule-head";
+              const adTitle = document.createElement("div"); adTitle.className = "rule-title"; adTitle.textContent = "⏱ Автоудаление сообщений (в новых чатах)";
+              const adVal = document.createElement("div"); adVal.className = "rule-val"; adVal.textContent = formatTtlPeriod(curDefaultTtl);
+              adHead.appendChild(adTitle); adHead.appendChild(adVal);
+              const adPills = document.createElement("div"); adPills.className = "rule-pills";
+              const ttlPresets = [
+                [0, "Выкл"],
+                [86400, "24 часа"],
+                [604800, "7 дней"],
+                [2678400, "1 месяц"],
+                [7948800, "3 месяца"],
+                [31536000, "1 год"],
+              ];
+              const ttlBtns = [];
+              for (const [secVal, lblTxt] of ttlPresets) {
+                const pb = document.createElement("button");
+                pb.type = "button";
+                pb.className = "seg-btn sm" + (curDefaultTtl === secVal ? " active" : "");
+                pb.textContent = lblTxt;
+                pb.addEventListener("click", async () => {
+                  ttlBtns.forEach((x) => { x.disabled = true; });
+                  try {
+                    await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/privacy", {
+                      method: "POST", headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ target: "default_ttl", period: secVal }),
+                    });
+                    curDefaultTtl = secVal;
+                    adVal.textContent = formatTtlPeriod(secVal);
+                    ttlBtns.forEach((x, idx) => x.classList.toggle("active", ttlPresets[idx][0] === secVal));
+                    showToast("Автоудаление: " + lblTxt);
+                  } catch (err) { showToast(err.message); }
+                  finally { ttlBtns.forEach((x) => { x.disabled = false; }); }
                 });
-                showToast(lbl + ": обновлено");
-                renderAccountTab();
-              });
-              row.appendChild(lt); row.appendChild(sel); panel.appendChild(row);
+                ttlBtns.push(pb);
+                adPills.appendChild(pb);
+              }
+              autoDelCard.appendChild(adHead);
+              autoDelCard.appendChild(adPills);
+              panel.appendChild(autoDelCard);
+            }
+
+            // 3. Автоудаление аккаунта при неактивности (Account TTL)
+            if (res.account_ttl !== null && res.account_ttl !== undefined) {
+              const accTtlCard = document.createElement("div");
+              accTtlCard.className = "rule-card";
+              const atHead = document.createElement("div"); atHead.className = "rule-head";
+              const atTitle = document.createElement("div"); atTitle.className = "rule-title"; atTitle.textContent = "💀 Удаление аккаунта, если не в сети";
+              const atVal = document.createElement("div"); atVal.className = "rule-val"; atVal.textContent = curAccountTtl + " дн.";
+              atHead.appendChild(atTitle); atHead.appendChild(atVal);
+              const atPills = document.createElement("div"); atPills.className = "rule-pills";
+              const accPresets = [
+                [30, "1 мес"],
+                [90, "3 мес"],
+                [180, "6 мес"],
+                [365, "1 год"],
+                [730, "2 года"],
+              ];
+              const atBtns = [];
+              for (const [daysVal, lblTxt] of accPresets) {
+                const pb = document.createElement("button");
+                pb.type = "button";
+                pb.className = "seg-btn sm" + (curAccountTtl === daysVal ? " active" : "");
+                pb.textContent = lblTxt;
+                pb.addEventListener("click", async () => {
+                  atBtns.forEach((x) => { x.disabled = true; });
+                  try {
+                    await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/privacy", {
+                      method: "POST", headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ target: "account_ttl", days: daysVal }),
+                    });
+                    curAccountTtl = daysVal;
+                    atVal.textContent = daysVal + " дн.";
+                    atBtns.forEach((x, idx) => x.classList.toggle("active", accPresets[idx][0] === daysVal));
+                    showToast("Удаление аккаунта: " + lblTxt);
+                  } catch (err) { showToast(err.message); }
+                  finally { atBtns.forEach((x) => { x.disabled = false; }); }
+                });
+                atBtns.push(pb);
+                atPills.appendChild(pb);
+              }
+              accTtlCard.appendChild(atHead);
+              accTtlCard.appendChild(atPills);
+              panel.appendChild(accTtlCard);
+            }
+
+            // 4. Глобальная приватность (переключатели)
+            const globalMeta = [
+              ["archive_and_mute_new_noncontact_peers", "Архивировать незнакомцев", "Скрывать и отключать звук для новых чатов не из контактов"],
+              ["keep_archived_unmuted", "Уведомления в архиве", "Оставлять чаты в архиве без принудительного mute"],
+              ["hide_read_marks", "Скрыть время прочтения", "Требует Telegram Premium"],
+              ["new_noncontact_peers_require_premium", "Сообщения только с Premium", "Незнакомцы без Premium не смогут написать"],
+            ];
+            const availableGlobals = globalMeta.filter(([k]) => Object.prototype.hasOwnProperty.call(globalPriv, k));
+            if (availableGlobals.length) {
+              const gSec = document.createElement("div");
+              gSec.className = "lg-section-title";
+              gSec.style.marginTop = "6px";
+              gSec.textContent = "Дополнительная приватность";
+              panel.appendChild(gSec);
+              for (const [gk, gTitle, gSub] of availableGlobals) {
+                panel.appendChild(
+                  makeToggleRow(
+                    gTitle,
+                    !!globalPriv[gk],
+                    async (nextVal) => {
+                      await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/privacy", {
+                        method: "POST", headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ target: "global", field: gk, value: nextVal }),
+                      });
+                      globalPriv[gk] = nextVal;
+                      showToast(gTitle + ": " + (nextVal ? "вкл" : "выкл"));
+                    },
+                    gSub
+                  )
+                );
+              }
+            }
+
+            // 5. Все правила приватности (Liquid Glass кнопки вместо белых выпадающих списков)
+            const rSec = document.createElement("div");
+            rSec.className = "lg-section-title";
+            rSec.style.marginTop = "6px";
+            rSec.textContent = "Доступ и видимость профиля";
+            panel.appendChild(rSec);
+
+            const allRuleDefs = [
+              ["phone", "Номер телефона", [["everybody", "Все"], ["contacts", "Контакты"], ["nobody", "Никто"]]],
+              ["added_by_phone", "Поиск по номеру телефона", [["everybody", "Все"], ["contacts", "Мои контакты"]]],
+              ["last_seen", "Был(а) в сети (время захода)", [["everybody", "Все"], ["contacts", "Контакты"], ["nobody", "Никто"]]],
+              ["profile_photo", "Фотографии профиля", [["everybody", "Все"], ["contacts", "Контакты"], ["nobody", "Никто"]]],
+              ["bio", "О себе (Bio)", [["everybody", "Все"], ["contacts", "Контакты"], ["nobody", "Никто"]]],
+              ["forwards", "Ссылка при пересылке сообщений", [["everybody", "Все"], ["contacts", "Контакты"], ["nobody", "Никто"]]],
+              ["calls", "Звонки", [["everybody", "Все"], ["contacts", "Контакты"], ["nobody", "Никто"]]],
+              ["calls_p2p", "Peer-to-Peer в звонках (IP)", [["everybody", "Все"], ["contacts", "Контакты"], ["nobody", "Никто"]]],
+              ["invites", "Приглашения в группы и каналы", [["everybody", "Все"], ["contacts", "Контакты"], ["nobody", "Никто"]]],
+              ["voice_messages", "Голосовые и видеосообщения", [["everybody", "Все"], ["contacts", "Контакты"], ["nobody", "Никто"]]],
+              ["birthday", "Дата рождения", [["everybody", "Все"], ["contacts", "Контакты"], ["nobody", "Никто"]]],
+            ];
+            const modeText = { everybody: "Все", contacts: "Контакты", nobody: "Никто", custom: "Свои правила" };
+
+            for (const [k, lbl, choices] of allRuleDefs) {
+              if (!Object.prototype.hasOwnProperty.call(priv, k)) continue;
+              let curVal = priv[k];
+              const card = document.createElement("div");
+              card.className = "rule-card";
+              const head = document.createElement("div"); head.className = "rule-head";
+              const lt = document.createElement("div"); lt.className = "rule-title"; lt.textContent = lbl;
+              const rv = document.createElement("div"); rv.className = "rule-val"; rv.textContent = modeText[curVal] || curVal;
+              head.appendChild(lt); head.appendChild(rv);
+
+              const pills = document.createElement("div"); pills.className = "rule-pills";
+              const pBtns = [];
+              for (const [val, txt] of choices) {
+                const b = document.createElement("button");
+                b.type = "button";
+                b.className = "seg-btn sm" + (curVal === val ? " active" : "");
+                b.textContent = txt;
+                b.addEventListener("click", async () => {
+                  pBtns.forEach((x) => { x.disabled = true; });
+                  try {
+                    const upd = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/privacy", {
+                      method: "POST", headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ key: k, mode: val }),
+                    });
+                    const applied = (upd.privacy && upd.privacy[k]) || val;
+                    curVal = applied;
+                    priv[k] = applied;
+                    rv.textContent = modeText[applied] || applied;
+                    pBtns.forEach((x, idx) => x.classList.toggle("active", choices[idx][0] === applied));
+                    showToast(lbl + ": " + (modeText[applied] || applied));
+                  } catch (err) {
+                    showToast(err.message);
+                  } finally {
+                    pBtns.forEach((x) => { x.disabled = false; });
+                  }
+                });
+                pBtns.push(b);
+                pills.appendChild(b);
+              }
+              card.appendChild(head);
+              card.appendChild(pills);
+              panel.appendChild(card);
             }
           } catch (err) { panel.textContent = err.message; }
           return;
@@ -3763,16 +4047,18 @@
           if (state.adminSub === "overview") {
             const res = await apiFetch("/api/admin/overview");
             const st = res.stats || {};
+            const botUsers = res.bot_users || [];
             body.textContent = "";
             const grid = document.createElement("div"); grid.className = "stat-grid";
             const cards = [
+              [String(st.online_users_count || 0), "Онлайн сейчас"],
               [String(st.licenses_count || 0), "Активных лицензий"],
               [String(st.total_accounts || 0), "Всего аккаунтов"],
-              [String(st.users_with_accounts || 0), "Пользователей с акками"],
+              [String(st.users_with_accounts || 0), "Юзеров с акками"],
               [String(st.open_tickets || 0) + " / " + String(st.closed_tickets || 0), "Тикеты (откр./закр.)"],
               [String(st.public_proxies_count || 0), "Публичных прокси"],
-              [String(st.active_clients_count || 0), "Онлайн-клиентов в пуле"],
-              [formatBytes(st.data_size_bytes || 0) || "0 Б", "Размер папки data/"],
+              [String(st.active_clients_count || 0), "Клиентов в пуле"],
+              [formatBytes(st.data_size_bytes || 0) || "0 Б", "Размер data/"],
             ];
             for (const [num, lbl] of cards) {
               const sc = document.createElement("div"); sc.className = "stat-card";
@@ -3781,9 +4067,79 @@
               sc.appendChild(sn); sc.appendChild(sl); grid.appendChild(sc);
             }
             body.appendChild(grid);
-            const ref = document.createElement("button"); ref.type = "button"; ref.className = "btn-glass primary"; ref.textContent = "↻ Обновить сводку";
+
+            const ref = document.createElement("button");
+            ref.type = "button";
+            ref.className = "btn-glass primary";
+            ref.style.marginBottom = "12px";
+            ref.textContent = "↻ Обновить сводку и онлайн";
             ref.addEventListener("click", renderAdminTab);
             body.appendChild(ref);
+
+            const uPanel = document.createElement("div");
+            uPanel.className = "lg-panel";
+            uPanel.style.display = "flex";
+            uPanel.style.flexDirection = "column";
+            uPanel.style.gap = "8px";
+
+            const uHead = document.createElement("div");
+            uHead.className = "lg-section-title";
+            uHead.textContent = "Кто сейчас пользуется ботом (Онлайн: " + String(st.online_users_count || 0) + " из " + botUsers.length + ")";
+            uPanel.appendChild(uHead);
+
+            if (!botUsers.length) {
+              const emptyU = document.createElement("div");
+              emptyU.className = "status-note";
+              emptyU.textContent = "Пока нет активных пользователей.";
+              uPanel.appendChild(emptyU);
+            } else {
+              for (const bu of botUsers) {
+                const card = document.createElement("div");
+                card.className = "lg-card" + (bu.online ? " selected" : "");
+                card.style.cursor = "default";
+
+                const cb = document.createElement("div");
+                cb.className = "lg-card-body";
+
+                const ch = document.createElement("div");
+                ch.className = "lg-card-head";
+
+                const titleParts = [];
+                if (bu.full_name) titleParts.push(bu.full_name);
+                if (bu.username) titleParts.push("@" + bu.username);
+                if (!titleParts.length && bu.user_id) titleParts.push("ID " + bu.user_id);
+
+                const ct = document.createElement("div");
+                ct.className = "lg-card-title";
+                ct.textContent = (bu.is_owner ? "👑 " : "") + (titleParts.join(" • ") || "Пользователь");
+
+                const tag = document.createElement("span");
+                tag.className = "lg-selected-tag";
+                tag.textContent = bu.online ? "🟢 ОНЛАЙН" : "⚪ ОФФЛАЙН";
+                tag.style.color = bu.online ? "var(--ok)" : "var(--text-sec)";
+                ch.appendChild(ct);
+                ch.appendChild(tag);
+
+                const details = [];
+                if (bu.user_id) details.push("ID: " + bu.user_id);
+                if (bu.is_owner) details.push("Владелец (безлимит)");
+                else details.push("Аккаунтов: " + (bu.accounts_count || 0) + " / " + (bu.license_limit || 0));
+                if (bu.active_clients > 0 || bu.ws_count > 0) {
+                  details.push("В работе: " + bu.active_clients + " сесс." + (bu.ws_count > 0 ? ", WS: " + bu.ws_count : ""));
+                }
+                if (bu.last_seen) details.push("Активность: " + formatLastSeenRu(bu.last_seen));
+
+                const cs = document.createElement("div");
+                cs.className = "lg-card-sub";
+                cs.textContent = details.join(" • ");
+
+                cb.appendChild(ch);
+                cb.appendChild(cs);
+                card.appendChild(cb);
+                uPanel.appendChild(card);
+              }
+            }
+            body.appendChild(uPanel);
             return;
           }
 

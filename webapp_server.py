@@ -109,9 +109,16 @@ ToggleDialogPinRequest = _opt_tl("telethon.tl.functions.messages", "ToggleDialog
 
 GetPrivacyRequest = _opt_tl("telethon.tl.functions.account", "GetPrivacyRequest")
 SetPrivacyRequest = _opt_tl("telethon.tl.functions.account", "SetPrivacyRequest")
+GetGlobalPrivacySettingsRequest = _opt_tl("telethon.tl.functions.account", "GetGlobalPrivacySettingsRequest")
+SetGlobalPrivacySettingsRequest = _opt_tl("telethon.tl.functions.account", "SetGlobalPrivacySettingsRequest")
+GetAccountTTLRequest = _opt_tl("telethon.tl.functions.account", "GetAccountTTLRequest")
+SetAccountTTLRequest = _opt_tl("telethon.tl.functions.account", "SetAccountTTLRequest")
+GetDefaultHistoryTTLRequest = _opt_tl("telethon.tl.functions.messages", "GetDefaultHistoryTTLRequest")
+SetDefaultHistoryTTLRequest = _opt_tl("telethon.tl.functions.messages", "SetDefaultHistoryTTLRequest")
 UpdateStatusRequest = _opt_tl("telethon.tl.functions.account", "UpdateStatusRequest")
 GetMessagesViewsRequest = _opt_tl("telethon.tl.functions.messages", "GetMessagesViewsRequest")
 
+AccountDaysTTL = _opt_tl("telethon.tl.types", "AccountDaysTTL")
 InputDialogPeer = _opt_tl("telethon.tl.types", "InputDialogPeer")
 InputFolderPeer = _opt_tl("telethon.tl.types", "InputFolderPeer")
 InputNotifyPeer = _opt_tl("telethon.tl.types", "InputNotifyPeer")
@@ -122,11 +129,16 @@ SendMessageTypingAction = _opt_tl("telethon.tl.types", "SendMessageTypingAction"
 
 _PRIVACY_KEYS = {
     "phone": _opt_tl("telethon.tl.types", "InputPrivacyKeyPhoneNumber"),
+    "added_by_phone": _opt_tl("telethon.tl.types", "InputPrivacyKeyAddedByPhone"),
     "last_seen": _opt_tl("telethon.tl.types", "InputPrivacyKeyStatusTimestamp"),
     "profile_photo": _opt_tl("telethon.tl.types", "InputPrivacyKeyProfilePhoto"),
+    "bio": _opt_tl("telethon.tl.types", "InputPrivacyKeyAbout"),
     "forwards": _opt_tl("telethon.tl.types", "InputPrivacyKeyForwards"),
     "calls": _opt_tl("telethon.tl.types", "InputPrivacyKeyPhoneCall"),
+    "calls_p2p": _opt_tl("telethon.tl.types", "InputPrivacyKeyPhoneP2P"),
     "invites": _opt_tl("telethon.tl.types", "InputPrivacyKeyChatInvite"),
+    "voice_messages": _opt_tl("telethon.tl.types", "InputPrivacyKeyVoiceMessages"),
+    "birthday": _opt_tl("telethon.tl.types", "InputPrivacyKeyBirthday"),
 }
 _PRIVACY_INPUT_ALLOW_ALL = _opt_tl("telethon.tl.types", "InputPrivacyValueAllowAll")
 _PRIVACY_INPUT_ALLOW_CONTACTS = _opt_tl("telethon.tl.types", "InputPrivacyValueAllowContacts")
@@ -939,6 +951,26 @@ class WebAppServer:
         self.pool = client_pool
         self._runner: Optional[web.AppRunner] = None
         self._sites: list[web.TCPSite] = []
+        self._active_users: dict[int, dict[str, Any]] = {}
+
+    def _touch_active_user(
+        self, user_info: dict[str, Any], action: str = ""
+    ) -> None:
+        uid = int(user_info.get("user_id") or 0)
+        if not uid:
+            return
+        prev = self._active_users.get(uid) or {}
+        fn = str(user_info.get("first_name") or "").strip()
+        ln = str(user_info.get("last_name") or "").strip()
+        full = f"{fn} {ln}".strip() or str(prev.get("full_name") or "")
+        uname = user_info.get("username") or prev.get("username")
+        self._active_users[uid] = {
+            "user_id": uid,
+            "username": uname,
+            "full_name": full,
+            "last_seen": int(time.time()),
+            "last_action": action or prev.get("last_action") or "",
+        }
 
     def _build_app(self) -> web.Application:
         @web.middleware
@@ -1143,6 +1175,7 @@ class WebAppServer:
                     text=json.dumps({"ok": False, "error": "Нет активной лицензии."}),
                     content_type="application/json",
                 )
+        self._touch_active_user(user_info, request.path)
         return user_info
 
     async def _require_owner(self, request: web.Request) -> dict[str, Any]:
@@ -1306,6 +1339,7 @@ class WebAppServer:
                 )
 
         token = make_webapp_session_token(uid, uname, self.bot_token)
+        self._touch_active_user(tg_user, "auth")
         req_acc = str(body.get("start_acc") or tg_user.get("start_param") or "").strip()
         await self._ensure_proxy_geos(uid, priority_acc_id=req_acc or None)
         accounts = self._serialize_user_accounts(uid)
@@ -2618,11 +2652,15 @@ class WebAppServer:
         uid = int(u["user_id"])
         acc_id = request.match_info["account_id"]
         privacy_map: dict[str, str] = {}
+        default_ttl: Optional[int] = None
+        account_ttl: Optional[int] = None
+        global_privacy: dict[str, bool] = {}
+
         try:
             entry = await self.pool.get_entry(uid, acc_id)
             entry.last_used = time.monotonic()
 
-            async def _fetch_one(name: str, key_cls: Any) -> tuple[str, str]:
+            async def _fetch_one(name: str, key_cls: Any) -> tuple[str, Optional[str]]:
                 try:
                     res = await asyncio.wait_for(
                         entry.client(GetPrivacyRequest(key=key_cls())),
@@ -2631,18 +2669,76 @@ class WebAppServer:
                     rules = list(getattr(res, "rules", []) or [])
                     return name, self._privacy_rules_to_mode(rules)
                 except Exception:
-                    return name, "unknown"
+                    return name, None
+
+            async def _fetch_default_ttl() -> Optional[int]:
+                if GetDefaultHistoryTTLRequest is None:
+                    return None
+                try:
+                    res = await asyncio.wait_for(
+                        entry.client(GetDefaultHistoryTTLRequest()), timeout=8
+                    )
+                    return int(getattr(res, "period", 0) or 0)
+                except Exception:
+                    return None
+
+            async def _fetch_account_ttl() -> Optional[int]:
+                if GetAccountTTLRequest is None:
+                    return None
+                try:
+                    res = await asyncio.wait_for(
+                        entry.client(GetAccountTTLRequest()), timeout=8
+                    )
+                    return int(getattr(res, "days", 0) or 0)
+                except Exception:
+                    return None
+
+            async def _fetch_global_privacy() -> dict[str, bool]:
+                if GetGlobalPrivacySettingsRequest is None:
+                    return {}
+                try:
+                    res = await asyncio.wait_for(
+                        entry.client(GetGlobalPrivacySettingsRequest()), timeout=8
+                    )
+                    out_g: dict[str, bool] = {}
+                    for fname in (
+                        "archive_and_mute_new_noncontact_peers",
+                        "keep_archived_unmuted",
+                        "hide_read_marks",
+                        "new_noncontact_peers_require_premium",
+                    ):
+                        if hasattr(res, fname):
+                            out_g[fname] = bool(getattr(res, fname, False))
+                    return out_g
+                except Exception:
+                    return {}
 
             tasks = [
                 _fetch_one(name, key_cls)
                 for name, key_cls in _PRIVACY_KEYS.items()
                 if key_cls is not None
             ]
-            for k, val in await asyncio.gather(*tasks):
-                privacy_map[k] = val
+            rules_res, default_ttl, account_ttl, global_privacy = await asyncio.gather(
+                asyncio.gather(*tasks),
+                _fetch_default_ttl(),
+                _fetch_account_ttl(),
+                _fetch_global_privacy(),
+            )
+            for k, val in rules_res:
+                if val is not None:
+                    privacy_map[k] = val
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
-        return web.json_response({"ok": True, "privacy": privacy_map})
+
+        return web.json_response(
+            {
+                "ok": True,
+                "privacy": privacy_map,
+                "default_ttl": default_ttl,
+                "account_ttl": account_ttl,
+                "global_privacy": global_privacy,
+            }
+        )
 
     async def handle_privacy_update(self, request: web.Request) -> web.Response:
         try:
@@ -2663,43 +2759,124 @@ class WebAppServer:
         except Exception:
             return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
 
-        pending: dict[str, str] = {}
-        if isinstance(body.get("rules"), dict):
-            for k, v in body["rules"].items():
-                if k in _PRIVACY_KEYS and str(v) in ("everybody", "contacts", "nobody"):
-                    pending[k] = str(v)
-        elif body.get("target") == "all_strict":
-            mode = str(body.get("mode") or "nobody")
-            if mode not in ("everybody", "contacts", "nobody"):
-                mode = "nobody"
-            for k in _PRIVACY_KEYS:
-                if _PRIVACY_KEYS[k] is not None:
-                    pending[k] = mode
-        elif body.get("key") in _PRIVACY_KEYS:
-            mode = str(body.get("mode") or "nobody")
-            if mode not in ("everybody", "contacts", "nobody"):
-                return web.json_response({"ok": False, "error": "Неверный режим."}, status=400)
-            pending[str(body["key"])] = mode
-
-        if not pending:
-            return web.json_response({"ok": False, "error": "Не выбраны правила."}, status=400)
-
-        updated: dict[str, str] = {}
+        target = str(body.get("target") or "").strip().lower()
         try:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
+
+                if target == "default_ttl":
+                    if SetDefaultHistoryTTLRequest is None:
+                        return web.json_response(
+                            {"ok": False, "error": "Автоудаление сообщений не поддерживается версией Telethon."},
+                            status=400,
+                        )
+                    try:
+                        period = int(body.get("period"))
+                        if period < 0 or period > 31536000 * 2:
+                            raise ValueError
+                    except Exception:
+                        return web.json_response({"ok": False, "error": "Некорректный период автоудаления."}, status=400)
+                    await asyncio.wait_for(
+                        entry.client(SetDefaultHistoryTTLRequest(period=period)),
+                        timeout=10,
+                    )
+                    return web.json_response({"ok": True, "default_ttl": period})
+
+                if target == "account_ttl":
+                    if SetAccountTTLRequest is None or AccountDaysTTL is None:
+                        return web.json_response(
+                            {"ok": False, "error": "Таймер удаления аккаунта не поддерживается версией Telethon."},
+                            status=400,
+                        )
+                    try:
+                        days = int(body.get("days"))
+                        if days < 30 or days > 730:
+                            raise ValueError
+                    except Exception:
+                        return web.json_response({"ok": False, "error": "Укажите от 30 до 730 дней."}, status=400)
+                    await asyncio.wait_for(
+                        entry.client(SetAccountTTLRequest(ttl=AccountDaysTTL(days=days))),
+                        timeout=10,
+                    )
+                    return web.json_response({"ok": True, "account_ttl": days})
+
+                if target == "global":
+                    if GetGlobalPrivacySettingsRequest is None or SetGlobalPrivacySettingsRequest is None:
+                        return web.json_response(
+                            {"ok": False, "error": "Глобальные настройки приватности не поддерживаются версией Telethon."},
+                            status=400,
+                        )
+                    field = str(body.get("field") or "").strip()
+                    val = bool(body.get("value", False))
+                    if field not in (
+                        "archive_and_mute_new_noncontact_peers",
+                        "keep_archived_unmuted",
+                        "hide_read_marks",
+                        "new_noncontact_peers_require_premium",
+                    ):
+                        return web.json_response({"ok": False, "error": "Неизвестный параметр."}, status=400)
+                    cur_g = await asyncio.wait_for(
+                        entry.client(GetGlobalPrivacySettingsRequest()), timeout=10
+                    )
+                    if not hasattr(cur_g, field):
+                        return web.json_response(
+                            {"ok": False, "error": "Этот параметр недоступен в текущей версии Telethon."},
+                            status=400,
+                        )
+                    setattr(cur_g, field, val)
+                    await asyncio.wait_for(
+                        entry.client(SetGlobalPrivacySettingsRequest(settings=cur_g)),
+                        timeout=10,
+                    )
+                    return web.json_response({"ok": True, "field": field, "value": val})
+
+                pending: dict[str, str] = {}
+                is_bulk = False
+                if isinstance(body.get("rules"), dict):
+                    for k, v in body["rules"].items():
+                        if k in _PRIVACY_KEYS and str(v) in ("everybody", "contacts", "nobody"):
+                            pending[k] = str(v)
+                elif target == "all_strict":
+                    is_bulk = True
+                    mode = str(body.get("mode") or "nobody")
+                    if mode not in ("everybody", "contacts", "nobody"):
+                        mode = "nobody"
+                    for k in _PRIVACY_KEYS:
+                        if _PRIVACY_KEYS[k] is not None:
+                            pending[k] = "contacts" if (k == "added_by_phone" and mode == "nobody") else mode
+                elif body.get("key") in _PRIVACY_KEYS:
+                    mode = str(body.get("mode") or "nobody")
+                    if mode not in ("everybody", "contacts", "nobody"):
+                        return web.json_response({"ok": False, "error": "Неверный режим."}, status=400)
+                    k_str = str(body["key"])
+                    if k_str == "added_by_phone" and mode == "nobody":
+                        mode = "contacts"
+                    pending[k_str] = mode
+
+                if not pending:
+                    return web.json_response({"ok": False, "error": "Не выбраны правила."}, status=400)
+
+                updated: dict[str, str] = {}
                 for name, mode in pending.items():
                     key_cls = _PRIVACY_KEYS.get(name)
                     if key_cls is None:
                         continue
-                    tl_rules = self._mode_to_privacy_rules(mode)
-                    res = await asyncio.wait_for(
-                        entry.client(SetPrivacyRequest(key=key_cls(), rules=tl_rules)),
-                        timeout=10,
-                    )
-                    res_rules = list(getattr(res, "rules", []) or [])
-                    updated[name] = self._privacy_rules_to_mode(res_rules) if res_rules else mode
+                    try:
+                        tl_rules = self._mode_to_privacy_rules(mode)
+                        res = await asyncio.wait_for(
+                            entry.client(SetPrivacyRequest(key=key_cls(), rules=tl_rules)),
+                            timeout=10,
+                        )
+                        res_rules = list(getattr(res, "rules", []) or [])
+                        updated[name] = self._privacy_rules_to_mode(res_rules) if res_rules else mode
+                    except RPCError as exc:
+                        if is_bulk:
+                            continue
+                        if "PREMIUM_ACCOUNT_REQUIRED" in str(exc).upper():
+                            raise ValueError("Для ограничения голосовых сообщений нужен Telegram Premium.") from exc
+                        raise
+                return web.json_response({"ok": True, "privacy": updated})
         except FloodWaitError as exc:
             return web.json_response(
                 {"ok": False, "error": f"Ограничение Telegram: подождите {exc.seconds} сек."},
@@ -2707,8 +2884,6 @@ class WebAppServer:
             )
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
-
-        return web.json_response({"ok": True, "privacy": updated})
 
     async def handle_sessions_get(self, request: web.Request) -> web.Response:
         try:
@@ -4327,6 +4502,97 @@ class WebAppServer:
         total_accounts = sum(self.storage.count_user_accounts(uid) for uid in user_ids)
         data_bytes = await asyncio.to_thread(self._calc_data_dir_bytes)
 
+        all_tickets = await self.storage.list_tickets(status=None)
+        ticket_by_uid: dict[int, dict[str, Any]] = {}
+        for t in all_tickets:
+            tuid = t.get("user_id")
+            if tuid is not None and int(tuid) not in ticket_by_uid:
+                ticket_by_uid[int(tuid)] = t
+
+        lic_by_uid: dict[int, dict[str, Any]] = {}
+        pending_usernames: list[dict[str, Any]] = []
+        for l_rec in licenses:
+            l_uid = l_rec.get("user_id")
+            if l_uid is not None:
+                lic_by_uid[int(l_uid)] = l_rec
+            else:
+                pending_usernames.append(l_rec)
+
+        pool_clients_by_uid: dict[int, int] = {}
+        ws_by_uid: dict[int, int] = {}
+        for (p_uid, _), entry in list(self.pool._clients.items()):
+            p_uid_int = int(p_uid)
+            pool_clients_by_uid[p_uid_int] = pool_clients_by_uid.get(p_uid_int, 0) + 1
+            ws_by_uid[p_uid_int] = ws_by_uid.get(p_uid_int, 0) + len(entry.websockets)
+
+        all_uids = set(user_ids) | set(lic_by_uid.keys()) | set(self._active_users.keys()) | set(pool_clients_by_uid.keys())
+        all_uids.add(self.owner_id)
+
+        now_ts = int(time.time())
+        bot_users: list[dict[str, Any]] = []
+        for uid_val in all_uids:
+            act = self._active_users.get(uid_val) or {}
+            lic = lic_by_uid.get(uid_val)
+            tk = ticket_by_uid.get(uid_val) or {}
+            uname = act.get("username") or (lic.get("username") if lic else None) or tk.get("username")
+            full_name = (
+                act.get("full_name")
+                or tk.get("full_name")
+                or ("Владелец" if uid_val == self.owner_id else "")
+            )
+            acc_cnt = self.storage.count_user_accounts(uid_val)
+            active_cli = pool_clients_by_uid.get(uid_val, 0)
+            ws_cnt = ws_by_uid.get(uid_val, 0)
+            last_seen = act.get("last_seen")
+            online = bool(
+                ws_cnt > 0
+                or active_cli > 0
+                or (last_seen is not None and (now_ts - int(last_seen)) <= 300)
+            )
+            bot_users.append(
+                {
+                    "user_id": uid_val,
+                    "username": uname,
+                    "full_name": full_name,
+                    "is_owner": uid_val == self.owner_id,
+                    "accounts_count": acc_cnt,
+                    "license_limit": None if uid_val == self.owner_id else (int(lic["limit"]) if lic else 0),
+                    "has_license": uid_val == self.owner_id or (lic is not None),
+                    "active_clients": active_cli,
+                    "ws_count": ws_cnt,
+                    "last_seen": last_seen,
+                    "online": online,
+                }
+            )
+
+        bot_users.sort(
+            key=lambda x: (
+                0 if x["online"] else 1,
+                -(int(x["last_seen"] or 0)),
+                -x["active_clients"],
+                -x["accounts_count"],
+                0 if x["is_owner"] else 1,
+            )
+        )
+        for p_lic in pending_usernames:
+            bot_users.append(
+                {
+                    "user_id": None,
+                    "username": p_lic.get("username"),
+                    "full_name": "Ожидает первого входа",
+                    "is_owner": False,
+                    "accounts_count": 0,
+                    "license_limit": int(p_lic.get("limit", 0)),
+                    "has_license": True,
+                    "active_clients": 0,
+                    "ws_count": 0,
+                    "last_seen": None,
+                    "online": False,
+                }
+            )
+
+        online_users_count = sum(1 for bu in bot_users if bu["online"])
+
         return web.json_response(
             {
                 "ok": True,
@@ -4334,12 +4600,14 @@ class WebAppServer:
                     "licenses_count": len(licenses),
                     "total_accounts": total_accounts,
                     "users_with_accounts": len(user_ids),
+                    "online_users_count": online_users_count,
                     "open_tickets": open_t,
                     "closed_tickets": closed_t,
                     "public_proxies_count": len(pub_proxies),
                     "active_clients_count": len(self.pool._clients),
                     "data_size_bytes": data_bytes,
                 },
+                "bot_users": bot_users,
             }
         )
 
