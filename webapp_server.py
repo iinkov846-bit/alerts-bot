@@ -693,12 +693,29 @@ class WebAppServer:
         self.owner_id = owner_id
         self.pool = client_pool
         self._runner: Optional[web.AppRunner] = None
-        self._site: Optional[web.TCPSite] = None
+        self._sites: list[web.TCPSite] = []
 
     def _build_app(self) -> web.Application:
-        app = web.Application(client_max_size=25 * 1024 * 1024)
+        @web.middleware
+        async def _req_logger(request: web.Request, handler: Any) -> web.StreamResponse:
+            try:
+                resp = await handler(request)
+                logger.info("HTTP %s %s -> %s", request.method, request.path, resp.status)
+                return resp
+            except web.HTTPException as exc:
+                logger.info("HTTP %s %s -> %s", request.method, request.path, exc.status)
+                raise
+            except Exception as exc:
+                logger.exception("HTTP %s %s failed: %s", request.method, request.path, exc)
+                raise
+
+        app = web.Application(
+            client_max_size=25 * 1024 * 1024,
+            middlewares=[_req_logger],
+        )
         app.router.add_get("/", self.handle_index)
         app.router.add_get("/health", self.handle_health)
+        app.router.add_get("/robots.txt", self.handle_robots)
         app.router.add_post("/api/auth", self.handle_auth)
         app.router.add_get("/api/accounts", self.handle_accounts)
         app.router.add_get("/api/accounts/{account_id}/dialogs", self.handle_dialogs)
@@ -713,6 +730,9 @@ class WebAppServer:
         app.router.add_get("/ws", self.handle_ws)
         return app
 
+    async def handle_robots(self, request: web.Request) -> web.Response:
+        return web.Response(text="User-agent: *\nDisallow: /\n", content_type="text/plain")
+
     async def start(
         self, host: Optional[str] = None, port: Optional[int] = None
     ) -> None:
@@ -722,18 +742,30 @@ class WebAppServer:
         app = self._build_app()
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
-        try:
-            self._site = web.TCPSite(self._runner, host, listen_port)
-            await self._site.start()
-            bound = host if host is not None else "dual-stack (:: + 0.0.0.0)"
-        except OSError:
-            self._site = web.TCPSite(self._runner, "0.0.0.0", listen_port)
-            await self._site.start()
-            bound = "0.0.0.0"
+        self._sites = []
+
+        hosts_to_bind = [host] if host is not None else ["0.0.0.0", "::"]
+        bound_addrs: list[str] = []
+        for h in hosts_to_bind:
+            try:
+                site = web.TCPSite(self._runner, h, listen_port, reuse_address=True)
+                await site.start()
+                self._sites.append(site)
+                srv = getattr(site, "_server", None)
+                if srv and getattr(srv, "sockets", None):
+                    for s in srv.sockets:
+                        bound_addrs.append(str(s.getsockname()))
+                else:
+                    bound_addrs.append(f"{h}:{listen_port}")
+            except OSError as exc:
+                logger.warning("Bind %s:%s skipped: %s", h, listen_port, exc)
+
+        if not self._sites:
+            raise RuntimeError(f"Failed to bind Mini App server on port {listen_port}")
+
         logger.info(
-            "Mini App HTTP/WS server listening on %s:%s (PORT env=%r)",
-            bound,
-            listen_port,
+            "Mini App HTTP/WS server listening on sockets=%s (PORT env=%r)",
+            bound_addrs,
             raw_port or None,
         )
 
@@ -742,7 +774,7 @@ class WebAppServer:
         if self._runner is not None:
             await self._runner.cleanup()
             self._runner = None
-            self._site = None
+            self._sites = []
 
     async def _require_user(self, request: web.Request) -> dict[str, Any]:
         init_hdr = request.headers.get("X-Telegram-Init-Data", "").strip()
