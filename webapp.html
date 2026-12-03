@@ -8,25 +8,21 @@
   <style>
     :root {
       --bg: #000000;
-      --bg-elevated: rgba(14, 18, 25, 0.78);
-      --glass-card: linear-gradient(155deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.025) 45%, rgba(8, 12, 18, 0.72) 100%);
-      --glass-card-active: linear-gradient(155deg, rgba(56, 189, 248, 0.22) 0%, rgba(14, 165, 233, 0.09) 55%, rgba(6, 16, 28, 0.86) 100%);
-      --glass-surface: rgba(16, 20, 27, 0.72);
-      --glass-border: rgba(255, 255, 255, 0.12);
+      --glass-card: linear-gradient(155deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.022) 48%, rgba(8, 12, 18, 0.86) 100%);
+      --glass-card-active: linear-gradient(155deg, rgba(56, 189, 248, 0.22) 0%, rgba(14, 165, 233, 0.09) 55%, rgba(6, 16, 28, 0.90) 100%);
+      --glass-border: rgba(255, 255, 255, 0.13);
       --glass-specular: rgba(255, 255, 255, 0.22);
       --glass-active-border: rgba(56, 189, 248, 0.62);
       --accent: #38bdf8;
       --accent-strong: #0ea5e9;
-      --accent-glow: rgba(56, 189, 248, 0.26);
       --text: #f4f7fb;
       --text-sec: #8e9bab;
       --text-muted: #5d6a7a;
       --danger: #fb7185;
       --danger-bg: rgba(244, 63, 94, 0.16);
       --ok: #34d399;
-      --warn: #fbbf24;
       --bubble-out: linear-gradient(150deg, rgba(14, 165, 233, 0.36), rgba(3, 105, 161, 0.44));
-      --bubble-in: rgba(24, 29, 38, 0.88);
+      --bubble-in: rgba(22, 27, 36, 0.92);
       --app-h: 100dvh;
       --dock-h: 72px;
     }
@@ -53,16 +49,15 @@
     }
     button { cursor: pointer; border: none; background: none; }
 
-    /* Ambient pure-black cyan glow backdrop */
     .ambient-bg {
       position: fixed;
       inset: 0;
       pointer-events: none;
       z-index: 0;
       background:
-        radial-gradient(ellipse 85% 42% at 50% -8%, rgba(14, 165, 233, 0.20), transparent 72%),
-        radial-gradient(circle at 12% 18%, rgba(56, 189, 248, 0.08), transparent 45%),
-        radial-gradient(circle at 88% 85%, rgba(30, 64, 175, 0.08), transparent 48%),
+        radial-gradient(ellipse 85% 42% at 50% -8%, rgba(14, 165, 233, 0.18), transparent 72%),
+        radial-gradient(circle at 12% 18%, rgba(56, 189, 248, 0.07), transparent 45%),
+        radial-gradient(circle at 88% 85%, rgba(30, 64, 175, 0.07), transparent 48%),
         #000000;
     }
 
@@ -84,7 +79,7 @@
       border-radius: 26px;
       background: var(--glass-card);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 var(--glass-specular), 0 24px 60px rgba(0, 0, 0, 0.85);
+      box-shadow: inset 0 1px 0 var(--glass-specular), 0 24px 60px rgba(0, 0, 0, 0.9);
       backdrop-filter: blur(26px);
       text-align: center;
     }
@@ -113,16 +108,17 @@
       display: none;
       flex-direction: column;
       overflow: hidden;
+      background: transparent;
     }
 
-    /* Top Role Header + Proxy Capsule */
+    /* Top Role Header + Country VPN Capsule */
     .top-shell {
       flex-shrink: 0;
       padding: max(10px, env(safe-area-inset-top)) 14px 8px;
       display: flex;
       flex-direction: column;
       gap: 9px;
-      background: linear-gradient(180deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.45) 100%);
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.65) 100%);
       backdrop-filter: blur(18px);
       z-index: 20;
     }
@@ -188,6 +184,7 @@
       box-shadow: inset 0 1px 0 var(--glass-specular), 0 8px 20px rgba(0, 0, 0, 0.45);
       backdrop-filter: blur(18px);
       color: var(--text);
+      flex-shrink: 0;
       transition: transform 0.16s ease, border-color 0.2s ease, background 0.2s ease;
     }
     .glass-icon-btn:active { transform: scale(0.94); }
@@ -200,7 +197,6 @@
     .glass-icon-btn.spinning svg { animation: spin360 0.75s linear infinite; }
     @keyframes spin360 { to { transform: rotate(360deg); } }
 
-    /* Proxy Capsule + Active Account Selector Bar */
     .capsule-row {
       display: flex;
       align-items: center;
@@ -215,7 +211,7 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(12, 16, 22, 0.82) 100%);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(12, 16, 22, 0.88) 100%);
       border: 1px solid var(--glass-border);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
       backdrop-filter: blur(18px);
@@ -223,21 +219,21 @@
       transition: border-color 0.2s ease, transform 0.15s ease;
     }
     .proxy-capsule:active { transform: scale(0.99); }
-    .proxy-capsule.has-proxy { border-color: rgba(56, 189, 248, 0.34); }
+    .proxy-capsule.has-proxy { border-color: rgba(56, 189, 248, 0.36); }
     .proxy-globe { color: var(--accent); flex-shrink: 0; display: inline-flex; }
     .proxy-capsule-txt {
       flex: 1;
       min-width: 0;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px;
-      color: #d4e3f3;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: #dce9f7;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
     .acc-pill-btn {
       height: 38px;
-      max-width: 48%;
+      max-width: 50%;
       padding: 0 11px 0 6px;
       border-radius: 999px;
       display: flex;
@@ -257,7 +253,7 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 118px;
+      max-width: 120px;
     }
 
     /* Main Workspace Viewport */
@@ -272,18 +268,23 @@
       inset: 0;
       bottom: calc(var(--dock-h) + env(safe-area-inset-bottom));
       display: none;
-      flex-direction: column;
       overflow-y: auto;
       overflow-x: hidden;
-      padding: 6px 14px 20px;
+      padding: 10px 14px 32px;
+      -webkit-overflow-scrolling: touch;
     }
-    .tab-page.active { display: flex; }
+    .tab-page:not(.chats-page).active {
+      display: block;
+    }
     .tab-page.chats-page {
       padding: 0;
       overflow: hidden;
+      flex-direction: column;
+    }
+    .tab-page.chats-page.active {
+      display: flex;
     }
 
-    /* Hide top capsule bar on full-screen mobile chat */
     #app.chat-open .top-shell { display: none; }
     #app.chat-open .tab-page.chats-page { bottom: 0; }
     #app.chat-open .bottom-dock { display: none; }
@@ -300,20 +301,20 @@
       right: 0;
       bottom: 0;
       height: calc(var(--dock-h) + env(safe-area-inset-bottom));
-      padding: 8px 12px max(10px, env(safe-area-inset-bottom));
+      padding: 8px 14px max(10px, env(safe-area-inset-bottom));
       display: flex;
       align-items: center;
       justify-content: space-around;
-      gap: 6px;
-      background: linear-gradient(180deg, rgba(12, 16, 22, 0.78) 0%, rgba(4, 6, 10, 0.96) 100%);
+      gap: 8px;
+      background: linear-gradient(180deg, rgba(12, 16, 22, 0.84) 0%, rgba(4, 6, 10, 0.98) 100%);
       border-top: 1px solid rgba(255, 255, 255, 0.13);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 -10px 30px rgba(0, 0, 0, 0.8);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 -10px 30px rgba(0, 0, 0, 0.85);
       backdrop-filter: blur(28px) saturate(160%);
       z-index: 30;
     }
     .dock-item {
       flex: 1;
-      max-width: 112px;
+      max-width: 140px;
       height: 54px;
       border-radius: 16px;
       display: flex;
@@ -337,7 +338,7 @@
     .dock-badge {
       position: absolute;
       top: 5px;
-      right: 16%;
+      right: 20%;
       min-width: 16px;
       height: 16px;
       padding: 0 4px;
@@ -356,9 +357,9 @@
     .lg-panel {
       border-radius: 22px;
       padding: 14px;
-      background: linear-gradient(165deg, rgba(255, 255, 255, 0.055) 0%, rgba(12, 16, 22, 0.72) 100%);
+      background: linear-gradient(165deg, rgba(255, 255, 255, 0.06) 0%, rgba(12, 16, 22, 0.88) 100%);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 14px 36px rgba(0, 0, 0, 0.65);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 14px 36px rgba(0, 0, 0, 0.72);
       backdrop-filter: blur(22px);
       margin-bottom: 12px;
     }
@@ -390,23 +391,6 @@
       border-color: var(--glass-active-border);
       box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.35), 0 0 26px rgba(56, 189, 248, 0.18);
     }
-    .lg-card-icon {
-      width: 38px;
-      height: 38px;
-      border-radius: 12px;
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: rgba(255, 255, 255, 0.07);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      color: #e2e8f0;
-    }
-    .lg-card.selected .lg-card-icon {
-      background: rgba(56, 189, 248, 0.18);
-      border-color: rgba(56, 189, 248, 0.45);
-      color: var(--accent);
-    }
     .lg-card-body { flex: 1; min-width: 0; }
     .lg-card-head {
       display: flex;
@@ -421,6 +405,7 @@
       letter-spacing: 0.06em;
       text-transform: uppercase;
       color: var(--accent);
+      flex-shrink: 0;
     }
     .lg-card-sub {
       font-size: 12px;
@@ -459,11 +444,11 @@
     .lg-tile:hover { border-color: rgba(255, 255, 255, 0.24); }
     .lg-tile.cyan {
       border-color: rgba(56, 189, 248, 0.36);
-      background: linear-gradient(155deg, rgba(56, 189, 248, 0.14), rgba(10, 16, 24, 0.78));
+      background: linear-gradient(155deg, rgba(56, 189, 248, 0.14), rgba(10, 16, 24, 0.84));
     }
     .lg-tile.danger {
       border-color: rgba(251, 113, 133, 0.34);
-      background: linear-gradient(155deg, rgba(244, 63, 94, 0.12), rgba(16, 10, 14, 0.80));
+      background: linear-gradient(155deg, rgba(244, 63, 94, 0.12), rgba(16, 10, 14, 0.86));
     }
     .lg-tile-top {
       display: flex;
@@ -483,13 +468,6 @@
       color: var(--accent);
     }
     .lg-tile.danger .lg-tile-ico { color: var(--danger); border-color: rgba(251, 113, 133, 0.35); }
-    .lg-tile-badge {
-      font-size: 10px;
-      font-weight: 700;
-      color: var(--text-sec);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-    }
     .lg-tile-title { font-size: 13.5px; font-weight: 650; color: var(--text); }
     .lg-tile-sub { font-size: 11.5px; color: var(--text-sec); }
 
@@ -537,7 +515,7 @@
       width: 100%;
       padding: 10px 12px;
       border-radius: 13px;
-      background: rgba(8, 11, 16, 0.85);
+      background: rgba(8, 11, 16, 0.92);
       border: 1px solid rgba(255, 255, 255, 0.13);
       box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.65);
       color: var(--text);
@@ -552,7 +530,7 @@
     .info-row {
       padding: 10px 12px;
       border-radius: 14px;
-      background: rgba(255, 255, 255, 0.035);
+      background: rgba(255, 255, 255, 0.04);
       border: 1px solid rgba(255, 255, 255, 0.09);
       display: flex;
       flex-direction: column;
@@ -562,7 +540,7 @@
     .info-val { font-size: 13.5px; color: var(--text); word-break: break-word; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
-    /* Sub-header inside Account/Admin tabs */
+    /* Non-overlapping wrapped navigation pills */
     .sub-back-bar {
       display: flex;
       align-items: center;
@@ -571,32 +549,28 @@
     }
     .sub-pill-row {
       display: flex;
+      flex-wrap: wrap;
       gap: 6px;
-      overflow-x: auto;
-      padding-bottom: 4px;
-      margin-bottom: 10px;
-      scrollbar-width: none;
+      margin-bottom: 12px;
     }
-    .sub-pill-row::-webkit-scrollbar { display: none; }
     .seg-btn {
       flex-shrink: 0;
-      padding: 7px 12px;
+      padding: 8px 12px;
       border-radius: 12px;
       font-size: 12.5px;
       font-weight: 600;
       color: var(--text-sec);
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.09);
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.11);
       transition: all 0.18s ease;
     }
     .seg-btn.active {
       color: var(--accent);
-      background: rgba(56, 189, 248, 0.16);
+      background: rgba(56, 189, 248, 0.18);
       border-color: var(--glass-active-border);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
     }
 
-    /* Switch toggle */
     .toggle-row {
       display: flex;
       align-items: center;
@@ -680,7 +654,7 @@
       height: 38px;
       padding: 0 12px;
       border-radius: 14px;
-      background: rgba(16, 20, 27, 0.85);
+      background: rgba(16, 20, 27, 0.9);
       border: 1px solid var(--glass-border);
     }
     .search-wrap input {
@@ -699,6 +673,7 @@
       padding: 0 14px 8px;
       overflow-x: auto;
       scrollbar-width: none;
+      flex-shrink: 0;
     }
     .filter-strip::-webkit-scrollbar { display: none; }
 
@@ -712,7 +687,7 @@
     }
     .dialog-row {
       width: 100%;
-      padding: 10px 10px;
+      padding: 10px;
       border-radius: 16px;
       display: flex;
       align-items: center;
@@ -809,7 +784,7 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      background: rgba(10, 14, 20, 0.88);
+      background: rgba(10, 14, 20, 0.92);
       border-bottom: 1px solid rgba(255, 255, 255, 0.09);
       backdrop-filter: blur(20px);
     }
@@ -822,7 +797,7 @@
       display: none;
       padding: 8px 12px;
       gap: 8px;
-      background: rgba(14, 18, 26, 0.94);
+      background: rgba(14, 18, 26, 0.96);
       border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     }
     .inchat-search-bar.visible { display: flex; align-items: center; }
@@ -830,7 +805,7 @@
       display: none;
       max-height: 180px;
       overflow-y: auto;
-      background: rgba(10, 14, 20, 0.96);
+      background: rgba(10, 14, 20, 0.98);
       border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       padding: 6px 12px;
     }
@@ -887,7 +862,7 @@
       padding: 3px 8px;
       margin-bottom: 5px;
       border-radius: 6px;
-      background: rgba(0, 0, 0, 0.25);
+      background: rgba(0, 0, 0, 0.28);
     }
     .reply-quote-sender { font-size: 11px; font-weight: 600; color: var(--accent); }
     .reply-quote-text { font-size: 12px; color: var(--text-sec); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -904,7 +879,7 @@
       gap: 8px;
       padding: 8px 10px;
       border-radius: 12px;
-      background: rgba(0, 0, 0, 0.32);
+      background: rgba(0, 0, 0, 0.35);
       border: 1px solid rgba(255, 255, 255, 0.12);
       color: var(--text);
       text-decoration: none;
@@ -937,7 +912,7 @@
       justify-content: space-between;
       gap: 8px;
       padding: 7px 12px;
-      background: rgba(14, 19, 28, 0.94);
+      background: rgba(14, 19, 28, 0.96);
       border-top: 1px solid rgba(56, 189, 248, 0.25);
       font-size: 12.5px;
     }
@@ -946,7 +921,7 @@
       display: none;
       flex-direction: column;
       max-height: 230px;
-      background: rgba(10, 14, 20, 0.97);
+      background: rgba(10, 14, 20, 0.98);
       border-top: 1px solid rgba(255, 255, 255, 0.1);
       padding: 8px 12px;
     }
@@ -961,7 +936,7 @@
       display: flex;
       align-items: flex-end;
       gap: 7px;
-      background: rgba(10, 14, 20, 0.92);
+      background: rgba(10, 14, 20, 0.95);
       border-top: 1px solid rgba(255, 255, 255, 0.1);
       backdrop-filter: blur(20px);
     }
@@ -987,7 +962,7 @@
       position: fixed;
       inset: 0;
       z-index: 70;
-      background: rgba(0, 0, 0, 0.72);
+      background: rgba(0, 0, 0, 0.76);
       backdrop-filter: blur(10px);
       display: none;
       align-items: flex-end;
@@ -1003,9 +978,9 @@
       max-width: 460px;
       max-height: 84dvh;
       border-radius: 24px;
-      background: linear-gradient(170deg, rgba(24, 30, 40, 0.94), rgba(8, 11, 16, 0.98));
+      background: linear-gradient(170deg, rgba(24, 30, 40, 0.96), rgba(8, 11, 16, 0.99));
       border: 1px solid rgba(255, 255, 255, 0.16);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 24px 60px rgba(0, 0, 0, 0.9);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 24px 60px rgba(0, 0, 0, 0.92);
       display: flex;
       flex-direction: column;
       overflow: hidden;
@@ -1033,7 +1008,7 @@
       display: none;
       align-items: center;
       justify-content: center;
-      background: rgba(0, 0, 0, 0.94);
+      background: rgba(0, 0, 0, 0.95);
       padding: 16px;
     }
     .lightbox.visible { display: flex; }
@@ -1042,45 +1017,6 @@
     .react-palette { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
     .react-pick { font-size: 22px; padding: 6px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); }
 
-    .code-box {
-      padding: 16px;
-      border-radius: 18px;
-      text-align: center;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 26px;
-      font-weight: 800;
-      letter-spacing: 0.12em;
-      color: var(--accent);
-      background: rgba(56, 189, 248, 0.12);
-      border: 1px solid var(--glass-active-border);
-      cursor: pointer;
-    }
-    .authkey-box {
-      padding: 10px 12px;
-      border-radius: 14px;
-      background: rgba(0, 0, 0, 0.72);
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11px;
-      word-break: break-all;
-      max-height: 180px;
-      overflow-y: auto;
-      color: #bae6fd;
-    }
-    .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
-    .tag-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: rgba(56, 189, 248, 0.16);
-      border: 1px solid rgba(56, 189, 248, 0.4);
-      font-size: 12px;
-      color: #e0f2fe;
-    }
-
-    /* Stat grid for Admin Overview */
     .stat-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1097,12 +1033,11 @@
     .stat-num { font-size: 20px; font-weight: 800; color: var(--accent); }
     .stat-lbl { font-size: 11.5px; color: var(--text-sec); margin-top: 2px; }
 
-    /* Support / Ticket thread bubbles */
     .ticket-thread {
       display: flex;
       flex-direction: column;
       gap: 8px;
-      max-height: 300px;
+      max-height: 280px;
       overflow-y: auto;
       padding: 4px 2px;
     }
@@ -1135,9 +1070,9 @@
       transform: translateX(-50%) translateY(18px);
       padding: 9px 16px;
       border-radius: 999px;
-      background: rgba(16, 22, 32, 0.94);
+      background: rgba(16, 22, 32, 0.96);
       border: 1px solid rgba(56, 189, 248, 0.45);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.8);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.85);
       color: var(--text);
       font-size: 13px;
       opacity: 0;
@@ -1181,9 +1116,9 @@
       </div>
 
       <div class="capsule-row">
-        <button type="button" class="proxy-capsule" id="proxyCapsuleBtn" title="Настроить прокси активного аккаунта">
+        <button type="button" class="proxy-capsule" id="proxyCapsuleBtn" title="Настроить VPN/прокси активного аккаунта">
           <span class="proxy-globe" id="proxyGlobeIcon"></span>
-          <span class="proxy-capsule-txt" id="proxyCapsuleText">Прямое подключение (IP сервера)</span>
+          <span class="proxy-capsule-txt" id="proxyCapsuleText">Без VPN (IP сервера)</span>
         </button>
         <button type="button" class="acc-pill-btn" id="accSwitchBtn" title="Выбрать аккаунт">
           <div class="avatar sm" id="activeAccAvatar">?</div>
@@ -1295,10 +1230,7 @@
       <!-- TAB 2: ACCOUNT CONTROL HUB -->
       <section class="tab-page" id="tabAccount"></section>
 
-      <!-- TAB 3: SETTINGS & SUPPORT -->
-      <section class="tab-page" id="tabSettings"></section>
-
-      <!-- TAB 4: OWNER ADMIN PANEL (dynamically unlocked only for OWNER_ID) -->
+      <!-- TAB 3: OWNER ADMIN PANEL (strictly unlocked only for OWNER_ID) -->
       <section class="tab-page" id="tabAdmin"></section>
     </main>
 
@@ -1413,20 +1345,21 @@
         license: null,
         accounts: [],
         activeAccountId: null,
-        mainTab: "chats", // chats | account | settings | admin
-        accountSub: "hub", // hub | code | check | audit | spb | proxy | sessions | authkey | profile | privacy | ids | warmup | export | join | clear | contacts
+        mainTab: "chats", // chats | account | admin
+        accountSub: "hub", // hub | profile | privacy | password | email | sessions | ids | warmup | clear | export | proxy
         adminSub: "overview", // overview | licenses | tickets | proxies | database
         adminTicketFilter: "open",
         adminSelectedTicketId: null,
+        emailAwaitingConfirm: false,
         filter: "all",
         searchQuery: "",
         searchResults: [],
         searchTimer: null,
         dialogs: [],
         allDialogsCache: [],
-        dialogsCache: new Map(), // key: accId + ":" + filter -> { dialogs, me_id, unread_total, archived_count, ts }
-        chatCache: new Map(),    // key: accId + ":" + peerId -> { peer, messages, has_more, ts }
-        noAvatarSet: new Set(),  // key: accId + ":" + peerId -> skip repeated 204 fetches
+        dialogsCache: new Map(),
+        chatCache: new Map(),
+        noAvatarSet: new Set(),
         activePeerId: null,
         activePeerInfo: null,
         messages: [],
@@ -1448,8 +1381,6 @@
         recStream: null,
         recChunks: [],
         toastTimer: null,
-        settingsData: null,
-        supportTicket: null,
       };
 
       function showToast(msg) {
@@ -1520,13 +1451,8 @@
           { d: "M21 12c0 4.4-4 8-9 8-1.5 0-3-.3-4.2-.9L3 20l1.1-3.8C3.4 15 3 13.5 3 12c0-4.4 4-8 9-8s9 3.6 9 8z" },
         ], 20),
         account: () => makeSvg([
-          { d: "M15.5 7.5a3.5 3.5 0 1 0 3.5 3.5" },
-          { d: "M10.5 14.5L4 21h3v-2h2v-2h2l1.5-1.5" },
-          { tag: "circle", cx: 15.5, cy: 10.5, r: 4.5 },
-        ], 20),
-        settings: () => makeSvg([
-          { tag: "circle", cx: 12, cy: 12, r: 3 },
-          { d: "M19.4 15a1.6 1.6 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" },
+          { tag: "circle", cx: 12, cy: 8, r: 4 },
+          { d: "M4.5 20c1.3-4 4.2-6 7.5-6s6.2 2 7.5 6" },
         ], 20),
         shield: () => makeSvg([
           { d: "M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z" },
@@ -1534,17 +1460,13 @@
         ], 20),
         key: () => makeSvg([{ tag: "circle", cx: 8, cy: 15, r: 4 }, { d: "M11 12l9-9M17 6l2 2M14.5 8.5l2 2" }], 18),
         mail: () => makeSvg([{ tag: "rect", x: 3, y: 5, width: 18, height: 14, rx: 3 }, { d: "M3 7l9 6 9-6" }], 18),
-        activity: () => makeSvg([{ d: "M3 12h4l3-7 4 14 3-7h4" }], 18),
         user: () => makeSvg([{ tag: "circle", cx: 12, cy: 8, r: 4 }, { d: "M5 20c1-4 4-6 7-6s6 2 7 6" }], 18),
         lock: () => makeSvg([{ tag: "rect", x: 5, y: 11, width: 14, height: 10, rx: 2 }, { d: "M8 11V7a4 4 0 1 1 8 0v4" }], 18),
         devices: () => makeSvg([{ tag: "rect", x: 3, y: 5, width: 13, height: 10, rx: 2 }, { d: "M7 19h5" }, { tag: "rect", x: 14, y: 9, width: 7, height: 11, rx: 2 }], 18),
         flame: () => makeSvg([{ d: "M12 3c2 3 5 5.5 5 9.5a5 5 0 1 1-10 0c0-2.5 1.3-4.6 3-6.2.3 1.5 1.2 2.4 2 2.7C11.4 7 11.5 5 12 3z" }], 18),
         download: () => makeSvg([{ d: "M12 3v12M7 10l5 5 5-5M4 20h16" }], 18),
         trash: () => makeSvg([{ d: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" }], 18),
-        plus: () => makeSvg([{ tag: "circle", cx: 12, cy: 12, r: 9 }, { d: "M12 8v8M8 12h8" }], 18),
         hash: () => makeSvg([{ d: "M9 4L7 20M17 4l-2 16M4 9h17M3 15h17" }], 18),
-        database: () => makeSvg([{ tag: "ellipse", cx: 12, cy: 6, rx: 8, ry: 3 }, { d: "M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" }], 18),
-        lifeBuoy: () => makeSvg([{ tag: "circle", cx: 12, cy: 12, r: 9 }, { tag: "circle", cx: 12, cy: 12, r: 4 }], 18),
       };
 
       function hashColor(val) {
@@ -1631,6 +1553,13 @@
         if (b < 1024) return b + " Б";
         if (b < 1048576) return (b / 1024).toFixed(1) + " КБ";
         return (b / 1048576).toFixed(1) + " МБ";
+      }
+
+      function formatVpnCountryLabel(acc) {
+        if (!acc) return "Нет активного аккаунта";
+        if (acc.proxy_country) return "VPN: " + acc.proxy_country;
+        if (acc.has_proxy) return "🌐 VPN подключён";
+        return "Без VPN (IP сервера)";
       }
 
       async function apiFetch(path, options) {
@@ -1746,7 +1675,7 @@
         el("roleSubText").textContent = subParts.join(" • ") || ("ID " + acc.account_id);
 
         const capBtn = el("proxyCapsuleBtn");
-        el("proxyCapsuleText").textContent = acc.proxy_display || "Прямое подключение (IP сервера)";
+        el("proxyCapsuleText").textContent = formatVpnCountryLabel(acc);
         capBtn.classList.toggle("has-proxy", !!acc.has_proxy);
 
         const otherUnread = state.accounts
@@ -1767,7 +1696,6 @@
         const tabs = [
           { id: "chats", label: "Чаты", icon: ICONS.chats },
           { id: "account", label: "Аккаунт", icon: ICONS.account },
-          { id: "settings", label: "Настройки", icon: ICONS.settings },
         ];
         // Админ-панель видна ИСКЛЮЧИТЕЛЬНО для OWNER_ID
         if (state.isOwner === true) {
@@ -1802,12 +1730,10 @@
         state.mainTab = tabId;
         el("tabChats").classList.toggle("active", tabId === "chats");
         el("tabAccount").classList.toggle("active", tabId === "account");
-        el("tabSettings").classList.toggle("active", tabId === "settings");
         el("tabAdmin").classList.toggle("active", tabId === "admin" && state.isOwner === true);
         renderBottomDock();
         updateBackButton();
         if (tabId === "account") renderAccountTab();
-        else if (tabId === "settings") renderSettingsTab();
         else if (tabId === "admin" && state.isOwner === true) renderAdminTab();
       }
 
@@ -1822,8 +1748,7 @@
           if (el("accModal").classList.contains("visible")) renderAccountModal();
           if (state.mainTab === "chats") await loadDialogs(true);
           else if (state.mainTab === "account") renderAccountTab();
-          else if (state.mainTab === "settings") await renderSettingsTab(true);
-          else if (state.mainTab === "admin" && state.isOwner === true) await renderAdminTab(true);
+          else if (state.mainTab === "admin" && state.isOwner === true) await renderAdminTab();
         } catch (err) {
           showToast(err.message);
         } finally {
@@ -1876,8 +1801,7 @@
           const subParts = [];
           if (acc.phone) subParts.push(acc.phone);
           if (acc.username) subParts.push("@" + acc.username);
-          subParts.push(acc.has_proxy ? "🌐 прокси" : "IP сервера");
-          if (acc.spamblock_status) subParts.push(acc.spamblock_status);
+          subParts.push(acc.proxy_country ? acc.proxy_country : (acc.has_proxy ? "🌐 VPN" : "Без VPN"));
           if (!acc.session_active) subParts.push("неактивен");
           sub.textContent = subParts.join(" · ");
 
@@ -2058,7 +1982,7 @@
         try {
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(accSnap) +
-            "/dialogs?limit=60&filter=" + encodeURIComponent(fltSnap)
+            "/dialogs?limit=50&filter=" + encodeURIComponent(fltSnap)
           );
           state.dialogsCache.set(cKey, {
             dialogs: res.dialogs || [],
@@ -2397,7 +2321,7 @@
         try {
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(accSnap) +
-            "/messages?peer_id=" + encodeURIComponent(peer.peer_id) + "&limit=30&info=1"
+            "/messages?peer_id=" + encodeURIComponent(peer.peer_id) + "&limit=25&info=1"
           );
           state.chatCache.set(cKey, {
             peer: res.peer || peer,
@@ -2752,15 +2676,14 @@
         const grid = document.createElement("div");
         grid.className = "lg-tile-grid";
         const actions = [
-          { label: p.pinned ? "Открепить" : "Закрепить", sub: "В списке чатов", fn: () => runDialogAction(p, p.pinned ? "unpin" : "pin") },
-          { label: p.muted ? "Вкл. звук" : "Без звука", sub: "Уведомления", fn: () => runDialogAction(p, p.muted ? "unmute" : "mute") },
-          { label: p.archived ? "Из архива" : "В архив", sub: "Папка архива", fn: () => runDialogAction(p, p.archived ? "unarchive" : "archive") },
-          { label: "Копия ID", sub: String(p.peer_id), fn: () => copyText(p.peer_id, "ID") },
+          { label: p.pinned ? "Открепить" : "Закрепить", fn: () => runDialogAction(p, p.pinned ? "unpin" : "pin") },
+          { label: p.muted ? "Вкл. звук" : "Без звука", fn: () => runDialogAction(p, p.muted ? "unmute" : "mute") },
+          { label: p.archived ? "Из архива" : "В архив", fn: () => runDialogAction(p, p.archived ? "unarchive" : "archive") },
+          { label: "Копия ID", fn: () => copyText(p.peer_id, "ID") },
         ];
         if (!p.is_self) {
           actions.push({
             label: "Удалить / Выйти",
-            sub: "Покинуть диалог",
             danger: true,
             fn: () => openConfirm("Выйти / удалить чат «" + title + "»?", "Удалить", () => runDialogAction(p, "leave")),
           });
@@ -3029,6 +2952,7 @@
         state.messages = [];
         state.searchResults = [];
         state.accountSub = "hub";
+        state.emailAwaitingConfirm = false;
         setReply(null);
         setEdit(null);
         setPendingFile(null);
@@ -3043,7 +2967,7 @@
         connectWs();
       }
 
-      // ===== ACCOUNT CONTROL HUB (ALL BOT ACCOUNT FEATURES) =====
+      // ===== ACCOUNT CONTROL HUB (CLEANED TO REQUESTED FEATURES ONLY) =====
       function makeSubHeader(titleText, onBack) {
         const bar = document.createElement("div");
         bar.className = "sub-back-bar";
@@ -3061,6 +2985,24 @@
         return bar;
       }
 
+      function makeSavedPwdCheckbox(labelText) {
+        const wrap = document.createElement("label");
+        wrap.className = "toggle-row";
+        wrap.style.cursor = "pointer";
+        const txt = document.createElement("span");
+        txt.style.fontSize = "13px";
+        txt.textContent = labelText;
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = true;
+        cb.style.width = "18px";
+        cb.style.height = "18px";
+        cb.style.accentColor = "#38bdf8";
+        wrap.appendChild(txt);
+        wrap.appendChild(cb);
+        return { wrap, cb };
+      }
+
       async function renderAccountTab() {
         const root = el("tabAccount");
         root.textContent = "";
@@ -3076,15 +3018,17 @@
 
         const goSub = (sub) => {
           state.accountSub = sub;
+          state.emailAwaitingConfirm = false;
           updateBackButton();
           renderAccountTab();
         };
 
         if (state.accountSub === "hub") {
           const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Аккаунт";
-          const headCard = document.createElement("div");
+          const headCard = document.createElement("button");
+          headCard.type = "button";
           headCard.className = "lg-card selected";
-          headCard.style.marginBottom = "12px";
+          headCard.style.marginBottom = "14px";
           const av = document.createElement("div");
           av.className = "avatar lg";
           renderAvatar(av, accId, full, false, acc.session_active);
@@ -3097,66 +3041,49 @@
           ht.textContent = full + (acc.is_premium ? " ⭐" : "");
           const htag = document.createElement("span");
           htag.className = "lg-selected-tag";
-          htag.textContent = "ВЫБРАНО";
+          htag.textContent = "СМЕНИТЬ";
           hhead.appendChild(ht);
           hhead.appendChild(htag);
           const hs = document.createElement("div");
           hs.className = "lg-card-sub";
-          hs.textContent = [acc.phone, acc.username ? "@" + acc.username : "", "ID " + accId, acc.spamblock_status || ""].filter(Boolean).join(" • ");
+          hs.textContent = [acc.phone, acc.username ? "@" + acc.username : "", "ID " + accId].filter(Boolean).join(" • ");
           hb.appendChild(hhead);
           hb.appendChild(hs);
-          if (acc.tags && acc.tags.length) {
-            const tagsRow = document.createElement("div");
-            tagsRow.className = "chip-row";
-            tagsRow.style.marginTop = "6px";
-            for (const tgItem of acc.tags) {
-              const c = document.createElement("span");
-              c.className = "tag-chip";
-              c.textContent = "#" + tgItem;
-              tagsRow.appendChild(c);
-            }
-            hb.appendChild(tagsRow);
-          }
           headCard.appendChild(av);
           headCard.appendChild(hb);
-          headCard.addEventListener("click", () => { renderAccountModal(); el("accModal").classList.add("visible"); updateBackButton(); });
+          headCard.addEventListener("click", () => {
+            renderAccountModal();
+            el("accModal").classList.add("visible");
+            updateBackButton();
+          });
           root.appendChild(headCard);
 
           const sec1 = document.createElement("div");
           sec1.className = "lg-section-title";
-          sec1.textContent = "1. Быстрые инструменты и диагностика";
+          sec1.textContent = "Настройка аккаунта и безопасность";
           root.appendChild(sec1);
 
           const g1 = document.createElement("div");
           g1.className = "lg-tile-grid";
           g1.style.marginBottom = "14px";
-          const quickTiles = [
-            { sub: "code", ico: ICONS.mail, title: "Код входа 777000", subTxt: "Чтение кода подтверждения", cyan: true },
-            { sub: "check", ico: ICONS.activity, title: "Проверка @SpamBot", subTxt: acc.spamblock_status || "Статус и тест прокси" },
-            { sub: "audit", ico: ICONS.sparkles, title: "Аудит аккаунта", subTxt: "Stars, Premium, каналы, боты" },
-            { sub: "proxy", ico: ICONS.globe, title: "Прокси аккаунта", subTxt: acc.proxy_display || "Прямой IP сервера" },
-            { sub: "spb", ico: ICONS.lifeBuoy, title: "Апелляция @SpamBot", subTxt: "Авто-подача обжалования" },
-            { sub: "ids", ico: ICONS.hash, title: "View IDs", subTxt: "DC ID, чаты, роли" },
+          const setupTiles = [
+            { sub: "profile", ico: ICONS.user, title: "Профиль", subTxt: "Имя, @username, Bio, фото", cyan: true },
+            { sub: "privacy", ico: ICONS.lock, title: "Приватность", subTxt: "Телефон, онлайн, фото, инвайты" },
+            { sub: "password", ico: ICONS.key, title: "Пароль (2FA)", subTxt: "Установка, смена и удаление" },
+            { sub: "email", ico: ICONS.mail, title: "Почта (Email)", subTxt: "Привязка и смена почты входа" },
+            { sub: "sessions", ico: ICONS.devices, title: "Сессии", subTxt: "Устройства и сброс лишних" },
+            { sub: "ids", ico: ICONS.hash, title: "View IDs", subTxt: "ID аккаунта, DC и всех чатов" },
           ];
-          for (const t of quickTiles) {
+          for (const t of setupTiles) {
             const btn = document.createElement("button");
             btn.type = "button";
             btn.className = "lg-tile" + (t.cyan ? " cyan" : "");
-            const top = document.createElement("div");
-            top.className = "lg-tile-top";
-            const ico = document.createElement("div");
-            ico.className = "lg-tile-ico";
-            ico.appendChild(t.ico());
+            const top = document.createElement("div"); top.className = "lg-tile-top";
+            const ico = document.createElement("div"); ico.className = "lg-tile-ico"; ico.appendChild(t.ico());
             top.appendChild(ico);
-            const tt = document.createElement("div");
-            tt.className = "lg-tile-title";
-            tt.textContent = t.title;
-            const ts = document.createElement("div");
-            ts.className = "lg-tile-sub";
-            ts.textContent = t.subTxt;
-            btn.appendChild(top);
-            btn.appendChild(tt);
-            btn.appendChild(ts);
+            const tt = document.createElement("div"); tt.className = "lg-tile-title"; tt.textContent = t.title;
+            const ts = document.createElement("div"); ts.className = "lg-tile-sub"; ts.textContent = t.subTxt;
+            btn.appendChild(top); btn.appendChild(tt); btn.appendChild(ts);
             btn.addEventListener("click", () => goSub(t.sub));
             g1.appendChild(btn);
           }
@@ -3164,40 +3091,26 @@
 
           const sec2 = document.createElement("div");
           sec2.className = "lg-section-title";
-          sec2.textContent = "2. Управление, безопасность и экспорт";
+          sec2.textContent = "Действия с аккаунтом";
           root.appendChild(sec2);
 
           const g2 = document.createElement("div");
           g2.className = "lg-tile-grid";
-          const advTiles = [
-            { sub: "sessions", ico: ICONS.devices, title: "Сессии и устройства", subTxt: "Кик лишних устройств" },
-            { sub: "authkey", ico: ICONS.key, title: "Auth Key HEX", subTxt: "256-байтный ключ и DC ID" },
-            { sub: "profile", ico: ICONS.user, title: "Профиль и теги", subTxt: "Имя, @username, аватар, заметка" },
-            { sub: "privacy", ico: ICONS.lock, title: "Приватность", subTxt: "Телефон, онлайн, звонки, инвайты" },
-            { sub: "warmup", ico: ICONS.flame, title: "Прогрев сессии", subTxt: "Онлайн и просмотр каналов" },
-            { sub: "export", ico: ICONS.download, title: "Экспорт ZIP", subTxt: ".session+.json или контакты" },
-            { sub: "join", ico: ICONS.plus, title: "Вступить в чат", subTxt: "@username или инвайт" },
-            { sub: "clear", ico: ICONS.trash, title: "Очистка чатов / контактов", subTxt: "Боты, группы, личка, адресная книга", danger: true },
+          const actionTiles = [
+            { sub: "warmup", ico: ICONS.flame, title: "Прогрев", subTxt: "Активность и просмотры каналов" },
+            { sub: "export", ico: ICONS.download, title: "Экспорт", subTxt: ".session+.json и контакты ZIP" },
+            { sub: "clear", ico: ICONS.trash, title: "Очистка", subTxt: "Удаление сообщений и контактов", danger: true },
           ];
-          for (const t of advTiles) {
+          for (const t of actionTiles) {
             const btn = document.createElement("button");
             btn.type = "button";
             btn.className = "lg-tile" + (t.danger ? " danger" : "");
-            const top = document.createElement("div");
-            top.className = "lg-tile-top";
-            const ico = document.createElement("div");
-            ico.className = "lg-tile-ico";
-            ico.appendChild(t.ico());
+            const top = document.createElement("div"); top.className = "lg-tile-top";
+            const ico = document.createElement("div"); ico.className = "lg-tile-ico"; ico.appendChild(t.ico());
             top.appendChild(ico);
-            const tt = document.createElement("div");
-            tt.className = "lg-tile-title";
-            tt.textContent = t.title;
-            const ts = document.createElement("div");
-            ts.className = "lg-tile-sub";
-            ts.textContent = t.subTxt;
-            btn.appendChild(top);
-            btn.appendChild(tt);
-            btn.appendChild(ts);
+            const tt = document.createElement("div"); tt.className = "lg-tile-title"; tt.textContent = t.title;
+            const ts = document.createElement("div"); ts.className = "lg-tile-sub"; ts.textContent = t.subTxt;
+            btn.appendChild(top); btn.appendChild(tt); btn.appendChild(ts);
             btn.addEventListener("click", () => goSub(t.sub));
             g2.appendChild(btn);
           }
@@ -3206,20 +3119,16 @@
         }
 
         const subTitles = {
-          code: "Код входа (777000)",
-          check: "Проверка @SpamBot и прокси",
-          audit: "Полный аудит аккаунта",
-          spb: "Апелляция @SpamBot",
-          proxy: "Прокси аккаунта",
-          sessions: "Активные сессии",
-          authkey: "Auth Key HEX",
-          profile: "Профиль, аватар и теги",
+          profile: "Профиль",
           privacy: "Настройки приватности",
-          ids: "View IDs (список ID)",
+          password: "Пароль (2FA)",
+          email: "Почта (Email для входа)",
+          sessions: "Активные сессии",
+          ids: "View IDs",
           warmup: "Прогрев аккаунта",
-          export: "Экспорт файлов и данных",
-          join: "Вступить в чат / канал",
-          clear: "Очистка чатов и контактов",
+          clear: "Очистка сообщений и контактов",
+          export: "Экспорт аккаунта и данных",
+          proxy: "VPN / Прокси аккаунта",
         };
         root.appendChild(makeSubHeader(subTitles[state.accountSub] || "Управление", () => goSub("hub")));
 
@@ -3229,335 +3138,6 @@
         panel.style.flexDirection = "column";
         panel.style.gap = "10px";
         root.appendChild(panel);
-
-        if (state.accountSub === "code") {
-          const note = document.createElement("div");
-          note.className = "status-note";
-          note.textContent = "Читаю чат с Telegram (777000)...";
-          panel.appendChild(note);
-          try {
-            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/login_code");
-            panel.textContent = "";
-            if (!res.found) {
-              const nf = document.createElement("div");
-              nf.className = "status-note";
-              nf.textContent = "Код входа в последних сообщениях от 777000 не найден.";
-              panel.appendChild(nf);
-            } else {
-              const cb = document.createElement("div");
-              cb.className = "code-box";
-              cb.textContent = res.spaced_code || res.code;
-              cb.addEventListener("click", () => copyText(res.code, "Код"));
-              const dt = document.createElement("div");
-              dt.style.fontSize = "12px";
-              dt.style.color = "var(--text-sec)";
-              dt.style.textAlign = "center";
-              dt.textContent = "Получено: " + (res.date || "");
-              const sn = document.createElement("div");
-              sn.className = "info-row";
-              const sv = document.createElement("div");
-              sv.className = "info-val";
-              sv.textContent = res.snippet || "";
-              sn.appendChild(sv);
-              const cp = document.createElement("button");
-              cp.type = "button";
-              cp.className = "btn-glass primary";
-              cp.textContent = "📋 Скопировать код (" + res.code + ")";
-              cp.addEventListener("click", () => copyText(res.code, "Код"));
-              panel.appendChild(cb);
-              panel.appendChild(dt);
-              panel.appendChild(sn);
-              panel.appendChild(cp);
-            }
-            const ref = document.createElement("button");
-            ref.type = "button";
-            ref.className = "btn-glass";
-            ref.textContent = "↻ Проверить снова";
-            ref.addEventListener("click", renderAccountTab);
-            panel.appendChild(ref);
-          } catch (err) {
-            panel.textContent = err.message;
-          }
-          return;
-        }
-
-        if (state.accountSub === "check") {
-          const r1 = document.createElement("div"); r1.className = "info-row";
-          const l1 = document.createElement("div"); l1.className = "info-lbl"; l1.textContent = "Прокси";
-          const v1 = document.createElement("div"); v1.className = "info-val"; v1.textContent = acc.proxy_display || "Прямое подключение (IP сервера)";
-          r1.appendChild(l1); r1.appendChild(v1);
-          const r2 = document.createElement("div"); r2.className = "info-row";
-          const l2 = document.createElement("div"); l2.className = "info-lbl"; l2.textContent = "СпамБлок (@SpamBot)";
-          const v2 = document.createElement("div"); v2.className = "info-val"; v2.textContent = acc.spamblock_status || "Ещё не проверялось";
-          r2.appendChild(l2); r2.appendChild(v2);
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "btn-glass primary";
-          btn.textContent = "Запустить проверку прокси и @SpamBot";
-          btn.addEventListener("click", async () => {
-            btn.disabled = true;
-            btn.textContent = "Проверяю...";
-            try {
-              const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/check", { method: "POST" });
-              v1.textContent = (res.proxy_ok === false ? "🔴 " : res.proxy_ok === true ? "🟢 " : "") + res.proxy_msg;
-              v2.textContent = res.spamblock;
-              await refreshAccountsList();
-              showToast("Проверка завершена");
-            } catch (err) { showToast(err.message); }
-            finally { btn.disabled = false; btn.textContent = "Запустить проверку прокси и @SpamBot"; }
-          });
-          panel.appendChild(r1); panel.appendChild(r2); panel.appendChild(btn);
-          return;
-        }
-
-        if (state.accountSub === "audit") {
-          const desc = document.createElement("div");
-          desc.className = "info-row";
-          desc.textContent = "Собирает баланс Stars, статус Premium, число каналов, групп, ботов, контактов и список администрируемых чатов.";
-          const resWrap = document.createElement("div");
-          resWrap.style.display = "flex";
-          resWrap.style.flexDirection = "column";
-          resWrap.style.gap = "8px";
-          const runBtn = document.createElement("button");
-          runBtn.type = "button";
-          runBtn.className = "btn-glass primary";
-          runBtn.textContent = "Запустить полный аудит";
-          runBtn.addEventListener("click", async () => {
-            runBtn.disabled = true;
-            runBtn.textContent = "Собираю данные...";
-            try {
-              const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/audit", { method: "POST" });
-              resWrap.textContent = "";
-              const grid = document.createElement("div");
-              grid.className = "stat-grid";
-              const metrics = [
-                [res.is_premium ? "Да ⭐" : "Нет", "Telegram Premium"],
-                [res.stars_balance !== null && res.stars_balance !== undefined ? String(res.stars_balance) : "—", "Баланс Stars"],
-                [String(res.total_dialogs || 0), "Всего диалогов"],
-                [String(res.channels_cnt || 0) + " / " + String(res.groups_cnt || 0), "Каналы / Группы"],
-                [String(res.owned_cnt || 0) + " / " + String(res.admin_cnt || 0), "Владелец / Админ"],
-                [String(res.users_cnt || 0) + " / " + String(res.bots_cnt || 0), "Люди / Боты"],
-              ];
-              for (const [val, lbl] of metrics) {
-                const sc = document.createElement("div");
-                sc.className = "stat-card";
-                const sn = document.createElement("div"); sn.className = "stat-num"; sn.textContent = val;
-                const sl = document.createElement("div"); sl.className = "stat-lbl"; sl.textContent = lbl;
-                sc.appendChild(sn); sc.appendChild(sl); grid.appendChild(sc);
-              }
-              resWrap.appendChild(grid);
-              if (res.managed && res.managed.length) {
-                const ml = document.createElement("div");
-                ml.className = "lg-section-title";
-                ml.textContent = "Управляемые каналы и группы";
-                resWrap.appendChild(ml);
-                for (const m of res.managed) {
-                  const row = document.createElement("div");
-                  row.className = "info-row";
-                  const t = document.createElement("div"); t.className = "info-val";
-                  t.textContent = m.title + (m.username ? " (@" + m.username + ")" : "");
-                  const s = document.createElement("div"); s.className = "info-lbl";
-                  s.textContent = m.role + " • " + m.kind + (m.participants ? " • " + m.participants + " уч." : "");
-                  row.appendChild(t); row.appendChild(s); resWrap.appendChild(row);
-                }
-              }
-              await refreshAccountsList();
-            } catch (err) { showToast(err.message); }
-            finally { runBtn.disabled = false; runBtn.textContent = "Запустить полный аудит"; }
-          });
-          panel.appendChild(desc); panel.appendChild(runBtn); panel.appendChild(resWrap);
-          return;
-        }
-
-        if (state.accountSub === "spb") {
-          const lbl = document.createElement("label");
-          lbl.className = "field-lbl";
-          lbl.textContent = "Текст причины для @SpamBot (можно оставить стандартным на английском)";
-          const area = document.createElement("textarea");
-          area.className = "field-area";
-          area.value = "Hello! My account seems to be restricted by mistake. I do not send spam and only communicate with my contacts. Please review and lift the restriction. Thank you!";
-          const outBox = document.createElement("div");
-          outBox.className = "info-row";
-          outBox.style.display = "none";
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "btn-glass primary";
-          btn.textContent = "Отправить апелляцию в @SpamBot";
-          btn.addEventListener("click", async () => {
-            btn.disabled = true;
-            btn.textContent = "Общаюсь с @SpamBot...";
-            try {
-              const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/spb_appeal", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ reason: area.value.trim() }),
-              });
-              outBox.style.display = "flex";
-              outBox.textContent = "";
-              const ol = document.createElement("div"); ol.className = "info-lbl";
-              ol.textContent = res.clean ? "Аккаунт чист" : (res.submitted ? "Апелляция отправлена" : "Ответ @SpamBot");
-              const ov = document.createElement("div"); ov.className = "info-val";
-              ov.textContent = res.reply || "";
-              outBox.appendChild(ol); outBox.appendChild(ov);
-              await refreshAccountsList();
-            } catch (err) { showToast(err.message); }
-            finally { btn.disabled = false; btn.textContent = "Отправить апелляцию в @SpamBot"; }
-          });
-          panel.appendChild(lbl); panel.appendChild(area); panel.appendChild(btn); panel.appendChild(outBox);
-          return;
-        }
-
-        if (state.accountSub === "proxy") {
-          const curBox = document.createElement("div"); curBox.className = "info-row";
-          const cl = document.createElement("div"); cl.className = "info-lbl"; cl.textContent = "Текущий прокси аккаунта";
-          const cv = document.createElement("div"); cv.className = "info-val mono"; cv.textContent = "Загрузка...";
-          curBox.appendChild(cl); curBox.appendChild(cv);
-          panel.appendChild(curBox);
-
-          const inp = document.createElement("input");
-          inp.className = "field-inp";
-          inp.placeholder = "socks5://user:pass@ip:port или ip:port:user:pass";
-
-          const testRes = document.createElement("div");
-          testRes.className = "info-row";
-          testRes.style.display = "none";
-
-          const refreshProxyInfo = async () => {
-            const p = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/proxy");
-            cv.textContent = p.proxy_display + " (Личный пул: " + p.personal_count + ", Публичный: " + p.public_count + ")";
-          };
-          refreshProxyInfo().catch((e) => { cv.textContent = e.message; });
-
-          const runProxyAct = async (action, extra) => {
-            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/proxy", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(Object.assign({ action }, extra || {})),
-            });
-            await refreshProxyInfo();
-            await refreshAccountsList();
-            return res;
-          };
-
-          const setBtn = document.createElement("button");
-          setBtn.type = "button"; setBtn.className = "btn-glass primary";
-          setBtn.textContent = "Привязать введённый прокси";
-          setBtn.addEventListener("click", async () => {
-            try { await runProxyAct("set", { proxy: inp.value.trim() }); inp.value = ""; showToast("Прокси привязан"); }
-            catch (err) { showToast(err.message); }
-          });
-
-          const rowBtns = document.createElement("div");
-          rowBtns.className = "lg-tile-grid";
-          const pBtns = [
-            ["Проверить текущий", "test", false],
-            ["Взять из моего пула", "pool", false],
-            ["Взять публичный", "public", false],
-            ["Заменить на живой", "replace", false],
-            ["Отвязать прокси", "unlink", true],
-          ];
-          for (const [label, act, danger] of pBtns) {
-            const b = document.createElement("button");
-            b.type = "button";
-            b.className = "btn-glass" + (danger ? " danger" : "");
-            b.textContent = label;
-            b.addEventListener("click", async () => {
-              b.disabled = true;
-              try {
-                const res = await runProxyAct(act);
-                if (act === "test") {
-                  testRes.style.display = "flex";
-                  testRes.textContent = (res.alive ? "🟢 Работает: " : "🔴 Ошибка: ") + (res.detail || "");
-                } else {
-                  showToast("Готово");
-                }
-              } catch (err) { showToast(err.message); }
-              finally { b.disabled = false; }
-            });
-            rowBtns.appendChild(b);
-          }
-          panel.appendChild(inp); panel.appendChild(setBtn); panel.appendChild(rowBtns); panel.appendChild(testRes);
-          return;
-        }
-
-        if (state.accountSub === "authkey") {
-          const note = document.createElement("div");
-          note.className = "status-note";
-          note.textContent = "Извлекаю Auth Key из .session...";
-          panel.appendChild(note);
-          try {
-            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/authkey");
-            panel.textContent = "";
-            const info = document.createElement("div"); info.className = "info-row";
-            const l = document.createElement("div"); l.className = "info-lbl"; l.textContent = "Параметры ключа";
-            const v = document.createElement("div"); v.className = "info-val";
-            v.textContent = "DC ID: " + res.dc_id + " • Длина: " + res.byte_len + " байт (" + res.auth_key_hex.length + " hex)";
-            info.appendChild(l); info.appendChild(v);
-            const box = document.createElement("div");
-            box.className = "authkey-box";
-            box.textContent = res.auth_key_hex;
-            const cp = document.createElement("button");
-            cp.type = "button"; cp.className = "btn-glass primary";
-            cp.textContent = "📋 Скопировать Auth Key HEX";
-            cp.addEventListener("click", () => copyText(res.auth_key_hex, "Auth Key"));
-            panel.appendChild(info); panel.appendChild(box); panel.appendChild(cp);
-          } catch (err) { panel.textContent = err.message; }
-          return;
-        }
-
-        if (state.accountSub === "sessions") {
-          const note = document.createElement("div");
-          note.className = "status-note";
-          note.textContent = "Загружаю активные сессии...";
-          panel.appendChild(note);
-          try {
-            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/sessions");
-            panel.textContent = "";
-            for (const s of res.sessions || []) {
-              const card = document.createElement("div");
-              card.className = "lg-card" + (s.current ? " selected" : "");
-              card.style.cursor = "default";
-              const cb = document.createElement("div"); cb.className = "lg-card-body";
-              const ch = document.createElement("div"); ch.className = "lg-card-head";
-              const ct = document.createElement("div"); ct.className = "lg-card-title";
-              ct.textContent = s.device_model + " • " + s.app_name;
-              ch.appendChild(ct);
-              if (s.current) {
-                const tag = document.createElement("span"); tag.className = "lg-selected-tag"; tag.textContent = "ТЕКУЩАЯ";
-                ch.appendChild(tag);
-              }
-              const cs = document.createElement("div"); cs.className = "lg-card-sub";
-              cs.textContent = [s.platform, s.country, s.ip, s.date_active].filter(Boolean).join(" · ");
-              cb.appendChild(ch); cb.appendChild(cs); card.appendChild(cb);
-              if (!s.current) {
-                const kb = document.createElement("button");
-                kb.type = "button"; kb.className = "btn-glass danger sm";
-                kb.textContent = "Сбросить";
-                kb.addEventListener("click", () => openConfirm("Завершить сессию «" + s.device_model + "»?", "Сбросить", async () => {
-                  await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/sessions/reset", {
-                    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hash: s.hash }),
-                  });
-                  showToast("Сессия завершена");
-                  renderAccountTab();
-                }));
-                card.appendChild(kb);
-              }
-              panel.appendChild(card);
-            }
-            const rAll = document.createElement("button");
-            rAll.type = "button"; rAll.className = "btn-glass danger";
-            rAll.textContent = "🔥 Завершить все остальные сессии";
-            rAll.addEventListener("click", () => openConfirm("Завершить ВСЕ сессии кроме текущей?", "Завершить все", async () => {
-              await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/sessions/reset", {
-                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}),
-              });
-              showToast("Все остальные сессии завершены");
-              renderAccountTab();
-            }));
-            panel.appendChild(rAll);
-          } catch (err) { panel.textContent = err.message; }
-          return;
-        }
 
         if (state.accountSub === "profile") {
           const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Загружаю профиль...";
@@ -3581,7 +3161,7 @@
             panel.appendChild(bioLbl); panel.appendChild(bio);
 
             const saveBtn = document.createElement("button");
-            saveBtn.type = "button"; saveBtn.className = "btn-glass primary"; saveBtn.textContent = "Сохранить профиль Telegram";
+            saveBtn.type = "button"; saveBtn.className = "btn-glass primary"; saveBtn.textContent = "Сохранить профиль";
             saveBtn.addEventListener("click", async () => {
               saveBtn.disabled = true;
               try {
@@ -3612,59 +3192,6 @@
               } catch (err) { showToast(err.message); }
             });
             panel.appendChild(avaInp); panel.appendChild(avaBtn);
-
-            // Tags & Note
-            const metaSec = document.createElement("div"); metaSec.className = "lg-section-title"; metaSec.style.marginTop = "8px";
-            metaSec.textContent = "Теги и заметка (локально в боте)";
-            panel.appendChild(metaSec);
-
-            const chips = document.createElement("div"); chips.className = "chip-row";
-            const drawTags = (tagsList) => {
-              chips.textContent = "";
-              for (const tgItem of tagsList) {
-                const c = document.createElement("button");
-                c.type = "button"; c.className = "tag-chip"; c.textContent = "#" + tgItem + " ✕";
-                c.addEventListener("click", async () => {
-                  const r = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/meta", {
-                    method: "POST", headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ action: "remove_tag", tag: tgItem }),
-                  });
-                  drawTags(r.tags || []);
-                  await refreshAccountsList();
-                });
-                chips.appendChild(c);
-              }
-            };
-            drawTags(acc.tags || []);
-            panel.appendChild(chips);
-
-            const tagRow = document.createElement("div"); tagRow.style.display = "flex"; tagRow.style.gap = "8px";
-            const tagInp = document.createElement("input"); tagInp.className = "field-inp"; tagInp.placeholder = "Новый тег (например, VIP)";
-            const tagAddBtn = document.createElement("button"); tagAddBtn.type = "button"; tagAddBtn.className = "btn-glass primary sm"; tagAddBtn.textContent = "+ Тег";
-            tagAddBtn.addEventListener("click", async () => {
-              const t = tagInp.value.trim(); if (!t) return;
-              const r = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/meta", {
-                method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ action: "add_tag", tag: t }),
-              });
-              tagInp.value = "";
-              drawTags(r.tags || []);
-              await refreshAccountsList();
-            });
-            tagRow.appendChild(tagInp); tagRow.appendChild(tagAddBtn); panel.appendChild(tagRow);
-
-            const noteInp = document.createElement("textarea"); noteInp.className = "field-area"; noteInp.placeholder = "Заметка по аккаунту...";
-            noteInp.value = acc.note || "";
-            const noteSave = document.createElement("button"); noteSave.type = "button"; noteSave.className = "btn-glass"; noteSave.textContent = "Сохранить заметку";
-            noteSave.addEventListener("click", async () => {
-              await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/meta", {
-                method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ action: "set_note", note: noteInp.value.trim() }),
-              });
-              showToast("Заметка сохранена");
-              await refreshAccountsList();
-            });
-            panel.appendChild(noteInp); panel.appendChild(noteSave);
           } catch (err) { panel.textContent = err.message; }
           return;
         }
@@ -3723,6 +3250,299 @@
           return;
         }
 
+        if (state.accountSub === "password") {
+          const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Проверяю статус пароля 2FA...";
+          panel.appendChild(note);
+          try {
+            const st = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/password");
+            panel.textContent = "";
+
+            const stRow = document.createElement("div"); stRow.className = "info-row";
+            const stLbl = document.createElement("div"); stLbl.className = "info-lbl"; stLbl.textContent = "Статус облачного пароля (2FA)";
+            const stVal = document.createElement("div"); stVal.className = "info-val";
+            stVal.textContent = st.has_password
+              ? "🔒 Установлен" + (st.hint ? " • Подсказка: " + st.hint : "")
+              : "🔓 Не установлен";
+            stRow.appendChild(stLbl); stRow.appendChild(stVal);
+            panel.appendChild(stRow);
+
+            let savedCb = null;
+            let curPwdInp = null;
+            if (st.has_password) {
+              if (st.has_saved_password) {
+                const savedObj = makeSavedPwdCheckbox("Использовать сохранённый пароль из бота");
+                savedCb = savedObj.cb;
+                panel.appendChild(savedObj.wrap);
+              }
+              const cWrap = document.createElement("div");
+              const cLbl = document.createElement("label"); cLbl.className = "field-lbl";
+              cLbl.textContent = st.has_saved_password ? "Текущий пароль 2FA (если хотите ввести вручную)" : "Текущий пароль 2FA";
+              curPwdInp = document.createElement("input"); curPwdInp.type = "password"; curPwdInp.className = "field-inp";
+              curPwdInp.placeholder = "Введите текущий пароль";
+              cWrap.appendChild(cLbl); cWrap.appendChild(curPwdInp);
+              if (savedCb) {
+                cWrap.style.display = savedCb.checked ? "none" : "block";
+                savedCb.addEventListener("change", () => {
+                  cWrap.style.display = savedCb.checked ? "none" : "block";
+                });
+              }
+              panel.appendChild(cWrap);
+            }
+
+            const nWrap = document.createElement("div");
+            const nLbl = document.createElement("label"); nLbl.className = "field-lbl";
+            nLbl.textContent = st.has_password ? "Новый пароль 2FA" : "Задать пароль 2FA";
+            const newPwdInp = document.createElement("input"); newPwdInp.type = "text"; newPwdInp.className = "field-inp";
+            newPwdInp.placeholder = "Введите новый облачный пароль";
+            nWrap.appendChild(nLbl); nWrap.appendChild(newPwdInp);
+            panel.appendChild(nWrap);
+
+            const hWrap = document.createElement("div");
+            const hLbl = document.createElement("label"); hLbl.className = "field-lbl"; hLbl.textContent = "Подсказка (необязательно)";
+            const hintInp = document.createElement("input"); hintInp.className = "field-inp"; hintInp.placeholder = "Подсказка для пароля";
+            hWrap.appendChild(hLbl); hWrap.appendChild(hintInp);
+            panel.appendChild(hWrap);
+
+            const setBtn = document.createElement("button");
+            setBtn.type = "button"; setBtn.className = "btn-glass primary";
+            setBtn.textContent = st.has_password ? "Сменить пароль 2FA" : "Установить пароль 2FA";
+            setBtn.addEventListener("click", async () => {
+              const np = newPwdInp.value.trim();
+              if (!np) return showToast("Введите новый пароль 2FA");
+              setBtn.disabled = true;
+              try {
+                await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/password", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    action: "set",
+                    use_saved: !!(savedCb && savedCb.checked),
+                    current_password: curPwdInp ? curPwdInp.value : "",
+                    new_password: np,
+                    hint: hintInp.value.trim(),
+                  }),
+                });
+                showToast(st.has_password ? "Пароль 2FA изменён" : "Пароль 2FA установлен");
+                renderAccountTab();
+              } catch (err) { showToast(err.message); }
+              finally { setBtn.disabled = false; }
+            });
+            panel.appendChild(setBtn);
+
+            if (st.has_password) {
+              const delBtn = document.createElement("button");
+              delBtn.type = "button"; delBtn.className = "btn-glass danger";
+              delBtn.textContent = "🗑 Удалить пароль 2FA";
+              delBtn.addEventListener("click", () => openConfirm("Удалить облачный пароль (2FA) на этом аккаунте?", "Удалить", async () => {
+                try {
+                  await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/password", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      action: "remove",
+                      use_saved: !!(savedCb && savedCb.checked),
+                      current_password: curPwdInp ? curPwdInp.value : "",
+                    }),
+                  });
+                  showToast("Пароль 2FA удалён");
+                  renderAccountTab();
+                } catch (err) { showToast(err.message); }
+              }));
+              panel.appendChild(delBtn);
+            }
+          } catch (err) { panel.textContent = err.message; }
+          return;
+        }
+
+        if (state.accountSub === "email") {
+          const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Проверяю статус почты...";
+          panel.appendChild(note);
+          try {
+            const st = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email");
+            panel.textContent = "";
+
+            const stRow = document.createElement("div"); stRow.className = "info-row";
+            const stLbl = document.createElement("div"); stLbl.className = "info-lbl"; stLbl.textContent = "Статус почты для 2FA / восстановления";
+            const stVal = document.createElement("div"); stVal.className = "info-val";
+            if (st.email_unconfirmed_pattern) {
+              stVal.textContent = "⏳ Ожидает подтверждения: " + st.email_unconfirmed_pattern;
+            } else if (st.has_recovery) {
+              stVal.textContent = "✅ Почта привязана" + (st.saved_email ? " (" + st.saved_email + ")" : "");
+            } else {
+              stVal.textContent = "Почта не привязана";
+            }
+            stRow.appendChild(stLbl); stRow.appendChild(stVal);
+            panel.appendChild(stRow);
+
+            if (!st.has_password) {
+              const warn = document.createElement("div"); warn.className = "info-row";
+              warn.textContent = "Для привязки или смены почты сначала установите облачный пароль (2FA).";
+              const goPwdBtn = document.createElement("button"); goPwdBtn.type = "button"; goPwdBtn.className = "btn-glass primary";
+              goPwdBtn.textContent = "Перейти к установке пароля (2FA)";
+              goPwdBtn.addEventListener("click", () => goSub("password"));
+              panel.appendChild(warn); panel.appendChild(goPwdBtn);
+              return;
+            }
+
+            if (st.email_unconfirmed_pattern || state.emailAwaitingConfirm) {
+              const codeLbl = document.createElement("label"); codeLbl.className = "field-lbl";
+              codeLbl.textContent = "Код подтверждения из письма";
+              const codeInp = document.createElement("input"); codeInp.className = "field-inp"; codeInp.placeholder = "Введите код из email";
+              const confBtn = document.createElement("button"); confBtn.type = "button"; confBtn.className = "btn-glass primary";
+              confBtn.textContent = "Подтвердить почту";
+              confBtn.addEventListener("click", async () => {
+                const c = codeInp.value.trim();
+                if (!c) return showToast("Введите код из письма");
+                confBtn.disabled = true;
+                try {
+                  await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "confirm", code: c }),
+                  });
+                  state.emailAwaitingConfirm = false;
+                  showToast("Почта успешно подтверждена!");
+                  renderAccountTab();
+                } catch (err) { showToast(err.message); }
+                finally { confBtn.disabled = false; }
+              });
+
+              const actRow = document.createElement("div"); actRow.className = "lg-tile-grid";
+              const resBtn = document.createElement("button"); resBtn.type = "button"; resBtn.className = "btn-glass";
+              resBtn.textContent = "↻ Переотправить код";
+              resBtn.addEventListener("click", async () => {
+                try {
+                  await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "resend" }),
+                  });
+                  showToast("Код отправлен повторно");
+                } catch (err) { showToast(err.message); }
+              });
+              const canBtn = document.createElement("button"); canBtn.type = "button"; canBtn.className = "btn-glass danger";
+              canBtn.textContent = "Отменить привязку";
+              canBtn.addEventListener("click", async () => {
+                await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: "cancel" }),
+                });
+                state.emailAwaitingConfirm = false;
+                showToast("Привязка отменена");
+                renderAccountTab();
+              });
+              actRow.appendChild(resBtn); actRow.appendChild(canBtn);
+              panel.appendChild(codeLbl); panel.appendChild(codeInp); panel.appendChild(confBtn); panel.appendChild(actRow);
+              return;
+            }
+
+            let savedCb = null;
+            let curPwdInp = null;
+            if (st.has_saved_password) {
+              const savedObj = makeSavedPwdCheckbox("Использовать сохранённый пароль 2FA");
+              savedCb = savedObj.cb;
+              panel.appendChild(savedObj.wrap);
+            }
+            const cWrap = document.createElement("div");
+            const cLbl = document.createElement("label"); cLbl.className = "field-lbl"; cLbl.textContent = "Текущий пароль 2FA";
+            curPwdInp = document.createElement("input"); curPwdInp.type = "password"; curPwdInp.className = "field-inp";
+            curPwdInp.placeholder = "Введите пароль 2FA";
+            cWrap.appendChild(cLbl); cWrap.appendChild(curPwdInp);
+            if (savedCb) {
+              cWrap.style.display = savedCb.checked ? "none" : "block";
+              savedCb.addEventListener("change", () => {
+                cWrap.style.display = savedCb.checked ? "none" : "block";
+              });
+            }
+            panel.appendChild(cWrap);
+
+            const emLbl = document.createElement("label"); emLbl.className = "field-lbl";
+            emLbl.textContent = st.has_recovery ? "Новый Email (для смены почты)" : "Email адрес для привязки";
+            const emInp = document.createElement("input"); emInp.type = "email"; emInp.className = "field-inp";
+            emInp.placeholder = "name@example.com";
+            panel.appendChild(emLbl); panel.appendChild(emInp);
+
+            const sendEmBtn = document.createElement("button"); sendEmBtn.type = "button"; sendEmBtn.className = "btn-glass primary";
+            sendEmBtn.textContent = st.has_recovery ? "Сменить почту" : "Привязать почту";
+            sendEmBtn.addEventListener("click", async () => {
+              const em = emInp.value.trim();
+              if (!em) return showToast("Введите email-адрес");
+              sendEmBtn.disabled = true;
+              try {
+                const r = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    action: "request",
+                    new_email: em,
+                    use_saved: !!(savedCb && savedCb.checked),
+                    current_password: curPwdInp ? curPwdInp.value : "",
+                  }),
+                });
+                if (r.status === "code_sent") {
+                  state.emailAwaitingConfirm = true;
+                  showToast("Код подтверждения отправлен на " + em);
+                } else {
+                  showToast("Почта привязана!");
+                }
+                renderAccountTab();
+              } catch (err) { showToast(err.message); }
+              finally { sendEmBtn.disabled = false; }
+            });
+            panel.appendChild(sendEmBtn);
+          } catch (err) { panel.textContent = err.message; }
+          return;
+        }
+
+        if (state.accountSub === "sessions") {
+          const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Загружаю активные сессии...";
+          panel.appendChild(note);
+          try {
+            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/sessions");
+            panel.textContent = "";
+            for (const s of res.sessions || []) {
+              const card = document.createElement("div");
+              card.className = "lg-card" + (s.current ? " selected" : "");
+              card.style.cursor = "default";
+              const cb = document.createElement("div"); cb.className = "lg-card-body";
+              const ch = document.createElement("div"); ch.className = "lg-card-head";
+              const ct = document.createElement("div"); ct.className = "lg-card-title";
+              ct.textContent = s.device_model + " • " + s.app_name;
+              ch.appendChild(ct);
+              if (s.current) {
+                const tag = document.createElement("span"); tag.className = "lg-selected-tag"; tag.textContent = "ТЕКУЩАЯ";
+                ch.appendChild(tag);
+              }
+              const cs = document.createElement("div"); cs.className = "lg-card-sub";
+              cs.textContent = [s.platform, s.country, s.ip, s.date_active].filter(Boolean).join(" · ");
+              cb.appendChild(ch); cb.appendChild(cs); card.appendChild(cb);
+              if (!s.current) {
+                const kb = document.createElement("button");
+                kb.type = "button"; kb.className = "btn-glass danger sm";
+                kb.textContent = "Сбросить";
+                kb.addEventListener("click", () => openConfirm("Завершить сессию «" + s.device_model + "»?", "Сбросить", async () => {
+                  await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/sessions/reset", {
+                    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hash: s.hash }),
+                  });
+                  showToast("Сессия завершена");
+                  renderAccountTab();
+                }));
+                card.appendChild(kb);
+              }
+              panel.appendChild(card);
+            }
+            const rAll = document.createElement("button");
+            rAll.type = "button"; rAll.className = "btn-glass danger";
+            rAll.textContent = "🔥 Завершить все остальные сессии";
+            rAll.addEventListener("click", () => openConfirm("Завершить ВСЕ сессии кроме текущей?", "Завершить все", async () => {
+              await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/sessions/reset", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}),
+              });
+              showToast("Все остальные сессии завершены");
+              renderAccountTab();
+            }));
+            panel.appendChild(rAll);
+          } catch (err) { panel.textContent = err.message; }
+          return;
+        }
+
         if (state.accountSub === "ids") {
           const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Загружаю ID...";
           panel.appendChild(note);
@@ -3735,7 +3555,7 @@
             meRow.addEventListener("click", () => copyText(me.id, "ID аккаунта"));
             const ml = document.createElement("div"); ml.className = "info-lbl"; ml.textContent = "Профиль аккаунта (нажмите для копирования ID)";
             const mv = document.createElement("div"); mv.className = "info-val mono";
-            mv.textContent = "ID: " + me.id + " • DC" + (me.dc_id || "?") + " • FP: " + (me.auth_key_fp || "—");
+            mv.textContent = "ID: " + me.id + " • DC" + (me.dc_id || "?");
             meRow.appendChild(ml); meRow.appendChild(mv); panel.appendChild(meRow);
 
             const fltInp = document.createElement("input"); fltInp.className = "field-inp"; fltInp.placeholder = "Фильтр по названию, @username или ID...";
@@ -3783,29 +3603,9 @@
           return;
         }
 
-        if (state.accountSub === "export") {
-          const b1 = document.createElement("button"); b1.type = "button"; b1.className = "btn-glass primary";
-          b1.textContent = "📦 Скачать .session + .json (ZIP)";
-          b1.addEventListener("click", () => downloadWithAuth("/api/accounts/" + encodeURIComponent(accId) + "/export?type=session", "session_" + accId + ".zip").catch((e) => showToast(e.message)));
-
-          const b2 = document.createElement("button"); b2.type = "button"; b2.className = "btn-glass";
-          b2.textContent = "📑 Выгрузить диалоги и контакты (CSV + TXT ZIP)";
-          b2.addEventListener("click", () => downloadWithAuth("/api/accounts/" + encodeURIComponent(accId) + "/export?type=data", "export_" + accId + ".zip").catch((e) => showToast(e.message)));
-          panel.appendChild(b1); panel.appendChild(b2);
-          return;
-        }
-
-        if (state.accountSub === "join") {
-          const inp = document.createElement("input"); inp.className = "field-inp"; inp.placeholder = "@username или https://t.me/+invite_hash";
-          const btn = document.createElement("button"); btn.type = "button"; btn.className = "btn-glass primary"; btn.textContent = "Вступить и открыть чат";
-          btn.addEventListener("click", () => joinLinkAndOpen(inp.value.trim()));
-          panel.appendChild(inp); panel.appendChild(btn);
-          return;
-        }
-
         if (state.accountSub === "clear") {
           const note = document.createElement("div"); note.className = "info-row";
-          note.textContent = "Сервисный чат Telegram (777000) при очистке чатов всегда сохраняется.";
+          note.textContent = "Сервисный чат Telegram (777000) при очистке сообщений всегда сохраняется.";
           panel.appendChild(note);
           const targets = [
             ["bots", "Очистить чаты с ботами", false],
@@ -3835,219 +3635,92 @@
             showToast("Удалено контактов: " + (res.deleted || 0));
           }));
           panel.appendChild(cBtn);
+          return;
         }
-      }
 
-      // ===== SETTINGS & SUPPORT TAB =====
-      function makeToggleRow(title, sub, isOn, onToggle) {
-        const row = document.createElement("div"); row.className = "toggle-row";
-        const left = document.createElement("div");
-        const t = document.createElement("div"); t.style.fontWeight = "600"; t.style.fontSize = "13.5px"; t.textContent = title;
-        left.appendChild(t);
-        if (sub) {
-          const s = document.createElement("div"); s.style.fontSize = "11.5px"; s.style.color = "var(--text-sec)"; s.textContent = sub;
-          left.appendChild(s);
+        if (state.accountSub === "export") {
+          const b1 = document.createElement("button"); b1.type = "button"; b1.className = "btn-glass primary";
+          b1.textContent = "📦 Скачать .session + .json (ZIP)";
+          b1.addEventListener("click", () => downloadWithAuth("/api/accounts/" + encodeURIComponent(accId) + "/export?type=session", "session_" + accId + ".zip").catch((e) => showToast(e.message)));
+
+          const b2 = document.createElement("button"); b2.type = "button"; b2.className = "btn-glass";
+          b2.textContent = "📑 Выгрузить диалоги и контакты (CSV + TXT ZIP)";
+          b2.addEventListener("click", () => downloadWithAuth("/api/accounts/" + encodeURIComponent(accId) + "/export?type=data", "export_" + accId + ".zip").catch((e) => showToast(e.message)));
+          panel.appendChild(b1); panel.appendChild(b2);
+          return;
         }
-        const sw = document.createElement("button"); sw.type = "button"; sw.className = "switch-btn" + (isOn ? " on" : "");
-        sw.addEventListener("click", () => onToggle(!sw.classList.contains("on")));
-        row.appendChild(left); row.appendChild(sw);
-        return row;
-      }
 
-      async function renderSettingsTab(forceReload) {
-        const root = el("tabSettings");
-        if (!state.settingsData || forceReload) {
-          root.textContent = "";
-          const n = document.createElement("div"); n.className = "status-note"; n.textContent = "Загрузка настроек...";
-          root.appendChild(n);
-          try {
-            const [sRes, tRes] = await Promise.all([
-              apiFetch("/api/settings"),
-              apiFetch("/api/support/ticket"),
-            ]);
-            state.settingsData = sRes.settings;
-            state.supportTicket = tRes.ticket || null;
-          } catch (err) {
-            root.textContent = err.message;
-            return;
-          }
-        }
-        root.textContent = "";
-        const s = state.settingsData;
-        const auto = s.auto_setup || {};
+        if (state.accountSub === "proxy") {
+          const curBox = document.createElement("div"); curBox.className = "info-row";
+          const cl = document.createElement("div"); cl.className = "info-lbl"; cl.textContent = "VPN / Прокси аккаунта";
+          const cv = document.createElement("div"); cv.className = "info-val"; cv.textContent = "Загрузка...";
+          curBox.appendChild(cl); curBox.appendChild(cv);
+          panel.appendChild(curBox);
 
-        const savePatch = async (patch) => {
-          const r = await apiFetch("/api/settings", {
-            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
-          });
-          state.settingsData = r.settings;
-          renderSettingsTab(false);
-          showToast("Сохранено");
-        };
+          const inp = document.createElement("input");
+          inp.className = "field-inp";
+          inp.placeholder = "socks5://user:pass@ip:port или ip:port:user:pass";
 
-        // 1. Personal Proxy Pool
-        const pPanel = document.createElement("div"); pPanel.className = "lg-panel";
-        pPanel.style.display = "flex"; pPanel.style.flexDirection = "column"; pPanel.style.gap = "9px";
-        const pt = document.createElement("div"); pt.className = "lg-section-title";
-        pt.textContent = "🌐 Личный пул прокси (" + s.proxy_pool_count + ") • Публичный (" + s.public_proxies_count + ")";
-        pPanel.appendChild(pt);
+          const testRes = document.createElement("div");
+          testRes.className = "info-row";
+          testRes.style.display = "none";
 
-        pPanel.appendChild(makeToggleRow(
-          "Авто-выдача Round-Robin",
-          "Автоматически назначать прокси при загрузке аккаунтов",
-          s.proxy_mode === "round_robin",
-          (val) => savePatch({ proxy_mode: val ? "round_robin" : "off" })
-        ));
+          const refreshProxyInfo = async () => {
+            const p = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/proxy");
+            const ctry = p.proxy_country ? (" (" + p.proxy_country + ")") : "";
+            cv.textContent = p.proxy_display + ctry;
+          };
+          refreshProxyInfo().catch((e) => { cv.textContent = e.message; });
 
-        const pArea = document.createElement("textarea"); pArea.className = "field-area";
-        pArea.placeholder = "Вставьте прокси списком (ip:port:user:pass, socks5://...)";
-        const pAddBtn = document.createElement("button"); pAddBtn.type = "button"; pAddBtn.className = "btn-glass primary";
-        pAddBtn.textContent = "+ Добавить прокси в личный пул";
-        pAddBtn.addEventListener("click", async () => {
-          if (!pArea.value.trim()) return showToast("Введите прокси");
-          const r = await apiFetch("/api/settings/proxies/add", {
-            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: pArea.value }),
-          });
-          pArea.value = "";
-          showToast("Добавлено: " + r.added + " (дублей: " + r.duplicates + ")");
-          renderSettingsTab(true);
-        });
-        pPanel.appendChild(pArea); pPanel.appendChild(pAddBtn);
-
-        const pGrid = document.createElement("div"); pGrid.className = "lg-tile-grid";
-        const pActions = [
-          ["Проверить прокси", "/api/settings/proxies/check", (r) => showToast("Живых: " + r.alive + " • Мёртвых: " + r.dead)],
-          ["Удалить нерабочие", "/api/settings/proxies/prune", (r) => showToast("Удалено: " + r.removed + " • Осталось: " + r.left)],
-          ["Определить GEO", "/api/settings/proxies/geo", () => showToast("GEO обновлено")],
-          ["Назначить на пустые", "/api/settings/proxies/assign_all", (r) => { showToast("Назначено: " + r.assigned); refreshAccountsList(); }],
-        ];
-        for (const [lbl, url, onOk] of pActions) {
-          const b = document.createElement("button"); b.type = "button"; b.className = "btn-glass sm"; b.textContent = lbl;
-          b.addEventListener("click", async () => {
-            b.disabled = true;
-            try { const r = await apiFetch(url, { method: "POST" }); onOk(r); renderSettingsTab(true); }
-            catch (e) { showToast(e.message); }
-            finally { b.disabled = false; }
-          });
-          pGrid.appendChild(b);
-        }
-        pPanel.appendChild(pGrid);
-
-        if (s.proxies && s.proxies.length) {
-          const pList = document.createElement("div"); pList.style.display = "flex"; pList.style.flexDirection = "column"; pList.style.gap = "5px"; pList.style.maxHeight = "160px"; pList.style.overflowY = "auto";
-          for (const px of s.proxies) {
-            const row = document.createElement("div"); row.className = "info-row";
-            const v = document.createElement("div"); v.className = "info-val mono"; v.style.fontSize = "12px";
-            v.textContent = (px.index + 1) + ". " + px.display + (px.geo ? " (" + px.geo + ")" : "");
-            row.appendChild(v); pList.appendChild(row);
-          }
-          pPanel.appendChild(pList);
-          const clrP = document.createElement("button"); clrP.type = "button"; clrP.className = "btn-glass danger sm"; clrP.textContent = "Очистить личный пул";
-          clrP.addEventListener("click", () => openConfirm("Удалить все личные прокси?", "Очистить", async () => {
-            await apiFetch("/api/settings/proxies/clear", { method: "POST" });
-            renderSettingsTab(true);
-          }));
-          pPanel.appendChild(clrP);
-        }
-        root.appendChild(pPanel);
-
-        // 2. Monitoring
-        const mPanel = document.createElement("div"); mPanel.className = "lg-panel";
-        mPanel.style.display = "flex"; mPanel.style.flexDirection = "column"; mPanel.style.gap = "9px";
-        const mt = document.createElement("div"); mt.className = "lg-section-title"; mt.textContent = "📡 Мониторинг аккаунтов";
-        mPanel.appendChild(mt);
-        mPanel.appendChild(makeToggleRow("Авто-мониторинг", "Периодическая проверка сессий и СпамБлока", s.monitor_enabled, (v) => savePatch({ monitor_enabled: v })));
-        mPanel.appendChild(makeToggleRow("Проверять новые устройства", "Уведомления о сторонних входах", s.monitor_check_sessions, (v) => savePatch({ monitor_check_sessions: v })));
-        mPanel.appendChild(makeToggleRow("Проверять @SpamBot", "Учитывать статус СпамБлока", s.monitor_check_spamblock, (v) => savePatch({ monitor_check_spamblock: v })));
-
-        const ivRow = document.createElement("div"); ivRow.className = "sub-pill-row";
-        for (const mins of [15, 30, 60, 180, 360]) {
-          const b = document.createElement("button"); b.type = "button";
-          b.className = "seg-btn" + (s.monitor_interval_min === mins ? " active" : "");
-          b.textContent = mins >= 60 ? (mins / 60) + " ч" : mins + " мин";
-          b.addEventListener("click", () => savePatch({ monitor_interval_min: mins }));
-          ivRow.appendChild(b);
-        }
-        mPanel.appendChild(ivRow);
-        root.appendChild(mPanel);
-
-        // 3. Auto-setup on import
-        const aPanel = document.createElement("div"); aPanel.className = "lg-panel";
-        aPanel.style.display = "flex"; aPanel.style.flexDirection = "column"; aPanel.style.gap = "9px";
-        const at = document.createElement("div"); at.className = "lg-section-title"; at.textContent = "⚡ Автонастройка при загрузке .session / TData";
-        aPanel.appendChild(at);
-        aPanel.appendChild(makeToggleRow("Сбросить другие сессии", "Попытаться завершить лишние устройства", !!auto.reset_sessions, (v) => savePatch({ auto_setup: { reset_sessions: v } })));
-        aPanel.appendChild(makeToggleRow("Очистить контакты", "Удалить адресную книгу", !!auto.clear_contacts, (v) => savePatch({ auto_setup: { clear_contacts: v } })));
-        aPanel.appendChild(makeToggleRow("Макс. приватность", "Скрыть телефон, фото и онлайн (Никто)", !!auto.hide_privacy, (v) => savePatch({ auto_setup: { hide_privacy: v } })));
-
-        const cmLbl = document.createElement("label"); cmLbl.className = "field-lbl"; cmLbl.textContent = "Очистка чатов при загрузке";
-        const cmSel = document.createElement("select"); cmSel.className = "field-select";
-        for (const [val, txt] of [["none", "Не очищать"], ["bots", "Только боты"], ["groups", "Группы и каналы"], ["users", "Личные чаты"], ["all", "Все диалоги (кроме 777000)"]]) {
-          const o = document.createElement("option"); o.value = val; o.textContent = txt;
-          if ((auto.clear_chats_mode || "none") === val) o.selected = true;
-          cmSel.appendChild(o);
-        }
-        cmSel.addEventListener("change", () => savePatch({ auto_setup: { clear_chats_mode: cmSel.value } }));
-        aPanel.appendChild(cmLbl); aPanel.appendChild(cmSel);
-
-        const pwdLbl = document.createElement("label"); pwdLbl.className = "field-lbl"; pwdLbl.textContent = "Облачный пароль 2FA (оставьте пустым, чтобы не менять)";
-        const pwdRow = document.createElement("div"); pwdRow.style.display = "flex"; pwdRow.style.gap = "8px";
-        const pwdInp = document.createElement("input"); pwdInp.type = "text"; pwdInp.className = "field-inp"; pwdInp.value = auto.set_2fa_password || ""; pwdInp.placeholder = "Пароль 2FA";
-        const pwdBtn = document.createElement("button"); pwdBtn.type = "button"; pwdBtn.className = "btn-glass primary sm"; pwdBtn.textContent = "OK";
-        pwdBtn.addEventListener("click", () => savePatch({ auto_setup: { set_2fa_password: pwdInp.value.trim() } }));
-        pwdRow.appendChild(pwdInp); pwdRow.appendChild(pwdBtn);
-        aPanel.appendChild(pwdLbl); aPanel.appendChild(pwdRow);
-        root.appendChild(aPanel);
-
-        // 4. Support Ticket
-        const supPanel = document.createElement("div"); supPanel.className = "lg-panel";
-        supPanel.style.display = "flex"; supPanel.style.flexDirection = "column"; supPanel.style.gap = "9px";
-        const stTitle = document.createElement("div"); stTitle.className = "lg-section-title";
-        stTitle.textContent = state.supportTicket ? "💬 Поддержка — Тикет #" + state.supportTicket.id : "🆘 Связь с поддержкой";
-        supPanel.appendChild(stTitle);
-
-        if (state.supportTicket && state.supportTicket.messages && state.supportTicket.messages.length) {
-          const thread = document.createElement("div"); thread.className = "ticket-thread";
-          for (const m of state.supportTicket.messages) {
-            const box = document.createElement("div");
-            box.className = "t-msg " + (m.sender === "admin" ? "admin" : "user");
-            const txt = document.createElement("div"); txt.textContent = m.text;
-            const meta = document.createElement("div"); meta.className = "t-msg-meta";
-            meta.textContent = (m.sender === "admin" ? "Поддержка" : "Вы") + " • " + formatTime(m.ts);
-            box.appendChild(txt); box.appendChild(meta); thread.appendChild(box);
-          }
-          supPanel.appendChild(thread);
-        }
-        const supInp = document.createElement("textarea"); supInp.className = "field-area"; supInp.placeholder = "Опишите ваш вопрос или проблему...";
-        const supBtns = document.createElement("div"); supBtns.style.display = "flex"; supBtns.style.gap = "8px";
-        const sendSupBtn = document.createElement("button"); sendSupBtn.type = "button"; sendSupBtn.className = "btn-glass primary"; sendSupBtn.textContent = "Отправить сообщение";
-        sendSupBtn.addEventListener("click", async () => {
-          const txt = supInp.value.trim(); if (!txt) return showToast("Введите текст");
-          sendSupBtn.disabled = true;
-          try {
-            const r = await apiFetch("/api/support/message", {
-              method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: txt }),
+          const runProxyAct = async (action, extra) => {
+            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/proxy", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(Object.assign({ action }, extra || {})),
             });
-            state.supportTicket = r.ticket;
-            supInp.value = "";
-            renderSettingsTab(false);
-            showToast("Отправлено в поддержку");
-          } catch (e) { showToast(e.message); }
-          finally { sendSupBtn.disabled = false; }
-        });
-        supBtns.appendChild(sendSupBtn);
-        if (state.supportTicket) {
-          const closeBtn = document.createElement("button"); closeBtn.type = "button"; closeBtn.className = "btn-glass danger sm"; closeBtn.textContent = "Закрыть тикет";
-          closeBtn.addEventListener("click", async () => {
-            await apiFetch("/api/support/close", { method: "POST" });
-            state.supportTicket = null;
-            renderSettingsTab(false);
-            showToast("Тикет закрыт");
+            await refreshProxyInfo();
+            await refreshAccountsList();
+            return res;
+          };
+
+          const setBtn = document.createElement("button");
+          setBtn.type = "button"; setBtn.className = "btn-glass primary";
+          setBtn.textContent = "Привязать введённый прокси";
+          setBtn.addEventListener("click", async () => {
+            try { await runProxyAct("set", { proxy: inp.value.trim() }); inp.value = ""; showToast("Прокси привязан"); }
+            catch (err) { showToast(err.message); }
           });
-          supBtns.appendChild(closeBtn);
+
+          const rowBtns = document.createElement("div");
+          rowBtns.className = "lg-tile-grid";
+          const pBtns = [
+            ["Проверить текущий", "test", false],
+            ["Взять из пула", "pool", false],
+            ["Заменить на живой", "replace", false],
+            ["Отвязать VPN", "unlink", true],
+          ];
+          for (const [label, act, danger] of pBtns) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "btn-glass" + (danger ? " danger" : "");
+            b.textContent = label;
+            b.addEventListener("click", async () => {
+              b.disabled = true;
+              try {
+                const res = await runProxyAct(act);
+                if (act === "test") {
+                  testRes.style.display = "flex";
+                  testRes.textContent = (res.alive ? "🟢 Работает: " : "🔴 Ошибка: ") + (res.detail || "");
+                } else {
+                  showToast("Готово");
+                }
+              } catch (err) { showToast(err.message); }
+              finally { b.disabled = false; }
+            });
+            rowBtns.appendChild(b);
+          }
+          panel.appendChild(inp); panel.appendChild(setBtn); panel.appendChild(rowBtns); panel.appendChild(testRes);
         }
-        supPanel.appendChild(supInp); supPanel.appendChild(supBtns);
-        root.appendChild(supPanel);
       }
 
       // ===== OWNER-ONLY ADMIN PANEL =====
@@ -4081,7 +3754,9 @@
 
         const body = document.createElement("div");
         root.appendChild(body);
-        const loading = document.createElement("div"); loading.className = "status-note"; loading.textContent = "Загрузка админ-данных...";
+        const loading = document.createElement("div");
+        loading.className = "status-note";
+        loading.textContent = "Загрузка...";
         body.appendChild(loading);
 
         try {

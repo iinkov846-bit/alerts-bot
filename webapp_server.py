@@ -24,14 +24,22 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from telethon import TelegramClient, events
 from telethon.errors import (
     FloodWaitError,
+    PasswordHashInvalidError,
     RPCError,
     UsernameInvalidError,
     UsernameNotModifiedError,
     UsernameOccupiedError,
 )
+from telethon.password import compute_check
 from telethon.sessions import SQLiteSession, StringSession
 from telethon.tl.functions.account import (
+    CancelPasswordEmailRequest,
+    ConfirmPasswordEmailRequest,
     GetAuthorizationsRequest,
+    GetPasswordRequest,
+    GetTmpPasswordRequest,
+    ResendPasswordEmailRequest,
+    UpdatePasswordSettingsRequest,
     UpdateProfileRequest,
     UpdateUsernameRequest,
 )
@@ -72,6 +80,7 @@ from telethon.tl.types import (
     UserStatusOnline,
     UserStatusRecently,
 )
+from telethon.tl.types.account import PasswordInputSettings
 
 
 def _opt_tl(module_path: str, symbol: str) -> Any:
@@ -139,6 +148,7 @@ from tg_manager import (
     parse_proxy_input,
     resolve_proxy_geo,
     resolve_telethon_proxy,
+    validate_email_syntax,
 )
 
 logger = logging.getLogger("tg_account_manager.webapp")
@@ -558,6 +568,7 @@ class WebAppClientPool:
         self._inflight_media: dict[
             tuple[int, str, int, int], asyncio.Future[Optional[tuple[bytes, str, str]]]
         ] = {}
+        self._proxy_geo_cache: dict[str, str] = {}
         self._reaper_task: Optional[asyncio.Task[None]] = None
 
     def start(self) -> None:
@@ -1017,6 +1028,10 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/spb_appeal", self.handle_spb_appeal)
         app.router.add_get("/api/accounts/{account_id}/export", self.handle_account_export)
         app.router.add_post("/api/accounts/{account_id}/meta", self.handle_account_meta)
+        app.router.add_get("/api/accounts/{account_id}/password", self.handle_password_get)
+        app.router.add_post("/api/accounts/{account_id}/password", self.handle_password_post)
+        app.router.add_get("/api/accounts/{account_id}/email", self.handle_email_get)
+        app.router.add_post("/api/accounts/{account_id}/email", self.handle_email_post)
         app.router.add_get("/api/accounts/{account_id}/avatar", self.handle_avatar)
         app.router.add_get("/api/accounts/{account_id}/media", self.handle_media)
 
@@ -1152,12 +1167,64 @@ class WebAppServer:
         except Exception as exc:
             logger.debug("Bot API notify failed for chat_id=%s: %s", chat_id, exc)
 
+    async def _ensure_proxy_geos(self, user_id: int, priority_acc_id: Optional[str] = None) -> None:
+        raw_accs = self.storage.list_user_accounts(user_id)
+        settings = self.storage.get_user_settings(user_id)
+        user_geo = dict(settings.get("proxy_geo") or {})
+        pub_geo = dict((self.storage.get_public_proxies_data() or {}).get("geo") or {})
+        missing: list[tuple[str, str]] = []
+        for a in raw_accs:
+            p = str(a.get("proxy") or "").strip()
+            if not p:
+                continue
+            acc_id = str(a.get("account_id") or a.get("user_id") or "")
+            cached = (
+                a.get("proxy_geo")
+                or self.pool._proxy_geo_cache.get(p)
+                or user_geo.get(p)
+                or pub_geo.get(p)
+            )
+            if cached:
+                self.pool._proxy_geo_cache[p] = str(cached)
+            else:
+                if priority_acc_id and acc_id == priority_acc_id:
+                    missing.insert(0, (acc_id, p))
+                else:
+                    missing.append((acc_id, p))
+        if not missing:
+            return
+        sem = asyncio.Semaphore(8)
+
+        async def _probe(acc_id: str, uri: str) -> None:
+            async with sem:
+                try:
+                    g = await resolve_proxy_geo(uri, timeout=1.6)
+                    if g:
+                        self.pool._proxy_geo_cache[uri] = g
+                        self.storage.update_account_metadata(user_id, acc_id, {"proxy_geo": g})
+                except Exception:
+                    pass
+
+        tasks = [asyncio.create_task(_probe(aid, u)) for aid, u in missing[:16]]
+        # Ждём не более 0.65с на быстрое определение страны, остальные дозагрузятся в фоне
+        await asyncio.wait(tasks, timeout=0.65)
+
     def _serialize_user_accounts(self, user_id: int) -> list[dict[str, Any]]:
         raw_accs = self.storage.list_user_accounts(user_id)
+        settings = self.storage.get_user_settings(user_id)
+        user_geo = dict(settings.get("proxy_geo") or {})
+        pub_geo = dict((self.storage.get_public_proxies_data() or {}).get("geo") or {})
         out: list[dict[str, Any]] = []
         for a in raw_accs:
             acc_id = str(a.get("account_id") or a.get("user_id") or "")
             entry = self.pool._clients.get((int(user_id), acc_id))
+            p_uri = str(a.get("proxy") or "").strip()
+            p_geo = (
+                a.get("proxy_geo")
+                or (self.pool._proxy_geo_cache.get(p_uri) if p_uri else None)
+                or (user_geo.get(p_uri) if p_uri else None)
+                or (pub_geo.get(p_uri) if p_uri else None)
+            )
             out.append(
                 {
                     "account_id": acc_id,
@@ -1166,8 +1233,9 @@ class WebAppServer:
                     "username": a.get("username") or None,
                     "phone": str(a.get("phone") or ""),
                     "session_active": bool(a.get("session_active", True)),
-                    "has_proxy": bool(a.get("proxy")),
-                    "proxy_display": format_proxy_display(a.get("proxy")) if a.get("proxy") else None,
+                    "has_proxy": bool(p_uri),
+                    "proxy_country": str(p_geo) if p_geo else None,
+                    "proxy_display": format_proxy_display(p_uri) if p_uri else None,
                     "spamblock_status": a.get("spamblock_status") or None,
                     "spamblock_state": a.get("spamblock_state") or classify_spamblock(a.get("spamblock_status")),
                     "tags": list(a.get("tags") or []),
@@ -1238,10 +1306,11 @@ class WebAppServer:
                 )
 
         token = make_webapp_session_token(uid, uname, self.bot_token)
+        req_acc = str(body.get("start_acc") or tg_user.get("start_param") or "").strip()
+        await self._ensure_proxy_geos(uid, priority_acc_id=req_acc or None)
         accounts = self._serialize_user_accounts(uid)
 
         # Предпрогрев активного аккаунта в фоне для мгновенной загрузки диалогов
-        req_acc = str(body.get("start_acc") or tg_user.get("start_param") or "").strip()
         warm_target = next((a for a in accounts if a["account_id"] == req_acc), None)
         if warm_target is None:
             warm_target = next((a for a in accounts if a.get("session_active")), None) or (
@@ -1277,8 +1346,10 @@ class WebAppServer:
             raise
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        await self._ensure_proxy_geos(uid)
         return web.json_response(
-            {"ok": True, "accounts": self._serialize_user_accounts(int(u["user_id"]))}
+            {"ok": True, "accounts": self._serialize_user_accounts(uid)}
         )
 
     async def handle_dialogs(self, request: web.Request) -> web.Response:
@@ -3225,11 +3296,30 @@ class WebAppServer:
         settings = self.storage.get_user_settings(uid)
         personal_pool = list(settings.get("proxy_pool") or [])
         public_pool = self.storage.get_public_proxies()
-        cur_proxy = acc_meta.get("proxy")
+        cur_proxy = str(acc_meta.get("proxy") or "").strip()
+        p_geo = None
+        if cur_proxy:
+            pub_geo = dict((self.storage.get_public_proxies_data() or {}).get("geo") or {})
+            user_geo = dict(settings.get("proxy_geo") or {})
+            p_geo = (
+                acc_meta.get("proxy_geo")
+                or self.pool._proxy_geo_cache.get(cur_proxy)
+                or user_geo.get(cur_proxy)
+                or pub_geo.get(cur_proxy)
+            )
+            if not p_geo:
+                try:
+                    p_geo = await resolve_proxy_geo(cur_proxy, timeout=2.0)
+                    if p_geo:
+                        self.pool._proxy_geo_cache[cur_proxy] = p_geo
+                        self.storage.update_account_metadata(uid, acc_id, {"proxy_geo": p_geo})
+                except Exception:
+                    p_geo = None
         return web.json_response(
             {
                 "ok": True,
                 "has_proxy": bool(cur_proxy),
+                "proxy_country": str(p_geo) if p_geo else None,
                 "proxy_display": format_proxy_display(cur_proxy) if cur_proxy else "Прямое подключение (IP сервера)",
                 "personal_count": len(personal_pool),
                 "public_count": len(public_pool),
@@ -3263,9 +3353,9 @@ class WebAppServer:
             return web.json_response({"ok": True, "alive": alive, "detail": detail})
 
         if action == "unlink":
-            self.storage.update_account_metadata(uid, acc_id, {"proxy": None})
+            self.storage.update_account_metadata(uid, acc_id, {"proxy": None, "proxy_geo": None})
             await self.pool.evict(uid, acc_id)
-            return web.json_response({"ok": True, "proxy_display": "Прямое подключение (IP сервера)"})
+            return web.json_response({"ok": True, "has_proxy": False, "proxy_country": None, "proxy_display": "Прямое подключение (IP сервера)"})
 
         new_proxy: Optional[str] = None
         if action == "set":
@@ -3307,12 +3397,26 @@ class WebAppServer:
         else:
             return web.json_response({"ok": False, "error": "Неизвестное действие с прокси."}, status=400)
 
-        self.storage.update_account_metadata(uid, acc_id, {"proxy": new_proxy})
+        p_geo: Optional[str] = self.pool._proxy_geo_cache.get(new_proxy)
+        if not p_geo:
+            settings = self.storage.get_user_settings(uid)
+            pub_geo = dict((self.storage.get_public_proxies_data() or {}).get("geo") or {})
+            p_geo = dict(settings.get("proxy_geo") or {}).get(new_proxy) or pub_geo.get(new_proxy)
+        if not p_geo:
+            try:
+                p_geo = await resolve_proxy_geo(new_proxy, timeout=2.0)
+            except Exception:
+                p_geo = None
+        if p_geo:
+            self.pool._proxy_geo_cache[new_proxy] = p_geo
+
+        self.storage.update_account_metadata(uid, acc_id, {"proxy": new_proxy, "proxy_geo": p_geo})
         await self.pool.evict(uid, acc_id)
         return web.json_response(
             {
                 "ok": True,
                 "has_proxy": True,
+                "proxy_country": str(p_geo) if p_geo else None,
                 "proxy_display": format_proxy_display(new_proxy),
             }
         )
@@ -3686,6 +3790,204 @@ class WebAppServer:
         return web.json_response(
             {"ok": True, "tags": list(res.get("tags") or []), "note": str(res.get("note") or "")}
         )
+
+    async def handle_password_get(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        acc_meta = self.storage.get_account(uid, acc_id) or {}
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            entry.last_used = time.monotonic()
+            pwd = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(
+            {
+                "ok": True,
+                "has_password": bool(getattr(pwd, "has_password", False)),
+                "has_recovery": bool(getattr(pwd, "has_recovery", False)),
+                "hint": str(getattr(pwd, "hint", None) or ""),
+                "email_unconfirmed_pattern": str(getattr(pwd, "email_unconfirmed_pattern", None) or ""),
+                "has_saved_password": bool(acc_meta.get("password_2fa")),
+                "saved_email": str(acc_meta.get("email") or ""),
+            }
+        )
+
+    async def handle_password_post(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        acc_meta = self.storage.get_account(uid, acc_id)
+        if acc_meta is None:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        action = str(body.get("action") or "set").strip().lower()
+        use_saved = bool(body.get("use_saved", False))
+        cur_pwd = str(body.get("current_password") or "")
+        if use_saved and not cur_pwd:
+            cur_pwd = str(acc_meta.get("password_2fa") or "")
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.op_lock:
+                entry.last_used = time.monotonic()
+                pwd = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
+                has_pwd = bool(getattr(pwd, "has_password", False))
+                if action == "remove":
+                    if not has_pwd:
+                        return web.json_response({"ok": True, "has_password": False})
+                    if not cur_pwd:
+                        return web.json_response({"ok": False, "error": "Введите текущий пароль 2FA."}, status=400)
+                    await asyncio.wait_for(
+                        entry.client.edit_2fa(current_password=cur_pwd, new_password=None),
+                        timeout=15,
+                    )
+                    self.storage.update_account_metadata(uid, acc_id, {"has_2fa": False, "password_2fa": None})
+                    return web.json_response({"ok": True, "has_password": False})
+
+                if action == "set":
+                    new_pwd = str(body.get("new_password") or "").strip()
+                    hint = str(body.get("hint") or "").strip()[:64]
+                    if len(new_pwd) < 1:
+                        return web.json_response({"ok": False, "error": "Введите новый пароль 2FA."}, status=400)
+                    if has_pwd and not cur_pwd:
+                        return web.json_response({"ok": False, "error": "Введите текущий пароль 2FA."}, status=400)
+                    await asyncio.wait_for(
+                        entry.client.edit_2fa(
+                            current_password=cur_pwd if has_pwd else None,
+                            new_password=new_pwd,
+                            hint=hint,
+                        ),
+                        timeout=15,
+                    )
+                    self.storage.update_account_metadata(uid, acc_id, {"has_2fa": True, "password_2fa": new_pwd})
+                    return web.json_response({"ok": True, "has_password": True})
+
+                return web.json_response({"ok": False, "error": "Неизвестное действие."}, status=400)
+        except PasswordHashInvalidError:
+            return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)
+        except FloodWaitError as exc:
+            return web.json_response({"ok": False, "error": f"Ограничение Telegram: подождите {exc.seconds} сек."}, status=429)
+        except RPCError as exc:
+            if "PASSWORD_HASH_INVALID" in str(exc).upper():
+                return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def handle_email_get(self, request: web.Request) -> web.Response:
+        return await self.handle_password_get(request)
+
+    async def handle_email_post(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        acc_meta = self.storage.get_account(uid, acc_id)
+        if acc_meta is None:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        action = str(body.get("action") or "request").strip().lower()
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.op_lock:
+                entry.last_used = time.monotonic()
+                if action == "cancel":
+                    try:
+                        await asyncio.wait_for(entry.client(CancelPasswordEmailRequest()), timeout=10)
+                    except Exception:
+                        pass
+                    return web.json_response({"ok": True, "status": "cancelled"})
+
+                if action == "resend":
+                    await asyncio.wait_for(entry.client(ResendPasswordEmailRequest()), timeout=10)
+                    return web.json_response({"ok": True, "status": "resent"})
+
+                if action == "confirm":
+                    code = str(body.get("code") or "").strip()
+                    if not code:
+                        return web.json_response({"ok": False, "error": "Введите код подтверждения из письма."}, status=400)
+                    await asyncio.wait_for(entry.client(ConfirmPasswordEmailRequest(code=code)), timeout=12)
+                    return web.json_response({"ok": True, "status": "confirmed"})
+
+                if action == "request":
+                    raw_email = str(body.get("new_email") or "").strip()
+                    new_email = validate_email_syntax(raw_email)
+                    use_saved = bool(body.get("use_saved", False))
+                    cur_pwd = str(body.get("current_password") or "")
+                    if use_saved and not cur_pwd:
+                        cur_pwd = str(acc_meta.get("password_2fa") or "")
+
+                    pwd = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
+                    if not getattr(pwd, "has_password", False):
+                        return web.json_response(
+                            {"ok": False, "error": "Сначала установите облачный пароль (2FA), затем привяжите почту."},
+                            status=400,
+                        )
+                    if not cur_pwd:
+                        return web.json_response({"ok": False, "error": "Введите текущий пароль 2FA."}, status=400)
+                    srp = compute_check(pwd, cur_pwd)
+                    try:
+                        await asyncio.wait_for(
+                            entry.client(
+                                UpdatePasswordSettingsRequest(
+                                    password=srp,
+                                    new_settings=PasswordInputSettings(email=new_email),
+                                )
+                            ),
+                            timeout=12,
+                        )
+                        self.storage.update_account_metadata(uid, acc_id, {"email": new_email})
+                        return web.json_response({"ok": True, "status": "confirmed"})
+                    except RPCError as exc:
+                        mup = str(exc).upper()
+                        if "EMAIL_UNCONFIRMED" in mup or type(exc).__name__ == "EmailUnconfirmedError":
+                            self.storage.update_account_metadata(uid, acc_id, {"email": new_email})
+                            return web.json_response({"ok": True, "status": "code_sent"})
+                        if "EMAIL_INVALID" in mup:
+                            return web.json_response({"ok": False, "error": "Некорректный email-адрес."}, status=400)
+                        if "EMAIL_NOT_ALLOWED" in mup:
+                            return web.json_response({"ok": False, "error": "Этот почтовый домен не принимается Telegram."}, status=400)
+                        raise
+
+                return web.json_response({"ok": False, "error": "Неизвестное действие."}, status=400)
+        except PasswordHashInvalidError:
+            return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)
+        except FloodWaitError as exc:
+            return web.json_response({"ok": False, "error": f"Ограничение Telegram: подождите {exc.seconds} сек."}, status=429)
+        except RPCError as exc:
+            mup = str(exc).upper()
+            if "CODE_INVALID" in mup:
+                return web.json_response({"ok": False, "error": "Неверный код из письма."}, status=400)
+            if "EMAIL_HASH_EXPIRED" in mup:
+                return web.json_response({"ok": False, "error": "Код истёк, запросите заново."}, status=400)
+            if "PASSWORD_HASH_INVALID" in mup:
+                return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     # ==========================================================================
     # НАСТРОЙКИ ПОЛЬЗОВАТЕЛЯ И ПОДДЕРЖКА
