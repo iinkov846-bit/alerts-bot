@@ -6,6 +6,7 @@ import json
 import logging
 import mimetypes
 import os
+import random
 import time
 import uuid
 from datetime import timezone
@@ -88,6 +89,8 @@ ToggleDialogPinRequest = _opt_tl("telethon.tl.functions.messages", "ToggleDialog
 
 GetPrivacyRequest = _opt_tl("telethon.tl.functions.account", "GetPrivacyRequest")
 SetPrivacyRequest = _opt_tl("telethon.tl.functions.account", "SetPrivacyRequest")
+UpdateStatusRequest = _opt_tl("telethon.tl.functions.account", "UpdateStatusRequest")
+GetMessagesViewsRequest = _opt_tl("telethon.tl.functions.messages", "GetMessagesViewsRequest")
 
 InputDialogPeer = _opt_tl("telethon.tl.types", "InputDialogPeer")
 InputFolderPeer = _opt_tl("telethon.tl.types", "InputFolderPeer")
@@ -847,6 +850,9 @@ class WebAppServer:
         app.router.add_get("/api/accounts/{account_id}/sessions", self.handle_sessions_get)
         app.router.add_post("/api/accounts/{account_id}/sessions/reset", self.handle_sessions_reset)
         app.router.add_post("/api/accounts/{account_id}/check", self.handle_account_check)
+        app.router.add_get("/api/accounts/{account_id}/ids", self.handle_view_ids)
+        app.router.add_post("/api/accounts/{account_id}/warmup", self.handle_warmup)
+        app.router.add_post("/api/accounts/{account_id}/clear", self.handle_clear_chats)
         app.router.add_get("/api/accounts/{account_id}/avatar", self.handle_avatar)
         app.router.add_get("/api/accounts/{account_id}/media", self.handle_media)
         app.router.add_get("/ws", self.handle_ws)
@@ -2465,6 +2471,310 @@ class WebAppServer:
                 "spamblock": spb_status,
                 "proxy_ok": proxy_ok,
                 "proxy_msg": proxy_msg,
+            }
+        )
+
+    async def handle_view_ids(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        acc_meta = self.storage.get_account(uid, acc_id) or {}
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                me = await asyncio.wait_for(entry.client.get_me(), timeout=10)
+                dialogs = await asyncio.wait_for(
+                    entry.client.get_dialogs(limit=180), timeout=20
+                )
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        sess_obj = getattr(entry.client, "session", None)
+        dc_id = getattr(sess_obj, "dc_id", None)
+        auth_key = getattr(sess_obj, "auth_key", None)
+        key_bytes = getattr(auth_key, "key", None) if auth_key is not None else None
+        key_fp = hashlib.sha256(key_bytes).hexdigest()[:12] if isinstance(key_bytes, (bytes, bytearray)) else ""
+
+        channels_cnt = 0
+        groups_cnt = 0
+        bots_cnt = 0
+        users_cnt = 0
+        owned_cnt = 0
+        admin_cnt = 0
+        items: list[dict[str, Any]] = []
+
+        for dlg in dialogs:
+            ent = getattr(dlg, "entity", None)
+            if ent is None:
+                continue
+            peer_id = int(dlg.id)
+            raw_id = int(getattr(ent, "id", 0) or abs(peer_id))
+            title = str(getattr(dlg, "name", "") or getattr(ent, "title", "") or getattr(ent, "first_name", "") or "Без названия")
+            uname = getattr(ent, "username", None)
+            participants = getattr(ent, "participants_count", None)
+            role = ""
+            if isinstance(ent, Channel):
+                if getattr(ent, "broadcast", False):
+                    kind = "channel"
+                    channels_cnt += 1
+                else:
+                    kind = "supergroup"
+                    groups_cnt += 1
+                if getattr(ent, "creator", False):
+                    role = "owner"
+                    owned_cnt += 1
+                elif getattr(ent, "admin_rights", None) is not None:
+                    role = "admin"
+                    admin_cnt += 1
+            elif isinstance(ent, Chat):
+                kind = "group"
+                groups_cnt += 1
+                if getattr(ent, "creator", False):
+                    role = "owner"
+                    owned_cnt += 1
+                elif getattr(ent, "admin_rights", None) is not None:
+                    role = "admin"
+                    admin_cnt += 1
+            elif isinstance(ent, User):
+                if getattr(ent, "bot", False):
+                    kind = "bot"
+                    bots_cnt += 1
+                else:
+                    kind = "user"
+                    users_cnt += 1
+            else:
+                kind = "chat"
+
+            items.append(
+                {
+                    "peer_id": peer_id,
+                    "raw_id": raw_id,
+                    "title": title,
+                    "username": str(uname) if uname else "",
+                    "kind": kind,
+                    "role": role,
+                    "participants": int(participants) if participants is not None else None,
+                    "is_self": bool(me is not None and raw_id == int(me.id)),
+                }
+            )
+
+        me_info = {
+            "id": int(getattr(me, "id", 0) or 0),
+            "first_name": str(getattr(me, "first_name", "") or ""),
+            "last_name": str(getattr(me, "last_name", "") or ""),
+            "username": str(getattr(me, "username", "") or ""),
+            "phone": str(getattr(me, "phone", "") or acc_meta.get("phone") or ""),
+            "is_premium": bool(getattr(me, "premium", False)),
+            "dc_id": int(dc_id) if dc_id is not None else None,
+            "auth_key_fp": key_fp,
+        }
+        return web.json_response(
+            {
+                "ok": True,
+                "me": me_info,
+                "counts": {
+                    "total": len(items),
+                    "channels": channels_cnt,
+                    "groups": groups_cnt,
+                    "bots": bots_cnt,
+                    "users": users_cnt,
+                    "owned": owned_cnt,
+                    "admin": admin_cnt,
+                },
+                "items": items,
+            }
+        )
+
+    async def handle_warmup(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                if UpdateStatusRequest is not None:
+                    try:
+                        await asyncio.wait_for(
+                            entry.client(UpdateStatusRequest(offline=False)), timeout=6
+                        )
+                    except Exception:
+                        pass
+                dialogs = await asyncio.wait_for(
+                    entry.client.get_dialogs(limit=40), timeout=15
+                )
+                targets = [d for d in dialogs if isinstance(d.entity, (Channel, Chat))]
+                random.shuffle(targets)
+                chats_read = 0
+                posts_viewed = 0
+                for dlg in targets[:4]:
+                    try:
+                        msgs = await asyncio.wait_for(
+                            entry.client.get_messages(dlg.entity, limit=5), timeout=8
+                        )
+                        msg_ids = [m.id for m in msgs if getattr(m, "id", None)]
+                        if msg_ids:
+                            await asyncio.wait_for(
+                                entry.client.send_read_acknowledge(dlg.entity, max_id=max(msg_ids)),
+                                timeout=6,
+                            )
+                            chats_read += 1
+                            if isinstance(dlg.entity, Channel) and GetMessagesViewsRequest is not None:
+                                try:
+                                    await asyncio.wait_for(
+                                        entry.client(
+                                            GetMessagesViewsRequest(
+                                                peer=dlg.entity, id=msg_ids[:3], increment=True
+                                            )
+                                        ),
+                                        timeout=6,
+                                    )
+                                    posts_viewed += len(msg_ids[:3])
+                                except Exception:
+                                    pass
+                        await asyncio.sleep(0.3)
+                    except Exception:
+                        continue
+                if chats_read == 0 and GetMessagesViewsRequest is not None:
+                    for pub_uname in ("telegram", "durov"):
+                        try:
+                            ent = await asyncio.wait_for(entry.client.get_entity(pub_uname), timeout=8)
+                            msgs = await asyncio.wait_for(entry.client.get_messages(ent, limit=3), timeout=8)
+                            msg_ids = [m.id for m in msgs if getattr(m, "id", None)]
+                            if msg_ids:
+                                await asyncio.wait_for(
+                                    entry.client(
+                                        GetMessagesViewsRequest(
+                                            peer=ent, id=msg_ids, increment=True
+                                        )
+                                    ),
+                                    timeout=6,
+                                )
+                                posts_viewed += len(msg_ids)
+                                chats_read += 1
+                        except Exception:
+                            continue
+                if UpdateStatusRequest is not None:
+                    try:
+                        await asyncio.wait_for(
+                            entry.client(UpdateStatusRequest(offline=True)), timeout=6
+                        )
+                    except Exception:
+                        pass
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        self.storage.update_account_metadata(
+            uid, acc_id, {"last_warmup_ts": int(time.time())}
+        )
+        return web.json_response(
+            {"ok": True, "chats_read": chats_read, "posts_viewed": posts_viewed}
+        )
+
+    async def handle_clear_chats(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        mode = str(body.get("mode") or "groups").strip().lower()
+        if mode not in ("groups", "bots", "users", "all"):
+            return web.json_response({"ok": False, "error": "Некорректный режим очистки."}, status=400)
+
+        deleted = 0
+        failed = 0
+        kept_777000 = False
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                dialogs = await asyncio.wait_for(
+                    entry.client.get_dialogs(limit=250), timeout=25
+                )
+                for dialog in dialogs:
+                    ent = getattr(dialog, "entity", None)
+                    if ent is None:
+                        continue
+                    ent_id = getattr(ent, "id", None)
+                    if ent_id == 777000 or int(dialog.id) == 777000:
+                        kept_777000 = True
+                        continue
+                    is_user = isinstance(ent, User)
+                    is_bot = bool(is_user and getattr(ent, "bot", False))
+                    is_group_or_chan = isinstance(ent, (Chat, Channel)) or not is_user
+                    if mode == "groups" and not is_group_or_chan:
+                        continue
+                    if mode == "bots" and not is_bot:
+                        continue
+                    if mode == "users" and not (is_user and not is_bot):
+                        continue
+                    try:
+                        if is_user:
+                            try:
+                                await asyncio.wait_for(
+                                    entry.client(
+                                        DeleteHistoryRequest(
+                                            peer=dialog.input_entity,
+                                            max_id=0,
+                                            just_clear=False,
+                                            revoke=True,
+                                        )
+                                    ),
+                                    timeout=10,
+                                )
+                            except RPCError:
+                                await asyncio.wait_for(
+                                    entry.client.delete_dialog(dialog.input_entity, revoke=False),
+                                    timeout=10,
+                                )
+                        else:
+                            try:
+                                await asyncio.wait_for(
+                                    entry.client.delete_dialog(dialog.input_entity, revoke=True),
+                                    timeout=10,
+                                )
+                            except RPCError:
+                                await asyncio.wait_for(
+                                    entry.client(
+                                        DeleteHistoryRequest(
+                                            peer=dialog.input_entity,
+                                            max_id=0,
+                                            just_clear=False,
+                                            revoke=False,
+                                        )
+                                    ),
+                                    timeout=10,
+                                )
+                        deleted += 1
+                    except Exception:
+                        failed += 1
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        return web.json_response(
+            {
+                "ok": True,
+                "deleted": deleted,
+                "failed": failed,
+                "kept_notifications": kept_777000,
             }
         )
 

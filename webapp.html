@@ -548,6 +548,184 @@
 
     .lightbox-img { max-width: 95vw; max-height: 88dvh; border-radius: 14px; object-fit: contain; }
 
+    /* Pure-Black Liquid Glass Control Hub, Settings & View IDs */
+    .lg-subbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 14px; border-bottom: 1px solid var(--border-soft);
+      background: rgba(255, 255, 255, 0.03); flex-shrink: 0;
+    }
+    .lg-back-pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 6px 12px; min-height: 32px; border-radius: 12px;
+      background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+      color: #ffffff; font-size: 13px; font-weight: 500; cursor: pointer;
+      transition: background 0.14s ease, transform 0.12s ease;
+    }
+    .lg-back-pill:hover { background: rgba(255, 255, 255, 0.14); }
+    .lg-back-pill:active { transform: scale(0.95); }
+
+    .lg-acc-banner {
+      display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+      border-radius: 18px;
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.03) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 24px rgba(0, 0, 0, 0.65);
+    }
+    .lg-acc-id-pill {
+      margin-left: auto; padding: 4px 8px; border-radius: 9px;
+      background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+      color: rgba(255, 255, 255, 0.85); cursor: pointer; flex-shrink: 0;
+    }
+    .lg-acc-id-pill:hover { background: rgba(255, 255, 255, 0.15); }
+
+    .lg-section-lbl {
+      font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
+      color: var(--text-sec); padding: 2px 4px;
+    }
+    .lg-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px 10px; padding: 4px 2px 6px;
+    }
+    .lg-grid.cols-4 {
+      grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 6px;
+    }
+    .lg-app-btn {
+      display: flex; flex-direction: column; align-items: center; gap: 7px;
+      padding: 4px 2px; background: transparent; border: none; color: #ffffff;
+      cursor: pointer; -webkit-tap-highlight-color: transparent;
+      transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease;
+    }
+    .lg-app-btn:active { transform: scale(0.92); }
+    .lg-app-btn:disabled { opacity: 0.5; cursor: default; }
+    .lg-app-btn:hover .lg-squircle { transform: translateY(-2px); filter: brightness(1.08); }
+
+    .lg-squircle {
+      position: relative; width: 68px; height: 68px; border-radius: 21px;
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden; flex-shrink: 0;
+      backdrop-filter: blur(22px) saturate(165%); -webkit-backdrop-filter: blur(22px) saturate(165%);
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), filter 0.18s ease, box-shadow 0.18s ease;
+    }
+    .lg-grid.cols-4 .lg-squircle { width: 56px; height: 56px; border-radius: 17px; }
+    .lg-squircle::before {
+      content: ""; position: absolute; inset: 1px; border-radius: inherit;
+      background: radial-gradient(120% 68% at 24% 0%, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0.08) 42%, transparent 74%);
+      pointer-events: none;
+    }
+    .lg-squircle::after {
+      content: ""; position: absolute; inset: 0; border-radius: inherit;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      box-shadow: inset 0 1.2px 0 rgba(255, 255, 255, 0.45), inset 0 -1px 0 rgba(255, 255, 255, 0.10), 0 12px 26px rgba(0, 0, 0, 0.78);
+      pointer-events: none;
+    }
+    .lg-squircle svg {
+      position: relative; z-index: 1; width: 33px; height: 33px;
+      filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.48));
+    }
+    .lg-grid.cols-4 .lg-squircle svg { width: 27px; height: 27px; }
+    .lg-squircle.selected {
+      box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.88), 0 0 22px rgba(130, 195, 255, 0.34);
+    }
+
+    .lg-tone-ice { background: linear-gradient(155deg, rgba(165, 218, 255, 0.25) 0%, rgba(105, 175, 235, 0.11) 56%, rgba(255, 255, 255, 0.04) 100%); }
+    .lg-tone-slate { background: linear-gradient(155deg, rgba(255, 255, 255, 0.20) 0%, rgba(180, 195, 220, 0.09) 58%, rgba(255, 255, 255, 0.04) 100%); }
+    .lg-tone-cobalt { background: linear-gradient(155deg, rgba(110, 168, 255, 0.28) 0%, rgba(56, 118, 240, 0.13) 60%, rgba(120, 180, 255, 0.05) 100%); }
+    .lg-tone-teal { background: linear-gradient(155deg, rgba(110, 235, 220, 0.25) 0%, rgba(60, 185, 190, 0.11) 58%, rgba(140, 245, 230, 0.05) 100%); }
+    .lg-tone-violet { background: linear-gradient(155deg, rgba(185, 165, 255, 0.25) 0%, rgba(130, 105, 235, 0.11) 58%, rgba(190, 175, 255, 0.05) 100%); }
+    .lg-tone-emerald { background: linear-gradient(155deg, rgba(115, 240, 175, 0.24) 0%, rgba(45, 185, 120, 0.11) 58%, rgba(120, 245, 180, 0.05) 100%); }
+    .lg-tone-amber { background: linear-gradient(155deg, rgba(255, 205, 130, 0.24) 0%, rgba(235, 155, 65, 0.11) 58%, rgba(255, 210, 140, 0.05) 100%); }
+    .lg-tone-crimson { background: linear-gradient(155deg, rgba(255, 130, 140, 0.25) 0%, rgba(225, 65, 80, 0.12) 58%, rgba(255, 130, 140, 0.05) 100%); }
+
+    .lg-app-label {
+      font-size: 12px; font-weight: 500; line-height: 1.22;
+      color: rgba(255, 255, 255, 0.92); text-align: center; letter-spacing: -0.01em;
+    }
+    .lg-app-sub {
+      font-size: 10.5px; line-height: 1.15; color: rgba(255, 255, 255, 0.56);
+      text-align: center; margin-top: -3px;
+    }
+
+    .lg-editor-dock {
+      display: flex; flex-direction: column; gap: 9px; padding: 12px; border-radius: 18px;
+      background: linear-gradient(160deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.03) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+
+    /* View IDs panel */
+    .ids-hero {
+      display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 18px;
+      background: linear-gradient(155deg, rgba(165, 218, 255, 0.12) 0%, rgba(255, 255, 255, 0.04) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    }
+    .ids-hero-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    }
+    .ids-my-id {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 18px; font-weight: 700; letter-spacing: 0.02em; color: #fff; cursor: pointer;
+    }
+    .ids-meta-grid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+    }
+    .ids-meta-pill {
+      padding: 6px 9px; border-radius: 11px; background: rgba(0, 0, 0, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.10); font-size: 11.5px; color: var(--text-sec);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .ids-meta-pill b { color: #fff; font-weight: 600; }
+    .ids-stat-strip {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
+    }
+    .ids-stat-cell {
+      display: flex; flex-direction: column; align-items: center; padding: 6px 4px;
+      border-radius: 11px; background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+    }
+    .ids-stat-num { font-size: 14px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+    .ids-stat-lbl { font-size: 10px; color: var(--text-sec); }
+
+    .ids-filter-bar {
+      display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px;
+    }
+    .ids-filter-bar::-webkit-scrollbar { display: none; }
+    .ids-list { display: flex; flex-direction: column; gap: 6px; }
+    .ids-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 11px; border-radius: 14px; text-align: left; width: 100%;
+      background: rgba(255, 255, 255, 0.05); border: 1px solid var(--border-soft);
+      color: var(--text); cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+    }
+    .ids-row:hover { background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 255, 255, 0.22); }
+    .ids-row:active { transform: scale(0.985); }
+    .ids-row-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+    .ids-row-title {
+      font-size: 13.5px; font-weight: 600; color: #fff;
+      display: flex; align-items: center; gap: 6px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .ids-row-sub {
+      font-size: 11.5px; color: var(--text-sec);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .ids-role {
+      display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: 10px; font-weight: 600;
+      background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #fff; flex-shrink: 0;
+    }
+    .ids-val-col { text-align: right; flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+    .ids-peer-id {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; font-weight: 600; color: #dbeafe;
+      background: rgba(10, 132, 255, 0.18); border: 1px solid rgba(10, 132, 255, 0.34);
+      padding: 2px 7px; border-radius: 8px;
+    }
+    .ids-raw-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--text-sec); }
+
     .toast {
       position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
       background: rgba(22, 22, 28, 0.88); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
@@ -704,19 +882,16 @@
     </div>
   </div>
 
-  <!-- Account Management Tools modal -->
+  <!-- Account Management Control Panel modal -->
   <div id="toolsModal" class="overlay">
     <div class="modal-card">
       <div class="modal-head">
-        <span>Управление аккаунтом</span>
+        <span id="toolsModalTitle">Панель управления</span>
         <button id="closeToolsBtn" class="icon-btn" type="button">✕</button>
       </div>
-      <div class="picker-tabs" id="toolsTabs">
-        <button class="picker-tab active" data-ttab="profile" type="button">Профиль</button>
-        <button class="picker-tab" data-ttab="privacy" type="button">Приватность</button>
-        <button class="picker-tab" data-ttab="sessions" type="button">Сессии</button>
-        <button class="picker-tab" data-ttab="check" type="button">Проверка</button>
-        <button class="picker-tab" data-ttab="join" type="button">Вступить</button>
+      <div id="toolsSubBar" class="lg-subbar" style="display:none;">
+        <button id="toolsBackBtn" class="lg-back-pill" type="button">‹ Панель</button>
+        <span id="toolsSubTitle" style="font-size:12.5px;color:var(--text-sec);font-weight:500;"></span>
       </div>
       <div class="modal-body" id="toolsBody"></div>
     </div>
@@ -828,7 +1003,11 @@
         pendingFile: null,
         actionMsg: null,
         templates: [],
-        toolsTab: "profile",
+        toolsTab: "hub",
+        selectedPrivacyKey: "phone",
+        idsData: null,
+        idsFilter: "all",
+        idsQuery: "",
         ws: null,
         wsReconnectTimer: null,
         wsPingTimer: null,
@@ -1877,6 +2056,138 @@
         }
       }
 
+      function makeSvgEl(tag, attrs) {
+        const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const k in attrs) {
+          if (Object.prototype.hasOwnProperty.call(attrs, k)) node.setAttribute(k, String(attrs[k]));
+        }
+        return node;
+      }
+
+      function makeGlassSvg(name) {
+        const svg = makeSvgEl("svg", { viewBox: "0 0 32 32", fill: "none", "aria-hidden": "true" });
+        const W = "rgba(255,255,255,0.94)";
+        const S = "rgba(255,255,255,0.34)";
+        const D = "rgba(255,255,255,0.62)";
+        const add = (tag, attrs) => svg.appendChild(makeSvgEl(tag, attrs));
+
+        if (name === "profile" || name === "contacts_all") {
+          add("circle", { cx: 16, cy: 11, r: 4.5, fill: W });
+          add("path", { d: "M7.5 25.5C8.3 21.1 11.7 18.5 16 18.5C20.3 18.5 23.7 21.1 24.5 25.5Z", fill: S, stroke: W, "stroke-width": 1.3, "stroke-linejoin": "round" });
+          if (name === "contacts_all") {
+            add("circle", { cx: 23, cy: 12.5, r: 2.8, fill: D });
+            add("path", { d: "M21.5 24.5H27.2C26.7 21.6 24.7 19.8 22 19.8", stroke: W, "stroke-width": 1.3, "stroke-linecap": "round" });
+          }
+        } else if (name === "privacy") {
+          add("path", { d: "M16 4.5L25 8.2V15.4C25 21.2 21.2 25.7 16 27.6C10.8 25.7 7 21.2 7 15.4V8.2L16 4.5Z", fill: S, stroke: W, "stroke-width": 1.5, "stroke-linejoin": "round" });
+          add("rect", { x: 12.5, y: 14.2, width: 7, height: 6, rx: 1.8, fill: W });
+          add("path", { d: "M13.8 14.2V12.5C13.8 11.2 14.8 10.2 16 10.2C17.2 10.2 18.2 11.2 18.2 12.5V14.2", stroke: W, "stroke-width": 1.5, "stroke-linecap": "round" });
+        } else if (name === "ids" || name === "copy_id") {
+          add("rect", { x: 5.5, y: 6.5, width: 21, height: 19, rx: 5, fill: S, stroke: W, "stroke-width": 1.5 });
+          add("path", { d: "M13 11.5L11.3 20.5M20.2 11.5L18.5 20.5M10 14.2H22M9.4 18H21.4", stroke: W, "stroke-width": 1.8, "stroke-linecap": "round" });
+        } else if (name === "sessions") {
+          add("rect", { x: 4.5, y: 7.5, width: 17, height: 12.5, rx: 2.6, fill: S, stroke: W, "stroke-width": 1.5 });
+          add("path", { d: "M9.5 23.5H16.5", stroke: W, "stroke-width": 1.6, "stroke-linecap": "round" });
+          add("rect", { x: 18.5, y: 12, width: 8.5, height: 14, rx: 2.2, fill: D, stroke: W, "stroke-width": 1.5 });
+          add("circle", { cx: 22.75, cy: 23.4, r: 0.9, fill: W });
+        } else if (name === "code") {
+          add("rect", { x: 4.5, y: 7.5, width: 23, height: 17, rx: 3.8, fill: S, stroke: W, "stroke-width": 1.5 });
+          add("path", { d: "M5.5 9.5L16 17.2L26.5 9.5", stroke: W, "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" });
+          add("circle", { cx: 23.5, cy: 9.5, r: 3.3, fill: W });
+        } else if (name === "check") {
+          add("circle", { cx: 14.5, cy: 14.5, r: 7.5, fill: S, stroke: W, "stroke-width": 1.6 });
+          add("path", { d: "M11.3 14.6L13.6 17L18.2 12.2", stroke: W, "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round" });
+          add("path", { d: "M20 20L26 26", stroke: W, "stroke-width": 2.2, "stroke-linecap": "round" });
+        } else if (name === "warmup") {
+          add("path", { d: "M22.8 6.8C17.5 6.8 13.2 10 11.4 14.6L8.2 15.8L10.6 19.4L14.2 21.8L15.4 18.6C20 16.8 23.2 12.5 22.8 6.8Z", fill: W });
+          add("circle", { cx: 17.8, cy: 11.8, r: 2, fill: "rgba(30,45,70,0.65)" });
+          add("path", { d: "M9.5 20.5C7.6 21.2 6.8 23 6.5 25C8.5 24.7 10.3 23.9 11 22", fill: S, stroke: W, "stroke-width": 1.2, "stroke-linecap": "round" });
+        } else if (name === "clear") {
+          add("path", { d: "M20.5 5.5L13.5 14.2", stroke: W, "stroke-width": 2.1, "stroke-linecap": "round" });
+          add("path", { d: "M9.2 14.8L18.2 18.4L15.6 25.5C12.2 25.2 9.1 23.8 6.6 21.6L9.2 14.8Z", fill: S, stroke: W, "stroke-width": 1.5, "stroke-linejoin": "round" });
+          add("path", { d: "M21.5 12H26.5M23.2 16.5H26.5", stroke: D, "stroke-width": 1.5, "stroke-linecap": "round" });
+        } else if (name === "join") {
+          add("circle", { cx: 16, cy: 16, r: 9.8, fill: S, stroke: W, "stroke-width": 1.6 });
+          add("path", { d: "M16 11.2V20.8M11.2 16H20.8", stroke: W, "stroke-width": 2, "stroke-linecap": "round" });
+        } else if (name === "phone" || name === "calls") {
+          add("path", { d: "M9.8 6.8L13 6.8L14.5 11.2L12.3 13C13.4 15.6 15.4 17.6 18 18.7L19.8 16.5L24.2 18V21.2C24.2 22.8 22.8 24.2 21.2 24.2C13.6 23.7 8.3 18.4 7.8 10.8C7.8 9.2 8.2 7.4 9.8 6.8Z", fill: S, stroke: W, "stroke-width": 1.5, "stroke-linejoin": "round" });
+          if (name === "calls") {
+            add("path", { d: "M19 8.5C21.2 9.2 22.8 10.8 23.5 13M18.2 11.4C19.3 11.8 20.2 12.7 20.6 13.8", stroke: W, "stroke-width": 1.5, "stroke-linecap": "round" });
+          }
+        } else if (name === "last_seen") {
+          add("circle", { cx: 16, cy: 16, r: 10, fill: S, stroke: W, "stroke-width": 1.5 });
+          add("path", { d: "M16 9.8V16L20.4 18.4", stroke: W, "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round" });
+        } else if (name === "profile_photo") {
+          add("circle", { cx: 16, cy: 16, r: 9.8, fill: S, stroke: W, "stroke-width": 1.5 });
+          add("circle", { cx: 16, cy: 16, r: 4.8, fill: D, stroke: W, "stroke-width": 1.4 });
+          add("circle", { cx: 14.5, cy: 14.5, r: 1.4, fill: W });
+        } else if (name === "forwards") {
+          add("rect", { x: 5.5, y: 8.5, width: 15, height: 15, rx: 4, fill: S, stroke: W, "stroke-width": 1.4 });
+          add("path", { d: "M14 16H26.2M26.2 16L22.5 12.2M26.2 16L22.5 19.8", stroke: W, "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round" });
+        } else if (name === "invites") {
+          add("circle", { cx: 13.5, cy: 11.5, r: 4, fill: W });
+          add("path", { d: "M6.5 24.5C7.2 20.8 10 18.6 13.5 18.6C17 18.6 19.8 20.8 20.5 24.5Z", fill: S, stroke: W, "stroke-width": 1.3 });
+          add("path", { d: "M23.5 11.5V17.5M20.5 14.5H26.5", stroke: W, "stroke-width": 1.9, "stroke-linecap": "round" });
+        } else if (name === "lock_all") {
+          add("rect", { x: 7.5, y: 13.5, width: 17, height: 12.5, rx: 3.5, fill: S, stroke: W, "stroke-width": 1.5 });
+          add("path", { d: "M11.2 13.5V10.8C11.2 8.1 13.3 6 16 6C18.7 6 20.8 8.1 20.8 10.8V13.5", stroke: W, "stroke-width": 1.7, "stroke-linecap": "round" });
+          add("circle", { cx: 16, cy: 19.5, r: 1.7, fill: W });
+        } else if (name === "open_all") {
+          add("circle", { cx: 16, cy: 16, r: 10, fill: S, stroke: W, "stroke-width": 1.5 });
+          add("ellipse", { cx: 16, cy: 16, rx: 4.5, ry: 10, stroke: W, "stroke-width": 1.3 });
+          add("path", { d: "M6.5 16H25.5", stroke: W, "stroke-width": 1.3 });
+        } else if (name === "pin" || name === "unpin") {
+          add("path", { d: "M11.5 7H20.5L19 13.5L22.5 17.5H9.5L13 13.5L11.5 7Z", fill: S, stroke: W, "stroke-width": 1.5, "stroke-linejoin": "round" });
+          add("path", { d: "M16 17.5V25.5", stroke: W, "stroke-width": 1.8, "stroke-linecap": "round" });
+          if (name === "unpin") add("path", { d: "M7 25L25 7", stroke: W, "stroke-width": 1.7, "stroke-linecap": "round" });
+        } else if (name === "mute" || name === "unmute") {
+          add("path", { d: "M16 6.2C12.2 6.2 9.5 9 9.5 13V18.2L7.5 21H24.5L22.5 18.2V13C22.5 9 19.8 6.2 16 6.2Z", fill: S, stroke: W, "stroke-width": 1.5, "stroke-linejoin": "round" });
+          add("path", { d: "M13.5 23.2C14 24.4 14.9 25.2 16 25.2C17.1 25.2 18 24.4 18.5 23.2", stroke: W, "stroke-width": 1.6, "stroke-linecap": "round" });
+          if (name === "mute") add("path", { d: "M7 25L25 7", stroke: W, "stroke-width": 1.7, "stroke-linecap": "round" });
+        } else if (name === "archive" || name === "unarchive") {
+          add("rect", { x: 6, y: 7, width: 20, height: 4.5, rx: 1.5, fill: D, stroke: W, "stroke-width": 1.4 });
+          add("path", { d: "M7.5 11.5H24.5V23.2C24.5 24.3 23.6 25.2 22.5 25.2H9.5C8.4 25.2 7.5 24.3 7.5 23.2V11.5Z", fill: S, stroke: W, "stroke-width": 1.4 });
+          add("path", { d: name === "unarchive" ? "M16 21V15M16 15L13.2 17.8M16 15L18.8 17.8" : "M16 15V21M16 21L13.2 18.2M16 21L18.8 18.2", stroke: W, "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" });
+        } else if (name === "leave") {
+          add("path", { d: "M15 6.5H9.5C8.1 6.5 7 7.6 7 9V23C7 24.4 8.1 25.5 9.5 25.5H15", fill: S, stroke: W, "stroke-width": 1.6, "stroke-linecap": "round" });
+          add("path", { d: "M14 16H25.2M25.2 16L21.5 12.2M25.2 16L21.5 19.8", stroke: W, "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round" });
+        } else {
+          add("circle", { cx: 16, cy: 16, r: 8, fill: S, stroke: W, "stroke-width": 1.6 });
+        }
+        return svg;
+      }
+
+      function makeGlassTile(cfg) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "lg-app-btn";
+        const sq = document.createElement("div");
+        sq.className = "lg-squircle lg-tone-" + (cfg.tone || "slate") + (cfg.selected ? " selected" : "");
+        sq.appendChild(makeGlassSvg(cfg.icon));
+        const lbl = document.createElement("div");
+        lbl.className = "lg-app-label";
+        lbl.textContent = cfg.label || "";
+        btn.appendChild(sq);
+        btn.appendChild(lbl);
+        if (cfg.sub) {
+          const sub = document.createElement("div");
+          sub.className = "lg-app-sub";
+          sub.textContent = cfg.sub;
+          btn.appendChild(sub);
+        }
+        if (typeof cfg.onClick === "function") btn.addEventListener("click", cfg.onClick);
+        return { btn, sq, lbl };
+      }
+
+      async function copyText(val, label) {
+        try {
+          await navigator.clipboard.writeText(String(val));
+          showToast((label || "Скопировано") + ": " + String(val));
+        } catch (_) {
+          showToast("Не удалось скопировать");
+        }
+      }
+
       function openDialogActionsModal(peer) {
         const p = peer || state.activePeerInfo;
         if (!p) return;
@@ -1892,12 +2203,13 @@
         const title = p.is_self ? "Избранное" : (p.title || "Чат");
         renderAvatar(av, p.peer_id, title, !!p.is_self, !!p.online);
         const hMeta = document.createElement("div");
+        hMeta.style.minWidth = "0";
         const hT = document.createElement("div");
         hT.style.fontWeight = "600";
         hT.style.fontSize = "16px";
         hT.textContent = title;
         const hS = document.createElement("div");
-        hS.style.fontSize = "13px";
+        hS.style.fontSize = "12.5px";
         hS.style.color = "var(--text-sec)";
         hS.textContent = p.status_text || "";
         hMeta.appendChild(hT);
@@ -1907,14 +2219,18 @@
         body.appendChild(head);
 
         const rows = [
-          ["ID", String(p.peer_id)],
-          p.username ? ["Юзернейм", "@" + p.username] : null,
-          p.phone ? ["Телефон", "+" + String(p.phone).replace(/^\+/, "")] : null,
-          p.bio ? ["О себе / описание", p.bio] : null,
+          ["Peer ID (нажмите, чтобы скопировать)", String(p.peer_id), true],
+          p.username ? ["Юзернейм", "@" + p.username, true] : null,
+          p.phone ? ["Телефон", "+" + String(p.phone).replace(/^\+/, ""), true] : null,
+          p.bio ? ["О себе / описание", p.bio, false] : null,
         ].filter(Boolean);
-        for (const [lbl, val] of rows) {
+        for (const [lbl, val, canCopy] of rows) {
           const box = document.createElement("div");
           box.className = "info-row";
+          if (canCopy) {
+            box.style.cursor = "pointer";
+            box.addEventListener("click", () => copyText(val, lbl.split(" ")[0]));
+          }
           const l = document.createElement("div");
           l.className = "info-lbl";
           l.textContent = lbl;
@@ -1926,28 +2242,55 @@
           body.appendChild(box);
         }
 
-        const actions = [
-          [p.pinned ? "📌 Открепить чат" : "📌 Закрепить чат", p.pinned ? "unpin" : "pin", false],
-          [p.muted ? "🔔 Включить уведомления" : "🔕 Отключить уведомления", p.muted ? "unmute" : "mute", false],
-          [p.archived ? "📤 Вернуть из архива" : "🗄 Убрать в архив", p.archived ? "unarchive" : "archive", false],
-          !p.is_self ? ["🚪 Выйти / Удалить чат", "leave", true] : null,
-        ].filter(Boolean);
+        const sec = document.createElement("div");
+        sec.className = "lg-section-lbl";
+        sec.textContent = "Действия с чатом";
+        body.appendChild(sec);
 
-        for (const [label, act, isDanger] of actions) {
-          const ab = document.createElement("button");
-          ab.type = "button";
-          ab.className = "action-btn" + (isDanger ? " danger" : "");
-          ab.textContent = label;
-          ab.addEventListener("click", () => {
-            closeAllModals();
-            if (isDanger) {
-              openConfirm("Выйти / удалить чат «" + title + "»?", "Удалить", () => runDialogAction(p, act));
-            } else {
-              runDialogAction(p, act);
-            }
+        const grid = document.createElement("div");
+        grid.className = "lg-grid cols-4";
+
+        const chatTiles = [
+          {
+            icon: p.pinned ? "unpin" : "pin",
+            tone: "ice",
+            label: p.pinned ? "Открепить" : "Закрепить",
+            onClick: () => { closeAllModals(); runDialogAction(p, p.pinned ? "unpin" : "pin"); },
+          },
+          {
+            icon: p.muted ? "unmute" : "mute",
+            tone: "violet",
+            label: p.muted ? "Вкл. звук" : "Без звука",
+            onClick: () => { closeAllModals(); runDialogAction(p, p.muted ? "unmute" : "mute"); },
+          },
+          {
+            icon: p.archived ? "unarchive" : "archive",
+            tone: "teal",
+            label: p.archived ? "Из архива" : "В архив",
+            onClick: () => { closeAllModals(); runDialogAction(p, p.archived ? "unarchive" : "archive"); },
+          },
+          {
+            icon: "copy_id",
+            tone: "cobalt",
+            label: "Копия ID",
+            onClick: () => copyText(p.peer_id, "ID"),
+          },
+        ];
+        if (!p.is_self) {
+          chatTiles.push({
+            icon: "leave",
+            tone: "crimson",
+            label: "Удалить",
+            onClick: () => {
+              closeAllModals();
+              openConfirm("Выйти / удалить чат «" + title + "»?", "Удалить", () => runDialogAction(p, "leave"));
+            },
           });
-          body.appendChild(ab);
         }
+        for (const t of chatTiles) {
+          grid.appendChild(makeGlassTile(t).btn);
+        }
+        body.appendChild(grid);
 
         el("infoModal").classList.add("visible");
         updateBackButton();
@@ -2016,9 +2359,291 @@
         const accId = state.activeAccountId;
         if (!accId) return;
 
-        el("toolsTabs").querySelectorAll(".picker-tab").forEach((b) => {
-          b.classList.toggle("active", b.dataset.ttab === state.toolsTab);
-        });
+        const tabMeta = {
+          hub: ["Панель управления", ""],
+          profile: ["Настройки профиля", "Профиль"],
+          privacy: ["Настройки приватности", "Приватность"],
+          ids: ["View IDs", "IDs чатов"],
+          sessions: ["Активные сессии", "Устройства"],
+          code: ["Код входа", "777000"],
+          check: ["Проверка аккаунта", "Диагностика"],
+          warmup: ["Прогрев аккаунта", "Прогрев"],
+          clear: ["Очистка диалогов", "Очистка"],
+          join: ["Вступить в чат", "Ссылка / @user"],
+        };
+        const curMeta = tabMeta[state.toolsTab] || ["Панель управления", ""];
+        el("toolsModalTitle").textContent = curMeta[0];
+        el("toolsSubBar").style.display = state.toolsTab === "hub" ? "none" : "flex";
+        el("toolsSubTitle").textContent = curMeta[1];
+
+        const goTab = (tab) => {
+          state.toolsTab = tab;
+          renderToolsTab();
+        };
+
+        if (state.toolsTab === "hub") {
+          const acc = state.accounts.find((a) => a.account_id === accId);
+          const accFull = acc ? ((acc.first_name + " " + (acc.last_name || "")).trim() || "Аккаунт") : "Аккаунт";
+
+          const banner = document.createElement("div");
+          banner.className = "lg-acc-banner";
+          const av = document.createElement("div");
+          av.className = "avatar sm";
+          renderAvatar(av, accId, accFull, false, !!(acc && acc.session_active));
+          const info = document.createElement("div");
+          info.style.minWidth = "0";
+          const nm = document.createElement("div");
+          nm.style.fontWeight = "600";
+          nm.style.fontSize = "14px";
+          nm.style.overflow = "hidden";
+          nm.style.textOverflow = "ellipsis";
+          nm.style.whiteSpace = "nowrap";
+          nm.textContent = accFull;
+          const sb = document.createElement("div");
+          sb.style.fontSize = "11.5px";
+          sb.style.color = "var(--text-sec)";
+          sb.textContent = [acc && acc.username ? "@" + acc.username : "", acc && acc.phone ? acc.phone : ""].filter(Boolean).join(" · ") || "Telegram";
+          info.appendChild(nm);
+          info.appendChild(sb);
+          const idPill = document.createElement("button");
+          idPill.type = "button";
+          idPill.className = "lg-acc-id-pill";
+          idPill.textContent = "ID " + accId;
+          idPill.addEventListener("click", () => copyText(accId, "Account ID"));
+          banner.appendChild(av);
+          banner.appendChild(info);
+          banner.appendChild(idPill);
+          body.appendChild(banner);
+
+          const grid = document.createElement("div");
+          grid.className = "lg-grid";
+          const hubItems = [
+            { tab: "profile", icon: "profile", tone: "slate", label: "Профиль" },
+            { tab: "privacy", icon: "privacy", tone: "ice", label: "Настройки" },
+            { tab: "ids", icon: "ids", tone: "cobalt", label: "View IDs" },
+            { tab: "sessions", icon: "sessions", tone: "teal", label: "Сессии" },
+            { tab: "code", icon: "code", tone: "slate", label: "Код 777000" },
+            { tab: "check", icon: "check", tone: "emerald", label: "Проверка" },
+            { tab: "warmup", icon: "warmup", tone: "amber", label: "Прогрев" },
+            { tab: "clear", icon: "clear", tone: "crimson", label: "Очистка" },
+            { tab: "join", icon: "join", tone: "violet", label: "Вступить" },
+          ];
+          for (const it of hubItems) {
+            grid.appendChild(makeGlassTile({
+              icon: it.icon,
+              tone: it.tone,
+              label: it.label,
+              onClick: () => goTab(it.tab),
+            }).btn);
+          }
+          body.appendChild(grid);
+          return;
+        }
+
+        if (state.toolsTab === "ids") {
+          const ld = document.createElement("div");
+          ld.className = "status-note";
+          ld.textContent = "Собираю ID аккаунта, каналов, групп и чатов...";
+          body.appendChild(ld);
+          try {
+            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/ids");
+            state.idsData = res;
+            body.textContent = "";
+
+            const me = res.me || {};
+            const cnt = res.counts || {};
+            const hero = document.createElement("div");
+            hero.className = "ids-hero";
+
+            const hTop = document.createElement("div");
+            hTop.className = "ids-hero-top";
+            const idLbl = document.createElement("div");
+            const s1 = document.createElement("div");
+            s1.style.fontSize = "11px";
+            s1.style.color = "var(--text-sec)";
+            s1.textContent = "Мой Telegram ID (нажмите для копирования)";
+            const myIdEl = document.createElement("div");
+            myIdEl.className = "ids-my-id";
+            myIdEl.textContent = String(me.id || accId);
+            myIdEl.addEventListener("click", () => copyText(me.id || accId, "Мой ID"));
+            idLbl.appendChild(s1);
+            idLbl.appendChild(myIdEl);
+
+            const copyAllBtn = document.createElement("button");
+            copyAllBtn.type = "button";
+            copyAllBtn.className = "lg-back-pill";
+            copyAllBtn.textContent = "Копировать всё";
+            copyAllBtn.addEventListener("click", () => {
+              const allLines = [
+                "Account ID: " + String(me.id || accId),
+                me.username ? "Username: @" + me.username : "",
+                me.phone ? "Phone: " + me.phone : "",
+                me.dc_id ? "DC: " + me.dc_id : "",
+                "",
+                ...(res.items || []).map((it) => it.peer_id + " | " + it.kind + " | " + it.title + (it.username ? " (@" + it.username + ")" : "")),
+              ].filter((x) => x !== "");
+              copyText(allLines.join("\n"), "Список ID");
+            });
+            hTop.appendChild(idLbl);
+            hTop.appendChild(copyAllBtn);
+            hero.appendChild(hTop);
+
+            const mGrid = document.createElement("div");
+            mGrid.className = "ids-meta-grid";
+            const metaVals = [
+              ["DC", me.dc_id ? "DC " + me.dc_id : "—"],
+              ["Username", me.username ? "@" + me.username : "нет"],
+              ["Телефон", me.phone || "скрыт"],
+              ["Auth FP", me.auth_key_fp || "—"],
+            ];
+            for (const [k, v] of metaVals) {
+              const pill = document.createElement("div");
+              pill.className = "ids-meta-pill";
+              pill.textContent = k + ": ";
+              const b = document.createElement("b");
+              b.textContent = v;
+              pill.appendChild(b);
+              mGrid.appendChild(pill);
+            }
+            hero.appendChild(mGrid);
+
+            const stStrip = document.createElement("div");
+            stStrip.className = "ids-stat-strip";
+            for (const [num, lbl] of [
+              [cnt.total || 0, "Всего"],
+              [cnt.owned || 0, "Владелец"],
+              [cnt.channels || 0, "Каналы"],
+              [cnt.groups || 0, "Группы"],
+            ]) {
+              const c = document.createElement("div");
+              c.className = "ids-stat-cell";
+              const n = document.createElement("div");
+              n.className = "ids-stat-num";
+              n.textContent = String(num);
+              const l = document.createElement("div");
+              l.className = "ids-stat-lbl";
+              l.textContent = lbl;
+              c.appendChild(n);
+              c.appendChild(l);
+              stStrip.appendChild(c);
+            }
+            hero.appendChild(stStrip);
+            body.appendChild(hero);
+
+            const srch = document.createElement("input");
+            srch.className = "field-inp";
+            srch.placeholder = "Поиск по названию, ID или @username...";
+            srch.value = state.idsQuery || "";
+            body.appendChild(srch);
+
+            const fBar = document.createElement("div");
+            fBar.className = "ids-filter-bar";
+            const filters = [
+              ["all", "Все"],
+              ["owned", "Мои / Админ"],
+              ["channel", "Каналы"],
+              ["group", "Группы"],
+              ["user", "Люди"],
+              ["bot", "Боты"],
+            ];
+            const fBtns = [];
+            for (const [fid, flbl] of filters) {
+              const fb = document.createElement("button");
+              fb.type = "button";
+              fb.className = "tab-btn" + (state.idsFilter === fid ? " active" : "");
+              fb.textContent = flbl;
+              fb.addEventListener("click", () => {
+                state.idsFilter = fid;
+                fBtns.forEach((x, idx) => x.classList.toggle("active", filters[idx][0] === fid));
+                drawIdsList();
+              });
+              fBtns.push(fb);
+              fBar.appendChild(fb);
+            }
+            body.appendChild(fBar);
+
+            const listBox = document.createElement("div");
+            listBox.className = "ids-list";
+            body.appendChild(listBox);
+
+            const kindNames = { channel: "Канал", group: "Группа", bot: "Бот", user: "Личный", self: "Избранное" };
+            const drawIdsList = () => {
+              listBox.textContent = "";
+              const q = (state.idsQuery || "").trim().toLowerCase();
+              const filtered = (res.items || []).filter((it) => {
+                if (state.idsFilter === "owned" && !it.role) return false;
+                if (state.idsFilter !== "all" && state.idsFilter !== "owned" && it.kind !== state.idsFilter) return false;
+                if (q) {
+                  const hay = (it.title + " " + it.peer_id + " " + it.raw_id + " " + (it.username || "")).toLowerCase();
+                  if (!hay.includes(q)) return false;
+                }
+                return true;
+              });
+              if (!filtered.length) {
+                const em = document.createElement("div");
+                em.className = "status-note";
+                em.textContent = "Ничего не найдено";
+                listBox.appendChild(em);
+                return;
+              }
+              for (const it of filtered) {
+                const row = document.createElement("button");
+                row.type = "button";
+                row.className = "ids-row";
+                const m = document.createElement("div");
+                m.className = "ids-row-main";
+                const t = document.createElement("div");
+                t.className = "ids-row-title";
+                const ts = document.createElement("span");
+                ts.style.overflow = "hidden";
+                ts.style.textOverflow = "ellipsis";
+                ts.textContent = it.is_self ? "Избранное (Saved)" : it.title;
+                t.appendChild(ts);
+                if (it.role) {
+                  const rb = document.createElement("span");
+                  rb.className = "ids-role";
+                  rb.textContent = it.role === "owner" ? "Владелец" : "Админ";
+                  t.appendChild(rb);
+                }
+                const sub = document.createElement("div");
+                sub.className = "ids-row-sub";
+                sub.textContent = [
+                  kindNames[it.kind] || it.kind,
+                  it.username ? "@" + it.username : "",
+                  it.participants ? it.participants + " уч." : "",
+                ].filter(Boolean).join(" · ");
+                m.appendChild(t);
+                m.appendChild(sub);
+
+                const vc = document.createElement("div");
+                vc.className = "ids-val-col";
+                const pid = document.createElement("div");
+                pid.className = "ids-peer-id";
+                pid.textContent = String(it.peer_id);
+                vc.appendChild(pid);
+                if (String(it.raw_id) !== String(it.peer_id)) {
+                  const rid = document.createElement("div");
+                  rid.className = "ids-raw-id";
+                  rid.textContent = "raw: " + it.raw_id;
+                  vc.appendChild(rid);
+                }
+                row.appendChild(m);
+                row.appendChild(vc);
+                row.addEventListener("click", () => copyText(it.peer_id, it.title));
+                listBox.appendChild(row);
+              }
+            };
+
+            srch.addEventListener("input", () => {
+              state.idsQuery = srch.value;
+              drawIdsList();
+            });
+            drawIdsList();
+          } catch (err) {
+            body.textContent = err.message;
+          }
+          return;
+        }
 
         if (state.toolsTab === "profile") {
           const ld = document.createElement("div");
@@ -2053,7 +2678,7 @@
             const saveBtn = document.createElement("button");
             saveBtn.type = "button";
             saveBtn.className = "btn-primary";
-            saveBtn.textContent = "💾 Сохранить профиль";
+            saveBtn.textContent = "Сохранить профиль";
             saveBtn.addEventListener("click", async () => {
               saveBtn.disabled = true;
               try {
@@ -2088,7 +2713,7 @@
             avBtn.type = "button";
             avBtn.className = "btn-subtle";
             avBtn.style.flex = "1";
-            avBtn.textContent = "🖼 Загрузить новую аватарку";
+            avBtn.textContent = "Загрузить новую аватарку";
             avBtn.addEventListener("click", () => avInp.click());
             avInp.addEventListener("change", async () => {
               const f = avInp.files && avInp.files[0];
@@ -2122,7 +2747,10 @@
           } catch (err) {
             body.textContent = err.message;
           }
-        } else if (state.toolsTab === "privacy") {
+          return;
+        }
+
+        if (state.toolsTab === "privacy") {
           const ld = document.createElement("div");
           ld.className = "status-note";
           ld.textContent = "Загрузка настроек приватности...";
@@ -2132,34 +2760,55 @@
             const priv = res.privacy || {};
             body.textContent = "";
 
-            const strictBtn = document.createElement("button");
-            strictBtn.type = "button";
-            strictBtn.className = "btn-primary";
-            strictBtn.textContent = "🔒 Скрыть всё (режим «Никто»)";
-            strictBtn.addEventListener("click", async () => {
-              strictBtn.disabled = true;
+            const modeLabel = { everybody: "Все", contacts: "Контакты", nobody: "Никто", unknown: "—" };
+            const presetSec = document.createElement("div");
+            presetSec.className = "lg-section-lbl";
+            presetSec.textContent = "Быстрые режимы";
+            body.appendChild(presetSec);
+
+            const presetGrid = document.createElement("div");
+            presetGrid.className = "lg-grid";
+            const applyPreset = async (mode, txt) => {
               try {
                 await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/privacy", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ target: "all_strict", mode: "nobody" }),
+                  body: JSON.stringify({ target: "all_strict", mode }),
                 });
-                showToast("Все параметры приватности скрыты");
+                showToast(txt);
                 renderToolsTab();
               } catch (err) {
                 showToast(err.message);
-                strictBtn.disabled = false;
               }
-            });
-            body.appendChild(strictBtn);
+            };
+            const presets = [
+              { icon: "lock_all", tone: "slate", label: "Скрыть всё", sub: "Никто", mode: "nobody", toast: "Вся приватность: Никто" },
+              { icon: "contacts_all", tone: "ice", label: "Контакты", sub: "Только друзья", mode: "contacts", toast: "Вся приватность: Контакты" },
+              { icon: "open_all", tone: "cobalt", label: "Открыть всё", sub: "Публично", mode: "everybody", toast: "Вся приватность: Все" },
+            ];
+            for (const pr of presets) {
+              presetGrid.appendChild(makeGlassTile({
+                icon: pr.icon,
+                tone: pr.tone,
+                label: pr.label,
+                sub: pr.sub,
+                onClick: () => applyPreset(pr.mode, pr.toast),
+              }).btn);
+            }
+            body.appendChild(presetGrid);
+
+            const pSec = document.createElement("div");
+            pSec.className = "lg-section-lbl";
+            pSec.textContent = "Нажмите на иконку параметра";
+            body.appendChild(pSec);
 
             const items = [
-              { key: "phone", title: "Номер телефона", hint: "Кто видит ваш номер" },
-              { key: "last_seen", title: "Последняя активность", hint: "Статус «был(а) в сети»" },
-              { key: "profile_photo", title: "Фотографии профиля", hint: "Кто видит аватарку" },
-              { key: "forwards", title: "Пересылка сообщений", hint: "Ссылка на профиль при пересылке" },
-              { key: "calls", title: "Звонки", hint: "Кто может звонить вам" },
-              { key: "invites", title: "Группы и каналы", hint: "Кто может приглашать вас" },
+              { key: "phone", icon: "phone", tone: "emerald", label: "Телефон", hint: "Кто видит ваш номер" },
+              { key: "last_seen", icon: "last_seen", tone: "ice", label: "Активность", hint: "Статус «был(а) в сети»" },
+              { key: "profile_photo", icon: "profile_photo", tone: "teal", label: "Фото", hint: "Кто видит аватарку" },
+              { key: "forwards", icon: "forwards", tone: "cobalt", label: "Пересылка", hint: "Ссылка при пересылке" },
+              { key: "calls", icon: "calls", tone: "violet", label: "Звонки", hint: "Кто может звонить" },
+              { key: "invites", icon: "invites", tone: "amber", label: "Инвайты", hint: "Приглашения в группы" },
             ];
             const modes = [
               { id: "everybody", label: "Все" },
@@ -2167,59 +2816,98 @@
               { id: "nobody", label: "Никто" },
             ];
 
-            for (const item of items) {
-              const card = document.createElement("div");
-              card.className = "privacy-card";
+            if (!items.some((x) => x.key === state.selectedPrivacyKey)) state.selectedPrivacyKey = "phone";
+
+            const pGrid = document.createElement("div");
+            pGrid.className = "lg-grid";
+            const tileMap = {};
+
+            const dock = document.createElement("div");
+            dock.className = "lg-editor-dock";
+
+            const renderDock = () => {
+              dock.textContent = "";
+              const curItem = items.find((x) => x.key === state.selectedPrivacyKey) || items[0];
+              const curVal = priv[curItem.key] || "unknown";
+
+              for (const k in tileMap) {
+                tileMap[k].sq.classList.toggle("selected", k === curItem.key);
+              }
+
               const hd = document.createElement("div");
               hd.className = "privacy-head";
               const tt = document.createElement("div");
               tt.className = "privacy-title";
-              tt.textContent = item.title;
+              tt.textContent = curItem.label;
               const ht = document.createElement("div");
               ht.className = "privacy-hint";
-              ht.textContent = item.hint;
+              ht.textContent = curItem.hint;
               hd.appendChild(tt);
               hd.appendChild(ht);
 
               const seg = document.createElement("div");
               seg.className = "seg-ctrl";
-              let curVal = priv[item.key] || "unknown";
-              const btns = [];
-
+              const segBtns = [];
               for (const m of modes) {
                 const sb = document.createElement("button");
                 sb.type = "button";
                 sb.className = "seg-btn" + (curVal === m.id ? " active" : "");
                 sb.textContent = m.label;
                 sb.addEventListener("click", async () => {
-                  if (curVal === m.id) return;
-                  btns.forEach((b) => { b.disabled = true; });
+                  if (priv[curItem.key] === m.id) return;
+                  segBtns.forEach((b) => { b.disabled = true; });
                   try {
                     await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/privacy", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ key: item.key, mode: m.id }),
+                      body: JSON.stringify({ key: curItem.key, mode: m.id }),
                     });
-                    curVal = m.id;
-                    btns.forEach((b, idx) => b.classList.toggle("active", modes[idx].id === curVal));
-                    showToast(item.title + ": " + m.label);
+                    priv[curItem.key] = m.id;
+                    if (tileMap[curItem.key] && tileMap[curItem.key].subEl) {
+                      tileMap[curItem.key].subEl.textContent = modeLabel[m.id] || m.label;
+                    }
+                    showToast(curItem.label + ": " + m.label);
+                    renderDock();
                   } catch (err) {
                     showToast(err.message);
-                  } finally {
-                    btns.forEach((b) => { b.disabled = false; });
+                    segBtns.forEach((b) => { b.disabled = false; });
                   }
                 });
-                btns.push(sb);
+                segBtns.push(sb);
                 seg.appendChild(sb);
               }
-              card.appendChild(hd);
-              card.appendChild(seg);
-              body.appendChild(card);
+              dock.appendChild(hd);
+              dock.appendChild(seg);
+            };
+
+            for (const item of items) {
+              const curVal = priv[item.key] || "unknown";
+              const tile = makeGlassTile({
+                icon: item.icon,
+                tone: item.tone,
+                label: item.label,
+                sub: modeLabel[curVal] || "—",
+                selected: state.selectedPrivacyKey === item.key,
+                onClick: () => {
+                  state.selectedPrivacyKey = item.key;
+                  renderDock();
+                },
+              });
+              tile.subEl = tile.btn.querySelector(".lg-app-sub");
+              tileMap[item.key] = tile;
+              pGrid.appendChild(tile.btn);
             }
+
+            body.appendChild(pGrid);
+            renderDock();
+            body.appendChild(dock);
           } catch (err) {
             body.textContent = err.message;
           }
-        } else if (state.toolsTab === "sessions") {
+          return;
+        }
+
+        if (state.toolsTab === "sessions") {
           const ld = document.createElement("div");
           ld.className = "status-note";
           ld.textContent = "Загрузка сессий...";
@@ -2232,7 +2920,7 @@
               const resetAllBtn = document.createElement("button");
               resetAllBtn.type = "button";
               resetAllBtn.className = "action-btn danger";
-              resetAllBtn.textContent = "🛡 Завершить все остальные сессии";
+              resetAllBtn.textContent = "Завершить все остальные сессии";
               resetAllBtn.addEventListener("click", () => {
                 openConfirm("Завершить все остальные активные сессии?", "Завершить", async () => {
                   try {
@@ -2294,7 +2982,53 @@
           } catch (err) {
             body.textContent = err.message;
           }
-        } else if (state.toolsTab === "check") {
+          return;
+        }
+
+        if (state.toolsTab === "code") {
+          const ld = document.createElement("div");
+          ld.className = "status-note";
+          ld.textContent = "Читаю чат с Telegram (777000)...";
+          body.appendChild(ld);
+          try {
+            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/login_code");
+            body.textContent = "";
+            if (!res.found) {
+              const nf = document.createElement("div");
+              nf.className = "status-note";
+              nf.textContent = "Код входа в последних сообщениях от 777000 не найден.";
+              body.appendChild(nf);
+              return;
+            }
+            const cb = document.createElement("div");
+            cb.className = "code-box";
+            cb.textContent = res.spaced_code || res.code;
+            cb.addEventListener("click", () => copyText(res.code, "Код"));
+            const dt = document.createElement("div");
+            dt.style.fontSize = "12px";
+            dt.style.color = "var(--text-sec)";
+            dt.style.textAlign = "center";
+            dt.textContent = "Получено: " + (res.date || "");
+            const sn = document.createElement("div");
+            sn.className = "info-row";
+            sn.style.fontSize = "12.5px";
+            sn.textContent = res.snippet || "";
+            const cpBtn = document.createElement("button");
+            cpBtn.type = "button";
+            cpBtn.className = "btn-primary";
+            cpBtn.textContent = "Скопировать код (" + res.code + ")";
+            cpBtn.addEventListener("click", () => copyText(res.code, "Код"));
+            body.appendChild(cb);
+            body.appendChild(dt);
+            body.appendChild(sn);
+            body.appendChild(cpBtn);
+          } catch (err) {
+            body.textContent = err.message;
+          }
+          return;
+        }
+
+        if (state.toolsTab === "check") {
           const acc = state.accounts.find((a) => a.account_id === accId);
           const box = document.createElement("div");
           box.className = "info-row";
@@ -2321,7 +3055,7 @@
           const runBtn = document.createElement("button");
           runBtn.type = "button";
           runBtn.className = "btn-primary";
-          runBtn.textContent = "🔍 Проверить прокси и @SpamBot";
+          runBtn.textContent = "Проверить прокси и @SpamBot";
           runBtn.addEventListener("click", async () => {
             runBtn.disabled = true;
             runBtn.textContent = "Проверяю (~4 сек)...";
@@ -2336,20 +3070,119 @@
               showToast(err.message);
             } finally {
               runBtn.disabled = false;
-              runBtn.textContent = "🔍 Проверить прокси и @SpamBot";
+              runBtn.textContent = "Проверить прокси и @SpamBot";
             }
           });
           body.appendChild(box);
           body.appendChild(box2);
           body.appendChild(runBtn);
-        } else if (state.toolsTab === "join") {
+          return;
+        }
+
+        if (state.toolsTab === "warmup") {
+          const info = document.createElement("div");
+          info.className = "info-row";
+          const il = document.createElement("div");
+          il.className = "info-lbl";
+          il.textContent = "Автоматический прогрев";
+          const iv = document.createElement("div");
+          iv.className = "info-val";
+          iv.textContent = "Читает до 4 каналов/групп, отправляет просмотры постов и фиксирует онлайн-активность, чтобы поддерживать сессию живой.";
+          info.appendChild(il);
+          info.appendChild(iv);
+
+          const resBox = document.createElement("div");
+          resBox.className = "info-row";
+          resBox.style.display = "none";
+
+          const wBtn = document.createElement("button");
+          wBtn.type = "button";
+          wBtn.className = "btn-primary";
+          wBtn.textContent = "Запустить прогрев";
+          wBtn.addEventListener("click", async () => {
+            wBtn.disabled = true;
+            wBtn.textContent = "Прогреваю...";
+            try {
+              const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/warmup", {
+                method: "POST",
+              });
+              resBox.style.display = "flex";
+              resBox.textContent = "";
+              const rl = document.createElement("div");
+              rl.className = "info-lbl";
+              rl.textContent = "Результат прогрева";
+              const rv = document.createElement("div");
+              rv.className = "info-val";
+              rv.textContent = "Прочитано чатов: " + (res.chats_read || 0) + " · Просмотров: " + (res.views_sent || 0);
+              resBox.appendChild(rl);
+              resBox.appendChild(rv);
+              showToast("Прогрев завершён");
+            } catch (err) {
+              showToast(err.message);
+            } finally {
+              wBtn.disabled = false;
+              wBtn.textContent = "Запустить прогрев";
+            }
+          });
+          body.appendChild(info);
+          body.appendChild(resBox);
+          body.appendChild(wBtn);
+          return;
+        }
+
+        if (state.toolsTab === "clear") {
+          const note = document.createElement("div");
+          note.className = "info-row";
+          const nl = document.createElement("div");
+          nl.className = "info-lbl";
+          nl.textContent = "Безопасная очистка";
+          const nv = document.createElement("div");
+          nv.className = "info-val";
+          nv.textContent = "Удаляет диалоги или выходит из выбранных категорий. Сервисный чат Telegram (777000) сохраняется.";
+          note.appendChild(nl);
+          note.appendChild(nv);
+          body.appendChild(note);
+
+          const targets = [
+            { mode: "bots", label: "Очистить чаты с ботами", danger: false },
+            { mode: "groups", label: "Выйти из всех групп и каналов", danger: false },
+            { mode: "users", label: "Удалить все личные переписки", danger: true },
+            { mode: "all", label: "Полная очистка всех диалогов", danger: true },
+          ];
+          for (const t of targets) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "action-btn" + (t.danger ? " danger" : "");
+            btn.textContent = t.label;
+            btn.addEventListener("click", () => {
+              openConfirm(t.label + " на этом аккаунте?", "Очистить", async () => {
+                try {
+                  const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/clear", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ mode: t.mode }),
+                  });
+                  showToast("Удалено диалогов: " + (res.deleted || 0));
+                  state.dialogs = [];
+                  await loadDialogs();
+                } catch (err) {
+                  showToast(err.message);
+                }
+              });
+            });
+            body.appendChild(btn);
+          }
+          return;
+        }
+
+        if (state.toolsTab === "join") {
           const inp = document.createElement("input");
           inp.className = "field-inp";
           inp.placeholder = "@username или t.me/+invite_hash";
           const jBtn = document.createElement("button");
           jBtn.type = "button";
           jBtn.className = "btn-primary";
-          jBtn.textContent = "➕ Вступить / Открыть чат";
+          jBtn.textContent = "Вступить / Открыть чат";
           jBtn.addEventListener("click", () => joinLinkAndOpen(inp.value.trim()));
           body.appendChild(inp);
           body.appendChild(jBtn);
@@ -2630,14 +3463,13 @@
       el("codeBtn").addEventListener("click", openLoginCodeModal);
       el("toolsBtn").addEventListener("click", () => {
         if (!state.activeAccountId) return;
+        state.toolsTab = "hub";
         el("toolsModal").classList.add("visible");
         updateBackButton();
         renderToolsTab();
       });
-      el("toolsTabs").addEventListener("click", (ev) => {
-        const b = ev.target.closest(".picker-tab");
-        if (!b) return;
-        state.toolsTab = b.dataset.ttab || "profile";
+      el("toolsBackBtn").addEventListener("click", () => {
+        state.toolsTab = "hub";
         renderToolsTab();
       });
 
@@ -2860,8 +3692,12 @@
         }
         if (tg.BackButton && typeof tg.BackButton.onClick === "function") {
           tg.BackButton.onClick(() => {
-            if (getAllModalIds().some((id) => el(id).classList.contains("visible"))) closeAllModals();
-            else if (window.innerWidth < 768 && el("app").classList.contains("chat-open")) {
+            if (el("toolsModal").classList.contains("visible") && state.toolsTab !== "hub") {
+              state.toolsTab = "hub";
+              renderToolsTab();
+            } else if (getAllModalIds().some((id) => el(id).classList.contains("visible"))) {
+              closeAllModals();
+            } else if (window.innerWidth < 768 && el("app").classList.contains("chat-open")) {
               el("app").classList.remove("chat-open");
               state.activePeerId = null;
               renderDialogs();
