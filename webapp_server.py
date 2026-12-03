@@ -60,11 +60,10 @@ from tg_manager import (
 logger = logging.getLogger("tg_account_manager.webapp")
 
 _BASE_DIR = Path(__file__).resolve().parent
-WEBAPP_HTML_PATH = _BASE_DIR / "webapp" / "index.html"
+WEBAPP_HTML_PATH = _BASE_DIR / "webapp.html"
 WEBAPP_HTML_CANDIDATES = (
     WEBAPP_HTML_PATH,
-    _BASE_DIR / "index.html",
-    _BASE_DIR / "webapp.html",
+    _BASE_DIR / "webapp" / "index.html",
 )
 DEFAULT_WEBAPP_URL = "https://alerts-bot-production-5778eb83.up.railway.app"
 _TOKEN_TTL_SECONDS = 12 * 3600
