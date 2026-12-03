@@ -15,7 +15,7 @@ from telethon import TelegramClient, events
 from telethon.errors import FloodWaitError, RPCError
 from telethon.sessions import SQLiteSession, StringSession
 from telethon.tl.functions.contacts import SearchRequest
-from telethon.tl.functions.messages import GetFullChatRequest, SendReactionRequest
+from telethon.tl.functions.messages import GetFullChatRequest
 from telethon.tl.functions.channels import GetFullChannelRequest
 from telethon.tl.functions.users import GetFullUserRequest
 from telethon.tl.types import (
@@ -35,7 +35,6 @@ from telethon.tl.types import (
     MessageMediaPhoto,
     MessageMediaPoll,
     MessageMediaWebPage,
-    ReactionEmoji,
     User,
     UserStatusLastMonth,
     UserStatusLastWeek,
@@ -43,6 +42,13 @@ from telethon.tl.types import (
     UserStatusOnline,
     UserStatusRecently,
 )
+
+try:
+    from telethon.tl.functions.messages import SendReactionRequest  # type: ignore
+    from telethon.tl.types import ReactionEmoji  # type: ignore
+except ImportError:
+    SendReactionRequest = None  # type: ignore
+    ReactionEmoji = None  # type: ignore
 
 from tg_manager import (
     AccountLockManager,
@@ -707,15 +713,29 @@ class WebAppServer:
         app.router.add_get("/ws", self.handle_ws)
         return app
 
-    async def start(self, host: str = "0.0.0.0", port: Optional[int] = None) -> None:
-        listen_port = port or int(os.environ.get("PORT", "8080"))
+    async def start(
+        self, host: Optional[str] = None, port: Optional[int] = None
+    ) -> None:
+        raw_port = (os.environ.get("PORT") or "").strip()
+        listen_port = port or (int(raw_port) if raw_port.isdigit() else 8080)
         self.pool.start()
         app = self._build_app()
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
-        self._site = web.TCPSite(self._runner, host, listen_port)
-        await self._site.start()
-        logger.info("Mini App HTTP/WS server listening on %s:%s", host, listen_port)
+        try:
+            self._site = web.TCPSite(self._runner, host, listen_port)
+            await self._site.start()
+            bound = host if host is not None else "dual-stack (:: + 0.0.0.0)"
+        except OSError:
+            self._site = web.TCPSite(self._runner, "0.0.0.0", listen_port)
+            await self._site.start()
+            bound = "0.0.0.0"
+        logger.info(
+            "Mini App HTTP/WS server listening on %s:%s (PORT env=%r)",
+            bound,
+            listen_port,
+            raw_port or None,
+        )
 
     async def stop(self) -> None:
         await self.pool.stop()
@@ -781,7 +801,6 @@ class WebAppServer:
             WEBAPP_HTML_PATH,
             headers={
                 "Cache-Control": "no-store, no-cache, must-revalidate",
-                "X-Frame-Options": "ALLOWALL",
             },
         )
 
@@ -1306,6 +1325,11 @@ class WebAppServer:
             emoji = str(body.get("emoji") or "").strip()
         except Exception:
             return web.json_response({"ok": False, "error": "Некорректные параметры."}, status=400)
+        if SendReactionRequest is None or ReactionEmoji is None:
+            return web.json_response(
+                {"ok": False, "error": "Реакции не поддерживаются текущей версией Telethon."},
+                status=400,
+            )
         try:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.rpc_lock:
