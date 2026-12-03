@@ -649,18 +649,6 @@
     }
     .switch-btn.on::after { transform: translateX(20px); }
 
-    .ios-lock-badge {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 10px 12px;
-      border-radius: 14px;
-      background: linear-gradient(135deg, rgba(14, 165, 233, 0.16), rgba(56, 189, 248, 0.05));
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      color: var(--text);
-      font-size: 12.5px;
-      line-height: 1.35;
-    }
     .country-chip {
       display: inline-flex;
       align-items: center;
@@ -1185,6 +1173,16 @@
       background: rgba(14, 165, 233, 0.22);
       border: 1px solid rgba(56, 189, 248, 0.42);
     }
+    .ticket-thread.user-view .t-msg.user {
+      align-self: flex-end;
+      background: rgba(14, 165, 233, 0.22);
+      border: 1px solid rgba(56, 189, 248, 0.42);
+    }
+    .ticket-thread.user-view .t-msg.admin {
+      align-self: flex-start;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
     .t-msg-meta { font-size: 10.5px; color: var(--text-sec); margin-top: 4px; }
 
     .status-note { text-align: center; padding: 24px 12px; color: var(--text-sec); font-size: 13px; }
@@ -1472,12 +1470,12 @@
         accounts: [],
         activeAccountId: null,
         mainTab: "chats", // chats | account | admin
-        accountSub: "hub", // hub | register | add | profile | privacy | password | email | sessions | ids | warmup | clear | export | proxy
+        accountSub: "hub", // hub | add | support | profile | privacy | password | email | sessions | ids | warmup | clear | export | proxy
         addMethod: "phone", // phone | qr | files
-        regFlow: null,
         addPhoneFlow: null,
         qrFlow: null,
         qrPollTimer: null,
+        supportPollTimer: null,
         adminSub: "overview", // overview | licenses | tickets | proxies | database
         adminTicketFilter: "open",
         adminSelectedTicketId: null,
@@ -1599,9 +1597,11 @@
         trash: () => makeSvg([{ d: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" }], 18),
         hash: () => makeSvg([{ d: "M9 4L7 20M17 4l-2 16M4 9h17M3 15h17" }], 18),
         plus: () => makeSvg([{ d: "M12 5v14M5 12h14" }], 18),
-        smartphone: () => makeSvg([
-          { tag: "rect", x: 6, y: 2, width: 12, height: 20, rx: 3 },
-          { d: "M10 18h4" },
+        support: () => makeSvg([
+          { d: "M4 13v-2a8 8 0 0 1 16 0v2" },
+          { tag: "rect", x: 3, y: 12, width: 3.5, height: 6, rx: 1.5 },
+          { tag: "rect", x: 17.5, y: 12, width: 3.5, height: 6, rx: 1.5 },
+          { d: "M20 18a3 3 0 0 1-3 3h-3" },
         ], 18),
       };
 
@@ -1868,16 +1868,27 @@
         }
       }
 
+      function stopSupportPolling() {
+        if (state.supportPollTimer) {
+          clearInterval(state.supportPollTimer);
+          state.supportPollTimer = null;
+        }
+      }
+
       function openAccountAction(sub) {
         closeAllModals();
         stopQrPolling();
+        stopSupportPolling();
         state.accountSub = sub;
         switchMainTab("account");
       }
 
       function switchMainTab(tabId) {
         if (tabId === "admin" && state.isOwner !== true) return;
-        if (tabId !== "account") stopQrPolling();
+        if (tabId !== "account") {
+          stopQrPolling();
+          stopSupportPolling();
+        }
         state.mainTab = tabId;
         el("tabChats").classList.toggle("active", tabId === "chats");
         el("tabAccount").classList.toggle("active", tabId === "account");
@@ -1919,19 +1930,19 @@
         addQuickBtn.className = "btn-glass primary sm";
         addQuickBtn.textContent = "＋ Добавить аккаунт";
         addQuickBtn.addEventListener("click", () => openAccountAction("add"));
-        const regQuickBtn = document.createElement("button");
-        regQuickBtn.type = "button";
-        regQuickBtn.className = "btn-glass sm";
-        regQuickBtn.textContent = "📱 Регистрация (iOS)";
-        regQuickBtn.addEventListener("click", () => openAccountAction("register"));
+        const supQuickBtn = document.createElement("button");
+        supQuickBtn.type = "button";
+        supQuickBtn.className = "btn-glass sm";
+        supQuickBtn.textContent = "💬 Поддержка";
+        supQuickBtn.addEventListener("click", () => openAccountAction("support"));
         quickBar.appendChild(addQuickBtn);
-        quickBar.appendChild(regQuickBtn);
+        quickBar.appendChild(supQuickBtn);
         list.appendChild(quickBar);
 
         if (!state.accounts.length) {
           const empty = document.createElement("div");
           empty.className = "status-note";
-          empty.textContent = "В боте пока нет добавленных аккаунтов. Зарегистрируйте на iOS или добавьте существующий.";
+          empty.textContent = "В боте пока нет добавленных аккаунтов. Добавьте существующий или обратитесь в поддержку.";
           list.appendChild(empty);
           return;
         }
@@ -2079,7 +2090,7 @@
         if (!state.activeAccountId) {
           const note = document.createElement("div");
           note.className = "status-note";
-          note.textContent = "Нет доступных аккаунтов. Зарегистрируйте (iOS) или добавьте аккаунт:";
+          note.textContent = "Нет доступных аккаунтов. Добавьте аккаунт или напишите в поддержку:";
           container.appendChild(note);
           const acts = document.createElement("div");
           acts.style.display = "flex";
@@ -2090,11 +2101,11 @@
           bAdd.type = "button"; bAdd.className = "btn-glass primary";
           bAdd.textContent = "＋ Добавить аккаунт";
           bAdd.addEventListener("click", () => openAccountAction("add"));
-          const bReg = document.createElement("button");
-          bReg.type = "button"; bReg.className = "btn-glass";
-          bReg.textContent = "📱 Регистрация (только iOS)";
-          bReg.addEventListener("click", () => openAccountAction("register"));
-          acts.appendChild(bAdd); acts.appendChild(bReg);
+          const bSup = document.createElement("button");
+          bSup.type = "button"; bSup.className = "btn-glass";
+          bSup.textContent = "💬 Обратиться в поддержку";
+          bSup.addEventListener("click", () => openAccountAction("support"));
+          acts.appendChild(bAdd); acts.appendChild(bSup);
           container.appendChild(acts);
           return;
         }
@@ -3333,7 +3344,7 @@
             const n = document.createElement("div");
             n.className = "info-row";
             n.textContent = allowAutoCountry
-              ? "⚠️ Без прокси: запрос пойдёт с IP сервера. Для регистрации лучше использовать прокси страны номера."
+              ? "⚠️ Без прокси: запрос пойдёт с IP сервера. Для входа лучше использовать прокси страны номера."
               : "Подключение напрямую с IP сервера без прокси.";
             bodyBox.appendChild(n);
             return;
@@ -3537,23 +3548,24 @@
 
         const goSub = (sub) => {
           if (state.accountSub === "add" && sub !== "add") stopQrPolling();
+          if (state.accountSub === "support" && sub !== "support") stopSupportPolling();
           state.accountSub = sub;
           state.emailAwaitingConfirm = false;
           updateBackButton();
           renderAccountTab();
         };
 
-        if ((!accId || !acc) && state.accountSub !== "register" && state.accountSub !== "add") {
+        if ((!accId || !acc) && state.accountSub !== "add" && state.accountSub !== "support") {
           const n = document.createElement("div");
           n.className = "status-note";
-          n.textContent = "Аккаунтов пока нет. Зарегистрируйте новый на iOS или добавьте существующий.";
+          n.textContent = "Аккаунтов пока нет. Добавьте аккаунт или обратитесь в поддержку.";
           root.appendChild(n);
 
           const g0 = document.createElement("div");
           g0.className = "lg-tile-grid";
           const startTiles = [
-            { sub: "register", ico: ICONS.smartphone, title: "Регистрация (iOS)", subTxt: "Новый аккаунт только через iOS + прокси страны", cyan: true },
-            { sub: "add", ico: ICONS.plus, title: "Добавить аккаунт", subTxt: "Телефон, QR-код, .session/.json или TData" },
+            { sub: "add", ico: ICONS.plus, title: "Добавить аккаунт", subTxt: "Телефон, QR-код, .session/.json или TData", cyan: true },
+            { sub: "support", ico: ICONS.support, title: "Поддержка", subTxt: "Чат с администратором и тикеты" },
           ];
           for (const t of startTiles) {
             const btn = document.createElement("button");
@@ -3609,15 +3621,15 @@
 
           const sec0 = document.createElement("div");
           sec0.className = "lg-section-title";
-          sec0.textContent = "Регистрация и добавление";
+          sec0.textContent = "Подключение и поддержка";
           root.appendChild(sec0);
 
           const g0 = document.createElement("div");
           g0.className = "lg-tile-grid";
           g0.style.marginBottom = "14px";
           const onboardingTiles = [
-            { sub: "register", ico: ICONS.smartphone, title: "Регистрация (iOS)", subTxt: "Только iOS • прокси страны номера", cyan: true },
-            { sub: "add", ico: ICONS.plus, title: "Добавить аккаунт", subTxt: "Номер, QR-код, .session / TData" },
+            { sub: "add", ico: ICONS.plus, title: "Добавить аккаунт", subTxt: "Номер, QR-код, .session / TData", cyan: true },
+            { sub: "support", ico: ICONS.support, title: "Поддержка", subTxt: "Обращение к администратору и тикеты" },
           ];
           for (const t of onboardingTiles) {
             const btn = document.createElement("button");
@@ -3695,8 +3707,8 @@
         }
 
         const subTitles = {
-          register: "Регистрация (только iOS)",
           add: "Добавить аккаунт",
+          support: "Обращение в поддержку",
           profile: "Профиль",
           privacy: "Настройки приватности",
           password: "Пароль (2FA)",
@@ -3717,205 +3729,172 @@
         panel.style.gap = "10px";
         root.appendChild(panel);
 
-        if (state.accountSub === "register") {
-          const iosBadge = document.createElement("div");
-          iosBadge.className = "ios-lock-badge";
-          iosBadge.appendChild(ICONS.smartphone());
-          const iosTxt = document.createElement("div");
-          iosTxt.textContent = "Регистрация строго через iOS (Apple iPhone • lang_pack: ios). Подберите или вставьте прокси страны вашего номера.";
-          iosBadge.appendChild(iosTxt);
-          panel.appendChild(iosBadge);
+        if (state.accountSub === "support") {
+          stopSupportPolling();
+          const hint = document.createElement("div");
+          hint.className = "info-row";
+          hint.textContent = "Если возник вопрос или нужна помощь — напишите сюда. Ответ поддержки появится прямо в этом окне и придёт в бота.";
 
-          const rf = state.regFlow;
-          if (!rf) {
-            const pLbl = document.createElement("label"); pLbl.className = "field-lbl";
-            pLbl.textContent = "Номер телефона для регистрации";
-            const pInp = document.createElement("input");
-            pInp.type = "tel";
-            pInp.className = "field-inp";
-            pInp.placeholder = "+79991234567 или +4915123456789";
+          const statusCard = document.createElement("div");
+          statusCard.className = "rule-card";
+          const statusRow = document.createElement("div");
+          statusRow.className = "rule-head";
+          const statusTxt = document.createElement("div");
+          statusTxt.className = "rule-title";
+          statusTxt.textContent = "Загружаю статус обращения...";
+          const ctrlRow = document.createElement("div");
+          ctrlRow.style.display = "flex";
+          ctrlRow.style.gap = "6px";
+          const refBtn = document.createElement("button");
+          refBtn.type = "button";
+          refBtn.className = "btn-glass sm";
+          refBtn.textContent = "↻ Обновить";
+          const closeTicketBtn = document.createElement("button");
+          closeTicketBtn.type = "button";
+          closeTicketBtn.className = "btn-glass danger sm";
+          closeTicketBtn.textContent = "🔒 Закрыть тикет";
+          closeTicketBtn.style.display = "none";
+          ctrlRow.appendChild(refBtn);
+          ctrlRow.appendChild(closeTicketBtn);
+          statusRow.appendChild(statusTxt);
+          statusRow.appendChild(ctrlRow);
+          statusCard.appendChild(statusRow);
 
-            const fnLbl = document.createElement("label"); fnLbl.className = "field-lbl";
-            fnLbl.textContent = "Имя (обязательно)";
-            const fnInp = document.createElement("input");
-            fnInp.className = "field-inp";
-            fnInp.maxLength = 64;
-            fnInp.placeholder = "Например: Alex";
+          const thread = document.createElement("div");
+          thread.className = "ticket-thread user-view";
+          thread.style.maxHeight = "320px";
 
-            const lnLbl = document.createElement("label"); lnLbl.className = "field-lbl";
-            lnLbl.textContent = "Фамилия (необязательно)";
-            const lnInp = document.createElement("input");
-            lnInp.className = "field-inp";
-            lnInp.maxLength = 64;
-            lnInp.placeholder = "Необязательно";
+          const msgLbl = document.createElement("label");
+          msgLbl.className = "field-lbl";
+          msgLbl.textContent = "Сообщение в поддержку";
+          const msgInp = document.createElement("textarea");
+          msgInp.className = "field-area";
+          msgInp.maxLength = 2000;
+          msgInp.placeholder = "Опишите ваш вопрос, проблему с аккаунтом или лицензией...";
 
-            const proxyPicker = buildFlowProxyPicker({
-              allowAutoCountry: true,
-              defaultMode: "auto_country",
-              title: "Прокси страны номера",
-            });
-            pInp.addEventListener("input", () => proxyPicker.refreshForPhone(pInp.value));
+          const sendBtn = document.createElement("button");
+          sendBtn.type = "button";
+          sendBtn.className = "btn-glass primary";
+          sendBtn.textContent = "💬 Отправить в поддержку";
 
-            const sendBtn = document.createElement("button");
-            sendBtn.type = "button";
-            sendBtn.className = "btn-glass primary";
-            sendBtn.textContent = "📲 Отправить код регистрации (iOS)";
-            sendBtn.addEventListener("click", async () => {
-              const phone = pInp.value.trim();
-              const fn = fnInp.value.trim();
-              if (!phone) return showToast("Введите номер телефона");
-              if (!fn) return showToast("Укажите имя для нового аккаунта");
-              const pCfg = proxyPicker.getPayload();
-              sendBtn.disabled = true;
-              sendBtn.textContent = "Подключаю прокси и iOS...";
-              try {
-                const res = await apiFetch("/api/accounts/register/send_code", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify(Object.assign({
-                    phone,
-                    first_name: fn,
-                    last_name: lnInp.value.trim(),
-                  }, pCfg)),
-                });
-                state.regFlow = Object.assign({}, res, { first_name: fn, last_name: lnInp.value.trim(), needs2FA: false });
-                showToast("Код отправлен через iOS!");
-                renderAccountTab();
-              } catch (err) {
-                showToast(err.message);
-              } finally {
-                sendBtn.disabled = false;
-                sendBtn.textContent = "📲 Отправить код регистрации (iOS)";
+          panel.appendChild(hint);
+          panel.appendChild(statusCard);
+          panel.appendChild(thread);
+          panel.appendChild(msgLbl);
+          panel.appendChild(msgInp);
+          panel.appendChild(sendBtn);
+
+          let lastSig = "";
+          const renderTicket = (ticket) => {
+            const sig = ticket ? (String(ticket.id) + ":" + String(ticket.status) + ":" + String((ticket.messages || []).length) + ":" + String(ticket.updated_at || "")) : "none";
+            if (sig === lastSig) return;
+            lastSig = sig;
+
+            thread.textContent = "";
+            if (!ticket) {
+              statusTxt.textContent = "Нет открытого обращения";
+              closeTicketBtn.style.display = "none";
+              const emp = document.createElement("div");
+              emp.className = "status-note";
+              emp.style.padding = "14px 8px";
+              emp.textContent = "Активных тикетов пока нет. Отправьте первое сообщение ниже — тикет откроется автоматически.";
+              thread.appendChild(emp);
+              return;
+            }
+
+            statusTxt.textContent = "Тикет #" + ticket.id + " • " + (ticket.status === "open" ? "🟢 Открыт" : "⚪ Закрыт");
+            closeTicketBtn.style.display = ticket.status === "open" ? "" : "none";
+
+            const msgs = ticket.messages || [];
+            if (!msgs.length) {
+              const emp = document.createElement("div");
+              emp.className = "status-note";
+              emp.style.padding = "14px 8px";
+              emp.textContent = "Сообщений пока нет.";
+              thread.appendChild(emp);
+            } else {
+              for (const m of msgs) {
+                const isAdm = m.sender === "admin";
+                const box = document.createElement("div");
+                box.className = "t-msg " + (isAdm ? "admin" : "user");
+                const tx = document.createElement("div");
+                tx.textContent = m.text || "";
+                const mt = document.createElement("div");
+                mt.className = "t-msg-meta";
+                const tStr = formatTime(m.created_at || m.ts);
+                mt.textContent = (isAdm ? "Поддержка" : "Вы") + (tStr ? " • " + tStr : "");
+                box.appendChild(tx);
+                box.appendChild(mt);
+                thread.appendChild(box);
               }
-            });
-
-            panel.appendChild(pLbl); panel.appendChild(pInp);
-            panel.appendChild(fnLbl); panel.appendChild(fnInp);
-            panel.appendChild(lnLbl); panel.appendChild(lnInp);
-            panel.appendChild(proxyPicker.element);
-            panel.appendChild(sendBtn);
-            return;
-          }
-
-          // Шаг 2 регистрации: ввод кода / 2FA
-          const metaCard = document.createElement("div");
-          metaCard.className = "rule-card";
-          const mkMetaLine = (k, v) => {
-            const row = document.createElement("div");
-            row.className = "rule-head";
-            const kl = document.createElement("span"); kl.style.fontSize = "12px"; kl.style.color = "var(--text-sec)"; kl.textContent = k;
-            const vl = document.createElement("span"); vl.style.fontSize = "12.5px"; vl.style.fontWeight = "600"; vl.textContent = v;
-            row.appendChild(kl); row.appendChild(vl);
-            metaCard.appendChild(row);
+              thread.scrollTop = thread.scrollHeight;
+            }
           };
-          mkMetaLine("Номер", rf.phone_badge || rf.phone);
-          mkMetaLine("Устройство", rf.device_label || "Apple iPhone (iOS)");
-          mkMetaLine("Прокси", (rf.proxy_geo ? rf.proxy_geo + " · " : "") + (rf.proxy_display || "Без прокси"));
-          mkMetaLine("Способ доставки", rf.delivery || "SMS / Telegram");
-          panel.appendChild(metaCard);
 
-          if (rf.needs2FA) {
-            const pwdLbl = document.createElement("label"); pwdLbl.className = "field-lbl";
-            pwdLbl.textContent = "Облачный пароль (2FA)";
-            const pwdInp = document.createElement("input");
-            pwdInp.type = "password"; pwdInp.className = "field-inp";
-            pwdInp.placeholder = "Введите облачный пароль";
-            const ok2fa = document.createElement("button");
-            ok2fa.type = "button"; ok2fa.className = "btn-glass primary";
-            ok2fa.textContent = "🔐 Войти с 2FA";
-            ok2fa.addEventListener("click", async () => {
-              const pwd = pwdInp.value;
-              if (!pwd) return showToast("Введите пароль 2FA");
-              ok2fa.disabled = true;
-              try {
-                const res = await apiFetch("/api/accounts/add/verify_2fa", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ flow_id: rf.flow_id, password: pwd }),
-                });
-                state.regFlow = null;
-                state.accountSub = "hub";
-                await refreshAccountsList();
-                if (res.account && res.account.account_id) await selectAccount(res.account.account_id);
-                showToast("Аккаунт добавлен!");
-              } catch (err) { showToast(err.message); }
-              finally { ok2fa.disabled = false; }
-            });
-            panel.appendChild(pwdLbl); panel.appendChild(pwdInp); panel.appendChild(ok2fa);
-          } else {
-            const cLbl = document.createElement("label"); cLbl.className = "field-lbl";
-            cLbl.textContent = "Код подтверждения (SMS или звонок)";
-            const cInp = document.createElement("input");
-            cInp.className = "field-inp";
-            cInp.placeholder = "Например: 12345";
-            cInp.inputMode = "numeric";
+          const loadTicket = async (silent) => {
+            try {
+              const res = await apiFetch("/api/support/ticket");
+              if (state.mainTab !== "account" || state.accountSub !== "support") return;
+              renderTicket(res.ticket || null);
+            } catch (err) {
+              if (!silent) showToast(err.message);
+            }
+          };
 
-            const verBtn = document.createElement("button");
-            verBtn.type = "button"; verBtn.className = "btn-glass primary";
-            verBtn.textContent = "✅ Подтвердить и создать аккаунт";
-            verBtn.addEventListener("click", async () => {
-              const code = cInp.value.trim();
-              if (!code) return showToast("Введите код подтверждения");
-              verBtn.disabled = true;
-              verBtn.textContent = "Регистрирую на iOS...";
+          refBtn.addEventListener("click", async () => {
+            refBtn.disabled = true;
+            await loadTicket(false);
+            refBtn.disabled = false;
+          });
+
+          closeTicketBtn.addEventListener("click", () => {
+            openConfirm("Закрыть текущее обращение в поддержку?", "Закрыть тикет", async () => {
+              closeTicketBtn.disabled = true;
               try {
-                const res = await apiFetch("/api/accounts/register/verify", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    flow_id: rf.flow_id,
-                    code,
-                    first_name: rf.first_name,
-                    last_name: rf.last_name,
-                  }),
-                });
-                if (res.status === "2fa_required") {
-                  state.regFlow.needs2FA = true;
-                  showToast(res.message || "Требуется облачный пароль 2FA");
-                  renderAccountTab();
-                  return;
-                }
-                state.regFlow = null;
-                state.accountSub = "hub";
-                await refreshAccountsList();
-                if (res.account && res.account.account_id) await selectAccount(res.account.account_id);
-                showToast(res.signed_up_new ? "Новый iOS-аккаунт зарегистрирован!" : "Выполнен вход через iOS!");
+                await apiFetch("/api/support/close", { method: "POST" });
+                lastSig = "";
+                renderTicket(null);
+                showToast("Тикет закрыт");
               } catch (err) {
                 showToast(err.message);
               } finally {
-                verBtn.disabled = false;
-                verBtn.textContent = "✅ Подтвердить и создать аккаунт";
+                closeTicketBtn.disabled = false;
               }
             });
+          });
 
-            const rowBtns = document.createElement("div");
-            rowBtns.className = "lg-tile-grid";
-            const resBtn = document.createElement("button");
-            resBtn.type = "button"; resBtn.className = "btn-glass sm";
-            resBtn.textContent = "↻ Переотправить код";
-            resBtn.addEventListener("click", async () => {
-              resBtn.disabled = true;
-              try {
-                const rr = await apiFetch("/api/accounts/register/resend", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ flow_id: rf.flow_id }),
-                });
-                state.regFlow.delivery = rr.delivery || state.regFlow.delivery;
-                showToast("Код запрошен повторно: " + (rr.delivery || "OK"));
-                renderAccountTab();
-              } catch (err) { showToast(err.message); }
-              finally { resBtn.disabled = false; }
-            });
-            const resetBtn = document.createElement("button");
-            resetBtn.type = "button"; resetBtn.className = "btn-glass danger sm";
-            resetBtn.textContent = "🌐 Сменить номер / прокси";
-            resetBtn.addEventListener("click", () => {
-              state.regFlow = null;
-              renderAccountTab();
-            });
-            rowBtns.appendChild(resBtn); rowBtns.appendChild(resetBtn);
-            panel.appendChild(cLbl); panel.appendChild(cInp); panel.appendChild(verBtn); panel.appendChild(rowBtns);
+          sendBtn.addEventListener("click", async () => {
+            const text = msgInp.value.trim();
+            if (!text) return showToast("Введите текст обращения");
+            sendBtn.disabled = true;
+            sendBtn.textContent = "Отправляю...";
+            try {
+              const res = await apiFetch("/api/support/message", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text }),
+              });
+              msgInp.value = "";
+              lastSig = "";
+              renderTicket(res.ticket || null);
+              showToast(res.created && res.ticket ? ("Обращение #" + res.ticket.id + " создано") : "Сообщение отправлено в поддержку");
+            } catch (err) {
+              showToast(err.message);
+            } finally {
+              sendBtn.disabled = false;
+              sendBtn.textContent = "💬 Отправить в поддержку";
+            }
+          });
+
+          await loadTicket(false);
+          if (state.mainTab === "account" && state.accountSub === "support") {
+            state.supportPollTimer = setInterval(() => {
+              if (state.mainTab !== "account" || state.accountSub !== "support") {
+                stopSupportPolling();
+                return;
+              }
+              loadTicket(true);
+            }, 8000);
           }
           return;
         }
@@ -5266,7 +5245,8 @@
                 msgBox.className = "t-msg " + (m.sender === "admin" ? "admin" : "user");
                 const tx = document.createElement("div"); tx.textContent = m.text;
                 const mt = document.createElement("div"); mt.className = "t-msg-meta";
-                mt.textContent = (m.sender === "admin" ? "Вы (Админ)" : "Пользователь") + " • " + formatTime(m.ts);
+                const tStr = formatTime(m.created_at || m.ts);
+                mt.textContent = (m.sender === "admin" ? "Вы (Админ)" : "Пользователь") + (tStr ? " • " + tStr : "");
                 msgBox.appendChild(tx); msgBox.appendChild(mt); thread.appendChild(msgBox);
               }
               panel.appendChild(thread);
@@ -5649,6 +5629,7 @@
               updateBackButton();
             } else if (state.mainTab === "account" && state.accountSub !== "hub") {
               stopQrPolling();
+              stopSupportPolling();
               state.accountSub = "hub";
               updateBackButton();
               renderAccountTab();
