@@ -1010,6 +1010,13 @@
     }
     .search-hit:hover { background: rgba(56, 189, 248, 0.14); }
 
+    .messages-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
     .messages-scroll {
       flex: 1;
       overflow-y: auto;
@@ -1018,6 +1025,46 @@
       flex-direction: column;
       gap: 6px;
     }
+    .scroll-bottom-btn {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      z-index: 15;
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      background: rgba(15, 23, 34, 0.9);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(18px);
+      color: #f8fafc;
+      font-size: 18px;
+      font-weight: 700;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .scroll-bottom-btn.visible { display: inline-flex; }
+    .scroll-bottom-btn:active { transform: scale(0.92); }
+    .scroll-bottom-badge {
+      position: absolute;
+      top: -6px;
+      right: -4px;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--accent-strong);
+      color: #fff;
+      font-size: 10.5px;
+      font-weight: 700;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    .scroll-bottom-badge.visible { display: inline-flex; }
     .date-divider, .service-row {
       align-self: center;
       margin: 6px 0;
@@ -1030,7 +1077,10 @@
     }
     .msg-row { display: flex; justify-content: flex-start; }
     .msg-row.out { justify-content: flex-end; }
-    .msg-row.flash .bubble { box-shadow: 0 0 0 2px var(--accent); }
+    .msg-row.flash .bubble {
+      box-shadow: 0 0 0 2px var(--accent), 0 0 22px rgba(56, 189, 248, 0.38);
+      transition: box-shadow 0.25s ease;
+    }
     .bubble {
       max-width: min(82%, 520px);
       padding: 8px 11px 6px;
@@ -1047,14 +1097,19 @@
     .sender-name { font-size: 12px; font-weight: 650; color: var(--accent); margin-bottom: 2px; }
     .fwd-label { font-size: 11.5px; color: #7dd3fc; margin-bottom: 3px; }
     .reply-quote {
-      border-left: 2.5px solid var(--accent);
-      padding: 3px 8px;
+      border-left: 3px solid var(--accent);
+      padding: 4px 9px;
       margin-bottom: 5px;
-      border-radius: 6px;
-      background: rgba(0, 0, 0, 0.28);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      cursor: pointer;
+      transition: background 0.15s ease;
     }
-    .reply-quote-sender { font-size: 11px; font-weight: 600; color: var(--accent); }
-    .reply-quote-text { font-size: 12px; color: var(--text-sec); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .reply-quote:hover { background: rgba(56, 189, 248, 0.14); }
+    .reply-quote.deleted { border-left-color: rgba(148, 163, 184, 0.45); }
+    .reply-quote.deleted .reply-quote-text { font-style: italic; opacity: 0.75; }
+    .reply-quote-sender { font-size: 11.5px; font-weight: 700; color: #7dd3fc; line-height: 1.25; margin-bottom: 1px; }
+    .reply-quote-text { font-size: 12px; color: rgba(241, 245, 249, 0.85); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
     .msg-text { font-size: 14px; white-space: pre-wrap; word-break: break-word; }
     .msg-media { margin-bottom: 4px; }
     .msg-img { max-width: 100%; max-height: 290px; border-radius: 12px; display: block; cursor: zoom-in; }
@@ -1485,11 +1540,16 @@
               </div>
               <div class="inchat-search-results" id="inChatSearchResults"></div>
 
-              <div class="messages-scroll" id="messagesScroll"></div>
+              <div class="messages-stage">
+                <div class="messages-scroll" id="messagesScroll"></div>
+                <button type="button" class="scroll-bottom-btn" id="scrollBottomBtn" title="К последним сообщениям">
+                  ↓<span class="scroll-bottom-badge" id="scrollBottomBadge"></span>
+                </button>
+              </div>
 
               <div class="composer-banners">
                 <div class="c-banner" id="replyBanner">
-                  <span id="replyBannerText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+                  <span id="replyBannerText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer"></span>
                   <button type="button" id="cancelReplyBtn">✕</button>
                 </div>
                 <div class="c-banner" id="editBanner">
@@ -1692,7 +1752,11 @@
         activePeerInfo: null,
         messages: [],
         hasMore: false,
+        hasNewer: false,
         loadingMore: false,
+        chatOpenSeq: 0,
+        lastRenderedChatSig: "",
+        pendingScrollUnread: 0,
         meId: null,
         replyTo: null,
         editMsg: null,
@@ -2017,8 +2081,118 @@
         return chip;
       }
 
+      function _badgesStorageKey() {
+        const uid = state.user && state.user.id ? String(state.user.id) : "default";
+        return "tgmgr_acc_badges_v1_" + uid;
+      }
+
+      function _normBadgePhone(phone) {
+        return String(phone || "").replace(/\D+/g, "");
+      }
+
+      function loadLocalBadges() {
+        try {
+          const raw = localStorage.getItem(_badgesStorageKey());
+          if (!raw) return { byId: {}, byPhone: {} };
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== "object") return { byId: {}, byPhone: {} };
+          return {
+            byId: parsed.byId && typeof parsed.byId === "object" ? parsed.byId : {},
+            byPhone: parsed.byPhone && typeof parsed.byPhone === "object" ? parsed.byPhone : {},
+          };
+        } catch (_) {
+          return { byId: {}, byPhone: {} };
+        }
+      }
+
+      function writeLocalBadges(store) {
+        try {
+          localStorage.setItem(_badgesStorageKey(), JSON.stringify(store));
+        } catch (_) {}
+      }
+
+      function saveLocalBadge(accId, phone, label, color, deleted) {
+        const store = loadLocalBadges();
+        const cleanLabel = String(label || "").trim().replace(/^#+/, "").slice(0, 8);
+        const cleanColor = cleanLabel ? (normalizeTagColor(color) || "#38bdf8") : "";
+        const rec = {
+          label: cleanLabel,
+          color: cleanColor,
+          deleted: !!deleted || !cleanLabel,
+          updated_at: Date.now(),
+        };
+        const aid = String(accId || "").trim();
+        if (aid) store.byId[aid] = rec;
+        const ph = _normBadgePhone(phone);
+        if (ph) store.byPhone[ph] = rec;
+        writeLocalBadges(store);
+      }
+
+      async function syncAccountBadgesWithServer(accounts) {
+        if (!Array.isArray(accounts) || !accounts.length) return;
+        const store = loadLocalBadges();
+        const toPush = [];
+        let storeChanged = false;
+        for (const a of accounts) {
+          const aid = String(a.account_id || "").trim();
+          const ph = _normBadgePhone(a.phone);
+          const srvLabel = String(a.tag_label || "").trim().slice(0, 8);
+          const srvColor = normalizeTagColor(a.tag_color) || "";
+          if (srvLabel) {
+            const cur = (aid && store.byId[aid]) || (ph && store.byPhone[ph]) || null;
+            if (!cur || cur.deleted || cur.label !== srvLabel || cur.color !== (srvColor || "#38bdf8")) {
+              const rec = {
+                label: srvLabel,
+                color: srvColor || "#38bdf8",
+                deleted: false,
+                updated_at: Date.now(),
+              };
+              if (aid) store.byId[aid] = rec;
+              if (ph) store.byPhone[ph] = rec;
+              storeChanged = true;
+            }
+          } else if (a.tag_deleted) {
+            const rec = { label: "", color: "", deleted: true, updated_at: Date.now() };
+            if (aid) store.byId[aid] = rec;
+            if (ph) store.byPhone[ph] = rec;
+            storeChanged = true;
+          } else {
+            const saved = (aid && store.byId[aid]) || (ph && store.byPhone[ph]) || null;
+            if (saved && !saved.deleted && saved.label) {
+              const cLbl = String(saved.label).trim().slice(0, 8);
+              const cCol = normalizeTagColor(saved.color) || "#38bdf8";
+              a.tag_label = cLbl;
+              a.tag_color = cCol;
+              toPush.push({
+                account_id: aid,
+                phone: a.phone || "",
+                label: cLbl,
+                color: cCol,
+              });
+            }
+          }
+        }
+        if (storeChanged) writeLocalBadges(store);
+        if (toPush.length && state.token) {
+          try {
+            const res = await apiFetch("/api/accounts/badges/sync", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ badges: toPush }),
+            });
+            if (res && Array.isArray(res.accounts)) {
+              state.accounts = res.accounts;
+              renderHeaderAndCapsules();
+              if (el("accModal").classList.contains("visible")) renderAccountModal();
+              if (state.mainTab === "account" && state.accountSub === "hub") renderAccountTab();
+            }
+          } catch (_) {}
+        }
+      }
+
       async function apiFetch(path, options) {
         const opts = Object.assign({}, options || {});
+        if (!opts.cache) opts.cache = "no-store";
         const headers = Object.assign({}, opts.headers || {});
         if (state.token) headers["Authorization"] = "Bearer " + state.token;
         else if (tg && tg.initData) headers["X-Telegram-Init-Data"] = tg.initData;
@@ -2109,7 +2283,7 @@
         el("roleAccCounter").textContent = "Аккаунтов: " + state.accounts.length + licLimit;
 
         const acc = state.accounts.find((a) => a.account_id === state.activeAccountId);
-        const accCapBtn = el("accountCapsuleBtn");
+        const accCapBtn = el("accSwitchBtn");
         if (!acc) {
           el("roleSubText").textContent = state.user && state.user.username ? "@" + state.user.username : "Нет активных аккаунтов";
           el("activeAccName").textContent = "Нет аккаунта";
@@ -2315,6 +2489,7 @@
         try {
           const res = await apiFetch("/api/accounts");
           state.accounts = res.accounts || [];
+          syncAccountBadgesWithServer(state.accounts);
           if (res.license) state.license = res.license;
           if ("announcement" in res) state.announcement = res.announcement || null;
           renderHeaderAndCapsules();
@@ -2599,7 +2774,8 @@
         try {
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(accSnap) +
-            "/dialogs?limit=50&filter=" + encodeURIComponent(fltSnap)
+            "/dialogs?limit=60&filter=" + encodeURIComponent(fltSnap) +
+            (forceRefresh ? "&refresh=1" : "")
           );
           state.dialogsCache.set(cKey, {
             dialogs: res.dialogs || [],
@@ -2620,6 +2796,7 @@
             renderBottomDock();
           }
           renderDialogs();
+          prefetchTopChats(accSnap);
         } catch (err) {
           if (!cached) {
             container.textContent = "";
@@ -2628,6 +2805,32 @@
             note.textContent = err.message || "Не удалось загрузить чаты";
             container.appendChild(note);
           }
+        }
+      }
+
+      async function prefetchTopChats(accSnap) {
+        if (!accSnap || state.activeAccountId !== accSnap) return;
+        const candidates = (state.allDialogsCache.length ? state.allDialogsCache : state.dialogs)
+          .filter((d) => !d.archived)
+          .slice(0, 3);
+        for (const d of candidates) {
+          if (state.activeAccountId !== accSnap) return;
+          const cKey = accSnap + ":" + d.peer_id;
+          const existing = state.chatCache.get(cKey);
+          if (existing && (Date.now() - existing.ts) < 25000) continue;
+          try {
+            const res = await apiFetch(
+              "/api/accounts/" + encodeURIComponent(accSnap) +
+              "/messages?peer_id=" + encodeURIComponent(d.peer_id) + "&limit=30&info=0"
+            );
+            state.chatCache.set(cKey, {
+              peer: res.peer || d,
+              messages: res.messages || [],
+              has_more: !!res.has_more,
+              ts: Date.now(),
+            });
+          } catch (_) {}
+          await new Promise((r) => setTimeout(r, 120));
         }
       }
 
@@ -2693,10 +2896,79 @@
         renderAvatar(el("chatHeadAvatar"), peer.peer_id, title, !!peer.is_self, !!peer.online);
       }
 
-      function renderMessages(preserveScroll) {
+      function computeChatSignature(messages, hasMore, loadingMore, hasNewer) {
+        const parts = [
+          String(state.activeAccountId || ""),
+          String(state.activePeerId || ""),
+          hasMore ? "1" : "0",
+          loadingMore ? "1" : "0",
+          hasNewer ? "1" : "0",
+        ];
+        for (const m of messages || []) {
+          const r = m.reply ? (m.reply.id + ":" + (m.reply.sender || "") + ":" + (m.reply.text || "")) : "";
+          const rx = (m.reactions || []).map((x) => x.emoji + x.count + (x.chosen ? "!" : "")).join(",");
+          parts.push(
+            m.id + "|" + (m.edited ? 1 : 0) + "|" + (m.pinned ? 1 : 0) + "|" +
+            (m.is_read ? 1 : 0) + "|" + (m.text || "") + "|" + r + "|" + rx
+          );
+        }
+        return parts.join("\n");
+      }
+
+      function enrichRepliesClientSide(messages) {
+        const byId = new Map();
+        for (const m of messages || []) byId.set(m.id, m);
+        const peerTitle = (state.activePeerInfo && state.activePeerInfo.title) || "";
+        for (const m of messages || []) {
+          if (!m.reply || !m.reply.id) continue;
+          const target = byId.get(m.reply.id);
+          if (!target) continue;
+          const needsText = !m.reply.text || m.reply.deleted || m.reply.text === "Ответ на сообщение" || m.reply.text === "Сообщение удалено";
+          const needsSender = !m.reply.sender;
+          if (needsText || needsSender) {
+            const mediaTxt = target.media ? (target.media.label || target.media.file_name || "Вложение") : "";
+            const fullTxt = (target.text || mediaTxt || "Сообщение").trim();
+            m.reply.text = fullTxt.length > 110 ? (fullTxt.slice(0, 107) + "...") : fullTxt;
+            if (!m.reply.sender) {
+              m.reply.sender = target.sender_name || (target.out ? "Вы" : peerTitle);
+            }
+            m.reply.deleted = false;
+          }
+        }
+      }
+
+      function updateScrollBottomBtn() {
+        const btn = el("scrollBottomBtn");
+        const badge = el("scrollBottomBadge");
         const box = el("messagesScroll");
-        const prevHeight = box.scrollHeight;
-        const prevTop = box.scrollTop;
+        if (!btn || !box) return;
+        const distFromBottom = box.scrollHeight - box.scrollTop - box.clientHeight;
+        const visible = state.messages.length > 0 && (distFromBottom > 220 || state.hasNewer);
+        btn.classList.toggle("visible", visible);
+        if (!visible) state.pendingScrollUnread = 0;
+        if (badge) {
+          if (state.pendingScrollUnread > 0 && visible) {
+            badge.textContent = state.pendingScrollUnread > 99 ? "99+" : String(state.pendingScrollUnread);
+            badge.classList.add("visible");
+          } else {
+            badge.classList.remove("visible");
+          }
+        }
+      }
+
+      function renderMessages(preserveScroll, opts) {
+        const box = el("messagesScroll");
+        const force = !!(opts && opts.force);
+        enrichRepliesClientSide(state.messages);
+        const sig = computeChatSignature(state.messages, state.hasMore, state.loadingMore, state.hasNewer);
+        if (!force && sig === state.lastRenderedChatSig && box.childElementCount > 0) {
+          if (!preserveScroll) box.scrollTop = box.scrollHeight;
+          updateScrollBottomBtn();
+          return;
+        }
+        state.lastRenderedChatSig = sig;
+
+        const prevDistFromBottom = box.scrollHeight - box.scrollTop;
         box.textContent = "";
 
         if (state.hasMore) {
@@ -2707,7 +2979,7 @@
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "btn-glass sm";
-          btn.textContent = state.loadingMore ? "Загрузка..." : "Загрузить предыдущие";
+          btn.textContent = state.loadingMore ? "Загрузка истории..." : "Загрузить предыдущие";
           btn.disabled = state.loadingMore;
           btn.addEventListener("click", loadOlderMessages);
           wrap.appendChild(btn);
@@ -2719,6 +2991,7 @@
           note.className = "status-note";
           note.textContent = "Сообщений пока нет.";
           box.appendChild(note);
+          updateScrollBottomBtn();
           return;
         }
 
@@ -2773,7 +3046,7 @@
           }
           if (m.reply) {
             const rq = document.createElement("div");
-            rq.className = "reply-quote";
+            rq.className = "reply-quote" + (m.reply.deleted ? " deleted" : "");
             if (m.reply.sender) {
               const rqs = document.createElement("div");
               rqs.className = "reply-quote-sender";
@@ -2784,7 +3057,12 @@
             rqt.className = "reply-quote-text";
             rqt.textContent = m.reply.text || "Сообщение";
             rq.appendChild(rqt);
-            rq.addEventListener("click", () => scrollToMessage(m.reply.id));
+            if (m.reply.id) {
+              rq.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                scrollToMessage(m.reply.id);
+              });
+            }
             bubble.appendChild(rq);
           }
 
@@ -2886,22 +3164,57 @@
           box.appendChild(row);
         }
 
-        if (preserveScroll) box.scrollTop = box.scrollHeight - prevHeight + prevTop;
+        if (preserveScroll) box.scrollTop = Math.max(0, box.scrollHeight - prevDistFromBottom);
         else box.scrollTop = box.scrollHeight;
+        updateScrollBottomBtn();
       }
 
-      function scrollToMessage(msgId) {
-        const target = el("messagesScroll").querySelector('[data-msg-id="' + msgId + '"]');
-        if (!target) return showToast("Сообщение выше — нажмите «Загрузить предыдущие»");
-        target.scrollIntoView({ behavior: "smooth", block: "center" });
-        target.classList.add("flash");
-        setTimeout(() => target.classList.remove("flash"), 1100);
+      async function scrollToMessage(msgId) {
+        if (!msgId) return;
+        const box = el("messagesScroll");
+        let target = box.querySelector('[data-msg-id="' + msgId + '"]');
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+          target.classList.add("flash");
+          setTimeout(() => target.classList.remove("flash"), 1400);
+          return;
+        }
+        if (!state.activeAccountId || !state.activePeerId) return;
+        const accSnap = state.activeAccountId;
+        const peerSnap = state.activePeerId;
+        showToast("Перехожу к сообщению...");
+        try {
+          const res = await apiFetch(
+            "/api/accounts/" + encodeURIComponent(accSnap) +
+            "/messages?peer_id=" + encodeURIComponent(peerSnap) +
+            "&around_id=" + encodeURIComponent(msgId) + "&limit=40"
+          );
+          if (state.activeAccountId !== accSnap || state.activePeerId !== peerSnap) return;
+          const fetched = res.messages || [];
+          if (!fetched.length) return showToast("Сообщение не найдено");
+          state.messages = fetched;
+          state.hasMore = !!res.has_more;
+          state.hasNewer = true;
+          state.lastRenderedChatSig = "";
+          renderMessages(false, { force: true });
+          target = box.querySelector('[data-msg-id="' + msgId + '"]');
+          if (!target) return showToast("Сообщение удалено или недоступно");
+          target.scrollIntoView({ behavior: "auto", block: "center" });
+          target.classList.add("flash");
+          setTimeout(() => target.classList.remove("flash"), 1400);
+        } catch (err) {
+          showToast(err.message || "Не удалось загрузить сообщение");
+        }
       }
 
       async function openChat(peer, forceReload) {
         const accSnap = state.activeAccountId;
+        const reqSeq = ++state.chatOpenSeq;
         state.activePeerId = peer.peer_id;
         state.activePeerInfo = peer;
+        state.hasNewer = false;
+        state.pendingScrollUnread = 0;
+        state.lastRenderedChatSig = "";
         setReply(null);
         setEdit(null);
         setPendingFile(null);
@@ -2924,7 +3237,8 @@
           state.messages = cached.messages.slice();
           state.hasMore = !!cached.has_more;
           renderChatHeader(state.activePeerInfo);
-          renderMessages(false);
+          renderMessages(false, { force: true });
+          if (state.messages.length) markRead(peer.peer_id, state.messages[state.messages.length - 1].id);
         } else {
           state.messages = [];
           state.hasMore = false;
@@ -2933,12 +3247,14 @@
           loading.className = "status-note";
           loading.textContent = "Загрузка сообщений...";
           box.appendChild(loading);
+          updateScrollBottomBtn();
         }
 
         try {
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(accSnap) +
-            "/messages?peer_id=" + encodeURIComponent(peer.peer_id) + "&limit=25&info=1"
+            "/messages?peer_id=" + encodeURIComponent(peer.peer_id) + "&limit=30&info=1" +
+            (forceReload ? "&refresh=1" : "")
           );
           state.chatCache.set(cKey, {
             peer: res.peer || peer,
@@ -2946,15 +3262,22 @@
             has_more: !!res.has_more,
             ts: Date.now(),
           });
-          if (state.activeAccountId !== accSnap || state.activePeerId !== peer.peer_id) return;
+          if (
+            reqSeq !== state.chatOpenSeq ||
+            state.activeAccountId !== accSnap ||
+            state.activePeerId !== peer.peer_id
+          ) {
+            return;
+          }
           state.activePeerInfo = res.peer || peer;
           state.messages = res.messages || [];
           state.hasMore = !!res.has_more;
+          state.hasNewer = false;
           renderChatHeader(state.activePeerInfo);
-          renderMessages(false);
+          renderMessages(!!cached && !forceReload);
           if (state.messages.length) markRead(peer.peer_id, state.messages[state.messages.length - 1].id);
         } catch (err) {
-          if (!cached) {
+          if (!cached && reqSeq === state.chatOpenSeq) {
             box.textContent = "";
             const note = document.createElement("div");
             note.className = "status-note";
@@ -2966,24 +3289,37 @@
 
       async function loadOlderMessages() {
         if (!state.activePeerId || !state.messages.length || state.loadingMore) return;
+        const accSnap = state.activeAccountId;
+        const peerSnap = state.activePeerId;
         state.loadingMore = true;
         renderMessages(true);
         const oldestId = state.messages[0].id;
         try {
           const res = await apiFetch(
-            "/api/accounts/" + encodeURIComponent(state.activeAccountId) +
-            "/messages?peer_id=" + encodeURIComponent(state.activePeerId) +
-            "&limit=30&offset_id=" + encodeURIComponent(oldestId)
+            "/api/accounts/" + encodeURIComponent(accSnap) +
+            "/messages?peer_id=" + encodeURIComponent(peerSnap) +
+            "&limit=35&offset_id=" + encodeURIComponent(oldestId)
           );
+          if (state.activeAccountId !== accSnap || state.activePeerId !== peerSnap) return;
           const older = res.messages || [];
           const existing = new Set(state.messages.map((m) => m.id));
           state.messages = older.filter((m) => !existing.has(m.id)).concat(state.messages);
           state.hasMore = !!res.has_more;
+          if (!state.hasNewer) {
+            const cKey = accSnap + ":" + peerSnap;
+            const cached = state.chatCache.get(cKey);
+            if (cached) {
+              cached.messages = state.messages.slice(-80);
+              cached.has_more = state.hasMore;
+            }
+          }
         } catch (err) {
           showToast(err.message);
         } finally {
           state.loadingMore = false;
-          renderMessages(true);
+          if (state.activeAccountId === accSnap && state.activePeerId === peerSnap) {
+            renderMessages(true);
+          }
         }
       }
 
@@ -3107,7 +3443,11 @@
           el("msgInput").style.height = "auto";
           setReply(null);
           setPendingFile(null);
-          if (res && res.message) appendOrUpdateMessage(state.activePeerId, res.message, false);
+          if (res && res.message) {
+            const wasViewingOlder = state.hasNewer;
+            appendOrUpdateMessage(state.activePeerId, res.message, false);
+            if (wasViewingOlder && state.activePeerInfo) openChat(state.activePeerInfo, false);
+          }
         } catch (err) {
           showToast(err.message || "Ошибка отправки");
         } finally {
@@ -3137,16 +3477,34 @@
         if (state.activePeerId === peerId) {
           renderChatHeader(state.activePeerInfo, null);
           const box = el("messagesScroll");
-          const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-          const idx = state.messages.findIndex((x) => x.id === msg.id);
-          if (idx >= 0) state.messages[idx] = msg;
-          else state.messages.push(msg);
+          const nearBottom = !state.hasNewer && (box.scrollHeight - box.scrollTop - box.clientHeight < 140);
+          if (!state.hasNewer) {
+            const idx = state.messages.findIndex((x) => x.id === msg.id);
+            if (idx >= 0) state.messages[idx] = msg;
+            else state.messages.push(msg);
+          }
           const cKey = state.activeAccountId + ":" + peerId;
           const cached = state.chatCache.get(cKey);
-          if (cached) cached.messages = state.messages.slice();
-          renderMessages(!nearBottom && isIncomingEvent);
-          if (nearBottom) box.scrollTop = box.scrollHeight;
-          if (isIncomingEvent && !msg.out && document.visibilityState === "visible") markRead(peerId, msg.id);
+          if (cached) {
+            if (state.hasNewer) {
+              const cIdx = cached.messages.findIndex((x) => x.id === msg.id);
+              if (cIdx >= 0) cached.messages[cIdx] = msg;
+              else cached.messages.push(msg);
+            } else {
+              cached.messages = state.messages.slice(-80);
+            }
+            cached.ts = Date.now();
+          }
+          if (!nearBottom && isIncomingEvent && !msg.out) {
+            state.pendingScrollUnread += 1;
+          }
+          if (!state.hasNewer) {
+            renderMessages(!nearBottom && isIncomingEvent);
+            if (nearBottom) box.scrollTop = box.scrollHeight;
+          } else {
+            updateScrollBottomBtn();
+          }
+          if (isIncomingEvent && !msg.out && document.visibilityState === "visible" && !state.hasNewer) markRead(peerId, msg.id);
         }
       }
 
@@ -3207,6 +3565,9 @@
             }
           );
           state.messages = state.messages.filter((m) => m.id !== msgId);
+          const cKey = state.activeAccountId + ":" + state.activePeerId;
+          const cached = state.chatCache.get(cKey);
+          if (cached) cached.messages = (cached.messages || []).filter((m) => m.id !== msgId);
           renderMessages(true);
         } catch (err) {
           showToast(err.message);
@@ -3442,7 +3803,11 @@
                 { method: "POST", body: fd }
               );
               setReply(null);
-              if (res && res.message) appendOrUpdateMessage(state.activePeerId, res.message, false);
+              if (res && res.message) {
+                const wasViewingOlder = state.hasNewer;
+                appendOrUpdateMessage(state.activePeerId, res.message, false);
+                if (wasViewingOlder && state.activePeerInfo) openChat(state.activePeerInfo, false);
+              }
             } catch (err) {
               showToast(err.message);
             }
@@ -3540,13 +3905,27 @@
           if (data.type === "new_message" && data.message) {
             appendOrUpdateMessage(data.peer_id, data.message, true);
           } else if (data.type === "edit_message" && data.message) {
+            const cKey = accSnapshot + ":" + data.peer_id;
+            const cached = state.chatCache.get(cKey);
+            if (cached) {
+              const ci = (cached.messages || []).findIndex((m) => m.id === data.message.id);
+              if (ci >= 0) cached.messages[ci] = data.message;
+            }
             if (state.activePeerId === data.peer_id) {
               const idx = state.messages.findIndex((m) => m.id === data.message.id);
               if (idx >= 0) { state.messages[idx] = data.message; renderMessages(true); }
             }
           } else if (data.type === "delete_messages" && Array.isArray(data.message_ids)) {
+            const delSet = new Set(data.message_ids);
+            if (data.peer_id === 0) {
+              for (const cached of state.chatCache.values()) {
+                cached.messages = (cached.messages || []).filter((m) => !delSet.has(m.id));
+              }
+            } else {
+              const cached = state.chatCache.get(accSnapshot + ":" + data.peer_id);
+              if (cached) cached.messages = (cached.messages || []).filter((m) => !delSet.has(m.id));
+            }
             if (state.activePeerId === data.peer_id || data.peer_id === 0) {
-              const delSet = new Set(data.message_ids);
               state.messages = state.messages.filter((m) => !delSet.has(m.id));
               renderMessages(true);
             }
@@ -5611,10 +5990,22 @@
                   color: currentColor,
                 }),
               });
-              acc.tag_label = res.tag_label || trimmed;
-              acc.tag_color = res.tag_color || currentColor;
+              const savedLbl = res.tag_label || trimmed;
+              const savedCol = res.tag_color || currentColor;
+              acc.tag_label = savedLbl;
+              acc.tag_color = savedCol;
+              acc.tag_deleted = false;
+              const liveAcc = state.accounts.find((a) => a.account_id === accId);
+              if (liveAcc) {
+                liveAcc.tag_label = savedLbl;
+                liveAcc.tag_color = savedCol;
+                liveAcc.tag_deleted = false;
+                if (Array.isArray(res.tags)) liveAcc.tags = res.tags;
+              }
+              saveLocalBadge(accId, acc.phone, savedLbl, savedCol, false);
               renderHeaderAndCapsules();
-              showToast("Метка сохранена: " + acc.tag_label);
+              if (el("accModal").classList.contains("visible")) renderAccountModal();
+              showToast("Метка сохранена: " + savedLbl);
               goSub("hub");
             } catch (err) {
               showToast(err.message);
@@ -5638,7 +6029,7 @@
             delTagBtn.addEventListener("click", async () => {
               delTagBtn.disabled = true;
               try {
-                await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/meta", {
+                const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/meta", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
@@ -5649,7 +6040,17 @@
                 });
                 acc.tag_label = "";
                 acc.tag_color = "";
+                acc.tag_deleted = true;
+                const liveAcc = state.accounts.find((a) => a.account_id === accId);
+                if (liveAcc) {
+                  liveAcc.tag_label = "";
+                  liveAcc.tag_color = "";
+                  liveAcc.tag_deleted = true;
+                  if (res && Array.isArray(res.tags)) liveAcc.tags = res.tags;
+                }
+                saveLocalBadge(accId, acc.phone, "", "", true);
                 renderHeaderAndCapsules();
+                if (el("accModal").classList.contains("visible")) renderAccountModal();
                 showToast("Метка удалена");
                 goSub("hub");
               } catch (err) {
@@ -6318,6 +6719,39 @@
 
       el("refreshDialogsBtn").addEventListener("click", () => loadDialogs(true));
       el("refreshChatBtn").addEventListener("click", () => { if (state.activePeerInfo) openChat(state.activePeerInfo, true); });
+      el("scrollBottomBtn").addEventListener("click", () => {
+        state.pendingScrollUnread = 0;
+        if (state.hasNewer && state.activePeerInfo) {
+          openChat(state.activePeerInfo, false);
+          return;
+        }
+        const box = el("messagesScroll");
+        box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+        updateScrollBottomBtn();
+      });
+      (function () {
+        const box = el("messagesScroll");
+        let scrollRaf = 0;
+        box.addEventListener("scroll", () => {
+          if (scrollRaf) return;
+          scrollRaf = requestAnimationFrame(() => {
+            scrollRaf = 0;
+            updateScrollBottomBtn();
+            if (
+              box.scrollTop < 120 &&
+              state.hasMore &&
+              !state.loadingMore &&
+              state.messages.length > 0 &&
+              state.activePeerId
+            ) {
+              loadOlderMessages();
+            }
+          });
+        });
+      })();
+      el("replyBannerText").addEventListener("click", () => {
+        if (state.replyTo && state.replyTo.id) scrollToMessage(state.replyTo.id);
+      });
       el("mobileBackBtn").addEventListener("click", () => {
         el("app").classList.remove("chat-open");
         state.activePeerId = null;
@@ -6533,6 +6967,7 @@
           state.license = auth.license || null;
           state.announcement = auth.announcement || null;
           state.accounts = auth.accounts || [];
+          syncAccountBadgesWithServer(state.accounts);
 
           el("gateScreen").style.display = "none";
           el("app").style.display = "flex";

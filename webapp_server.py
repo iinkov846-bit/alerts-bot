@@ -197,7 +197,11 @@ _AVATAR_TTL_SECONDS = 1800
 _MEDIA_CACHE_MAX_BYTES = 48 * 1024 * 1024
 _MEDIA_CACHE_ITEM_MAX = 4 * 1024 * 1024
 _MEDIA_TTL_SECONDS = 600
-_PEER_META_TTL_SECONDS = 25.0
+_PEER_META_TTL_SECONDS = 30.0
+_DIALOGS_CACHE_TTL_SECONDS = 25.0
+_MESSAGES_CACHE_TTL_SECONDS = 30.0
+_MSG_OBJ_CACHE_PER_PEER = 180
+_MSG_CACHE_PEERS_MAX = 40
 
 
 def get_webapp_url(account_id: Optional[str] = None) -> Optional[str]:
@@ -482,34 +486,153 @@ def _media_preview_label(media_info: Optional[dict[str, Any]]) -> str:
     return str(labels.get(k, media_info.get("label") or "Вложение"))
 
 
+def _peer_id_from_peer_obj(peer_obj: Any) -> Optional[int]:
+    if peer_obj is None:
+        return None
+    uid = getattr(peer_obj, "user_id", None)
+    if uid is not None:
+        return int(uid)
+    cid = getattr(peer_obj, "chat_id", None)
+    if cid is not None:
+        return -int(cid)
+    chid = getattr(peer_obj, "channel_id", None)
+    if chid is not None:
+        return int(f"-100{chid}")
+    return None
+
+
+def _resolve_msg_sender_name(
+    msg: Any,
+    entities_map: Optional[dict[int, Any]] = None,
+    peer_entity: Any = None,
+    me_id: Optional[int] = None,
+) -> str:
+    sender = getattr(msg, "sender", None)
+    if sender is not None:
+        name = _entity_display_name(sender)
+        if name and name != "Неизвестно":
+            return name
+    sid = getattr(msg, "sender_id", None)
+    if sid is None:
+        sid = _peer_id_from_peer_obj(getattr(msg, "from_id", None))
+    if sid is not None and entities_map and int(sid) in entities_map:
+        name = _entity_display_name(entities_map[int(sid)])
+        if name and name != "Неизвестно":
+            return name
+    post_author = getattr(msg, "post_author", None)
+    if post_author:
+        return str(post_author)
+    if getattr(msg, "out", False):
+        if me_id and entities_map and int(me_id) in entities_map:
+            name = _entity_display_name(entities_map[int(me_id)])
+            if name and name != "Неизвестно":
+                return name
+        return "Вы"
+    if peer_entity is not None:
+        if isinstance(peer_entity, User) or (
+            isinstance(peer_entity, Channel) and not getattr(peer_entity, "megagroup", False)
+        ):
+            name = _entity_display_name(peer_entity)
+            if name and name != "Неизвестно":
+                return name
+    return ""
+
+
 def _serialize_message(
     msg: Any,
     read_outbox_max_id: int = 0,
     reply_lookup: Optional[dict[int, Any]] = None,
+    entities_map: Optional[dict[int, Any]] = None,
+    peer_entity: Any = None,
+    me_id: Optional[int] = None,
 ) -> dict[str, Any]:
     media_info = _describe_media(msg)
     service_text = _describe_service_action(msg)
     text = getattr(msg, "message", None) or ""
     sender = getattr(msg, "sender", None)
-    sender_name = _entity_display_name(sender) if sender is not None else ""
-    sender_id = int(getattr(sender, "id", 0) or 0)
+    sender_name = _resolve_msg_sender_name(
+        msg,
+        entities_map=entities_map,
+        peer_entity=peer_entity,
+        me_id=me_id,
+    )
+    sender_id = int(
+        getattr(sender, "id", 0)
+        or getattr(msg, "sender_id", 0)
+        or _peer_id_from_peer_obj(getattr(msg, "from_id", None))
+        or 0
+    )
 
     reply_obj = None
-    reply_to_id = getattr(msg, "reply_to_msg_id", None)
-    if reply_to_id and reply_lookup and reply_to_id in reply_lookup:
-        rmsg = reply_lookup[reply_to_id]
+    reply_hdr = getattr(msg, "reply_to", None)
+    reply_to_id = getattr(msg, "reply_to_msg_id", None) or (
+        getattr(reply_hdr, "reply_to_msg_id", None) if reply_hdr is not None else None
+    )
+    quote_text = (
+        (getattr(reply_hdr, "quote_text", None) or "").strip()
+        if reply_hdr is not None
+        else ""
+    )
+    reply_from = getattr(reply_hdr, "reply_from", None) if reply_hdr is not None else None
+    reply_from_name = ""
+    if reply_from is not None:
+        reply_from_name = str(getattr(reply_from, "from_name", None) or "").strip()
+        if not reply_from_name and entities_map:
+            rf_pid = _peer_id_from_peer_obj(getattr(reply_from, "from_id", None))
+            if rf_pid is not None and rf_pid in entities_map:
+                nm = _entity_display_name(entities_map[rf_pid])
+                if nm and nm != "Неизвестно":
+                    reply_from_name = nm
+
+    forum_topic_only = bool(
+        reply_hdr is not None
+        and getattr(reply_hdr, "forum_topic", False)
+        and not getattr(reply_hdr, "reply_to_top_id", None)
+        and not quote_text
+    )
+
+    if reply_to_id and reply_lookup and int(reply_to_id) in reply_lookup and not forum_topic_only:
+        rmsg = reply_lookup[int(reply_to_id)]
         r_media = _describe_media(rmsg)
-        r_text = (getattr(rmsg, "message", None) or "").strip() or _media_preview_label(r_media)
-        if len(r_text) > 90:
-            r_text = r_text[:87] + "..."
-        r_sender = getattr(rmsg, "sender", None)
+        r_text = (
+            quote_text
+            or (getattr(rmsg, "message", None) or "").strip()
+            or _media_preview_label(r_media)
+            or _describe_service_action(rmsg)
+            or "Сообщение"
+        )
+        if len(r_text) > 110:
+            r_text = r_text[:107] + "..."
+        r_sender_name = (
+            _resolve_msg_sender_name(
+                rmsg,
+                entities_map=entities_map,
+                peer_entity=peer_entity,
+                me_id=me_id,
+            )
+            or reply_from_name
+        )
         reply_obj = {
-            "id": rmsg.id,
-            "sender": _entity_display_name(r_sender) if r_sender is not None else "",
+            "id": int(rmsg.id),
+            "sender": r_sender_name,
             "text": r_text,
+            "is_quote": bool(quote_text),
         }
-    elif reply_to_id:
-        reply_obj = {"id": reply_to_id, "sender": "", "text": "Ответ на сообщение"}
+    elif quote_text:
+        qt = quote_text if len(quote_text) <= 110 else (quote_text[:107] + "...")
+        reply_obj = {
+            "id": int(reply_to_id) if reply_to_id else 0,
+            "sender": reply_from_name,
+            "text": qt,
+            "is_quote": True,
+        }
+    elif reply_to_id and not forum_topic_only:
+        reply_obj = {
+            "id": int(reply_to_id),
+            "sender": reply_from_name,
+            "text": "Сообщение удалено",
+            "deleted": True,
+        }
 
     reactions: list[dict[str, Any]] = []
     raw_react = getattr(getattr(msg, "reactions", None), "results", None) or []
@@ -565,6 +688,7 @@ class _ManagedClient:
         # Отдельные примитивы: не блокируем чтение сообщений/диалогов загрузкой аватарок/медиа
         self.op_lock = asyncio.Lock()
         self.dialogs_lock = asyncio.Lock()
+        self.prefetch_lock = asyncio.Lock()
         self.avatar_sem = asyncio.Semaphore(5)
         self.media_sem = asyncio.Semaphore(4)
         self.last_used = time.monotonic()
@@ -572,6 +696,11 @@ class _ManagedClient:
         self.entities: dict[int, Any] = {}
         self.read_outbox_cache: dict[int, int] = {}
         self.peer_meta_cache: dict[int, tuple[float, dict[str, Any]]] = {}
+        self.dialogs_cache: Optional[tuple[float, list[dict[str, Any]], int, int]] = None
+        self.messages_cache: OrderedDict[int, dict[str, Any]] = OrderedDict()
+        self.msg_obj_cache: dict[int, OrderedDict[int, Any]] = {}
+        self.last_prefetch_ts: float = 0.0
+        self.prefetch_task: Optional[asyncio.Task[None]] = None
         self.websockets: set[web.WebSocketResponse] = set()
         self.me_id: Optional[int] = None
         self.unread_total: int = 0
@@ -675,6 +804,8 @@ class WebAppClientPool:
 
     @staticmethod
     async def _close_entry(entry: _ManagedClient) -> None:
+        if entry.prefetch_task is not None and not entry.prefetch_task.done():
+            entry.prefetch_task.cancel()
         for ws in list(entry.websockets):
             try:
                 await ws.close()
@@ -685,6 +816,294 @@ class WebAppClientPool:
             await asyncio.wait_for(entry.client.disconnect(), timeout=4)
         except Exception:
             pass
+
+    @staticmethod
+    def _serialize_dialog_item(d: Any, me_id: Optional[int]) -> dict[str, Any]:
+        entity = d.entity
+        peer_id = int(d.id)
+        ptype = _classify_peer_type(entity)
+        title = d.name or _entity_display_name(entity)
+        username = getattr(entity, "username", None)
+        unread = int(d.unread_count or 0)
+        is_archived = bool(getattr(d, "archived", False))
+        last_msg = d.message
+        preview = ""
+        msg_date = 0
+        msg_out = False
+        is_read = False
+        if last_msg is not None:
+            m_txt = (getattr(last_msg, "message", None) or "").replace("\n", " ").strip()
+            m_media = _describe_media(last_msg)
+            m_srv = _describe_service_action(last_msg)
+            preview = m_txt or _media_preview_label(m_media) or m_srv or ""
+            if len(preview) > 85:
+                preview = preview[:82] + "..."
+            msg_out = bool(getattr(last_msg, "out", False))
+            read_outbox = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
+            is_read = bool(msg_out and read_outbox and last_msg.id <= read_outbox)
+            if getattr(last_msg, "date", None):
+                msg_date = int(last_msg.date.timestamp())
+        online, status_text = (False, "")
+        if isinstance(entity, User):
+            online, status_text = _format_user_status(getattr(entity, "status", None))
+            if getattr(entity, "bot", False):
+                status_text = "бот"
+        return {
+            "peer_id": peer_id,
+            "title": title,
+            "username": username,
+            "type": ptype,
+            "unread_count": unread,
+            "pinned": bool(getattr(d, "pinned", False)),
+            "archived": is_archived,
+            "muted": bool(
+                getattr(getattr(d.dialog, "notify_settings", None), "mute_until", None)
+            ),
+            "verified": bool(getattr(entity, "verified", False)),
+            "online": online,
+            "status_text": status_text,
+            "last_message": preview,
+            "last_out": msg_out,
+            "last_read": is_read,
+            "date": msg_date,
+            "is_self": bool(me_id and peer_id == me_id),
+        }
+
+    def cache_msg_objs(self, entry: _ManagedClient, peer_id: int, msgs: list[Any]) -> None:
+        if not msgs:
+            return
+        bucket = entry.msg_obj_cache.get(peer_id)
+        if bucket is None:
+            bucket = OrderedDict()
+            entry.msg_obj_cache[peer_id] = bucket
+        for m in msgs:
+            if m is None or getattr(m, "id", None) is None:
+                continue
+            mid = int(m.id)
+            if mid in bucket:
+                bucket.move_to_end(mid)
+            bucket[mid] = m
+            sender = getattr(m, "sender", None)
+            sid = getattr(sender, "id", None)
+            if sender is not None and sid is not None:
+                entry.entities[int(sid)] = sender
+        while len(bucket) > _MSG_OBJ_CACHE_PER_PEER:
+            bucket.popitem(last=False)
+        if len(entry.msg_obj_cache) > _MSG_CACHE_PEERS_MAX + 15:
+            # Удаляем самые старые неактивные чаты, которых нет в messages_cache
+            for old_pid in list(entry.msg_obj_cache.keys()):
+                if old_pid != peer_id and old_pid not in entry.messages_cache:
+                    entry.msg_obj_cache.pop(old_pid, None)
+                    if len(entry.msg_obj_cache) <= _MSG_CACHE_PEERS_MAX + 5:
+                        break
+
+    def put_messages_cache(
+        self, entry: _ManagedClient, peer_id: int, msgs: list[Any], has_more: bool
+    ) -> None:
+        valid = [m for m in msgs if m is not None and getattr(m, "id", None) is not None]
+        self.cache_msg_objs(entry, peer_id, valid)
+        if peer_id in entry.messages_cache:
+            entry.messages_cache.move_to_end(peer_id)
+        entry.messages_cache[peer_id] = {
+            "ts": time.monotonic(),
+            "msgs": valid[:80],
+            "has_more": bool(has_more),
+        }
+        while len(entry.messages_cache) > _MSG_CACHE_PEERS_MAX:
+            entry.messages_cache.popitem(last=False)
+
+    def upsert_live_message(
+        self, entry: _ManagedClient, peer_id: int, msg: Any, update_dialog: bool = True
+    ) -> None:
+        if msg is None or getattr(msg, "id", None) is None:
+            return
+        self.cache_msg_objs(entry, peer_id, [msg])
+        mid = int(msg.id)
+        cached = entry.messages_cache.get(peer_id)
+        if cached is not None:
+            lst: list[Any] = cached["msgs"]
+            replaced = False
+            for idx, cur in enumerate(lst):
+                if getattr(cur, "id", None) == mid:
+                    lst[idx] = msg
+                    replaced = True
+                    break
+            if not replaced:
+                lst.insert(0, msg)
+                lst.sort(key=lambda x: int(getattr(x, "id", 0) or 0), reverse=True)
+                if len(lst) > 80:
+                    del lst[80:]
+            cached["ts"] = time.monotonic()
+            entry.messages_cache.move_to_end(peer_id)
+
+        if update_dialog and entry.dialogs_cache is not None:
+            d_ts, d_items, u_total, arch_cnt = entry.dialogs_cache
+            m_txt = (getattr(msg, "message", None) or "").replace("\n", " ").strip()
+            m_media = _describe_media(msg)
+            m_srv = _describe_service_action(msg)
+            preview = m_txt or _media_preview_label(m_media) or m_srv or ""
+            if len(preview) > 85:
+                preview = preview[:82] + "..."
+            msg_out = bool(getattr(msg, "out", False))
+            ro = entry.read_outbox_cache.get(peer_id, 0)
+            date_obj = getattr(msg, "date", None)
+            msg_date = int(date_obj.timestamp()) if date_obj is not None else int(time.time())
+            found_d = None
+            for it in d_items:
+                if it.get("peer_id") == peer_id:
+                    found_d = it
+                    break
+            if found_d is not None:
+                found_d["last_message"] = preview
+                found_d["date"] = msg_date
+                found_d["last_out"] = msg_out
+                found_d["last_read"] = bool(msg_out and ro and mid <= ro)
+                d_items.sort(key=lambda x: (1 if x.get("pinned") else 0, x.get("date") or 0), reverse=True)
+                entry.dialogs_cache = (d_ts, d_items, entry.unread_total, arch_cnt)
+
+    def remove_live_messages(self, entry: _ManagedClient, peer_id: int, ids: list[int]) -> None:
+        if not ids:
+            return
+        id_set = {int(i) for i in ids}
+        if peer_id:
+            bucket = entry.msg_obj_cache.get(peer_id)
+            if bucket:
+                for mid in id_set:
+                    bucket.pop(mid, None)
+            cached = entry.messages_cache.get(peer_id)
+            if cached:
+                cached["msgs"] = [m for m in cached["msgs"] if int(getattr(m, "id", 0) or 0) not in id_set]
+        else:
+            for bucket in entry.msg_obj_cache.values():
+                for mid in id_set:
+                    bucket.pop(mid, None)
+            for cached in entry.messages_cache.values():
+                cached["msgs"] = [m for m in cached["msgs"] if int(getattr(m, "id", 0) or 0) not in id_set]
+
+    async def resolve_reply_lookup(
+        self,
+        entry: _ManagedClient,
+        entity: Any,
+        peer_id: int,
+        msgs: list[Any],
+    ) -> dict[int, Any]:
+        reply_lookup: dict[int, Any] = {}
+        cached_bucket = entry.msg_obj_cache.get(peer_id)
+        if cached_bucket:
+            reply_lookup.update(cached_bucket)
+        for m in msgs:
+            if m is not None and getattr(m, "id", None) is not None:
+                reply_lookup[int(m.id)] = m
+
+        missing_same_peer: list[int] = []
+        cross_peer_reqs: list[tuple[Any, int]] = []
+        seen_rids: set[int] = set()
+        for m in msgs:
+            if m is None:
+                continue
+            hdr = getattr(m, "reply_to", None)
+            rid = getattr(m, "reply_to_msg_id", None) or (
+                getattr(hdr, "reply_to_msg_id", None) if hdr is not None else None
+            )
+            if not rid:
+                continue
+            rid_int = int(rid)
+            if rid_int in reply_lookup or rid_int in seen_rids:
+                continue
+            seen_rids.add(rid_int)
+            if (
+                hdr is not None
+                and getattr(hdr, "forum_topic", False)
+                and not getattr(hdr, "reply_to_top_id", None)
+                and not (getattr(hdr, "quote_text", None) or "").strip()
+            ):
+                continue
+            r_peer = getattr(hdr, "reply_to_peer_id", None) if hdr is not None else None
+            if r_peer is not None:
+                cross_peer_reqs.append((r_peer, rid_int))
+            else:
+                missing_same_peer.append(rid_int)
+
+        if missing_same_peer:
+            for i in range(0, min(len(missing_same_peer), 100), 100):
+                chunk = missing_same_peer[i : i + 100]
+                try:
+                    fetched_r = await asyncio.wait_for(
+                        entry.client.get_messages(entity, ids=chunk),
+                        timeout=4.5,
+                    )
+                    if not isinstance(fetched_r, list):
+                        fetched_r = [fetched_r]
+                    valid_r = [
+                        rm for rm in fetched_r
+                        if rm is not None and getattr(rm, "id", None) is not None
+                    ]
+                    for rm in valid_r:
+                        reply_lookup[int(rm.id)] = rm
+                    self.cache_msg_objs(entry, peer_id, valid_r)
+                except Exception:
+                    pass
+
+        for r_peer, rid_int in cross_peer_reqs[:5]:
+            try:
+                rm = await asyncio.wait_for(
+                    entry.client.get_messages(r_peer, ids=rid_int),
+                    timeout=2.5,
+                )
+                if rm is not None and getattr(rm, "id", None) is not None:
+                    reply_lookup[int(rm.id)] = rm
+                    sender = getattr(rm, "sender", None)
+                    sid = getattr(sender, "id", None)
+                    if sender is not None and sid is not None:
+                        entry.entities[int(sid)] = sender
+            except Exception:
+                pass
+
+        return reply_lookup
+
+    def schedule_prefetch_top_dialogs(
+        self, entry: _ManagedClient, peer_ids: list[int]
+    ) -> None:
+        now = time.monotonic()
+        if (now - entry.last_prefetch_ts) < 20.0:
+            return
+        if entry.prefetch_task is not None and not entry.prefetch_task.done():
+            return
+        targets = [pid for pid in peer_ids[:5] if pid not in entry.messages_cache]
+        if not targets:
+            return
+        entry.last_prefetch_ts = now
+
+        async def _run() -> None:
+            try:
+                async with entry.prefetch_lock:
+                    for pid in targets:
+                        if not entry.client.is_connected():
+                            break
+                        if pid in entry.messages_cache:
+                            continue
+                        ent = entry.entities.get(pid)
+                        if ent is None:
+                            continue
+                        try:
+                            msgs = await asyncio.wait_for(
+                                entry.client.get_messages(ent, limit=30),
+                                timeout=8,
+                            )
+                            msg_list = list(msgs)
+                            self.put_messages_cache(
+                                entry, pid, msg_list, len(msg_list) >= 30
+                            )
+                            await self.resolve_reply_lookup(entry, ent, pid, msg_list)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            pass
+                        await asyncio.sleep(0.08)
+            except asyncio.CancelledError:
+                return
+
+        entry.prefetch_task = asyncio.create_task(_run())
 
     async def _reaper_loop(self) -> None:
         try:
@@ -719,9 +1138,13 @@ class WebAppClientPool:
                 async with entry.dialogs_lock:
                     if not entry.dialogs_warmed:
                         dialogs = await asyncio.wait_for(
-                            entry.client.get_dialogs(limit=50), timeout=15
+                            entry.client.get_dialogs(limit=60), timeout=15
                         )
                         entry.dialogs_warmed = True
+                        base_items: list[dict[str, Any]] = []
+                        top_peer_ids: list[int] = []
+                        unread_total = 0
+                        archived_count = 0
                         for d in dialogs:
                             pid = int(d.id)
                             if d.entity is not None:
@@ -729,6 +1152,22 @@ class WebAppClientPool:
                             ro = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
                             if ro:
                                 entry.read_outbox_cache[pid] = ro
+                            is_arch = bool(getattr(d, "archived", False))
+                            if is_arch:
+                                archived_count += 1
+                            else:
+                                unread_total += int(d.unread_count or 0)
+                                if len(top_peer_ids) < 5:
+                                    top_peer_ids.append(pid)
+                            base_items.append(self._serialize_dialog_item(d, entry.me_id))
+                        entry.unread_total = unread_total
+                        entry.dialogs_cache = (
+                            time.monotonic(),
+                            base_items,
+                            unread_total,
+                            archived_count,
+                        )
+                        self.schedule_prefetch_top_dialogs(entry, top_peer_ids)
         except Exception:
             pass
 
@@ -858,11 +1297,39 @@ class WebAppClientPool:
                 chat_obj = getattr(event, "chat", None)
                 if chat_obj is not None:
                     entry.entities[chat_id] = chat_obj
+                else:
+                    chat_obj = entry.entities.get(chat_id)
                 msg = event.message
-                ro = entry.read_outbox_cache.get(chat_id, 0)
-                serialized = _serialize_message(msg, read_outbox_max_id=ro)
-                if not getattr(event.message, "out", False):
+                if not getattr(msg, "out", False):
                     entry.unread_total += 1
+                self.upsert_live_message(entry, chat_id, msg, update_dialog=True)
+
+                reply_lookup: dict[int, Any] = {}
+                bucket = entry.msg_obj_cache.get(chat_id)
+                if bucket:
+                    reply_lookup.update(bucket)
+                hdr = getattr(msg, "reply_to", None)
+                r_id = getattr(msg, "reply_to_msg_id", None) or (
+                    getattr(hdr, "reply_to_msg_id", None) if hdr is not None else None
+                )
+                if r_id and int(r_id) not in reply_lookup:
+                    try:
+                        rmsg = await asyncio.wait_for(event.get_reply_message(), timeout=2.5)
+                        if rmsg is not None and getattr(rmsg, "id", None) is not None:
+                            reply_lookup[int(rmsg.id)] = rmsg
+                            self.cache_msg_objs(entry, chat_id, [rmsg])
+                    except Exception:
+                        pass
+
+                ro = entry.read_outbox_cache.get(chat_id, 0)
+                serialized = _serialize_message(
+                    msg,
+                    read_outbox_max_id=ro,
+                    reply_lookup=reply_lookup,
+                    entities_map=entry.entities,
+                    peer_entity=chat_obj,
+                    me_id=entry.me_id,
+                )
                 await _broadcast(
                     {
                         "type": "new_message",
@@ -880,8 +1347,36 @@ class WebAppClientPool:
                 chat_id = int(event.chat_id) if event.chat_id is not None else 0
                 if not chat_id:
                     return
+                chat_obj = getattr(event, "chat", None) or entry.entities.get(chat_id)
+                msg = event.message
+                self.upsert_live_message(entry, chat_id, msg, update_dialog=True)
+
+                reply_lookup: dict[int, Any] = {}
+                bucket = entry.msg_obj_cache.get(chat_id)
+                if bucket:
+                    reply_lookup.update(bucket)
+                hdr = getattr(msg, "reply_to", None)
+                r_id = getattr(msg, "reply_to_msg_id", None) or (
+                    getattr(hdr, "reply_to_msg_id", None) if hdr is not None else None
+                )
+                if r_id and int(r_id) not in reply_lookup:
+                    try:
+                        rmsg = await asyncio.wait_for(event.get_reply_message(), timeout=2.5)
+                        if rmsg is not None and getattr(rmsg, "id", None) is not None:
+                            reply_lookup[int(rmsg.id)] = rmsg
+                            self.cache_msg_objs(entry, chat_id, [rmsg])
+                    except Exception:
+                        pass
+
                 ro = entry.read_outbox_cache.get(chat_id, 0)
-                serialized = _serialize_message(event.message, read_outbox_max_id=ro)
+                serialized = _serialize_message(
+                    msg,
+                    read_outbox_max_id=ro,
+                    reply_lookup=reply_lookup,
+                    entities_map=entry.entities,
+                    peer_entity=chat_obj,
+                    me_id=entry.me_id,
+                )
                 await _broadcast(
                     {
                         "type": "edit_message",
@@ -900,6 +1395,7 @@ class WebAppClientPool:
                 ids = [int(i) for i in (getattr(event, "deleted_ids", None) or [])]
                 if not ids:
                     return
+                self.remove_live_messages(entry, chat_id, ids)
                 await _broadcast(
                     {
                         "type": "delete_messages",
@@ -1094,6 +1590,7 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/spb_appeal", self.handle_spb_appeal)
         app.router.add_get("/api/accounts/{account_id}/export", self.handle_account_export)
         app.router.add_post("/api/accounts/{account_id}/meta", self.handle_account_meta)
+        app.router.add_post("/api/accounts/badges/sync", self.handle_accounts_badges_sync)
         app.router.add_get("/api/accounts/{account_id}/password", self.handle_password_get)
         app.router.add_post("/api/accounts/{account_id}/password", self.handle_password_post)
         app.router.add_get("/api/accounts/{account_id}/email", self.handle_email_get)
@@ -1282,11 +1779,66 @@ class WebAppServer:
         # Ждём не более 0.65с на быстрое определение страны, остальные дозагрузятся в фоне
         await asyncio.wait(tasks, timeout=0.65)
 
+    def _tags_store_path(self, user_id: int) -> Path:
+        user_dir = self.storage.users_dir / str(user_id)
+        user_dir.mkdir(parents=True, exist_ok=True)
+        return user_dir / "miniapp_tags.json"
+
+    @staticmethod
+    def _norm_badge_phone(phone: Any) -> str:
+        return re.sub(r"\D+", "", str(phone or ""))
+
+    def _load_miniapp_tags(self, user_id: int) -> dict[str, dict[str, dict[str, Any]]]:
+        path = self._tags_store_path(user_id)
+        if not path.exists():
+            return {"by_id": {}, "by_phone": {}}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                return {"by_id": {}, "by_phone": {}}
+            by_id = data.get("by_id") if isinstance(data.get("by_id"), dict) else {}
+            by_phone = data.get("by_phone") if isinstance(data.get("by_phone"), dict) else {}
+            return {
+                "by_id": {str(k): dict(v) for k, v in by_id.items() if isinstance(v, dict)},
+                "by_phone": {str(k): dict(v) for k, v in by_phone.items() if isinstance(v, dict)},
+            }
+        except (OSError, ValueError, TypeError):
+            return {"by_id": {}, "by_phone": {}}
+
+    def _save_miniapp_tag(
+        self,
+        user_id: int,
+        account_id: str,
+        phone: Any,
+        label: str,
+        color: str,
+        deleted: bool = False,
+    ) -> None:
+        store = self._load_miniapp_tags(user_id)
+        rec = {
+            "label": str(label or "").strip().lstrip("#").strip()[:8],
+            "color": color if re.fullmatch(r"#[0-9a-fA-F]{6}", str(color or "")) else "",
+            "deleted": bool(deleted),
+            "updated_at": int(time.time()),
+        }
+        acc_key = str(account_id or "").strip()
+        if acc_key:
+            store["by_id"][acc_key] = dict(rec)
+        norm_ph = self._norm_badge_phone(phone)
+        if norm_ph:
+            store["by_phone"][norm_ph] = dict(rec)
+        path = self._tags_store_path(user_id)
+        self.storage._write_json_sync(path, store)
+
     def _serialize_user_accounts(self, user_id: int) -> list[dict[str, Any]]:
         raw_accs = self.storage.list_user_accounts(user_id)
         settings = self.storage.get_user_settings(user_id)
         user_geo = dict(settings.get("proxy_geo") or {})
         pub_geo = dict((self.storage.get_public_proxies_data() or {}).get("geo") or {})
+        tags_store = self._load_miniapp_tags(user_id)
+        by_id = tags_store.get("by_id") or {}
+        by_phone = tags_store.get("by_phone") or {}
         out: list[dict[str, Any]] = []
         for a in raw_accs:
             acc_id = str(a.get("account_id") or a.get("user_id") or "")
@@ -1299,11 +1851,39 @@ class WebAppServer:
                 or (pub_geo.get(p_uri) if p_uri else None)
             )
             phone_str = str(a.get("phone") or "")
+            norm_ph = self._norm_badge_phone(phone_str)
             phone_cc = infer_phone_country(phone_str) if phone_str else None
             phone_flag = country_code_to_flag(phone_cc) if phone_cc else None
-            raw_tag_label = str(a.get("tag_label") or "").strip()[:8]
+
+            store_rec = by_id.get(acc_id) or (by_phone.get(norm_ph) if norm_ph else None)
+            raw_tag_label = str(a.get("tag_label") or "").strip().lstrip("#").strip()[:8]
             raw_tag_color = str(a.get("tag_color") or "").strip()
             tag_color = raw_tag_color.lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", raw_tag_color) else ""
+            tag_deleted = bool(store_rec and store_rec.get("deleted"))
+
+            if not raw_tag_label and store_rec and not tag_deleted:
+                s_lbl = str(store_rec.get("label") or "").strip().lstrip("#").strip()[:8]
+                s_col = str(store_rec.get("color") or "").strip().lower()
+                if s_lbl:
+                    raw_tag_label = s_lbl
+                    tag_color = s_col if re.fullmatch(r"#[0-9a-fA-F]{6}", s_col) else "#38bdf8"
+                    self.storage.update_account_metadata(
+                        user_id,
+                        acc_id,
+                        {"tag_label": raw_tag_label, "tag_color": tag_color},
+                    )
+            elif raw_tag_label and (
+                not store_rec or store_rec.get("deleted") or str(store_rec.get("label") or "") != raw_tag_label
+            ):
+                self._save_miniapp_tag(
+                    user_id,
+                    acc_id,
+                    phone_str,
+                    raw_tag_label,
+                    tag_color or "#38bdf8",
+                    deleted=False,
+                )
+
             out.append(
                 {
                     "account_id": acc_id,
@@ -1323,6 +1903,7 @@ class WebAppServer:
                     "tags": list(a.get("tags") or []),
                     "tag_label": raw_tag_label,
                     "tag_color": tag_color,
+                    "tag_deleted": tag_deleted,
                     "note": str(a.get("note") or ""),
                     "is_premium": bool(a.get("is_premium", False)),
                     "unread_total": int(entry.unread_total) if entry is not None else 0,
@@ -1422,7 +2003,8 @@ class WebAppServer:
                 },
                 "announcement": self._get_unseen_announcement(uid),
                 "accounts": accounts,
-            }
+            },
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
 
     async def handle_accounts(self, request: web.Request) -> web.Response:
@@ -1450,7 +2032,8 @@ class WebAppServer:
                     "used": len(accounts),
                 },
                 "announcement": self._get_unseen_announcement(uid),
-            }
+            },
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
 
     async def handle_dialogs(self, request: web.Request) -> web.Response:
@@ -1466,47 +2049,84 @@ class WebAppServer:
         limit = min(100, max(10, int(request.query.get("limit", "60") or 60)))
         flt = (request.query.get("filter") or "all").lower()
         q = (request.query.get("q") or "").strip().lower()
+        force_refresh = request.query.get("refresh", "0") == "1"
 
         try:
             entry = await self.pool.get_entry(uid, acc_id)
             entry.last_used = time.monotonic()
-            dialogs = await asyncio.wait_for(
-                entry.client.get_dialogs(limit=limit), timeout=20
-            )
-            entry.dialogs_warmed = True
-            for d in dialogs:
-                pid = int(d.id)
-                if d.entity is not None:
-                    entry.entities[pid] = d.entity
-                ro = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
-                if ro:
-                    entry.read_outbox_cache[pid] = ro
+
+            base_items: list[dict[str, Any]]
+            archived_count: int
+            now_m = time.monotonic()
+            cached_dlg = entry.dialogs_cache
+            if (
+                not force_refresh
+                and cached_dlg is not None
+                and (now_m - cached_dlg[0]) < _DIALOGS_CACHE_TTL_SECONDS
+                and len(cached_dlg[1]) >= min(limit, 50)
+            ):
+                base_items = cached_dlg[1]
+                entry.unread_total = cached_dlg[2]
+                archived_count = cached_dlg[3]
+            else:
+                async with entry.dialogs_lock:
+                    now_m2 = time.monotonic()
+                    cached_dlg2 = entry.dialogs_cache
+                    if (
+                        not force_refresh
+                        and cached_dlg2 is not None
+                        and (now_m2 - cached_dlg2[0]) < _DIALOGS_CACHE_TTL_SECONDS
+                        and len(cached_dlg2[1]) >= min(limit, 50)
+                    ):
+                        base_items = cached_dlg2[1]
+                        entry.unread_total = cached_dlg2[2]
+                        archived_count = cached_dlg2[3]
+                    else:
+                        dialogs = await asyncio.wait_for(
+                            entry.client.get_dialogs(limit=max(limit, 60)), timeout=20
+                        )
+                        entry.dialogs_warmed = True
+                        base_items = []
+                        top_peer_ids: list[int] = []
+                        unread_total = 0
+                        archived_count = 0
+                        for d in dialogs:
+                            pid = int(d.id)
+                            if d.entity is not None:
+                                entry.entities[pid] = d.entity
+                            ro = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
+                            if ro:
+                                entry.read_outbox_cache[pid] = ro
+                            is_arch = bool(getattr(d, "archived", False))
+                            if is_arch:
+                                archived_count += 1
+                            else:
+                                unread_total += int(d.unread_count or 0)
+                                if len(top_peer_ids) < 5:
+                                    top_peer_ids.append(pid)
+                            base_items.append(self.pool._serialize_dialog_item(d, entry.me_id))
+                        entry.unread_total = unread_total
+                        entry.dialogs_cache = (
+                            time.monotonic(),
+                            base_items,
+                            unread_total,
+                            archived_count,
+                        )
+                        self.pool.schedule_prefetch_top_dialogs(entry, top_peer_ids)
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
-        entry.unread_total = sum(
-            int(d.unread_count or 0)
-            for d in dialogs
-            if not getattr(d, "archived", False)
-        )
-        archived_count = sum(1 for d in dialogs if getattr(d, "archived", False))
-
         items: list[dict[str, Any]] = []
-        for d in dialogs:
-            entity = d.entity
-            peer_id = int(d.id)
-            ptype = _classify_peer_type(entity)
-            title = d.name or _entity_display_name(entity)
-            username = getattr(entity, "username", None)
-            unread = int(d.unread_count or 0)
-            is_archived = bool(getattr(d, "archived", False))
-
+        for it in base_items:
+            is_archived = bool(it.get("archived", False))
             if flt == "archive":
                 if not is_archived:
                     continue
             elif not q and is_archived:
                 continue
 
+            ptype = it.get("type", "user")
+            unread = int(it.get("unread_count") or 0)
             if flt == "personal" and ptype not in ("user", "bot"):
                 continue
             if flt == "groups" and ptype != "group":
@@ -1517,56 +2137,11 @@ class WebAppServer:
                 continue
 
             if q:
-                hay = f"{title} {username or ''} {peer_id}".lower()
+                hay = f"{it.get('title') or ''} {it.get('username') or ''} {it.get('peer_id') or ''}".lower()
                 if q not in hay:
                     continue
 
-            last_msg = d.message
-            preview = ""
-            msg_date = 0
-            msg_out = False
-            is_read = False
-            if last_msg is not None:
-                m_txt = (getattr(last_msg, "message", None) or "").replace("\n", " ").strip()
-                m_media = _describe_media(last_msg)
-                m_srv = _describe_service_action(last_msg)
-                preview = m_txt or _media_preview_label(m_media) or m_srv or ""
-                if len(preview) > 85:
-                    preview = preview[:82] + "..."
-                msg_out = bool(getattr(last_msg, "out", False))
-                read_outbox = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
-                is_read = bool(msg_out and read_outbox and last_msg.id <= read_outbox)
-                if getattr(last_msg, "date", None):
-                    msg_date = int(last_msg.date.timestamp())
-
-            online, status_text = (False, "")
-            if isinstance(entity, User):
-                online, status_text = _format_user_status(getattr(entity, "status", None))
-                if getattr(entity, "bot", False):
-                    status_text = "бот"
-
-            items.append(
-                {
-                    "peer_id": peer_id,
-                    "title": title,
-                    "username": username,
-                    "type": ptype,
-                    "unread_count": unread,
-                    "pinned": bool(getattr(d, "pinned", False)),
-                    "archived": is_archived,
-                    "muted": bool(
-                        getattr(getattr(d.dialog, "notify_settings", None), "mute_until", None)
-                    ),
-                    "verified": bool(getattr(entity, "verified", False)),
-                    "online": online,
-                    "status_text": status_text,
-                    "last_message": preview,
-                    "last_out": msg_out,
-                    "last_read": is_read,
-                    "date": msg_date,
-                    "is_self": bool(entry.me_id and peer_id == entry.me_id),
-                }
-            )
+            items.append(it)
 
         return web.json_response(
             {
@@ -1574,7 +2149,7 @@ class WebAppServer:
                 "me_id": entry.me_id,
                 "unread_total": entry.unread_total,
                 "archived_count": archived_count,
-                "dialogs": items,
+                "dialogs": items[:limit],
             }
         )
 
@@ -1673,7 +2248,9 @@ class WebAppServer:
 
         limit = min(80, max(10, int(request.query.get("limit", "30") or 30)))
         offset_id = max(0, int(request.query.get("offset_id", "0") or 0))
+        around_id = max(0, int(request.query.get("around_id", "0") or 0))
         with_info = request.query.get("info", "0") == "1"
+        force_refresh = request.query.get("refresh", "0") == "1"
 
         try:
             entry = await self.pool.get_entry(uid, acc_id)
@@ -1693,26 +2270,26 @@ class WebAppServer:
                 try:
                     if isinstance(entity, User):
                         full = await asyncio.wait_for(
-                            entry.client(GetFullUserRequest(entity)), timeout=5
+                            entry.client(GetFullUserRequest(entity)), timeout=3.0
                         )
                         b = getattr(full.full_user, "about", None) or ""
                         ro = int(getattr(full.full_user, "read_outbox_max_id", 0) or ro)
                     elif isinstance(entity, Channel):
                         full = await asyncio.wait_for(
-                            entry.client(GetFullChannelRequest(entity)), timeout=5
+                            entry.client(GetFullChannelRequest(entity)), timeout=3.0
                         )
                         b = getattr(full.full_chat, "about", None) or ""
                         pc = getattr(full.full_chat, "participants_count", None)
                         ro = int(getattr(full.full_chat, "read_outbox_max_id", 0) or ro)
                     elif isinstance(entity, Chat):
                         full = await asyncio.wait_for(
-                            entry.client(GetFullChatRequest(entity.id)), timeout=5
+                            entry.client(GetFullChatRequest(entity.id)), timeout=3.0
                         )
                         b = getattr(full.full_chat, "about", None) or ""
                         pc = getattr(entity, "participants_count", None)
                         ro = int(getattr(full.full_chat, "read_outbox_max_id", 0) or ro)
                     entry.peer_meta_cache[peer_id] = (
-                        now_m + _PEER_META_TTL_SECONDS,
+                        time.monotonic() + _PEER_META_TTL_SECONDS,
                         {"read_outbox": ro, "bio": b, "participants_count": pc},
                     )
                     if ro:
@@ -1721,48 +2298,75 @@ class WebAppServer:
                     pass
                 return ro, b, pc
 
-            msg_coro = asyncio.wait_for(
-                entry.client.get_messages(entity, limit=limit, offset_id=offset_id),
-                timeout=16,
-            )
-
             read_outbox_max = entry.read_outbox_cache.get(peer_id, 0)
             bio = ""
             participants_count = None
+            cached_meta = entry.peer_meta_cache.get(peer_id)
+            now_m = time.monotonic()
+            if cached_meta and cached_meta[0] > now_m:
+                d = cached_meta[1]
+                read_outbox_max = int(d.get("read_outbox", read_outbox_max) or read_outbox_max)
+                bio = str(d.get("bio") or "")
+                participants_count = d.get("participants_count")
 
-            if with_info or offset_id == 0:
-                # Параллельное получение сообщений и full_meta экономит целый RTT!
-                msgs_res, meta_res = await asyncio.gather(
-                    msg_coro, _fetch_full_meta(), return_exceptions=True
-                )
-                if isinstance(msgs_res, BaseException):
-                    raise msgs_res
-                msgs = msgs_res
-                if not isinstance(meta_res, BaseException):
-                    read_outbox_max, bio, participants_count = meta_res
-            else:
-                msgs = await msg_coro
-
-            reply_ids = sorted(
-                {
-                    int(m.reply_to_msg_id)
-                    for m in msgs
-                    if getattr(m, "reply_to_msg_id", None)
-                }
+            msg_cache_item = entry.messages_cache.get(peer_id)
+            use_msg_cache = (
+                offset_id == 0
+                and around_id == 0
+                and not force_refresh
+                and msg_cache_item is not None
+                and (now_m - float(msg_cache_item.get("ts") or 0.0)) < _MESSAGES_CACHE_TTL_SECONDS
+                and (len(msg_cache_item.get("msgs") or []) >= limit or not msg_cache_item.get("has_more"))
             )
-            reply_lookup: dict[int, Any] = {m.id: m for m in msgs}
-            missing_replies = [rid for rid in reply_ids if rid not in reply_lookup]
-            if missing_replies:
-                try:
-                    fetched_r = await asyncio.wait_for(
-                        entry.client.get_messages(entity, ids=missing_replies[:25]),
-                        timeout=6,
+
+            if use_msg_cache and msg_cache_item is not None:
+                entry.messages_cache.move_to_end(peer_id)
+                cached_msgs: list[Any] = msg_cache_item["msgs"]
+                msgs_list = list(cached_msgs[:limit])
+                has_more = bool(msg_cache_item.get("has_more")) or len(cached_msgs) > limit
+                if (with_info and not (cached_meta and cached_meta[0] > now_m)):
+                    asyncio.create_task(_fetch_full_meta())
+                reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id, msgs_list)
+            else:
+                meta_task: Optional[asyncio.Task[tuple[int, str, Optional[int]]]] = None
+                if (with_info or (offset_id == 0 and around_id == 0)) and not (
+                    cached_meta and cached_meta[0] > now_m
+                ):
+                    meta_task = asyncio.create_task(_fetch_full_meta())
+
+                if around_id > 0:
+                    half = max(8, limit // 2)
+                    raw_msgs = await asyncio.wait_for(
+                        entry.client.get_messages(
+                            entity,
+                            limit=limit,
+                            offset_id=around_id,
+                            add_offset=-half,
+                        ),
+                        timeout=14,
                     )
-                    for rm in fetched_r:
-                        if rm is not None:
-                            reply_lookup[rm.id] = rm
-                except Exception:
-                    pass
+                else:
+                    raw_msgs = await asyncio.wait_for(
+                        entry.client.get_messages(entity, limit=limit, offset_id=offset_id),
+                        timeout=14,
+                    )
+                msgs_list = list(raw_msgs)
+                has_more = len(msgs_list) >= limit
+                if offset_id == 0 and around_id == 0:
+                    self.pool.put_messages_cache(entry, peer_id, msgs_list, has_more)
+                else:
+                    self.pool.cache_msg_objs(entry, peer_id, msgs_list)
+
+                reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id, msgs_list)
+
+                if meta_task is not None:
+                    try:
+                        # Не задерживаем выдачу сообщений дольше 0.25с ради bio/participants
+                        read_outbox_max, bio, participants_count = await asyncio.wait_for(
+                            asyncio.shield(meta_task), timeout=0.25
+                        )
+                    except Exception:
+                        pass
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
@@ -1777,8 +2381,15 @@ class WebAppServer:
             status_text = "канал" if not getattr(entity, "megagroup", False) else "группа"
 
         serialized = [
-            _serialize_message(m, read_outbox_max_id=read_outbox_max, reply_lookup=reply_lookup)
-            for m in reversed(list(msgs))
+            _serialize_message(
+                m,
+                read_outbox_max_id=read_outbox_max,
+                reply_lookup=reply_lookup,
+                entities_map=entry.entities,
+                peer_entity=entity,
+                me_id=entry.me_id,
+            )
+            for m in reversed(msgs_list)
         ]
         peer_info = {
             "peer_id": peer_id,
@@ -1797,7 +2408,8 @@ class WebAppServer:
                 "ok": True,
                 "peer": peer_info,
                 "messages": serialized,
-                "has_more": len(msgs) >= limit,
+                "has_more": has_more,
+                "has_newer": around_id > 0,
             }
         )
 
@@ -1891,7 +2503,22 @@ class WebAppServer:
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
-        return web.json_response({"ok": True, "message": _serialize_message(sent)})
+        self.pool.upsert_live_message(entry, peer_id_val, sent, update_dialog=True)
+        reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id_val, [sent])
+        ro = entry.read_outbox_cache.get(peer_id_val, 0)
+        return web.json_response(
+            {
+                "ok": True,
+                "message": _serialize_message(
+                    sent,
+                    read_outbox_max_id=ro,
+                    reply_lookup=reply_lookup,
+                    entities_map=entry.entities,
+                    peer_entity=entity,
+                    me_id=entry.me_id,
+                ),
+            }
+        )
 
     async def handle_read(self, request: web.Request) -> web.Response:
         try:
@@ -1917,6 +2544,18 @@ class WebAppServer:
                 entry.client.send_read_acknowledge(entity, max_id=max_id or None),
                 timeout=8,
             )
+            if entry.dialogs_cache is not None:
+                d_ts, d_items, _, arch_cnt = entry.dialogs_cache
+                for it in d_items:
+                    if it.get("peer_id") == peer_id:
+                        it["unread_count"] = 0
+                        break
+                entry.unread_total = sum(
+                    int(it.get("unread_count") or 0)
+                    for it in d_items
+                    if not it.get("archived")
+                )
+                entry.dialogs_cache = (d_ts, d_items, entry.unread_total, arch_cnt)
         except Exception:
             pass
         return web.json_response({"ok": True})
@@ -1946,6 +2585,7 @@ class WebAppServer:
                 entry.client.delete_messages(entity, msg_ids, revoke=True),
                 timeout=10,
             )
+            self.pool.remove_live_messages(entry, peer_id, msg_ids)
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
@@ -1982,6 +2622,7 @@ class WebAppServer:
                 ),
                 timeout=8,
             )
+            entry.messages_cache.pop(peer_id, None)
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
@@ -2093,10 +2734,14 @@ class WebAppServer:
                     entry = await self.pool.get_entry(uid, acc_id)
                     async with entry.media_sem:
                         entry.last_used = time.monotonic()
-                        entity = await self.pool.resolve_peer_entity(entry, peer_id)
-                        msg = await asyncio.wait_for(
-                            entry.client.get_messages(entity, ids=msg_id), timeout=10
-                        )
+                        msg = (entry.msg_obj_cache.get(peer_id) or {}).get(msg_id)
+                        if msg is None:
+                            entity = await self.pool.resolve_peer_entity(entry, peer_id)
+                            msg = await asyncio.wait_for(
+                                entry.client.get_messages(entity, ids=msg_id), timeout=10
+                            )
+                            if msg is not None:
+                                self.pool.cache_msg_objs(entry, peer_id, [msg])
                         if msg is None or getattr(msg, "media", None) is None:
                             if not fut.done():
                                 fut.set_result(None)
@@ -2188,9 +2833,22 @@ class WebAppServer:
                 entry.client.get_messages(entity, limit=limit, search=q),
                 timeout=15,
             )
+            msg_list = list(msgs)
+            reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id, msg_list)
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
-        serialized = [_serialize_message(m) for m in reversed(list(msgs))]
+        ro = entry.read_outbox_cache.get(peer_id, 0)
+        serialized = [
+            _serialize_message(
+                m,
+                read_outbox_max_id=ro,
+                reply_lookup=reply_lookup,
+                entities_map=entry.entities,
+                peer_entity=entity,
+                me_id=entry.me_id,
+            )
+            for m in reversed(msg_list)
+        ]
         return web.json_response({"ok": True, "messages": serialized})
 
     async def handle_edit(self, request: web.Request) -> web.Response:
@@ -2219,9 +2877,24 @@ class WebAppServer:
                 entry.client.edit_message(entity, msg_id, text),
                 timeout=12,
             )
+            self.pool.upsert_live_message(entry, peer_id, edited, update_dialog=True)
+            reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id, [edited])
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
-        return web.json_response({"ok": True, "message": _serialize_message(edited)})
+        ro = entry.read_outbox_cache.get(peer_id, 0)
+        return web.json_response(
+            {
+                "ok": True,
+                "message": _serialize_message(
+                    edited,
+                    read_outbox_max_id=ro,
+                    reply_lookup=reply_lookup,
+                    entities_map=entry.entities,
+                    peer_entity=entity,
+                    me_id=entry.me_id,
+                ),
+            }
+        )
 
     async def handle_forward(self, request: web.Request) -> web.Response:
         try:
@@ -2252,6 +2925,8 @@ class WebAppServer:
                 entry.client.forward_messages(to_ent, msg_ids, from_peer=from_ent),
                 timeout=15,
             )
+            entry.messages_cache.pop(to_peer_id, None)
+            entry.dialogs_cache = None
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
@@ -2284,6 +2959,7 @@ class WebAppServer:
                 await asyncio.wait_for(
                     entry.client.pin_message(entity, msg_id, notify=False), timeout=10
                 )
+            entry.messages_cache.pop(peer_id, None)
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
@@ -2403,6 +3079,7 @@ class WebAppServer:
                     )
             else:
                 raise ValueError("Неизвестное действие.")
+            entry.dialogs_cache = None
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
@@ -4042,8 +4719,29 @@ class WebAppServer:
                 clean_color = raw_color.lower() if raw_color else "#38bdf8"
             else:
                 clean_color = ""
+            existing_acc = self.storage.get_account(uid, acc_id)
+            if existing_acc is None:
+                return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+            prev_label = str(existing_acc.get("tag_label") or "").strip().lstrip("#").strip()
+            existing_tags = [str(t).strip() for t in (existing_acc.get("tags") or []) if str(t).strip()]
+            new_tags = [
+                t for t in existing_tags
+                if not (prev_label and t.lower() == prev_label.lower())
+            ]
+            if raw_label and not any(t.lower() == raw_label.lower() for t in new_tags):
+                new_tags.insert(0, raw_label)
             res = self.storage.update_account_metadata(
-                uid, acc_id, {"tag_label": raw_label, "tag_color": clean_color}
+                uid,
+                acc_id,
+                {"tag_label": raw_label, "tag_color": clean_color, "tags": new_tags[:12]},
+            )
+            self._save_miniapp_tag(
+                uid,
+                acc_id,
+                str(existing_acc.get("phone") or ""),
+                raw_label,
+                clean_color,
+                deleted=(not bool(raw_label)),
             )
         else:
             return web.json_response({"ok": False, "error": "Неизвестное действие."}, status=400)
@@ -4056,7 +4754,67 @@ class WebAppServer:
                 "note": str(res.get("note") or ""),
                 "tag_label": str(res.get("tag_label") or ""),
                 "tag_color": str(res.get("tag_color") or ""),
+            },
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
+
+    async def handle_accounts_badges_sync(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        items = body.get("badges") if isinstance(body.get("badges"), list) else []
+        if items:
+            store = self._load_miniapp_tags(uid)
+            by_id = store.get("by_id") or {}
+            by_phone = store.get("by_phone") or {}
+            raw_accs = self.storage.list_user_accounts(uid)
+            acc_by_id = {str(a.get("account_id") or ""): a for a in raw_accs}
+            acc_by_phone = {
+                self._norm_badge_phone(a.get("phone")): a
+                for a in raw_accs
+                if self._norm_badge_phone(a.get("phone"))
             }
+            for item in items[:200]:
+                if not isinstance(item, dict):
+                    continue
+                req_id = str(item.get("account_id") or "").strip()
+                req_ph = self._norm_badge_phone(item.get("phone"))
+                label = str(item.get("label") or "").strip().lstrip("#").strip()
+                if not label or len(label) > 8:
+                    continue
+                col_raw = str(item.get("color") or "").strip()
+                color = col_raw.lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", col_raw) else "#38bdf8"
+                acc = acc_by_id.get(req_id) or (acc_by_phone.get(req_ph) if req_ph else None)
+                if not acc:
+                    continue
+                aid = str(acc.get("account_id") or "")
+                ph = self._norm_badge_phone(acc.get("phone"))
+                if str(acc.get("tag_label") or "").strip():
+                    continue
+                srec = by_id.get(aid) or (by_phone.get(ph) if ph else None)
+                if srec and srec.get("deleted"):
+                    continue
+                existing_tags = [str(t).strip() for t in (acc.get("tags") or []) if str(t).strip()]
+                if not any(t.lower() == label.lower() for t in existing_tags):
+                    existing_tags.insert(0, label)
+                self.storage.update_account_metadata(
+                    uid,
+                    aid,
+                    {"tag_label": label, "tag_color": color, "tags": existing_tags[:12]},
+                )
+                self._save_miniapp_tag(uid, aid, acc.get("phone"), label, color, deleted=False)
+        accounts = self._serialize_user_accounts(uid)
+        return web.json_response(
+            {"ok": True, "accounts": accounts},
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
 
     async def handle_password_get(self, request: web.Request) -> web.Response:
@@ -5689,6 +6447,28 @@ class WebAppServer:
 
         if existing is not None:
             await self.pool.evict(uid, account_id)
+            for keep_key in (
+                "tag_label",
+                "tag_color",
+                "tags",
+                "note",
+                "spamblock_status",
+                "spamblock_state",
+                "spamblock_has",
+                "added_at",
+            ):
+                if keep_key not in profile and existing.get(keep_key) not in (None, "", []):
+                    profile[keep_key] = existing.get(keep_key)
+
+        if not str(profile.get("tag_label") or "").strip():
+            tags_store = self._load_miniapp_tags(uid)
+            norm_ph = self._norm_badge_phone(profile.get("phone"))
+            srec = (tags_store.get("by_id") or {}).get(account_id) or (
+                (tags_store.get("by_phone") or {}).get(norm_ph) if norm_ph else None
+            )
+            if srec and not srec.get("deleted") and str(srec.get("label") or "").strip():
+                profile["tag_label"] = str(srec.get("label") or "").strip()[:8]
+                profile["tag_color"] = str(srec.get("color") or "#38bdf8")
 
         p_uri = str(profile.get("proxy") or "").strip()
         if p_uri and not profile.get("proxy_geo"):
