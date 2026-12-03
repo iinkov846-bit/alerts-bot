@@ -787,6 +787,7 @@ class LocalStorage:
             "monitor_check_sessions": True,
             "monitor_check_spamblock": False,
             "last_monitor_ts": 0,
+            "quick_templates": [],
             "auto_setup": {
                 "reset_sessions": False,
                 "clear_chats_mode": "none",
@@ -835,6 +836,18 @@ class LocalStorage:
             merged["proxy_pool"] = [
                 str(x).strip() for x in loaded["proxy_pool"] if str(x).strip()
             ]
+        if isinstance(loaded.get("quick_templates"), list):
+            tpls: list[dict[str, str]] = []
+            for item in loaded["quick_templates"]:
+                if isinstance(item, dict) and str(item.get("text") or "").strip():
+                    tpls.append(
+                        {
+                            "id": str(item.get("id") or ""),
+                            "title": str(item.get("title") or "").strip()[:60],
+                            "text": str(item.get("text") or "").strip()[:2000],
+                        }
+                    )
+            merged["quick_templates"] = tpls[:50]
         if isinstance(loaded.get("auto_setup"), dict):
             auto = dict(defaults["auto_setup"])
             auto.update(loaded["auto_setup"])
