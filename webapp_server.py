@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qsl, unquote
 
+import importlib
+
 from aiohttp import WSMsgType, web
 from telethon import TelegramClient, events
 from telethon.errors import (
@@ -25,12 +27,12 @@ from telethon.errors import (
 from telethon.sessions import SQLiteSession, StringSession
 from telethon.tl.functions.account import (
     GetAuthorizationsRequest,
-    ResetAuthorizationsRequest,
     UpdateProfileRequest,
     UpdateUsernameRequest,
 )
+from telethon.tl.functions.auth import ResetAuthorizationsRequest
 from telethon.tl.functions.channels import GetFullChannelRequest
-from telethon.tl.functions.contacts import SearchRequest
+from telethon.tl.functions.contacts import SearchRequest, UnblockRequest
 from telethon.tl.functions.messages import DeleteHistoryRequest, GetFullChatRequest
 from telethon.tl.functions.photos import UploadProfilePhotoRequest
 from telethon.tl.functions.users import GetFullUserRequest
@@ -59,54 +61,38 @@ from telethon.tl.types import (
     UserStatusRecently,
 )
 
-try:
-    from telethon.tl.functions.account import ResetAuthorizationRequest  # type: ignore
-except ImportError:
-    ResetAuthorizationRequest = None  # type: ignore
 
-try:
-    from telethon.tl.functions.channels import (  # type: ignore
-        JoinChannelRequest,
-        LeaveChannelRequest,
-    )
-except ImportError:
-    JoinChannelRequest = None  # type: ignore
-    LeaveChannelRequest = None  # type: ignore
+def _opt_tl(module_path: str, symbol: str) -> Any:
+    try:
+        mod = importlib.import_module(module_path)
+        return getattr(mod, symbol, None)
+    except ImportError:
+        return None
 
-try:
-    from telethon.tl.functions.messages import (  # type: ignore
-        EditPeerFoldersRequest,
-        ImportChatInviteRequest,
-        SendReactionRequest,
-        SetTypingRequest,
-        ToggleDialogPinRequest,
-        UnblockRequest,
-        UpdateNotifySettingsRequest,
-    )
-    from telethon.tl.types import (  # type: ignore
-        InputDialogPeer,
-        InputFolderPeer,
-        InputNotifyPeer,
-        InputPeerNotifySettings,
-        ReactionEmoji,
-        SendMessageRecordAudioAction,
-        SendMessageTypingAction,
-    )
-except ImportError:
-    EditPeerFoldersRequest = None  # type: ignore
-    ImportChatInviteRequest = None  # type: ignore
-    SendReactionRequest = None  # type: ignore
-    SetTypingRequest = None  # type: ignore
-    ToggleDialogPinRequest = None  # type: ignore
-    UnblockRequest = None  # type: ignore
-    UpdateNotifySettingsRequest = None  # type: ignore
-    InputDialogPeer = None  # type: ignore
-    InputFolderPeer = None  # type: ignore
-    InputNotifyPeer = None  # type: ignore
-    InputPeerNotifySettings = None  # type: ignore
-    ReactionEmoji = None  # type: ignore
-    SendMessageRecordAudioAction = None  # type: ignore
-    SendMessageTypingAction = None  # type: ignore
+
+ResetAuthorizationRequest = _opt_tl("telethon.tl.functions.account", "ResetAuthorizationRequest")
+UpdateNotifySettingsRequest = (
+    _opt_tl("telethon.tl.functions.account", "UpdateNotifySettingsRequest")
+    or _opt_tl("telethon.tl.functions.messages", "UpdateNotifySettingsRequest")
+)
+JoinChannelRequest = _opt_tl("telethon.tl.functions.channels", "JoinChannelRequest")
+LeaveChannelRequest = _opt_tl("telethon.tl.functions.channels", "LeaveChannelRequest")
+EditPeerFoldersRequest = (
+    _opt_tl("telethon.tl.functions.folders", "EditPeerFoldersRequest")
+    or _opt_tl("telethon.tl.functions.messages", "EditPeerFoldersRequest")
+)
+ImportChatInviteRequest = _opt_tl("telethon.tl.functions.messages", "ImportChatInviteRequest")
+SendReactionRequest = _opt_tl("telethon.tl.functions.messages", "SendReactionRequest")
+SetTypingRequest = _opt_tl("telethon.tl.functions.messages", "SetTypingRequest")
+ToggleDialogPinRequest = _opt_tl("telethon.tl.functions.messages", "ToggleDialogPinRequest")
+
+InputDialogPeer = _opt_tl("telethon.tl.types", "InputDialogPeer")
+InputFolderPeer = _opt_tl("telethon.tl.types", "InputFolderPeer")
+InputNotifyPeer = _opt_tl("telethon.tl.types", "InputNotifyPeer")
+InputPeerNotifySettings = _opt_tl("telethon.tl.types", "InputPeerNotifySettings")
+ReactionEmoji = _opt_tl("telethon.tl.types", "ReactionEmoji")
+SendMessageRecordAudioAction = _opt_tl("telethon.tl.types", "SendMessageRecordAudioAction")
+SendMessageTypingAction = _opt_tl("telethon.tl.types", "SendMessageTypingAction")
 
 from tg_manager import (
     AccountLockManager,
