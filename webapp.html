@@ -289,10 +289,12 @@
     }
 
     #app.chat-open .top-shell { display: none; }
+    #app.chat-open .ann-host { display: none !important; }
     #app.chat-open .tab-page.chats-page { bottom: 0; }
     #app.chat-open .bottom-dock { display: none; }
     @media (min-width: 768px) {
       #app.chat-open .top-shell { display: flex; }
+      #app.chat-open .ann-host.has-ann { display: block !important; }
       #app.chat-open .tab-page.chats-page { bottom: calc(var(--dock-h) + env(safe-area-inset-bottom)); }
       #app.chat-open .bottom-dock { display: flex; }
     }
@@ -1185,6 +1187,111 @@
     }
     .t-msg-meta { font-size: 10.5px; color: var(--text-sec); margin-top: 4px; }
 
+    .ann-host {
+      flex-shrink: 0;
+      padding: 0 14px 6px;
+      z-index: 19;
+    }
+    .ann-banner {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 17px;
+      background: linear-gradient(155deg, rgba(56, 189, 248, 0.20) 0%, rgba(14, 165, 233, 0.08) 55%, rgba(8, 14, 24, 0.94) 100%);
+      border: 1px solid rgba(56, 189, 248, 0.48);
+      box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.30), 0 10px 26px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(20px);
+    }
+    .ann-banner-body {
+      flex: 1;
+      min-width: 0;
+      cursor: pointer;
+    }
+    .ann-banner-top {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 3px;
+    }
+    .ann-badge {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: #bae6fd;
+      background: rgba(14, 165, 233, 0.28);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .ann-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .ann-time {
+      font-size: 11px;
+      color: var(--text-sec);
+    }
+    .ann-text-preview {
+      font-size: 12.5px;
+      color: #dce9f7;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .ann-close-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-sec);
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      flex-shrink: 0;
+    }
+    .ann-close-btn:active { transform: scale(0.92); }
+
+    .lic-card {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .lic-quick-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .lic-delta-btn {
+      padding: 6px 10px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--text);
+      transition: transform 0.14s ease, border-color 0.2s ease;
+    }
+    .lic-delta-btn:active { transform: scale(0.95); }
+    .lic-delta-btn.plus {
+      border-color: rgba(52, 211, 153, 0.42);
+      background: rgba(52, 211, 153, 0.12);
+      color: #6ee7b7;
+    }
+    .lic-delta-btn.minus {
+      border-color: rgba(251, 113, 133, 0.40);
+      background: rgba(244, 63, 94, 0.12);
+      color: #fda4af;
+    }
+
     .status-note { text-align: center; padding: 24px 12px; color: var(--text-sec); font-size: 13px; }
 
     .toast {
@@ -1251,6 +1358,8 @@
         </button>
       </div>
     </header>
+
+    <div class="ann-host" id="announcementHost" style="display:none"></div>
 
     <main class="main-viewport">
       <!-- TAB 1: CHATS -->
@@ -1436,6 +1545,21 @@
     </div>
   </div>
 
+  <!-- Announcement Modal -->
+  <div class="modal-backdrop" id="announcementModal">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <span id="announcementModalTitle">Объявление от имени бота</span>
+        <button type="button" class="glass-icon-btn" id="closeAnnouncementModalBtn" style="width:32px;height:32px;border-radius:10px">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="announcementModalMeta" style="font-size:12px;color:var(--text-sec)"></div>
+        <div id="announcementModalText" style="font-size:14px;line-height:1.5;white-space:pre-wrap;word-break:break-word"></div>
+        <button type="button" class="btn-glass primary" id="announcementModalOkBtn">Понятно</button>
+      </div>
+    </div>
+  </div>
+
   <div class="lightbox" id="lightbox"><img id="lightboxImg" alt="" /></div>
   <div class="toast" id="toast"></div>
   <script>
@@ -1476,9 +1600,11 @@
         qrFlow: null,
         qrPollTimer: null,
         supportPollTimer: null,
-        adminSub: "overview", // overview | licenses | tickets | proxies | database
+        adminSub: "overview", // overview | licenses | announcements | tickets | proxies | database
         adminTicketFilter: "open",
         adminSelectedTicketId: null,
+        announcement: null,
+        dismissedAnnouncementId: (function () { try { return localStorage.getItem("tgmgr_dismissed_ann_id") || ""; } catch (_) { return ""; } })(),
         emailAwaitingConfirm: false,
         filter: "all",
         searchQuery: "",
@@ -1750,7 +1876,7 @@
       }
 
       function getAllModalIds() {
-        return ["accModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "lightbox"];
+        return ["accModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "lightbox"];
       }
 
       function updateBackButton() {
@@ -1899,13 +2025,100 @@
         else if (tabId === "admin" && state.isOwner === true) renderAdminTab();
       }
 
+      function acknowledgeAnnouncement(annId) {
+        const targetId = annId || (state.announcement && state.announcement.id) || "";
+        if (!targetId) return;
+        state.dismissedAnnouncementId = targetId;
+        state.announcement = null;
+        try { localStorage.setItem("tgmgr_dismissed_ann_id", targetId); } catch (_) {}
+        renderAnnouncementBanner();
+        apiFetch("/api/announcement/ack", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: targetId }),
+        }).catch(() => {});
+      }
+
+      function openAnnouncementModal(ann) {
+        if (!ann) return;
+        el("announcementModalTitle").textContent = "🤖 " + (ann.title || "Обновление бота");
+        el("announcementModalMeta").textContent = (ann.author || "От имени бота") + (ann.updated_at ? " • " + formatLastSeenRu(ann.updated_at) : "");
+        el("announcementModalText").textContent = ann.text || "";
+        el("announcementModal").dataset.annId = ann.id || "";
+        el("announcementModal").classList.add("visible");
+        updateBackButton();
+      }
+
+      function renderAnnouncementBanner() {
+        const host = el("announcementHost");
+        if (!host) return;
+        const ann = state.announcement;
+        if (!ann || !ann.text || state.dismissedAnnouncementId === ann.id) {
+          host.style.display = "none";
+          host.classList.remove("has-ann");
+          host.textContent = "";
+          return;
+        }
+        host.textContent = "";
+        host.style.display = "block";
+        host.classList.add("has-ann");
+
+        const card = document.createElement("div");
+        card.className = "ann-banner";
+
+        const body = document.createElement("div");
+        body.className = "ann-banner-body";
+        body.addEventListener("click", () => openAnnouncementModal(ann));
+
+        const top = document.createElement("div");
+        top.className = "ann-banner-top";
+        const badge = document.createElement("span");
+        badge.className = "ann-badge";
+        badge.textContent = "🤖 Объявление бота";
+        const ttl = document.createElement("span");
+        ttl.className = "ann-title";
+        ttl.textContent = ann.title || "Обновление бота";
+        top.appendChild(badge);
+        top.appendChild(ttl);
+        if (ann.updated_at) {
+          const tm = document.createElement("span");
+          tm.className = "ann-time";
+          tm.textContent = "• " + formatLastSeenRu(ann.updated_at);
+          top.appendChild(tm);
+        }
+
+        const txt = document.createElement("div");
+        txt.className = "ann-text-preview";
+        txt.textContent = ann.text;
+
+        body.appendChild(top);
+        body.appendChild(txt);
+
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "ann-close-btn";
+        closeBtn.title = "Скрыть объявление";
+        closeBtn.textContent = "✕";
+        closeBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          acknowledgeAnnouncement(ann.id || "");
+        });
+
+        card.appendChild(body);
+        card.appendChild(closeBtn);
+        host.appendChild(card);
+      }
+
       async function refreshAccountsList() {
         const btn = el("globalRefreshBtn");
         btn.classList.add("spinning");
         try {
           const res = await apiFetch("/api/accounts");
           state.accounts = res.accounts || [];
+          if (res.license) state.license = res.license;
+          if ("announcement" in res) state.announcement = res.announcement || null;
           renderHeaderAndCapsules();
+          renderAnnouncementBanner();
           renderBottomDock();
           if (el("accModal").classList.contains("visible")) renderAccountModal();
           if (state.mainTab === "chats") await loadDialogs(true);
@@ -3106,6 +3319,14 @@
           if (state.activeAccountId !== accSnapshot || ev.data === "pong") return;
           let data;
           try { data = JSON.parse(ev.data); } catch (_) { return; }
+          if (data && data.type === "announcement" && data.announcement) {
+            if (state.dismissedAnnouncementId !== data.announcement.id) {
+              state.announcement = data.announcement;
+              renderAnnouncementBanner();
+              showToast("📢 Новое объявление от имени бота");
+            }
+            return;
+          }
           if (!data || data.account_id !== state.activeAccountId) return;
           if (data.type === "new_message" && data.message) {
             appendOrUpdateMessage(data.peer_id, data.message, true);
@@ -5037,6 +5258,7 @@
         const subTabs = [
           ["overview", "Обзор"],
           ["licenses", "Лицензии"],
+          ["announcements", "Объявления"],
           ["tickets", "Тикеты"],
           ["proxies", "Публ. прокси"],
           ["database", "База данных"],
@@ -5167,20 +5389,97 @@
             body.textContent = "";
 
             const formPanel = document.createElement("div"); formPanel.className = "lg-panel";
-            formPanel.style.display = "flex"; formPanel.style.flexDirection = "column"; formPanel.style.gap = "8px";
-            const ft = document.createElement("div"); ft.className = "lg-section-title"; ft.textContent = "Выдать или обновить лицензию";
+            formPanel.style.display = "flex"; formPanel.style.flexDirection = "column"; formPanel.style.gap = "9px";
+            const ft = document.createElement("div"); ft.className = "lg-section-title"; ft.textContent = "Лицензии: выдача и изменение лимита на сумму";
+
+            const tLbl = document.createElement("label"); tLbl.className = "field-lbl"; tLbl.textContent = "Пользователь (@username или Telegram ID)";
             const tInp = document.createElement("input"); tInp.className = "field-inp"; tInp.placeholder = "@username или числовой user_id";
-            const lInp = document.createElement("input"); lInp.type = "number"; lInp.className = "field-inp"; lInp.placeholder = "Лимит аккаунтов (например, 10)"; lInp.value = "10";
-            const addBtn = document.createElement("button"); addBtn.type = "button"; addBtn.className = "btn-glass primary"; addBtn.textContent = "Сохранить лицензию";
-            addBtn.addEventListener("click", async () => {
-              const r = await apiFetch("/api/admin/licenses", {
-                method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ action: "upsert", target: tInp.value.trim(), limit: Number(lInp.value) }),
-              });
-              showToast(r.created ? "Лицензия создана" : "Лицензия обновлена");
-              renderAdminTab();
+
+            const lLbl = document.createElement("label"); lLbl.className = "field-lbl"; lLbl.textContent = "Сумма (количество аккаунтов для добавления, уменьшения или точного лимита)";
+            const lInp = document.createElement("input"); lInp.type = "number"; lInp.min = "0"; lInp.max = "10000"; lInp.className = "field-inp"; lInp.placeholder = "Например, 5 или 10"; lInp.value = "5";
+
+            const adjRow = document.createElement("div");
+            adjRow.style.display = "grid";
+            adjRow.style.gridTemplateColumns = "1fr 1fr";
+            adjRow.style.gap = "8px";
+
+            const plusBtn = document.createElement("button"); plusBtn.type = "button"; plusBtn.className = "btn-glass primary";
+            plusBtn.textContent = "➕ Прибавить сумму";
+            plusBtn.addEventListener("click", async () => {
+              const target = tInp.value.trim();
+              const amount = Math.floor(Number(lInp.value));
+              if (!target) return showToast("Укажите @username или user_id");
+              if (!Number.isFinite(amount) || amount <= 0) return showToast("Укажите положительную сумму");
+              plusBtn.disabled = true;
+              try {
+                const r = await apiFetch("/api/admin/licenses", {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: "adjust", target, delta: amount }),
+                });
+                const lic = r.license || {};
+                showToast(r.created ? ("Выдана лицензия: " + lic.limit + " акк.") : ("Лимит увеличен: " + lic.old_limit + " → " + lic.limit));
+                renderAdminTab();
+              } catch (err) {
+                showToast(err.message);
+              } finally {
+                plusBtn.disabled = false;
+              }
             });
-            formPanel.appendChild(ft); formPanel.appendChild(tInp); formPanel.appendChild(lInp); formPanel.appendChild(addBtn);
+
+            const minusBtn = document.createElement("button"); minusBtn.type = "button"; minusBtn.className = "btn-glass danger";
+            minusBtn.textContent = "➖ Уменьшить сумму";
+            minusBtn.addEventListener("click", async () => {
+              const target = tInp.value.trim();
+              const amount = Math.floor(Number(lInp.value));
+              if (!target) return showToast("Укажите @username или user_id");
+              if (!Number.isFinite(amount) || amount <= 0) return showToast("Укажите положительную сумму для уменьшения");
+              minusBtn.disabled = true;
+              try {
+                const r = await apiFetch("/api/admin/licenses", {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: "adjust", target, delta: -amount }),
+                });
+                const lic = r.license || {};
+                showToast("Лимит уменьшен: " + lic.old_limit + " → " + lic.limit);
+                renderAdminTab();
+              } catch (err) {
+                showToast(err.message);
+              } finally {
+                minusBtn.disabled = false;
+              }
+            });
+
+            adjRow.appendChild(plusBtn);
+            adjRow.appendChild(minusBtn);
+
+            const addBtn = document.createElement("button"); addBtn.type = "button"; addBtn.className = "btn-glass"; addBtn.textContent = "💾 Установить точный лимит (= указанной сумме)";
+            addBtn.addEventListener("click", async () => {
+              const target = tInp.value.trim();
+              const amount = Math.floor(Number(lInp.value));
+              if (!target) return showToast("Укажите @username или user_id");
+              if (!Number.isFinite(amount) || amount < 0 || amount > 10000) return showToast("Укажите лимит от 0 до 10000");
+              addBtn.disabled = true;
+              try {
+                const r = await apiFetch("/api/admin/licenses", {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: "upsert", target, limit: amount }),
+                });
+                showToast(r.created ? "Лицензия выдана" : "Точный лимит сохранён");
+                renderAdminTab();
+              } catch (err) {
+                showToast(err.message);
+              } finally {
+                addBtn.disabled = false;
+              }
+            });
+
+            formPanel.appendChild(ft);
+            formPanel.appendChild(tLbl);
+            formPanel.appendChild(tInp);
+            formPanel.appendChild(lLbl);
+            formPanel.appendChild(lInp);
+            formPanel.appendChild(adjRow);
+            formPanel.appendChild(addBtn);
             body.appendChild(formPanel);
 
             const lics = res.licenses || [];
@@ -5190,21 +5489,74 @@
             } else {
               const list = document.createElement("div"); list.style.display = "flex"; list.style.flexDirection = "column"; list.style.gap = "8px";
               for (const lic of lics) {
-                const card = document.createElement("div"); card.className = "lg-card"; card.style.cursor = "default";
+                const targetVal = lic.user_id ? String(lic.user_id) : ("@" + lic.username);
+                const card = document.createElement("div"); card.className = "lg-card lic-card"; card.style.cursor = "default";
+
+                const headRow = document.createElement("div");
+                headRow.style.display = "flex";
+                headRow.style.alignItems = "center";
+                headRow.style.justifyContent = "space-between";
+                headRow.style.gap = "8px";
+
                 const cb = document.createElement("div"); cb.className = "lg-card-body";
                 const ct = document.createElement("div"); ct.className = "lg-card-title";
                 ct.textContent = (lic.username ? "@" + lic.username : "ID " + lic.user_id) + (lic.user_id ? " [" + lic.user_id + "]" : "");
                 const cs = document.createElement("div"); cs.className = "lg-card-sub";
-                cs.textContent = "Лимит аккаунтов: " + lic.limit;
-                cb.appendChild(ct); cb.appendChild(cs); card.appendChild(cb);
+                const usedCnt = Number(lic.used || 0);
+                const limCnt = Number(lic.limit || 0);
+                cs.textContent = "Лимит: " + limCnt + " • Использовано: " + usedCnt + " • Свободно: " + Math.max(0, limCnt - usedCnt);
+                cb.appendChild(ct); cb.appendChild(cs);
 
-                const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.className = "btn-glass danger sm"; delBtn.textContent = "Удалить";
+                const pickBtn = document.createElement("button"); pickBtn.type = "button"; pickBtn.className = "btn-glass sm";
+                pickBtn.textContent = "✏️ Выбрать";
+                pickBtn.addEventListener("click", () => {
+                  tInp.value = targetVal;
+                  lInp.focus();
+                  formPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                  showToast("Выбран: " + targetVal);
+                });
+
+                headRow.appendChild(cb);
+                headRow.appendChild(pickBtn);
+                card.appendChild(headRow);
+
+                const qRow = document.createElement("div");
+                qRow.className = "lic-quick-row";
+                for (const dVal of [-10, -5, -1, 1, 5, 10]) {
+                  const qb = document.createElement("button");
+                  qb.type = "button";
+                  qb.className = "lic-delta-btn " + (dVal > 0 ? "plus" : "minus");
+                  qb.textContent = dVal > 0 ? ("+" + dVal) : String(dVal);
+                  qb.addEventListener("click", async () => {
+                    qb.disabled = true;
+                    try {
+                      const r = await apiFetch("/api/admin/licenses", {
+                        method: "POST", headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ action: "adjust", target: targetVal, delta: dVal }),
+                      });
+                      const uLic = r.license || {};
+                      showToast("Лимит: " + uLic.old_limit + " → " + uLic.limit);
+                      renderAdminTab();
+                    } catch (err) {
+                      showToast(err.message);
+                    } finally {
+                      qb.disabled = false;
+                    }
+                  });
+                  qRow.appendChild(qb);
+                }
+
+                const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.className = "btn-glass danger sm";
+                delBtn.style.marginLeft = "auto";
+                delBtn.textContent = "Удалить";
                 delBtn.addEventListener("click", () => openConfirm("Удалить лицензию для " + (lic.username ? "@" + lic.username : lic.user_id) + "?", "Удалить", async () => {
                   await apiFetch("/api/admin/licenses/" + encodeURIComponent(lic.key), { method: "DELETE" });
                   showToast("Лицензия удалена");
                   renderAdminTab();
                 }));
-                card.appendChild(delBtn);
+                qRow.appendChild(delBtn);
+
+                card.appendChild(qRow);
                 list.appendChild(card);
               }
               body.appendChild(list);
@@ -5218,6 +5570,106 @@
               }));
               body.appendChild(clrBtn);
             }
+            return;
+          }
+
+          if (state.adminSub === "announcements") {
+            const res = await apiFetch("/api/admin/announcement");
+            const activeAnn = res.announcement || null;
+            const seenCnt = Number(res.seen_count || 0);
+            const knownUsersCnt = Number(res.known_users_count || 0);
+            body.textContent = "";
+
+            const curPanel = document.createElement("div"); curPanel.className = "lg-panel";
+            curPanel.style.display = "flex"; curPanel.style.flexDirection = "column"; curPanel.style.gap = "9px";
+            const ct = document.createElement("div"); ct.className = "lg-section-title"; ct.textContent = "Текущее одноразовое объявление";
+            curPanel.appendChild(ct);
+
+            if (activeAnn) {
+              const info = document.createElement("div"); info.className = "info-row";
+              const il = document.createElement("div"); il.className = "info-lbl";
+              il.textContent = (activeAnn.title || "Обновление бота") + (activeAnn.updated_at ? " • " + formatLastSeenRu(activeAnn.updated_at) : "") + " • Просмотрели: " + seenCnt;
+              const iv = document.createElement("div"); iv.className = "info-val"; iv.style.whiteSpace = "pre-wrap";
+              iv.textContent = activeAnn.text || "";
+              info.appendChild(il); info.appendChild(iv);
+              curPanel.appendChild(info);
+
+              const clrAnnBtn = document.createElement("button"); clrAnnBtn.type = "button"; clrAnnBtn.className = "btn-glass danger";
+              clrAnnBtn.textContent = "🗑 Снять / остановить показ";
+              clrAnnBtn.addEventListener("click", () => openConfirm("Снять текущее объявление для пользователей, которые его ещё не видели?", "Снять", async () => {
+                await apiFetch("/api/admin/announcement", {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: "clear" }),
+                });
+                state.announcement = null;
+                renderAnnouncementBanner();
+                showToast("Объявление снято");
+                renderAdminTab();
+              }));
+              curPanel.appendChild(clrAnnBtn);
+            } else {
+              const emptyAnn = document.createElement("div"); emptyAnn.className = "status-note"; emptyAnn.style.padding = "10px 6px";
+              emptyAnn.textContent = "Активного объявления нет. Новое объявление будет показано каждому пользователю MiniApp один раз.";
+              curPanel.appendChild(emptyAnn);
+            }
+            body.appendChild(curPanel);
+
+            const pubPanel = document.createElement("div"); pubPanel.className = "lg-panel";
+            pubPanel.style.display = "flex"; pubPanel.style.flexDirection = "column"; pubPanel.style.gap = "9px";
+            const pt = document.createElement("div"); pt.className = "lg-section-title"; pt.textContent = "Отправить одноразовое объявление от имени бота";
+
+            const titleLbl = document.createElement("label"); titleLbl.className = "field-lbl"; titleLbl.textContent = "Заголовок объявления";
+            const titleInp = document.createElement("input"); titleInp.className = "field-inp";
+            titleInp.placeholder = "Например: Обновление бота v2.1";
+            titleInp.value = activeAnn && activeAnn.title ? activeAnn.title : "Обновление бота";
+
+            const textLbl = document.createElement("label"); textLbl.className = "field-lbl"; textLbl.textContent = "Текст уведомления об обновлении";
+            const textInp = document.createElement("textarea"); textInp.className = "field-area";
+            textInp.style.minHeight = "110px";
+            textInp.placeholder = "Опишите, какие обновления добавлены в бота...";
+
+            let sendToBot = false;
+            const bcRow = makeToggleRow(
+              "Продублировать разово в ЛС бота",
+              false,
+              async (next) => { sendToBot = next; },
+              "Отправит это объявление в Telegram от имени бота (" + knownUsersCnt + " польз.)"
+            );
+
+            const pubBtn = document.createElement("button"); pubBtn.type = "button"; pubBtn.className = "btn-glass primary";
+            pubBtn.textContent = "📢 Отправить одноразовое объявление";
+            pubBtn.addEventListener("click", async () => {
+              const txt = textInp.value.trim();
+              const ttl = titleInp.value.trim();
+              if (!txt) return showToast("Введите текст объявления");
+              pubBtn.disabled = true;
+              try {
+                const r = await apiFetch("/api/admin/announcement", {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: "publish", title: ttl, text: txt, send_to_bot: sendToBot }),
+                });
+                state.announcement = r.announcement || null;
+                state.dismissedAnnouncementId = "";
+                try { localStorage.removeItem("tgmgr_dismissed_ann_id"); } catch (_) {}
+                renderAnnouncementBanner();
+                const bcInfo = r.broadcast_targets > 0 ? (" • рассылка в ЛС: " + r.broadcast_targets) : "";
+                showToast("Одноразовое объявление отправлено" + bcInfo);
+                renderAdminTab();
+              } catch (err) {
+                showToast(err.message);
+              } finally {
+                pubBtn.disabled = false;
+              }
+            });
+
+            pubPanel.appendChild(pt);
+            pubPanel.appendChild(titleLbl);
+            pubPanel.appendChild(titleInp);
+            pubPanel.appendChild(textLbl);
+            pubPanel.appendChild(textInp);
+            pubPanel.appendChild(bcRow);
+            pubPanel.appendChild(pubBtn);
+            body.appendChild(pubPanel);
             return;
           }
 
@@ -5429,8 +5881,22 @@
       ["closeAccModalBtn", "closeInfoModalBtn", "closeMsgActionBtn", "closeForwardBtn", "closeConfirmBtn", "confirmCancelBtn", "lightbox"].forEach((id) => {
         el(id).addEventListener("click", closeAllModals);
       });
+      ["closeAnnouncementModalBtn", "announcementModalOkBtn"].forEach((id) => {
+        el(id).addEventListener("click", () => {
+          const aid = el("announcementModal").dataset.annId || "";
+          closeAllModals();
+          acknowledgeAnnouncement(aid);
+        });
+      });
       ["accModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal"].forEach((id) => {
         el(id).addEventListener("click", (ev) => { if (ev.target === el(id)) closeAllModals(); });
+      });
+      el("announcementModal").addEventListener("click", (ev) => {
+        if (ev.target === el("announcementModal")) {
+          const aid = el("announcementModal").dataset.annId || "";
+          closeAllModals();
+          acknowledgeAnnouncement(aid);
+        }
       });
 
       el("refreshDialogsBtn").addEventListener("click", () => loadDialogs(true));
@@ -5648,12 +6114,14 @@
           state.isOwner = auth.is_owner === true;
           state.user = auth.user || null;
           state.license = auth.license || null;
+          state.announcement = auth.announcement || null;
           state.accounts = auth.accounts || [];
 
           el("gateScreen").style.display = "none";
           el("app").style.display = "flex";
           renderBottomDock();
           renderHeaderAndCapsules();
+          renderAnnouncementBanner();
 
           const fallback =
             state.accounts.find((a) => a.account_id === startAcc) ||

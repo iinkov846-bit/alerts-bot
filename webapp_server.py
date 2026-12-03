@@ -971,6 +971,9 @@ class WebAppServer:
         self._sites: list[web.TCPSite] = []
         self._active_users: dict[int, dict[str, Any]] = {}
         self._auth_flows: dict[str, dict[str, Any]] = {}
+        self._lic_adjust_lock = asyncio.Lock()
+        self._one_time_announcement: Optional[dict[str, Any]] = None
+        self._announcement_seen_uids: set[int] = set()
         self._flows_root = Path(tempfile.gettempdir()) / "tg_mgr_webapp_flows"
         self._flows_root.mkdir(parents=True, exist_ok=True)
 
@@ -1110,9 +1113,13 @@ class WebAppServer:
         app.router.add_get("/api/support/ticket", self.handle_support_ticket_get)
         app.router.add_post("/api/support/message", self.handle_support_message_post)
         app.router.add_post("/api/support/close", self.handle_support_close)
+        app.router.add_get("/api/announcement", self.handle_announcement_get)
+        app.router.add_post("/api/announcement/ack", self.handle_announcement_ack)
 
         # Owner-only Admin Panel Routes
         app.router.add_get("/api/admin/overview", self.handle_admin_overview)
+        app.router.add_get("/api/admin/announcement", self.handle_admin_announcement_get)
+        app.router.add_post("/api/admin/announcement", self.handle_admin_announcement_post)
         app.router.add_get("/api/admin/licenses", self.handle_admin_licenses_get)
         app.router.add_post("/api/admin/licenses", self.handle_admin_licenses_post)
         app.router.add_delete("/api/admin/licenses/{lic_key}", self.handle_admin_license_delete)
@@ -1402,6 +1409,7 @@ class WebAppServer:
                     "limit": None if is_owner else (lic_record or {}).get("limit", 0),
                     "used": len(accounts),
                 },
+                "announcement": self._get_unseen_announcement(uid),
                 "accounts": accounts,
             }
         )
@@ -1414,9 +1422,24 @@ class WebAppServer:
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=401)
         uid = int(u["user_id"])
+        is_owner = uid == self.owner_id
+        lic_record = (
+            None
+            if is_owner
+            else await self.storage.resolve_and_bind_user(uid, u.get("username"))
+        )
         await self._ensure_proxy_geos(uid)
+        accounts = self._serialize_user_accounts(uid)
         return web.json_response(
-            {"ok": True, "accounts": self._serialize_user_accounts(uid)}
+            {
+                "ok": True,
+                "accounts": accounts,
+                "license": {
+                    "limit": None if is_owner else (lic_record or {}).get("limit", 0),
+                    "used": len(accounts),
+                },
+                "announcement": self._get_unseen_announcement(uid),
+            }
         )
 
     async def handle_dialogs(self, request: web.Request) -> web.Response:
@@ -4681,6 +4704,48 @@ class WebAppServer:
             return web.json_response({"ok": True, "removed": removed})
 
         target = str(body.get("target") or "").strip()
+        if action == "adjust":
+            try:
+                delta = int(body.get("delta"))
+                if delta == 0 or abs(delta) > 10000:
+                    raise ValueError
+            except Exception:
+                return web.json_response(
+                    {"ok": False, "error": "Укажите корректную сумму изменения (от -10000 до +10000, кроме 0)."},
+                    status=400,
+                )
+            try:
+                async with self._lic_adjust_lock:
+                    existing = await self.storage.get_license(target)
+                    if existing is None:
+                        if delta < 0:
+                            return web.json_response(
+                                {"ok": False, "error": "Лицензия не найдена — нельзя уменьшить несуществующую лицензию."},
+                                status=400,
+                            )
+                        old_limit = 0
+                        new_limit = max(0, min(10000, delta))
+                    else:
+                        old_limit = int(existing.get("limit", 0))
+                        new_limit = max(0, min(10000, old_limit + delta))
+                    created, rec = await self.storage.add_or_update_license(target, new_limit)
+            except ValueError as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            r_uid = rec.get("user_id")
+            used = self.storage.count_user_accounts(r_uid) if r_uid is not None else 0
+            return web.json_response(
+                {
+                    "ok": True,
+                    "created": created,
+                    "license": {
+                        **rec,
+                        "used": used,
+                        "old_limit": old_limit,
+                        "key": self.storage.license_key(rec),
+                    },
+                }
+            )
+
         try:
             limit = int(body.get("limit"))
             if limit < 0 or limit > 10000:
@@ -4693,11 +4758,13 @@ class WebAppServer:
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
+        r_uid = rec.get("user_id")
+        used = self.storage.count_user_accounts(r_uid) if r_uid is not None else 0
         return web.json_response(
             {
                 "ok": True,
                 "created": created,
-                "license": {**rec, "key": self.storage.license_key(rec)},
+                "license": {**rec, "used": used, "key": self.storage.license_key(rec)},
             }
         )
 
@@ -5027,6 +5094,145 @@ class WebAppServer:
             return web.json_response({"ok": False, "error": str(exc)}, status=401)
         await self.storage.reload()
         return web.json_response({"ok": True})
+
+    def _get_unseen_announcement(self, user_id: int) -> Optional[dict[str, Any]]:
+        if not self._one_time_announcement:
+            return None
+        if int(user_id) in self._announcement_seen_uids:
+            return None
+        return dict(self._one_time_announcement)
+
+    async def _collect_known_bot_user_ids(self) -> list[int]:
+        uids: set[int] = set(self.storage.list_all_user_ids_with_accounts())
+        if self.owner_id:
+            uids.add(int(self.owner_id))
+        uids.update(int(uid) for uid in self._active_users.keys())
+        for lic in await self.storage.list_licenses():
+            if lic.get("user_id") is not None:
+                uids.add(int(lic["user_id"]))
+        for tk in await self.storage.list_tickets(status=None):
+            if tk.get("user_id") is not None:
+                uids.add(int(tk["user_id"]))
+        return sorted(u for u in uids if u > 0)
+
+    async def _push_announcement_to_ws(self, ann: dict[str, Any]) -> None:
+        for (_, _), entry in list(self.pool._clients.items()):
+            if not entry.websockets:
+                continue
+            raw = json.dumps({"type": "announcement", "announcement": ann}, ensure_ascii=False)
+            for ws in list(entry.websockets):
+                if ws.closed:
+                    continue
+                try:
+                    await ws.send_str(raw)
+                except Exception:
+                    pass
+
+    async def _broadcast_bot_announcement(self, ann: dict[str, Any], targets: list[int]) -> None:
+        title = str(ann.get("title") or "Обновление бота").strip()
+        text = str(ann.get("text") or "").strip()
+        if not text:
+            return
+        msg = f"📢 {title}\n\n{text}"
+        for uid in targets:
+            await self._send_bot_text(uid, msg)
+            await asyncio.sleep(0.05)
+
+    async def handle_announcement_get(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        return web.json_response({"ok": True, "announcement": self._get_unseen_announcement(uid)})
+
+    async def handle_announcement_ack(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        ann_id = str(body.get("id") or "").strip()
+        if self._one_time_announcement and (not ann_id or ann_id == self._one_time_announcement.get("id")):
+            self._announcement_seen_uids.add(uid)
+        return web.json_response({"ok": True})
+
+    async def handle_admin_announcement_get(self, request: web.Request) -> web.Response:
+        try:
+            await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        known_ids = await self._collect_known_bot_user_ids()
+        return web.json_response(
+            {
+                "ok": True,
+                "announcement": dict(self._one_time_announcement) if self._one_time_announcement else None,
+                "seen_count": len(self._announcement_seen_uids),
+                "known_users_count": len(known_ids),
+            }
+        )
+
+    async def handle_admin_announcement_post(self, request: web.Request) -> web.Response:
+        try:
+            await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+
+        action = str(body.get("action") or "publish").strip().lower()
+        if action == "clear":
+            self._one_time_announcement = None
+            self._announcement_seen_uids.clear()
+            return web.json_response({"ok": True, "announcement": None})
+
+        title = str(body.get("title") or "").strip()[:120] or "Обновление бота"
+        text = str(body.get("text") or "").strip()[:2000]
+        if not text:
+            return web.json_response({"ok": False, "error": "Введите текст объявления."}, status=400)
+        send_to_bot = bool(body.get("send_to_bot", False))
+
+        now_ts = int(time.time())
+        ann = {
+            "id": f"ann_{int(time.time() * 1000)}",
+            "title": title,
+            "text": text,
+            "author": "От имени бота",
+            "created_at": now_ts,
+            "updated_at": now_ts,
+        }
+        self._one_time_announcement = ann
+        self._announcement_seen_uids = set()
+        asyncio.create_task(self._push_announcement_to_ws(ann))
+
+        targets: list[int] = []
+        if send_to_bot:
+            targets = await self._collect_known_bot_user_ids()
+            if targets:
+                asyncio.create_task(self._broadcast_bot_announcement(ann, targets))
+
+        return web.json_response(
+            {
+                "ok": True,
+                "announcement": ann,
+                "broadcast_targets": len(targets),
+            }
+        )
 
     # ==========================================================================
     # БЫСТРЫЕ ШАБЛОНЫ И WEBSOCKET
