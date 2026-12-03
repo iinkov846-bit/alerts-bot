@@ -86,6 +86,9 @@ SendReactionRequest = _opt_tl("telethon.tl.functions.messages", "SendReactionReq
 SetTypingRequest = _opt_tl("telethon.tl.functions.messages", "SetTypingRequest")
 ToggleDialogPinRequest = _opt_tl("telethon.tl.functions.messages", "ToggleDialogPinRequest")
 
+GetPrivacyRequest = _opt_tl("telethon.tl.functions.account", "GetPrivacyRequest")
+SetPrivacyRequest = _opt_tl("telethon.tl.functions.account", "SetPrivacyRequest")
+
 InputDialogPeer = _opt_tl("telethon.tl.types", "InputDialogPeer")
 InputFolderPeer = _opt_tl("telethon.tl.types", "InputFolderPeer")
 InputNotifyPeer = _opt_tl("telethon.tl.types", "InputNotifyPeer")
@@ -93,6 +96,21 @@ InputPeerNotifySettings = _opt_tl("telethon.tl.types", "InputPeerNotifySettings"
 ReactionEmoji = _opt_tl("telethon.tl.types", "ReactionEmoji")
 SendMessageRecordAudioAction = _opt_tl("telethon.tl.types", "SendMessageRecordAudioAction")
 SendMessageTypingAction = _opt_tl("telethon.tl.types", "SendMessageTypingAction")
+
+_PRIVACY_KEYS = {
+    "phone": _opt_tl("telethon.tl.types", "InputPrivacyKeyPhoneNumber"),
+    "last_seen": _opt_tl("telethon.tl.types", "InputPrivacyKeyStatusTimestamp"),
+    "profile_photo": _opt_tl("telethon.tl.types", "InputPrivacyKeyProfilePhoto"),
+    "forwards": _opt_tl("telethon.tl.types", "InputPrivacyKeyForwards"),
+    "calls": _opt_tl("telethon.tl.types", "InputPrivacyKeyPhoneCall"),
+    "invites": _opt_tl("telethon.tl.types", "InputPrivacyKeyChatInvite"),
+}
+_PRIVACY_INPUT_ALLOW_ALL = _opt_tl("telethon.tl.types", "InputPrivacyValueAllowAll")
+_PRIVACY_INPUT_ALLOW_CONTACTS = _opt_tl("telethon.tl.types", "InputPrivacyValueAllowContacts")
+_PRIVACY_INPUT_DISALLOW_ALL = _opt_tl("telethon.tl.types", "InputPrivacyValueDisallowAll")
+_PRIVACY_VAL_ALLOW_ALL = _opt_tl("telethon.tl.types", "PrivacyValueAllowAll")
+_PRIVACY_VAL_ALLOW_CONTACTS = _opt_tl("telethon.tl.types", "PrivacyValueAllowContacts")
+_PRIVACY_VAL_DISALLOW_ALL = _opt_tl("telethon.tl.types", "PrivacyValueDisallowAll")
 
 from tg_manager import (
     AccountLockManager,
@@ -824,6 +842,8 @@ class WebAppServer:
         app.router.add_get("/api/accounts/{account_id}/profile", self.handle_profile_get)
         app.router.add_post("/api/accounts/{account_id}/profile", self.handle_profile_update)
         app.router.add_post("/api/accounts/{account_id}/profile/photo", self.handle_profile_photo)
+        app.router.add_get("/api/accounts/{account_id}/privacy", self.handle_privacy_get)
+        app.router.add_post("/api/accounts/{account_id}/privacy", self.handle_privacy_update)
         app.router.add_get("/api/accounts/{account_id}/sessions", self.handle_sessions_get)
         app.router.add_post("/api/accounts/{account_id}/sessions/reset", self.handle_sessions_reset)
         app.router.add_post("/api/accounts/{account_id}/check", self.handle_account_check)
@@ -2136,6 +2156,148 @@ class WebAppServer:
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
+
+    @staticmethod
+    def _privacy_rules_to_mode(rules: list[Any]) -> str:
+        allow_all = any(
+            (_PRIVACY_VAL_ALLOW_ALL and isinstance(r, _PRIVACY_VAL_ALLOW_ALL))
+            or type(r).__name__ == "PrivacyValueAllowAll"
+            for r in rules
+        )
+        contacts = any(
+            (_PRIVACY_VAL_ALLOW_CONTACTS and isinstance(r, _PRIVACY_VAL_ALLOW_CONTACTS))
+            or type(r).__name__ == "PrivacyValueAllowContacts"
+            for r in rules
+        )
+        disallow_all = any(
+            (_PRIVACY_VAL_DISALLOW_ALL and isinstance(r, _PRIVACY_VAL_DISALLOW_ALL))
+            or type(r).__name__ == "PrivacyValueDisallowAll"
+            for r in rules
+        )
+        if allow_all and not disallow_all:
+            return "everybody"
+        if contacts:
+            return "contacts"
+        if disallow_all:
+            return "nobody"
+        return "custom"
+
+    @staticmethod
+    def _mode_to_privacy_rules(mode: str) -> list[Any]:
+        if mode == "everybody":
+            if _PRIVACY_INPUT_ALLOW_ALL is None:
+                raise ValueError("Правило AllowAll недоступно в текущей версии Telethon.")
+            return [_PRIVACY_INPUT_ALLOW_ALL()]
+        if mode == "contacts":
+            if _PRIVACY_INPUT_ALLOW_CONTACTS is None:
+                raise ValueError("Правило AllowContacts недоступно в текущей версии Telethon.")
+            return [_PRIVACY_INPUT_ALLOW_CONTACTS()]
+        if mode == "nobody":
+            if _PRIVACY_INPUT_DISALLOW_ALL is None:
+                raise ValueError("Правило DisallowAll недоступно в текущей версии Telethon.")
+            return [_PRIVACY_INPUT_DISALLOW_ALL()]
+        raise ValueError("Неизвестный режим приватности.")
+
+    async def handle_privacy_get(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        if GetPrivacyRequest is None:
+            return web.json_response(
+                {"ok": False, "error": "GetPrivacyRequest не поддерживается."},
+                status=400,
+            )
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        privacy_map: dict[str, str] = {}
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                for name, key_cls in _PRIVACY_KEYS.items():
+                    if key_cls is None:
+                        continue
+                    try:
+                        res = await asyncio.wait_for(
+                            entry.client(GetPrivacyRequest(key=key_cls())),
+                            timeout=8,
+                        )
+                        rules = list(getattr(res, "rules", []) or [])
+                        privacy_map[name] = self._privacy_rules_to_mode(rules)
+                    except Exception:
+                        privacy_map[name] = "unknown"
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response({"ok": True, "privacy": privacy_map})
+
+    async def handle_privacy_update(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        if SetPrivacyRequest is None:
+            return web.json_response(
+                {"ok": False, "error": "SetPrivacyRequest не поддерживается."},
+                status=400,
+            )
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+
+        pending: dict[str, str] = {}
+        if isinstance(body.get("rules"), dict):
+            for k, v in body["rules"].items():
+                if k in _PRIVACY_KEYS and str(v) in ("everybody", "contacts", "nobody"):
+                    pending[k] = str(v)
+        elif body.get("target") == "all_strict":
+            mode = str(body.get("mode") or "nobody")
+            if mode not in ("everybody", "contacts", "nobody"):
+                mode = "nobody"
+            for k in _PRIVACY_KEYS:
+                if _PRIVACY_KEYS[k] is not None:
+                    pending[k] = mode
+        elif body.get("key") in _PRIVACY_KEYS:
+            mode = str(body.get("mode") or "nobody")
+            if mode not in ("everybody", "contacts", "nobody"):
+                return web.json_response({"ok": False, "error": "Неверный режим."}, status=400)
+            pending[str(body["key"])] = mode
+
+        if not pending:
+            return web.json_response({"ok": False, "error": "Не выбраны правила."}, status=400)
+
+        updated: dict[str, str] = {}
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                for name, mode in pending.items():
+                    key_cls = _PRIVACY_KEYS.get(name)
+                    if key_cls is None:
+                        continue
+                    tl_rules = self._mode_to_privacy_rules(mode)
+                    res = await asyncio.wait_for(
+                        entry.client(SetPrivacyRequest(key=key_cls(), rules=tl_rules)),
+                        timeout=10,
+                    )
+                    res_rules = list(getattr(res, "rules", []) or [])
+                    updated[name] = self._privacy_rules_to_mode(res_rules) if res_rules else mode
+        except FloodWaitError as exc:
+            return web.json_response(
+                {"ok": False, "error": f"Ограничение Telegram: подождите {exc.seconds} сек."},
+                status=429,
+            )
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        return web.json_response({"ok": True, "privacy": updated})
 
     async def handle_sessions_get(self, request: web.Request) -> web.Response:
         try:
