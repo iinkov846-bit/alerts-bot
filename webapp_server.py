@@ -59,7 +59,13 @@ from tg_manager import (
 
 logger = logging.getLogger("tg_account_manager.webapp")
 
-WEBAPP_HTML_PATH = Path(__file__).resolve().parent / "webapp" / "index.html"
+_BASE_DIR = Path(__file__).resolve().parent
+WEBAPP_HTML_PATH = _BASE_DIR / "webapp" / "index.html"
+WEBAPP_HTML_CANDIDATES = (
+    WEBAPP_HTML_PATH,
+    _BASE_DIR / "index.html",
+    _BASE_DIR / "webapp.html",
+)
 DEFAULT_WEBAPP_URL = "https://alerts-bot-production-5778eb83.up.railway.app"
 _TOKEN_TTL_SECONDS = 12 * 3600
 _INIT_DATA_TTL_SECONDS = 24 * 3600
@@ -827,10 +833,15 @@ class WebAppServer:
         return web.json_response({"ok": True})
 
     async def handle_index(self, request: web.Request) -> web.Response:
-        if not WEBAPP_HTML_PATH.exists():
+        target_path = next((p for p in WEBAPP_HTML_CANDIDATES if p.is_file()), None)
+        if target_path is None:
+            logger.warning(
+                "Mini App HTML not found; checked: %s",
+                [str(p) for p in WEBAPP_HTML_CANDIDATES],
+            )
             return web.Response(text="Mini App UI not found", status=404)
         return web.FileResponse(
-            WEBAPP_HTML_PATH,
+            target_path,
             headers={
                 "Cache-Control": "no-store, no-cache, must-revalidate",
             },
