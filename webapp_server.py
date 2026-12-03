@@ -1,0 +1,1454 @@
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import mimetypes
+import os
+import time
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import parse_qsl, unquote
+
+from aiohttp import WSMsgType, web
+from telethon import TelegramClient, events
+from telethon.errors import FloodWaitError, RPCError
+from telethon.sessions import SQLiteSession, StringSession
+from telethon.tl.functions.contacts import SearchRequest
+from telethon.tl.functions.messages import GetFullChatRequest, SendReactionRequest
+from telethon.tl.functions.channels import GetFullChannelRequest
+from telethon.tl.functions.users import GetFullUserRequest
+from telethon.tl.types import (
+    Channel,
+    Chat,
+    DocumentAttributeAudio,
+    DocumentAttributeFilename,
+    DocumentAttributeImageSize,
+    DocumentAttributeSticker,
+    DocumentAttributeVideo,
+    MessageActionChatAddUser,
+    MessageActionChatCreate,
+    MessageActionChatJoinedByLink,
+    MessageActionPinMessage,
+    MessageMediaDocument,
+    MessageMediaGeo,
+    MessageMediaPhoto,
+    MessageMediaPoll,
+    MessageMediaWebPage,
+    ReactionEmoji,
+    User,
+    UserStatusLastMonth,
+    UserStatusLastWeek,
+    UserStatusOffline,
+    UserStatusOnline,
+    UserStatusRecently,
+)
+
+from tg_manager import (
+    AccountLockManager,
+    _sanitize_client_types,
+    extract_api_params,
+    resolve_telethon_proxy,
+)
+
+logger = logging.getLogger("tg_account_manager.webapp")
+
+WEBAPP_HTML_PATH = Path(__file__).resolve().parent / "webapp" / "index.html"
+DEFAULT_WEBAPP_URL = "https://alerts-bot-production-5778eb83.up.railway.app"
+_TOKEN_TTL_SECONDS = 12 * 3600
+_INIT_DATA_TTL_SECONDS = 24 * 3600
+_CLIENT_IDLE_TTL_SECONDS = 240
+_AVATAR_CACHE_MAX = 400
+
+
+def get_webapp_url(account_id: Optional[str] = None) -> Optional[str]:
+    raw = (
+        os.environ.get("WEBAPP_URL")
+        or os.environ.get("MINIAPP_URL")
+        or os.environ.get("RAILWAY_PUBLIC_DOMAIN")
+        or DEFAULT_WEBAPP_URL
+    ).strip()
+    if not raw:
+        return None
+    if not raw.startswith(("http://", "https://")):
+        raw = f"https://{raw}"
+    base = raw.rstrip("/")
+    if account_id:
+        return f"{base}/?acc={account_id}"
+    return base
+
+
+def verify_telegram_init_data(
+    init_data: str, bot_token: str, max_age_seconds: int = _INIT_DATA_TTL_SECONDS
+) -> dict[str, Any]:
+    raw = (init_data or "").strip()
+    if not raw:
+        raise ValueError("Отсутствуют данные авторизации Telegram.")
+    pairs = parse_qsl(raw, keep_blank_values=True)
+    data_map: dict[str, str] = {}
+    received_hash = ""
+    for k, v in pairs:
+        if k == "hash":
+            received_hash = v
+        else:
+            data_map[k] = v
+    if not received_hash:
+        raise ValueError("Отсутствует подпись Telegram.")
+
+    auth_date_raw = data_map.get("auth_date", "0")
+    try:
+        auth_date = int(auth_date_raw)
+    except ValueError as exc:
+        raise ValueError("Некорректная дата авторизации.") from exc
+
+    now = int(time.time())
+    if auth_date <= 0 or (now - auth_date) > max_age_seconds:
+        raise ValueError("Сессия WebApp устарела. Откройте Mini App заново из бота.")
+
+    data_check_string = "\n".join(
+        f"{k}={data_map[k]}" for k in sorted(data_map.keys())
+    )
+    secret_key = hmac.new(
+        b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256
+    ).digest()
+    calc_hash = hmac.new(
+        secret_key, data_check_string.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(calc_hash, received_hash):
+        raise ValueError("Недействительная подпись Telegram WebApp.")
+
+    user_json = data_map.get("user")
+    if not user_json:
+        raise ValueError("Не переданы данные пользователя Telegram.")
+    try:
+        user_obj = json.loads(user_json)
+    except ValueError as exc:
+        raise ValueError("Некорректный JSON пользователя Telegram.") from exc
+
+    uid = user_obj.get("id")
+    if not isinstance(uid, int):
+        raise ValueError("Некорректный user_id.")
+    return {
+        "user_id": uid,
+        "username": user_obj.get("username"),
+        "first_name": user_obj.get("first_name") or "",
+        "last_name": user_obj.get("last_name") or "",
+        "start_param": data_map.get("start_param") or "",
+    }
+
+
+def make_webapp_session_token(
+    user_id: int, username: Optional[str], bot_token: str
+) -> str:
+    exp = int(time.time()) + _TOKEN_TTL_SECONDS
+    uname = (username or "").strip().lower()
+    payload = f"{user_id}:{uname}:{exp}"
+    sig = hmac.new(
+        hashlib.sha256(f"WebAppSession:{bot_token}".encode("utf-8")).digest(),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{payload}:{sig}"
+
+
+def verify_webapp_session_token(token: str, bot_token: str) -> dict[str, Any]:
+    parts = (token or "").strip().split(":")
+    if len(parts) != 4:
+        raise ValueError("Некорректный токен сессии.")
+    uid_raw, uname, exp_raw, sig = parts
+    try:
+        uid = int(uid_raw)
+        exp = int(exp_raw)
+    except ValueError as exc:
+        raise ValueError("Некорректный формат токена.") from exc
+    if exp < int(time.time()):
+        raise ValueError("Срок действия токена истёк.")
+    payload = f"{uid}:{uname}:{exp}"
+    expected_sig = hmac.new(
+        hashlib.sha256(f"WebAppSession:{bot_token}".encode("utf-8")).digest(),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected_sig, sig):
+        raise ValueError("Недействительный токен.")
+    return {"user_id": uid, "username": uname or None}
+
+
+def _format_user_status(status: Any) -> tuple[bool, str]:
+    if isinstance(status, UserStatusOnline):
+        return True, "в сети"
+    if isinstance(status, UserStatusRecently):
+        return False, "был(а) недавно"
+    if isinstance(status, UserStatusOffline):
+        was = getattr(status, "was_online", None)
+        if was is not None:
+            return False, f"был(а) {was.strftime('%d.%m %H:%M')}"
+        return False, "не в сети"
+    if isinstance(status, UserStatusLastWeek):
+        return False, "был(а) на этой неделе"
+    if isinstance(status, UserStatusLastMonth):
+        return False, "был(а) в этом месяце"
+    return False, ""
+
+
+def _entity_display_name(entity: Any) -> str:
+    if entity is None:
+        return "Неизвестно"
+    if isinstance(entity, User):
+        first = getattr(entity, "first_name", None) or ""
+        last = getattr(entity, "last_name", None) or ""
+        full = f"{first} {last}".strip()
+        return full or getattr(entity, "username", None) or f"ID {entity.id}"
+    return getattr(entity, "title", None) or f"ID {getattr(entity, 'id', '')}"
+
+
+def _classify_peer_type(entity: Any) -> str:
+    if isinstance(entity, User):
+        return "bot" if getattr(entity, "bot", False) else "user"
+    if isinstance(entity, Channel):
+        if getattr(entity, "megagroup", False):
+            return "group"
+        return "channel"
+    if isinstance(entity, Chat):
+        return "group"
+    return "user"
+
+
+def _describe_media(msg: Any) -> Optional[dict[str, Any]]:
+    media = getattr(msg, "media", None)
+    if media is None or isinstance(media, MessageMediaWebPage):
+        return None
+    if isinstance(media, MessageMediaPhoto):
+        return {
+            "kind": "photo",
+            "file_name": f"photo_{msg.id}.jpg",
+            "mime_type": "image/jpeg",
+            "is_image": True,
+        }
+    if isinstance(media, MessageMediaGeo):
+        return {"kind": "geo", "label": "Геопозиция", "is_image": False}
+    if isinstance(media, MessageMediaPoll):
+        question = getattr(getattr(media.poll, "question", None), "text", None) or getattr(
+            media.poll, "question", "Опрос"
+        )
+        return {"kind": "poll", "label": f"Опрос: {question}", "is_image": False}
+    if isinstance(media, MessageMediaDocument) and getattr(media, "document", None):
+        doc = media.document
+        mime = str(getattr(doc, "mime_type", "") or "")
+        size = int(getattr(doc, "size", 0) or 0)
+        file_name = ""
+        is_sticker = False
+        is_voice = False
+        is_video = False
+        is_round = False
+        duration = 0
+        for attr in getattr(doc, "attributes", None) or []:
+            if isinstance(attr, DocumentAttributeFilename):
+                file_name = attr.file_name or ""
+            elif isinstance(attr, DocumentAttributeSticker):
+                is_sticker = True
+            elif isinstance(attr, DocumentAttributeAudio):
+                is_voice = bool(getattr(attr, "voice", False))
+                duration = int(getattr(attr, "duration", 0) or 0)
+                if not file_name and not is_voice:
+                    file_name = getattr(attr, "title", None) or f"audio_{msg.id}.mp3"
+            elif isinstance(attr, DocumentAttributeVideo):
+                is_video = True
+                is_round = bool(getattr(attr, "round_message", False))
+                duration = int(getattr(attr, "duration", 0) or 0)
+        if is_sticker:
+            is_animated = mime in ("application/x-tgsticker", "video/webm")
+            return {
+                "kind": "sticker",
+                "file_name": file_name or f"sticker_{msg.id}.webp",
+                "mime_type": mime or "image/webp",
+                "size": size,
+                "is_image": not is_animated,
+                "is_animated": is_animated,
+            }
+        if is_voice:
+            return {
+                "kind": "voice",
+                "file_name": file_name or f"voice_{msg.id}.ogg",
+                "mime_type": mime or "audio/ogg",
+                "size": size,
+                "duration": duration,
+                "is_image": False,
+            }
+        if is_video:
+            return {
+                "kind": "video_note" if is_round else ("gif" if mime == "video/mp4" and "gif" in (file_name or "").lower() else "video"),
+                "file_name": file_name or f"video_{msg.id}.mp4",
+                "mime_type": mime or "video/mp4",
+                "size": size,
+                "duration": duration,
+                "is_image": False,
+            }
+        if mime.startswith("image/"):
+            return {
+                "kind": "image_doc",
+                "file_name": file_name or f"image_{msg.id}",
+                "mime_type": mime,
+                "size": size,
+                "is_image": True,
+            }
+        return {
+            "kind": "document",
+            "file_name": file_name or f"file_{msg.id}",
+            "mime_type": mime or "application/octet-stream",
+            "size": size,
+            "is_image": False,
+        }
+    return {"kind": "other", "label": "Вложение", "is_image": False}
+
+
+def _describe_service_action(msg: Any) -> Optional[str]:
+    act = getattr(msg, "action", None)
+    if act is None:
+        return None
+    if isinstance(act, MessageActionChatCreate):
+        return f"Создана группа «{act.title}»"
+    if isinstance(act, MessageActionChatAddUser):
+        return "Добавлен участник"
+    if isinstance(act, MessageActionChatJoinedByLink):
+        return "Вступил(а) по приглашению"
+    if isinstance(act, MessageActionPinMessage):
+        return "Сообщение закреплено"
+    return "Системное событие"
+
+
+def _media_preview_label(media_info: Optional[dict[str, Any]]) -> str:
+    if not media_info:
+        return ""
+    k = media_info.get("kind")
+    labels = {
+        "photo": "📷 Фото",
+        "image_doc": "🖼 Изображение",
+        "sticker": "🎨 Стикер",
+        "voice": "🎤 Голосовое сообщение",
+        "video": "🎬 Видео",
+        "video_note": "⭕ Видеосообщение",
+        "gif": "GIF",
+        "geo": "📍 Геопозиция",
+        "poll": media_info.get("label") or "📊 Опрос",
+        "document": f"📎 {media_info.get('file_name') or 'Файл'}",
+    }
+    return str(labels.get(k, media_info.get("label") or "Вложение"))
+
+
+def _serialize_message(
+    msg: Any,
+    read_outbox_max_id: int = 0,
+    reply_lookup: Optional[dict[int, Any]] = None,
+) -> dict[str, Any]:
+    media_info = _describe_media(msg)
+    service_text = _describe_service_action(msg)
+    text = getattr(msg, "message", None) or ""
+    sender = getattr(msg, "sender", None)
+    sender_name = _entity_display_name(sender) if sender is not None else ""
+    sender_id = int(getattr(sender, "id", 0) or 0)
+
+    reply_obj = None
+    reply_to_id = getattr(msg, "reply_to_msg_id", None)
+    if reply_to_id and reply_lookup and reply_to_id in reply_lookup:
+        rmsg = reply_lookup[reply_to_id]
+        r_media = _describe_media(rmsg)
+        r_text = (getattr(rmsg, "message", None) or "").strip() or _media_preview_label(r_media)
+        if len(r_text) > 90:
+            r_text = r_text[:87] + "..."
+        r_sender = getattr(rmsg, "sender", None)
+        reply_obj = {
+            "id": rmsg.id,
+            "sender": _entity_display_name(r_sender) if r_sender is not None else "",
+            "text": r_text,
+        }
+    elif reply_to_id:
+        reply_obj = {"id": reply_to_id, "sender": "", "text": "Ответ на сообщение"}
+
+    reactions: list[dict[str, Any]] = []
+    raw_react = getattr(getattr(msg, "reactions", None), "results", None) or []
+    for r in raw_react:
+        emo = getattr(getattr(r, "reaction", None), "emoticon", None)
+        if emo:
+            reactions.append(
+                {
+                    "emoji": str(emo),
+                    "count": int(getattr(r, "count", 1) or 1),
+                    "chosen": getattr(r, "chosen_order", None) is not None,
+                }
+            )
+
+    out = bool(getattr(msg, "out", False))
+    is_read = bool(out and read_outbox_max_id and msg.id <= read_outbox_max_id)
+    date_obj = getattr(msg, "date", None)
+    ts = int(date_obj.timestamp()) if date_obj is not None else int(time.time())
+
+    return {
+        "id": int(msg.id),
+        "date": ts,
+        "out": out,
+        "is_read": is_read,
+        "edited": getattr(msg, "edit_date", None) is not None,
+        "text": text,
+        "sender_id": sender_id,
+        "sender_name": sender_name,
+        "media": media_info,
+        "reply": reply_obj,
+        "reactions": reactions,
+        "service_text": service_text,
+    }
+
+
+class _ManagedClient:
+    def __init__(
+        self,
+        key: tuple[int, str],
+        client: TelegramClient,
+        meta: dict[str, Any],
+    ) -> None:
+        self.key = key
+        self.client = client
+        self.meta = dict(meta)
+        self.rpc_lock = asyncio.Lock()
+        self.last_used = time.monotonic()
+        self.dialogs_warmed = False
+        self.entities: dict[int, Any] = {}
+        self.websockets: set[web.WebSocketResponse] = set()
+        self.me_id: Optional[int] = None
+
+
+class WebAppClientPool:
+    def __init__(
+        self,
+        storage: Any,
+        lock_manager: AccountLockManager,
+    ) -> None:
+        self.storage = storage
+        self.lock_manager = lock_manager
+        self._clients: dict[tuple[int, str], _ManagedClient] = {}
+        self._pool_lock = asyncio.Lock()
+        self._avatar_cache: dict[tuple[int, str, int], tuple[float, Optional[bytes]]] = {}
+        self._reaper_task: Optional[asyncio.Task[None]] = None
+
+    def start(self) -> None:
+        if self._reaper_task is None or self._reaper_task.done():
+            self._reaper_task = asyncio.create_task(self._reaper_loop())
+
+    async def stop(self) -> None:
+        if self._reaper_task is not None and not self._reaper_task.done():
+            self._reaper_task.cancel()
+            try:
+                await self._reaper_task
+            except asyncio.CancelledError:
+                pass
+        async with self._pool_lock:
+            entries = list(self._clients.values())
+            self._clients.clear()
+        for entry in entries:
+            await self._close_entry(entry)
+
+    async def evict(self, user_id: int, account_id: str) -> None:
+        key = (int(user_id), str(account_id))
+        async with self._pool_lock:
+            entry = self._clients.pop(key, None)
+        if entry is not None:
+            await self._close_entry(entry)
+        for k in [k for k in self._avatar_cache if k[0] == user_id and k[1] == str(account_id)]:
+            self._avatar_cache.pop(k, None)
+
+    @staticmethod
+    async def _close_entry(entry: _ManagedClient) -> None:
+        for ws in list(entry.websockets):
+            try:
+                await ws.close()
+            except Exception:
+                pass
+        entry.websockets.clear()
+        try:
+            await asyncio.wait_for(entry.client.disconnect(), timeout=4)
+        except Exception:
+            pass
+
+    async def _reaper_loop(self) -> None:
+        try:
+            while True:
+                await asyncio.sleep(30)
+                now = time.monotonic()
+                stale_entries: list[_ManagedClient] = []
+                async with self._pool_lock:
+                    for key, entry in list(self._clients.items()):
+                        if (
+                            not entry.websockets
+                            and (now - entry.last_used) > _CLIENT_IDLE_TTL_SECONDS
+                        ):
+                            stale_entries.append(self._clients.pop(key))
+                for entry in stale_entries:
+                    await self._close_entry(entry)
+                # Очистка устаревшего кэша аватарок
+                now_wall = time.time()
+                for ck, (exp, _) in list(self._avatar_cache.items()):
+                    if exp < now_wall:
+                        self._avatar_cache.pop(ck, None)
+        except asyncio.CancelledError:
+            return
+
+    async def get_entry(self, user_id: int, account_id: str) -> _ManagedClient:
+        acc_meta = self.storage.get_account(user_id, account_id)
+        if acc_meta is None:
+            raise ValueError("Аккаунт не найден.")
+        session_path, _ = self.storage.get_account_paths(user_id, account_id)
+        if not session_path.exists():
+            raise ValueError("Файл сессии не найден.")
+
+        key = (int(user_id), str(account_id))
+        async with self._pool_lock:
+            existing = self._clients.get(key)
+            if existing is not None:
+                if existing.meta.get("proxy") != acc_meta.get("proxy"):
+                    self._clients.pop(key, None)
+                    asyncio.create_task(self._close_entry(existing))
+                else:
+                    existing.last_used = time.monotonic()
+                    if existing.client.is_connected():
+                        return existing
+
+        # Читаем auth_key из SQLiteSession под AccountLockManager, затем работаем через StringSession
+        disk_lock = self.lock_manager.get_lock(f"{user_id}:{account_id}")
+        async with disk_lock:
+            def _load_ss() -> StringSession:
+                sq = SQLiteSession(str(session_path))
+                try:
+                    if not sq.auth_key or not getattr(sq.auth_key, "key", None):
+                        raise ValueError("Сессия не авторизована.")
+                    ss = StringSession()
+                    ss.set_dc(sq.dc_id, sq.server_address, sq.port)
+                    ss.auth_key = sq.auth_key
+                    return ss
+                finally:
+                    sq.close()
+
+            string_sess = await asyncio.to_thread(_load_ss)
+
+        params = extract_api_params(acc_meta)
+        proxy_arg = resolve_telethon_proxy(acc_meta.get("proxy"))
+        kwargs: dict[str, Any] = {
+            "device_model": str(params["device"]),
+            "system_version": str(params["sdk"]),
+            "app_version": str(params["app_version"]),
+            "lang_code": str(params["lang_code"]),
+            "system_lang_code": str(params["system_lang_code"]),
+            "connection_retries": 2,
+            "request_retries": 2,
+            "timeout": 15,
+            "flood_sleep_threshold": 5,
+        }
+        if proxy_arg is not None:
+            kwargs["proxy"] = proxy_arg
+
+        client = TelegramClient(
+            string_sess,
+            int(params["app_id"]),
+            str(params["app_hash"]),
+            **kwargs,
+        )
+        _sanitize_client_types(client, params)
+
+        entry = _ManagedClient(key=key, client=client, meta=acc_meta)
+        self._attach_live_handlers(entry)
+
+        try:
+            await asyncio.wait_for(client.connect(), timeout=15)
+            if not await asyncio.wait_for(client.is_user_authorized(), timeout=10):
+                raise ValueError("Сессия аккаунта неактивна или разлогинена.")
+            me = await asyncio.wait_for(client.get_me(), timeout=10)
+            if me is not None:
+                entry.me_id = int(me.id)
+                entry.entities[int(me.id)] = me
+        except Exception:
+            try:
+                await asyncio.wait_for(client.disconnect(), timeout=4)
+            except Exception:
+                pass
+            raise
+
+        async with self._pool_lock:
+            old = self._clients.get(key)
+            if old is not None and old.client.is_connected():
+                asyncio.create_task(self._close_entry(entry))
+                old.last_used = time.monotonic()
+                return old
+            self._clients[key] = entry
+        return entry
+
+    def _attach_live_handlers(self, entry: _ManagedClient) -> None:
+        uid, acc_id = entry.key
+
+        async def _broadcast(payload: dict[str, Any]) -> None:
+            if not entry.websockets:
+                return
+            dead: list[web.WebSocketResponse] = []
+            raw = json.dumps(payload, ensure_ascii=False)
+            for ws in list(entry.websockets):
+                if ws.closed:
+                    dead.append(ws)
+                    continue
+                try:
+                    await ws.send_str(raw)
+                except Exception:
+                    dead.append(ws)
+            for ws in dead:
+                entry.websockets.discard(ws)
+
+        @entry.client.on(events.NewMessage())
+        async def _on_new_msg(event: Any) -> None:
+            try:
+                chat_id = int(event.chat_id) if event.chat_id is not None else 0
+                if not chat_id:
+                    return
+                chat_obj = getattr(event, "chat", None)
+                if chat_obj is not None:
+                    entry.entities[chat_id] = chat_obj
+                msg = event.message
+                serialized = _serialize_message(msg)
+                await _broadcast(
+                    {
+                        "type": "new_message",
+                        "account_id": acc_id,
+                        "peer_id": chat_id,
+                        "message": serialized,
+                    }
+                )
+            except Exception as exc:
+                logger.debug("WS NewMessage broadcast err (%s/%s): %s", uid, acc_id, exc)
+
+        @entry.client.on(events.MessageEdited())
+        async def _on_edit_msg(event: Any) -> None:
+            try:
+                chat_id = int(event.chat_id) if event.chat_id is not None else 0
+                if not chat_id:
+                    return
+                serialized = _serialize_message(event.message)
+                await _broadcast(
+                    {
+                        "type": "edit_message",
+                        "account_id": acc_id,
+                        "peer_id": chat_id,
+                        "message": serialized,
+                    }
+                )
+            except Exception as exc:
+                logger.debug("WS EditMessage broadcast err (%s/%s): %s", uid, acc_id, exc)
+
+        @entry.client.on(events.MessageDeleted())
+        async def _on_del_msg(event: Any) -> None:
+            try:
+                chat_id = int(event.chat_id) if getattr(event, "chat_id", None) is not None else 0
+                ids = [int(i) for i in (getattr(event, "deleted_ids", None) or [])]
+                if not ids:
+                    return
+                await _broadcast(
+                    {
+                        "type": "delete_messages",
+                        "account_id": acc_id,
+                        "peer_id": chat_id,
+                        "message_ids": ids,
+                    }
+                )
+            except Exception as exc:
+                logger.debug("WS DeleteMessage broadcast err (%s/%s): %s", uid, acc_id, exc)
+
+    async def resolve_peer_entity(self, entry: _ManagedClient, peer_id: int) -> Any:
+        if peer_id in entry.entities:
+            return entry.entities[peer_id]
+        if not entry.dialogs_warmed:
+            dialogs = await asyncio.wait_for(entry.client.get_dialogs(limit=60), timeout=18)
+            entry.dialogs_warmed = True
+            for d in dialogs:
+                if d.entity is not None:
+                    entry.entities[int(d.id)] = d.entity
+            if peer_id in entry.entities:
+                return entry.entities[peer_id]
+        entity = await asyncio.wait_for(entry.client.get_entity(peer_id), timeout=10)
+        entry.entities[peer_id] = entity
+        return entity
+
+
+class WebAppServer:
+    def __init__(
+        self,
+        bot_token: str,
+        storage: Any,
+        owner_id: int,
+        client_pool: WebAppClientPool,
+    ) -> None:
+        self.bot_token = bot_token
+        self.storage = storage
+        self.owner_id = owner_id
+        self.pool = client_pool
+        self._runner: Optional[web.AppRunner] = None
+        self._site: Optional[web.TCPSite] = None
+
+    def _build_app(self) -> web.Application:
+        app = web.Application(client_max_size=25 * 1024 * 1024)
+        app.router.add_get("/", self.handle_index)
+        app.router.add_get("/health", self.handle_health)
+        app.router.add_post("/api/auth", self.handle_auth)
+        app.router.add_get("/api/accounts", self.handle_accounts)
+        app.router.add_get("/api/accounts/{account_id}/dialogs", self.handle_dialogs)
+        app.router.add_get("/api/accounts/{account_id}/search", self.handle_search)
+        app.router.add_get("/api/accounts/{account_id}/messages", self.handle_messages)
+        app.router.add_post("/api/accounts/{account_id}/messages/send", self.handle_send)
+        app.router.add_post("/api/accounts/{account_id}/messages/read", self.handle_read)
+        app.router.add_post("/api/accounts/{account_id}/messages/delete", self.handle_delete)
+        app.router.add_post("/api/accounts/{account_id}/messages/react", self.handle_react)
+        app.router.add_get("/api/accounts/{account_id}/avatar", self.handle_avatar)
+        app.router.add_get("/api/accounts/{account_id}/media", self.handle_media)
+        app.router.add_get("/ws", self.handle_ws)
+        return app
+
+    async def start(self, host: str = "0.0.0.0", port: Optional[int] = None) -> None:
+        listen_port = port or int(os.environ.get("PORT", "8080"))
+        self.pool.start()
+        app = self._build_app()
+        self._runner = web.AppRunner(app, access_log=None)
+        await self._runner.setup()
+        self._site = web.TCPSite(self._runner, host, listen_port)
+        await self._site.start()
+        logger.info("Mini App HTTP/WS server listening on %s:%s", host, listen_port)
+
+    async def stop(self) -> None:
+        await self.pool.stop()
+        if self._runner is not None:
+            await self._runner.cleanup()
+            self._runner = None
+            self._site = None
+
+    async def _require_user(self, request: web.Request) -> dict[str, Any]:
+        init_hdr = request.headers.get("X-Telegram-Init-Data", "").strip()
+        auth_hdr = request.headers.get("Authorization", "").strip()
+        token_q = request.query.get("token", "").strip()
+
+        user_info: Optional[dict[str, Any]] = None
+        if auth_hdr.lower().startswith("bearer "):
+            user_info = verify_webapp_session_token(auth_hdr[7:].strip(), self.bot_token)
+        elif token_q:
+            user_info = verify_webapp_session_token(token_q, self.bot_token)
+        elif init_hdr:
+            user_info = verify_telegram_init_data(init_hdr, self.bot_token)
+        else:
+            raise web.HTTPUnauthorized(
+                text=json.dumps({"ok": False, "error": "Откройте Mini App через Telegram-бота."}),
+                content_type="application/json",
+            )
+
+        uid = int(user_info["user_id"])
+        uname = user_info.get("username")
+        if uid != self.owner_id:
+            lic = await self.storage.resolve_and_bind_user(uid, uname)
+            if lic is None:
+                raise web.HTTPForbidden(
+                    text=json.dumps({"ok": False, "error": "Нет активной лицензии."}),
+                    content_type="application/json",
+                )
+        return user_info
+
+    def _serialize_user_accounts(self, user_id: int) -> list[dict[str, Any]]:
+        raw_accs = self.storage.list_user_accounts(user_id)
+        out: list[dict[str, Any]] = []
+        for a in raw_accs:
+            acc_id = str(a.get("account_id") or a.get("user_id") or "")
+            out.append(
+                {
+                    "account_id": acc_id,
+                    "first_name": str(a.get("first_name") or "Без имени"),
+                    "last_name": str(a.get("last_name") or ""),
+                    "username": a.get("username") or None,
+                    "phone": str(a.get("phone") or ""),
+                    "session_active": bool(a.get("session_active", True)),
+                    "has_proxy": bool(a.get("proxy")),
+                }
+            )
+        return out
+
+    async def handle_health(self, request: web.Request) -> web.Response:
+        return web.json_response({"ok": True})
+
+    async def handle_index(self, request: web.Request) -> web.Response:
+        if not WEBAPP_HTML_PATH.exists():
+            return web.Response(text="Mini App UI not found", status=404)
+        return web.FileResponse(
+            WEBAPP_HTML_PATH,
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate",
+                "X-Frame-Options": "ALLOWALL",
+            },
+        )
+
+    async def handle_auth(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        init_data = str(
+            body.get("init_data")
+            or request.headers.get("X-Telegram-Init-Data")
+            or ""
+        )
+        try:
+            tg_user = verify_telegram_init_data(init_data, self.bot_token)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        uid = int(tg_user["user_id"])
+        uname = tg_user.get("username")
+        if uid != self.owner_id:
+            lic = await self.storage.resolve_and_bind_user(uid, uname)
+            if lic is None:
+                return web.json_response(
+                    {"ok": False, "error": "Нет доступа. Активируйте лицензию в боте."},
+                    status=403,
+                )
+
+        token = make_webapp_session_token(uid, uname, self.bot_token)
+        accounts = self._serialize_user_accounts(uid)
+        return web.json_response(
+            {
+                "ok": True,
+                "token": token,
+                "bot_user_id": uid,
+                "accounts": accounts,
+            }
+        )
+
+    async def handle_accounts(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        return web.json_response(
+            {"ok": True, "accounts": self._serialize_user_accounts(int(u["user_id"]))}
+        )
+
+    async def handle_dialogs(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        limit = min(100, max(10, int(request.query.get("limit", "60") or 60)))
+        flt = (request.query.get("filter") or "all").lower()
+        q = (request.query.get("q") or "").strip().lower()
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                dialogs = await asyncio.wait_for(
+                    entry.client.get_dialogs(limit=limit), timeout=20
+                )
+                entry.dialogs_warmed = True
+                for d in dialogs:
+                    if d.entity is not None:
+                        entry.entities[int(d.id)] = d.entity
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        items: list[dict[str, Any]] = []
+        for d in dialogs:
+            entity = d.entity
+            peer_id = int(d.id)
+            ptype = _classify_peer_type(entity)
+            title = d.name or _entity_display_name(entity)
+            username = getattr(entity, "username", None)
+            unread = int(d.unread_count or 0)
+
+            if flt == "personal" and ptype not in ("user", "bot"):
+                continue
+            if flt == "groups" and ptype != "group":
+                continue
+            if flt == "channels" and ptype != "channel":
+                continue
+            if flt == "unread" and unread <= 0:
+                continue
+
+            if q:
+                hay = f"{title} {username or ''} {peer_id}".lower()
+                if q not in hay:
+                    continue
+
+            last_msg = d.message
+            preview = ""
+            msg_date = 0
+            msg_out = False
+            is_read = False
+            if last_msg is not None:
+                m_txt = (getattr(last_msg, "message", None) or "").replace("\n", " ").strip()
+                m_media = _describe_media(last_msg)
+                m_srv = _describe_service_action(last_msg)
+                preview = m_txt or _media_preview_label(m_media) or m_srv or ""
+                if len(preview) > 85:
+                    preview = preview[:82] + "..."
+                msg_out = bool(getattr(last_msg, "out", False))
+                read_outbox = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
+                is_read = bool(msg_out and read_outbox and last_msg.id <= read_outbox)
+                if getattr(last_msg, "date", None):
+                    msg_date = int(last_msg.date.timestamp())
+
+            online, status_text = (False, "")
+            if isinstance(entity, User):
+                online, status_text = _format_user_status(getattr(entity, "status", None))
+                if getattr(entity, "bot", False):
+                    status_text = "бот"
+
+            items.append(
+                {
+                    "peer_id": peer_id,
+                    "title": title,
+                    "username": username,
+                    "type": ptype,
+                    "unread_count": unread,
+                    "pinned": bool(getattr(d, "pinned", False)),
+                    "muted": bool(
+                        getattr(getattr(d.dialog, "notify_settings", None), "mute_until", None)
+                    ),
+                    "verified": bool(getattr(entity, "verified", False)),
+                    "online": online,
+                    "status_text": status_text,
+                    "last_message": preview,
+                    "last_out": msg_out,
+                    "last_read": is_read,
+                    "date": msg_date,
+                    "is_self": bool(entry.me_id and peer_id == entry.me_id),
+                }
+            )
+
+        return web.json_response(
+            {"ok": True, "me_id": entry.me_id, "dialogs": items}
+        )
+
+    async def handle_search(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        q = (request.query.get("q") or "").strip()
+        if len(q) < 2:
+            return web.json_response({"ok": True, "results": []})
+
+        clean_q = q.lstrip("@")
+        if clean_q.startswith(("https://t.me/", "http://t.me/", "t.me/")):
+            clean_q = clean_q.split("t.me/", 1)[1].split("/", 1)[0].split("?", 1)[0]
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            results: list[dict[str, Any]] = []
+            seen: set[int] = set()
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                try:
+                    found = await asyncio.wait_for(
+                        entry.client(SearchRequest(q=clean_q, limit=15)), timeout=10
+                    )
+                    for ent in list(getattr(found, "users", None) or []) + list(
+                        getattr(found, "chats", None) or []
+                    ):
+                        pid = int(ent.id)
+                        if isinstance(ent, Channel):
+                            pid = int(f"-100{ent.id}")
+                        elif isinstance(ent, Chat):
+                            pid = -int(ent.id)
+                        if pid in seen:
+                            continue
+                        seen.add(pid)
+                        entry.entities[pid] = ent
+                        results.append(
+                            {
+                                "peer_id": pid,
+                                "title": _entity_display_name(ent),
+                                "username": getattr(ent, "username", None),
+                                "type": _classify_peer_type(ent),
+                                "verified": bool(getattr(ent, "verified", False)),
+                            }
+                        )
+                except Exception:
+                    pass
+                if not results and len(clean_q) >= 4:
+                    try:
+                        ent = await asyncio.wait_for(
+                            entry.client.get_entity(clean_q), timeout=8
+                        )
+                        pid = int(ent.id)
+                        if isinstance(ent, Channel):
+                            pid = int(f"-100{ent.id}")
+                        elif isinstance(ent, Chat):
+                            pid = -int(ent.id)
+                        if pid not in seen:
+                            entry.entities[pid] = ent
+                            results.append(
+                                {
+                                    "peer_id": pid,
+                                    "title": _entity_display_name(ent),
+                                    "username": getattr(ent, "username", None),
+                                    "type": _classify_peer_type(ent),
+                                    "verified": bool(getattr(ent, "verified", False)),
+                                }
+                            )
+                    except Exception:
+                        pass
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        return web.json_response({"ok": True, "results": results})
+
+    async def handle_messages(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            peer_id = int(request.query["peer_id"])
+        except Exception:
+            return web.json_response({"ok": False, "error": "Укажите peer_id."}, status=400)
+
+        limit = min(80, max(10, int(request.query.get("limit", "40") or 40)))
+        offset_id = max(0, int(request.query.get("offset_id", "0") or 0))
+        with_info = request.query.get("info", "0") == "1"
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                entity = await self.pool.resolve_peer_entity(entry, peer_id)
+                msgs = await asyncio.wait_for(
+                    entry.client.get_messages(entity, limit=limit, offset_id=offset_id),
+                    timeout=18,
+                )
+
+                # Сбор reply сообщений
+                reply_ids = sorted(
+                    {
+                        int(m.reply_to_msg_id)
+                        for m in msgs
+                        if getattr(m, "reply_to_msg_id", None)
+                    }
+                )
+                reply_lookup: dict[int, Any] = {m.id: m for m in msgs}
+                missing_replies = [rid for rid in reply_ids if rid not in reply_lookup]
+                if missing_replies:
+                    try:
+                        fetched_r = await asyncio.wait_for(
+                            entry.client.get_messages(entity, ids=missing_replies[:30]),
+                            timeout=8,
+                        )
+                        for rm in fetched_r:
+                            if rm is not None:
+                                reply_lookup[rm.id] = rm
+                    except Exception:
+                        pass
+
+                read_outbox_max = 0
+                bio = ""
+                participants_count = None
+                if with_info or offset_id == 0:
+                    try:
+                        if isinstance(entity, User):
+                            full = await asyncio.wait_for(
+                                entry.client(GetFullUserRequest(entity)), timeout=6
+                            )
+                            bio = getattr(full.full_user, "about", None) or ""
+                            read_outbox_max = int(
+                                getattr(full.full_user, "read_outbox_max_id", 0) or 0
+                            )
+                        elif isinstance(entity, Channel):
+                            full = await asyncio.wait_for(
+                                entry.client(GetFullChannelRequest(entity)), timeout=6
+                            )
+                            bio = getattr(full.full_chat, "about", None) or ""
+                            participants_count = getattr(
+                                full.full_chat, "participants_count", None
+                            )
+                            read_outbox_max = int(
+                                getattr(full.full_chat, "read_outbox_max_id", 0) or 0
+                            )
+                        elif isinstance(entity, Chat):
+                            full = await asyncio.wait_for(
+                                entry.client(GetFullChatRequest(entity.id)), timeout=6
+                            )
+                            bio = getattr(full.full_chat, "about", None) or ""
+                            participants_count = getattr(
+                                entity, "participants_count", None
+                            )
+                            read_outbox_max = int(
+                                getattr(full.full_chat, "read_outbox_max_id", 0) or 0
+                            )
+                    except Exception:
+                        pass
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        online, status_text = (False, "")
+        if isinstance(entity, User):
+            online, status_text = _format_user_status(getattr(entity, "status", None))
+            if getattr(entity, "bot", False):
+                status_text = "бот"
+        elif participants_count:
+            status_text = f"{participants_count} участн."
+        elif isinstance(entity, Channel):
+            status_text = "канал" if not getattr(entity, "megagroup", False) else "группа"
+
+        serialized = [
+            _serialize_message(m, read_outbox_max_id=read_outbox_max, reply_lookup=reply_lookup)
+            for m in reversed(list(msgs))
+        ]
+        peer_info = {
+            "peer_id": peer_id,
+            "title": _entity_display_name(entity),
+            "username": getattr(entity, "username", None),
+            "phone": getattr(entity, "phone", None),
+            "type": _classify_peer_type(entity),
+            "verified": bool(getattr(entity, "verified", False)),
+            "online": online,
+            "status_text": status_text,
+            "bio": bio,
+            "is_self": bool(entry.me_id and peer_id == entry.me_id),
+        }
+        return web.json_response(
+            {
+                "ok": True,
+                "peer": peer_info,
+                "messages": serialized,
+                "has_more": len(msgs) >= limit,
+            }
+        )
+
+    async def handle_send(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+
+        peer_id_val: Optional[int] = None
+        text_val = ""
+        reply_to: Optional[int] = None
+        file_bytes: Optional[bytes] = None
+        file_name = "file.bin"
+
+        ctype = (request.content_type or "").lower()
+        if "multipart/" in ctype:
+            reader = await request.multipart()
+            while True:
+                part = await reader.next()
+                if part is None:
+                    break
+                if part.name == "peer_id":
+                    peer_id_val = int((await part.text()).strip())
+                elif part.name in ("text", "caption"):
+                    text_val = await part.text()
+                elif part.name == "reply_to":
+                    rt = (await part.text()).strip()
+                    if rt.isdigit():
+                        reply_to = int(rt)
+                elif part.name == "file":
+                    file_name = Path(part.filename or "file.bin").name
+                    file_bytes = await part.read(decode=False)
+        else:
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            if body.get("peer_id") is not None:
+                peer_id_val = int(body["peer_id"])
+            text_val = str(body.get("text") or "")
+            if body.get("reply_to"):
+                reply_to = int(body["reply_to"])
+
+        if peer_id_val is None:
+            return web.json_response({"ok": False, "error": "Укажите peer_id."}, status=400)
+        if not text_val.strip() and not file_bytes:
+            return web.json_response({"ok": False, "error": "Пустое сообщение."}, status=400)
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                entity = await self.pool.resolve_peer_entity(entry, peer_id_val)
+                if file_bytes:
+                    import io
+
+                    buf = io.BytesIO(file_bytes)
+                    buf.name = file_name
+                    sent = await asyncio.wait_for(
+                        entry.client.send_file(
+                            entity,
+                            buf,
+                            caption=text_val.strip() or None,
+                            reply_to=reply_to,
+                        ),
+                        timeout=30,
+                    )
+                else:
+                    sent = await asyncio.wait_for(
+                        entry.client.send_message(
+                            entity,
+                            text_val.strip(),
+                            reply_to=reply_to,
+                        ),
+                        timeout=15,
+                    )
+        except FloodWaitError as exc:
+            return web.json_response(
+                {"ok": False, "error": f"Ограничение Telegram: подождите {exc.seconds} сек."},
+                status=429,
+            )
+        except RPCError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        return web.json_response(
+            {"ok": True, "message": _serialize_message(sent)}
+        )
+
+    async def handle_read(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            body = await request.json()
+            peer_id = int(body["peer_id"])
+            max_id = int(body.get("max_id") or 0)
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные параметры."}, status=400)
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                entity = await self.pool.resolve_peer_entity(entry, peer_id)
+                await asyncio.wait_for(
+                    entry.client.send_read_acknowledge(entity, max_id=max_id or None),
+                    timeout=8,
+                )
+        except Exception:
+            pass
+        return web.json_response({"ok": True})
+
+    async def handle_delete(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            body = await request.json()
+            peer_id = int(body["peer_id"])
+            msg_ids = [int(x) for x in (body.get("message_ids") or [])]
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные параметры."}, status=400)
+        if not msg_ids:
+            return web.json_response({"ok": True})
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                entity = await self.pool.resolve_peer_entity(entry, peer_id)
+                await asyncio.wait_for(
+                    entry.client.delete_messages(entity, msg_ids, revoke=True),
+                    timeout=10,
+                )
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response({"ok": True})
+
+    async def handle_react(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            body = await request.json()
+            peer_id = int(body["peer_id"])
+            msg_id = int(body["msg_id"])
+            emoji = str(body.get("emoji") or "").strip()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные параметры."}, status=400)
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                entity = await self.pool.resolve_peer_entity(entry, peer_id)
+                react_list = [ReactionEmoji(emoticon=emoji)] if emoji else []
+                await asyncio.wait_for(
+                    entry.client(
+                        SendReactionRequest(
+                            peer=entity, msg_id=msg_id, reaction=react_list
+                        )
+                    ),
+                    timeout=8,
+                )
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response({"ok": True})
+
+    async def handle_avatar(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError:
+            return web.Response(status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            peer_id = int(request.query["peer_id"])
+        except Exception:
+            return web.Response(status=400)
+
+        cache_key = (uid, acc_id, peer_id)
+        cached = self.pool._avatar_cache.get(cache_key)
+        now = time.time()
+        if cached and cached[0] > now:
+            if cached[1] is None:
+                return web.Response(status=204)
+            return web.Response(
+                body=cached[1],
+                content_type="image/jpeg",
+                headers={"Cache-Control": "private, max-age=300"},
+            )
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                entity = await self.pool.resolve_peer_entity(entry, peer_id)
+                data = await asyncio.wait_for(
+                    entry.client.download_profile_photo(entity, file=bytes, download_big=False),
+                    timeout=10,
+                )
+        except Exception:
+            return web.Response(status=204)
+
+        if len(self.pool._avatar_cache) >= _AVATAR_CACHE_MAX:
+            self.pool._avatar_cache.clear()
+        self.pool._avatar_cache[cache_key] = (now + 600, data if data else None)
+        if not data:
+            return web.Response(status=204)
+        return web.Response(
+            body=data,
+            content_type="image/jpeg",
+            headers={"Cache-Control": "private, max-age=300"},
+        )
+
+    async def handle_media(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError:
+            return web.Response(status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            peer_id = int(request.query["peer_id"])
+            msg_id = int(request.query["msg_id"])
+        except Exception:
+            return web.Response(status=400)
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.rpc_lock:
+                entry.last_used = time.monotonic()
+                entity = await self.pool.resolve_peer_entity(entry, peer_id)
+                msg = await asyncio.wait_for(
+                    entry.client.get_messages(entity, ids=msg_id), timeout=10
+                )
+                if msg is None or getattr(msg, "media", None) is None:
+                    return web.Response(status=404)
+                media_info = _describe_media(msg) or {}
+                size = int(media_info.get("size") or 0)
+                if size > 20 * 1024 * 1024:
+                    return web.Response(text="Файл превышает 20 МБ", status=413)
+                raw = await asyncio.wait_for(
+                    entry.client.download_media(msg, file=bytes), timeout=25
+                )
+        except Exception:
+            return web.Response(status=404)
+
+        if not raw:
+            return web.Response(status=404)
+        fname = str(media_info.get("file_name") or f"media_{msg_id}")
+        mime = str(
+            media_info.get("mime_type")
+            or mimetypes.guess_type(fname)[0]
+            or "application/octet-stream"
+        )
+        headers = {"Cache-Control": "private, max-age=300"}
+        if request.query.get("dl") == "1":
+            headers["Content-Disposition"] = f'attachment; filename="{unquote(fname)}"'
+        return web.Response(body=raw, content_type=mime, headers=headers)
+
+    async def handle_ws(self, request: web.Request) -> web.WebSocketResponse:
+        try:
+            u = await self._require_user(request)
+        except Exception:
+            return web.Response(status=401)
+
+        uid = int(u["user_id"])
+        acc_id = (request.query.get("account_id") or "").strip()
+        if not acc_id:
+            return web.Response(status=400)
+
+        ws = web.WebSocketResponse(heartbeat=25.0)
+        await ws.prepare(request)
+
+        entry: Optional[_ManagedClient] = None
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            entry.websockets.add(ws)
+            await ws.send_json({"type": "ready", "account_id": acc_id})
+            async for msg in ws:
+                if msg.type == WSMsgType.TEXT:
+                    if msg.data == "ping":
+                        await ws.send_str("pong")
+                elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
+                    break
+        except Exception:
+            pass
+        finally:
+            if entry is not None:
+                entry.websockets.discard(ws)
+        return ws

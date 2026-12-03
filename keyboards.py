@@ -2,7 +2,7 @@ import math
 import re
 from typing import Any, Optional
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 _PHONE_PREFIX_COUNTRIES: tuple[tuple[str, str], ...] = (
@@ -42,12 +42,22 @@ def _format_phone_country_badge(phone: Optional[str]) -> Optional[str]:
     return None
 
 
-def main_menu_kb(is_owner: bool = False) -> InlineKeyboardMarkup:
+def main_menu_kb(
+    is_owner: bool = False,
+    webapp_url: Optional[str] = None,
+) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(text="📋 Список аккаунтов", callback_data="menu:list:0"),
         InlineKeyboardButton(text="➕ Добавить аккаунт", callback_data="menu:add"),
     )
+    if webapp_url:
+        builder.row(
+            InlineKeyboardButton(
+                text="💬 Открыть Web Telegram",
+                web_app=WebAppInfo(url=webapp_url),
+            )
+        )
     builder.row(
         InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings:open"),
         InlineKeyboardButton(text="💬 Поддержка", callback_data="support:open"),
@@ -566,8 +576,16 @@ def account_card_kb(
     has_password: Optional[bool] = None,
     has_recovery_email: Optional[bool] = None,
     has_proxy: bool = False,
+    webapp_url: Optional[str] = None,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
+    if webapp_url:
+        builder.row(
+            InlineKeyboardButton(
+                text="💬 Открыть в Web Telegram",
+                web_app=WebAppInfo(url=webapp_url),
+            )
+        )
     builder.row(
         InlineKeyboardButton(
             text="📩 Получить код", callback_data=f"acc:code:{account_id}:{page}"

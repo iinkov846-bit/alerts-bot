@@ -26,7 +26,9 @@ from aiogram.types import (
     FSInputFile,
     InlineKeyboardMarkup,
     InputMediaPhoto,
+    MenuButtonWebApp,
     Message,
+    WebAppInfo,
 )
 
 from config import Config, load_config
@@ -132,6 +134,7 @@ from tg_manager import (
     resolve_proxy_geo,
     validate_email_syntax,
 )
+from webapp_server import WebAppClientPool, WebAppServer, get_webapp_url
 
 logging.basicConfig(
     level=logging.INFO,
@@ -183,12 +186,21 @@ cfg: Config
 storage: LocalStorage
 lock_manager: AccountLockManager
 tg_manager: TgManager
+webapp_pool: Optional[WebAppClientPool] = None
 upload_locks: dict[int, asyncio.Lock] = {}
 qr_tasks: dict[int, asyncio.Task] = {}
 wait_code_tasks: dict[str, asyncio.Task] = {}
 wait_code_context: dict[str, dict[str, str]] = {}
 active_tdata_sessions: dict[int, dict[str, Any]] = {}
 active_files_batches: dict[int, dict[str, Any]] = {}
+
+
+async def _evict_webapp_client(user_id: int, account_id: str) -> None:
+    if webapp_pool is not None:
+        try:
+            await webapp_pool.evict(user_id, account_id)
+        except Exception:
+            pass
 
 
 def get_upload_lock(user_id: int) -> asyncio.Lock:
@@ -383,7 +395,10 @@ async def show_main_menu_msg(message: Message, lic: dict[str, Any]) -> None:
     limit = lic.get("limit")
     await message.answer(
         format_main_menu_text(uid, used, limit),
-        reply_markup=main_menu_kb(is_owner=(uid == cfg.owner_id)),
+        reply_markup=main_menu_kb(
+            is_owner=(uid == cfg.owner_id),
+            webapp_url=get_webapp_url(),
+        ),
     )
 
 
@@ -394,7 +409,10 @@ async def show_main_menu_cb(callback: CallbackQuery, lic: dict[str, Any]) -> Non
     await safe_edit_or_send(
         callback,
         format_main_menu_text(uid, used, limit),
-        reply_markup=main_menu_kb(is_owner=(uid == cfg.owner_id)),
+        reply_markup=main_menu_kb(
+            is_owner=(uid == cfg.owner_id),
+            webapp_url=get_webapp_url(),
+        ),
     )
 
 
@@ -677,6 +695,7 @@ async def show_account_card_cb(
             has_password=has_password,
             has_recovery_email=has_recovery,
             has_proxy=bool(acc.get("proxy")),
+            webapp_url=get_webapp_url(account_id),
         ),
     )
 
@@ -3460,6 +3479,7 @@ async def cb_acc_reset_yes(callback: CallbackQuery) -> None:
         result_text = await tg_manager.reset_other_sessions(
             session_path, acc, lock_key=f"{user_id}:{account_id}"
         )
+        await _evict_webapp_client(user_id, account_id)
     except Exception as exc:
         logger.exception("Error resetting sessions for account %s", account_id)
         _maybe_mark_session_lost(user_id, account_id, exc)
@@ -4799,6 +4819,7 @@ async def cb_acc_del_yes(callback: CallbackQuery) -> None:
     lock = lock_manager.get_lock(f"{user_id}:{account_id}")
     async with lock:
         storage.delete_account(user_id, account_id)
+    await _evict_webapp_client(user_id, account_id)
 
     await callback.answer("🗑 Аккаунт удален.", show_alert=False)
     await show_accounts_list_cb(callback, user_id, page=page)
@@ -8267,6 +8288,7 @@ async def cb_bulk_del_dead_yes(callback: CallbackQuery) -> None:
         async with lock:
             if storage.delete_account(user_id, account_id):
                 deleted += 1
+        await _evict_webapp_client(user_id, account_id)
 
     await callback.answer(f"Удалено: {deleted}")
     await show_accounts_list_cb(callback, user_id, page=0, filter_code="all")
@@ -8658,6 +8680,7 @@ async def cb_set_proxy_assign_all(callback: CallbackQuery) -> None:
             if not uri:
                 break
             storage.update_account_metadata(user_id, str(acc["account_id"]), {"proxy": uri})
+            await _evict_webapp_client(user_id, str(acc["account_id"]))
             assigned += 1
     await callback.answer(f"Выдано прокси аккаунтам: {assigned}", show_alert=True)
     await _render_proxy_pool(
@@ -8808,6 +8831,7 @@ async def handle_account_proxy_input(
         return
 
     storage.update_account_metadata(user_id, account_id, {"proxy": uri})
+    await _evict_webapp_client(user_id, account_id)
     await state.clear()
     await _render_account_proxy(
         message, user_id, account_id, page, notice="✅ Свой прокси успешно привязан!"
@@ -8830,6 +8854,7 @@ async def cb_acc_proxy_pool(callback: CallbackQuery) -> None:
         await callback.answer("Пул прокси пуст.", show_alert=True)
         return
     storage.update_account_metadata(user_id, account_id, {"proxy": uri})
+    await _evict_webapp_client(user_id, account_id)
     storage.append_account_event(
         user_id, account_id, "Назначен прокси", format_proxy_display(uri)
     )
@@ -8855,6 +8880,7 @@ async def cb_acc_proxy_pub(callback: CallbackQuery) -> None:
         await callback.answer("Публичные прокси пока не добавлены.", show_alert=True)
         return
     storage.update_account_metadata(user_id, account_id, {"proxy": uri})
+    await _evict_webapp_client(user_id, account_id)
     storage.append_account_event(
         user_id, account_id, "Назначен публичный прокси", format_proxy_display(uri)
     )
@@ -8946,6 +8972,7 @@ async def cb_acc_proxy_replace(callback: CallbackQuery) -> None:
         return
 
     storage.update_account_metadata(user_id, account_id, {"proxy": chosen})
+    await _evict_webapp_client(user_id, account_id)
     storage.append_account_event(
         user_id, account_id, "Автозамена прокси", format_proxy_display(chosen)
     )
@@ -9012,6 +9039,7 @@ async def cb_acc_proxy_del(callback: CallbackQuery) -> None:
     page = int(page_raw) if page_raw.isdigit() else 0
     user_id = callback.from_user.id
     storage.update_account_metadata(user_id, account_id, {"proxy": None})
+    await _evict_webapp_client(user_id, account_id)
     await callback.answer("Прокси отвязан.")
     await _render_account_proxy(
         callback, user_id, account_id, page, notice="🗑 Прокси отвязан от аккаунта."
@@ -9820,13 +9848,20 @@ async def cb_acc_priv_set(callback: CallbackQuery) -> None:
 
 
 async def main() -> None:
-    global cfg, storage, lock_manager, tg_manager
+    global cfg, storage, lock_manager, tg_manager, webapp_pool
 
     cfg = load_config()
     cfg.tmp_dir.mkdir(parents=True, exist_ok=True)
     storage = LocalStorage(data_dir=cfg.data_dir, owner_id=cfg.owner_id)
     lock_manager = AccountLockManager()
     tg_manager = TgManager(lock_manager=lock_manager)
+    webapp_pool = WebAppClientPool(storage=storage, lock_manager=lock_manager)
+    webapp_server = WebAppServer(
+        bot_token=cfg.bot_token,
+        storage=storage,
+        owner_id=cfg.owner_id,
+        client_pool=webapp_pool,
+    )
 
     bot = Bot(
         token=cfg.bot_token,
@@ -9835,6 +9870,19 @@ async def main() -> None:
     )
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
+
+    await webapp_server.start()
+    base_webapp_url = get_webapp_url()
+    if base_webapp_url:
+        try:
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="Web Telegram",
+                    web_app=WebAppInfo(url=base_webapp_url),
+                )
+            )
+        except Exception as exc:
+            logger.warning("Failed to set chat menu button: %s", exc)
 
     monitor_task = asyncio.create_task(_monitor_loop(bot))
     logger.info("Starting Telegram Account Manager Bot (OWNER_ID=%s)", cfg.owner_id)
@@ -9847,6 +9895,8 @@ async def main() -> None:
             await monitor_task
         except asyncio.CancelledError:
             pass
+        await webapp_server.stop()
+        webapp_pool = None
         for uid in list(qr_tasks.keys()):
             cancel_qr_task(uid)
         for key in list(wait_code_tasks.keys()):
