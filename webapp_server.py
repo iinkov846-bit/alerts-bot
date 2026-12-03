@@ -4,12 +4,15 @@ import gzip
 import hashlib
 import hmac
 import importlib
+import inspect
 import io
 import json
 import logging
 import mimetypes
 import os
 import random
+import re
+import shutil
 import tempfile
 import time
 import uuid
@@ -18,7 +21,7 @@ from collections import OrderedDict
 from datetime import timezone
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import parse_qsl, unquote
+from urllib.parse import parse_qsl, unquote, urlparse
 
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from telethon import TelegramClient, events
@@ -147,15 +150,41 @@ _PRIVACY_VAL_ALLOW_ALL = _opt_tl("telethon.tl.types", "PrivacyValueAllowAll")
 _PRIVACY_VAL_ALLOW_CONTACTS = _opt_tl("telethon.tl.types", "PrivacyValueAllowContacts")
 _PRIVACY_VAL_DISALLOW_ALL = _opt_tl("telethon.tl.types", "PrivacyValueDisallowAll")
 
+SendCodeRequest = _opt_tl("telethon.tl.functions.auth", "SendCodeRequest")
+ResendCodeRequest = _opt_tl("telethon.tl.functions.auth", "ResendCodeRequest")
+SignInRequest = _opt_tl("telethon.tl.functions.auth", "SignInRequest")
+SignUpRequest = _opt_tl("telethon.tl.functions.auth", "SignUpRequest")
+AcceptTermsOfServiceRequest = _opt_tl("telethon.tl.functions.help", "AcceptTermsOfServiceRequest")
+CodeSettings = _opt_tl("telethon.tl.types", "CodeSettings")
+AuthorizationSignUpRequired = _opt_tl("telethon.tl.types.auth", "AuthorizationSignUpRequired")
+PhoneMigrateError = _opt_tl("telethon.errors", "PhoneMigrateError")
+PhoneNumberUnoccupiedError = _opt_tl("telethon.errors", "PhoneNumberUnoccupiedError")
+PhoneCodeInvalidError = _opt_tl("telethon.errors", "PhoneCodeInvalidError")
+PhoneCodeExpiredError = _opt_tl("telethon.errors", "PhoneCodeExpiredError")
+PhoneNumberInvalidError = _opt_tl("telethon.errors", "PhoneNumberInvalidError")
+PhoneNumberBannedError = _opt_tl("telethon.errors", "PhoneNumberBannedError")
+SessionPasswordNeededError = _opt_tl("telethon.errors", "SessionPasswordNeededError")
+OpenTeleAPI = _opt_tl("opentele.api", "API")
+
 from tg_manager import (
     AccountLockManager,
     TgManager,
     _extract_code_from_text,
     _sanitize_client_types,
+    build_client,
+    build_profile_metadata,
     check_proxy_connectivity,
     classify_spamblock,
+    country_code_to_flag,
     extract_api_params,
+    extract_country_code_from_geo,
+    format_phone_country_badge,
     format_proxy_display,
+    generate_desktop_api_dict,
+    generate_qr_png_bytes,
+    infer_phone_country,
+    normalize_phone,
+    parse_login_code,
     parse_proxies_from_text,
     parse_proxy_input,
     resolve_proxy_geo,
@@ -949,9 +978,13 @@ class WebAppServer:
         self.storage = storage
         self.owner_id = int(owner_id)
         self.pool = client_pool
+        self.tg_manager = TgManager(client_pool.lock_manager)
         self._runner: Optional[web.AppRunner] = None
         self._sites: list[web.TCPSite] = []
         self._active_users: dict[int, dict[str, Any]] = {}
+        self._auth_flows: dict[str, dict[str, Any]] = {}
+        self._flows_root = Path(tempfile.gettempdir()) / "tg_mgr_webapp_flows"
+        self._flows_root.mkdir(parents=True, exist_ok=True)
 
     def _touch_active_user(
         self, user_info: dict[str, Any], action: str = ""
@@ -1019,6 +1052,19 @@ class WebAppServer:
         app.router.add_get("/robots.txt", self.handle_robots)
         app.router.add_post("/api/auth", self.handle_auth)
         app.router.add_get("/api/accounts", self.handle_accounts)
+        app.router.add_get("/api/accounts/proxy_candidates", self.handle_proxy_candidates)
+        app.router.add_post("/api/accounts/proxy/test", self.handle_test_custom_proxy)
+        app.router.add_post("/api/accounts/register/send_code", self.handle_register_send_code)
+        app.router.add_post("/api/accounts/register/resend", self.handle_register_resend)
+        app.router.add_post("/api/accounts/register/verify", self.handle_register_verify)
+        app.router.add_post("/api/accounts/add/phone/send_code", self.handle_add_phone_send_code)
+        app.router.add_post("/api/accounts/add/phone/resend", self.handle_add_phone_resend)
+        app.router.add_post("/api/accounts/add/phone/verify_code", self.handle_add_phone_verify_code)
+        app.router.add_post("/api/accounts/add/verify_2fa", self.handle_add_verify_2fa)
+        app.router.add_post("/api/accounts/add/qr/start", self.handle_add_qr_start)
+        app.router.add_get("/api/accounts/add/qr/{flow_id}/image", self.handle_add_qr_image)
+        app.router.add_get("/api/accounts/add/qr/{flow_id}/status", self.handle_add_qr_status)
+        app.router.add_post("/api/accounts/add/files", self.handle_add_files)
         app.router.add_get("/api/templates", self.handle_templates_get)
         app.router.add_post("/api/templates", self.handle_templates_post)
         app.router.add_delete("/api/templates/{tpl_id}", self.handle_templates_delete)
@@ -1142,6 +1188,8 @@ class WebAppServer:
         )
 
     async def stop(self) -> None:
+        for fid in list(self._auth_flows.keys()):
+            self._discard_flow(fid)
         await self.pool.stop()
         if self._runner is not None:
             await self._runner.cleanup()
@@ -5082,3 +5130,1467 @@ class WebAppServer:
             if entry is not None:
                 entry.websockets.discard(ws)
         return ws
+
+    # ==========================================================================
+    # РЕГИСТРАЦИЯ (ТОЛЬКО iOS) И ДОБАВЛЕНИЕ АККАУНТОВ (ТЕЛЕФОН, QR, ФАЙЛЫ/TDATA)
+    # ==========================================================================
+
+    def _discard_flow(self, flow_id: str) -> None:
+        flow = self._auth_flows.pop(flow_id, None)
+        if not flow:
+            return
+        task = flow.get("qr_task")
+        if task is not None and not task.done():
+            try:
+                task.cancel()
+            except Exception:
+                pass
+        temp_dir = flow.get("temp_dir")
+        if temp_dir:
+            try:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            except Exception:
+                pass
+
+    def _cleanup_expired_flows(self) -> None:
+        now = int(time.time())
+        for fid, flow in list(self._auth_flows.items()):
+            created = int(flow.get("created_at") or 0)
+            if now - created > 900:
+                self._discard_flow(fid)
+
+    def _get_user_flow(
+        self, uid: int, flow_id: str, expected_kind: Optional[str] = None
+    ) -> dict[str, Any]:
+        self._cleanup_expired_flows()
+        fid = str(flow_id or "").strip()
+        flow = self._auth_flows.get(fid)
+        if not flow or int(flow.get("user_id") or 0) != int(uid):
+            raise ValueError("Сессия операции устарела или не найдена. Начните заново.")
+        if expected_kind and flow.get("kind") != expected_kind:
+            raise ValueError("Несоответствующий тип операции.")
+        return flow
+
+    @staticmethod
+    def _validate_proxy_uri_safe(raw_proxy: str) -> str:
+        import ipaddress
+
+        uri = parse_proxy_input(raw_proxy)
+        parsed = urlparse(uri)
+        host = (parsed.hostname or "").strip().lower()
+        if not host or host in ("localhost", "localhost.localdomain"):
+            raise ValueError("Укажите внешний адрес прокси-сервера.")
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_loopback or ip.is_link_local or ip.is_unspecified:
+                raise ValueError("Локальный или служебный IP-адрес прокси запрещён.")
+        except ValueError as exc:
+            if "запрещ" in str(exc):
+                raise
+        return uri
+
+    @staticmethod
+    def _generate_ios_api_dict() -> dict[str, Any]:
+        """Генерирует отпечаток СТРОГО для Apple iOS (Telegram iOS)."""
+        ios_devices = (
+            ("iPhone 16 Pro", "18.1", "11.3"),
+            ("iPhone 15 Pro", "17.6.1", "11.1"),
+            ("iPhone 15", "17.5.1", "10.15.1"),
+            ("iPhone 14 Pro Max", "17.4.1", "10.14.2"),
+            ("iPhone 14", "17.2.1", "10.12.1"),
+            ("iPhone 13 Pro", "16.7.8", "10.11.0"),
+        )
+        fallback_dev, fallback_sdk, fallback_app = random.choice(ios_devices)
+        if OpenTeleAPI is not None and hasattr(OpenTeleAPI, "TelegramIOS"):
+            try:
+                api = OpenTeleAPI.TelegramIOS.Generate()
+                app_id = int(getattr(api, "api_id", 10840) or 10840)
+                app_hash = str(
+                    getattr(api, "api_hash", "33c45224029d59cb3ad0c16134215aeb")
+                    or "33c45224029d59cb3ad0c16134215aeb"
+                )
+                # Гарантируем iOS-идентификаторы, если библиотека вернула дефолт
+                if app_id == 2040:
+                    app_id = 10840
+                    app_hash = "33c45224029d59cb3ad0c16134215aeb"
+                device = str(getattr(api, "device_model", "") or fallback_dev)
+                sdk = str(getattr(api, "system_version", "") or fallback_sdk)
+                app_ver = str(getattr(api, "app_version", "") or fallback_app)
+                lang_code = str(getattr(api, "lang_code", "en") or "en")
+                sys_lang = str(getattr(api, "system_lang_code", "en-US") or "en-US")
+                return {
+                    "app_id": app_id,
+                    "app_hash": app_hash,
+                    "device": device,
+                    "sdk": sdk,
+                    "app_version": app_ver,
+                    "lang_code": lang_code,
+                    "system_lang_code": sys_lang,
+                    "lang_pack": "ios",
+                    "platform": "ios",
+                }
+            except Exception:
+                pass
+        return {
+            "app_id": 10840,
+            "app_hash": "33c45224029d59cb3ad0c16134215aeb",
+            "device": fallback_dev,
+            "sdk": fallback_sdk,
+            "app_version": fallback_app,
+            "lang_code": "en",
+            "system_lang_code": "en-US",
+            "lang_pack": "ios",
+            "platform": "ios",
+        }
+
+    @staticmethod
+    def _proxy_ref_id(uri: str) -> str:
+        return hashlib.sha256(uri.encode("utf-8")).hexdigest()[:12]
+
+    async def _build_proxy_candidates(
+        self, uid: int, phone: str = "", probe_missing: bool = True
+    ) -> dict[str, Any]:
+        settings = self.storage.get_user_settings(uid)
+        personal = list(settings.get("proxy_pool") or [])
+        personal_set = set(personal)
+        combined, geo_map = self.storage.get_effective_proxy_pool(uid)
+        for u_item, g_val in list(self.pool._proxy_geo_cache.items()):
+            if u_item not in geo_map and g_val:
+                geo_map[u_item] = g_val
+
+        if probe_missing:
+            missing = [u_item for u_item in combined if not geo_map.get(u_item)][:20]
+            if missing:
+                sem = asyncio.Semaphore(8)
+
+                async def _probe(u_item: str) -> tuple[str, Optional[str]]:
+                    async with sem:
+                        try:
+                            return u_item, await resolve_proxy_geo(u_item, timeout=2.0)
+                        except Exception:
+                            return u_item, None
+
+                results = await asyncio.gather(*(_probe(x) for x in missing))
+                user_geo = dict(settings.get("proxy_geo") or {})
+                user_geo_changed = False
+                for u_item, g_val in results:
+                    if g_val:
+                        geo_map[u_item] = g_val
+                        self.pool._proxy_geo_cache[u_item] = g_val
+                        if u_item in personal_set and user_geo.get(u_item) != g_val:
+                            user_geo[u_item] = g_val
+                            user_geo_changed = True
+                if user_geo_changed:
+                    self.storage.update_user_settings(uid, {"proxy_geo": user_geo})
+
+        phone_cc = infer_phone_country(phone) if phone else None
+        phone_badge = format_phone_country_badge(phone) if phone else None
+        items: list[dict[str, Any]] = []
+        matching: list[dict[str, Any]] = []
+        for idx, uri in enumerate(combined):
+            geo = str(geo_map.get(uri) or "")
+            cc = extract_country_code_from_geo(geo)
+            matches = bool(phone_cc and cc and cc == phone_cc)
+            rec = {
+                "ref": self._proxy_ref_id(uri),
+                "index": idx,
+                "display": format_proxy_display(uri),
+                "geo": geo,
+                "country_code": cc or "",
+                "source": "personal" if uri in personal_set else "public",
+                "matches_phone": matches,
+            }
+            items.append(rec)
+            if matches:
+                matching.append(rec)
+        return {
+            "phone_country": phone_cc or "",
+            "phone_flag": country_code_to_flag(phone_cc) if phone_cc else "",
+            "phone_badge": phone_badge or "",
+            "matching_proxies": matching,
+            "all_proxies": items,
+        }
+
+    async def _resolve_flow_proxy(
+        self,
+        uid: int,
+        proxy_mode: str,
+        phone: Optional[str] = None,
+        proxy_ref: str = "",
+        custom_proxy: str = "",
+        save_custom_to_pool: bool = True,
+    ) -> tuple[Optional[str], Optional[str], bool]:
+        """Возвращает (proxy_uri, proxy_geo, matches_phone_country)."""
+        mode = (proxy_mode or "none").strip().lower()
+        phone_cc = infer_phone_country(phone) if phone else None
+
+        if mode == "none":
+            return None, None, False
+
+        combined, geo_map = self.storage.get_effective_proxy_pool(uid)
+        for u_item, g_val in list(self.pool._proxy_geo_cache.items()):
+            if u_item not in geo_map and g_val:
+                geo_map[u_item] = g_val
+
+        if mode == "custom":
+            raw = str(custom_proxy or "").strip()
+            if not raw:
+                raise ValueError("Вставьте адрес прокси для подключения.")
+            uri = self._validate_proxy_uri_safe(raw)
+            alive, detail = await check_proxy_connectivity(uri, timeout=5.0)
+            if not alive:
+                raise ValueError(f"Указанный прокси не отвечает ({detail}).")
+            geo = geo_map.get(uri) or await resolve_proxy_geo(uri, timeout=3.0)
+            if geo:
+                self.pool._proxy_geo_cache[uri] = geo
+            if save_custom_to_pool:
+                s = self.storage.get_user_settings(uid)
+                pool = list(s.get("proxy_pool") or [])
+                u_geo = dict(s.get("proxy_geo") or {})
+                updates: dict[str, Any] = {}
+                if uri not in pool:
+                    pool.append(uri)
+                    updates["proxy_pool"] = pool
+                if geo:
+                    u_geo[uri] = geo
+                    updates["proxy_geo"] = u_geo
+                if updates:
+                    self.storage.update_user_settings(uid, updates)
+            cc = extract_country_code_from_geo(geo)
+            matches = bool(phone_cc and cc and cc == phone_cc)
+            return uri, geo, matches
+
+        if mode == "pool_pick":
+            target_ref = str(proxy_ref or "").strip()
+            chosen: Optional[str] = None
+            for uri in combined:
+                if self._proxy_ref_id(uri) == target_ref:
+                    chosen = uri
+                    break
+            if not chosen:
+                raise ValueError("Выбранный прокси не найден в пуле. Обновите список.")
+            alive, detail = await check_proxy_connectivity(chosen, timeout=5.0)
+            if not alive:
+                raise ValueError(f"Выбранный прокси не отвечает ({detail}).")
+            geo = geo_map.get(chosen) or await resolve_proxy_geo(chosen, timeout=2.5)
+            if geo:
+                self.pool._proxy_geo_cache[chosen] = geo
+            cc = extract_country_code_from_geo(geo)
+            matches = bool(phone_cc and cc and cc == phone_cc)
+            return chosen, geo, matches
+
+        if mode == "auto_country":
+            # Ищем прокси с GeoIP страны номера
+            if not combined:
+                raise ValueError(
+                    "В пуле нет прокси. Вставьте свой прокси нужной страны во вкладке «Свой прокси»."
+                )
+            # Определяем GeoIP для тех, у кого ещё нет кэша
+            missing = [u_item for u_item in combined if not geo_map.get(u_item)][:20]
+            if missing:
+                sem = asyncio.Semaphore(8)
+
+                async def _p(u_item: str) -> tuple[str, Optional[str]]:
+                    async with sem:
+                        try:
+                            return u_item, await resolve_proxy_geo(u_item, timeout=2.2)
+                        except Exception:
+                            return u_item, None
+
+                for u_item, g_val in await asyncio.gather(*(_p(x) for x in missing)):
+                    if g_val:
+                        geo_map[u_item] = g_val
+                        self.pool._proxy_geo_cache[u_item] = g_val
+
+            if not phone_cc:
+                raise ValueError(
+                    "Не удалось определить страну по коду номера. Выберите прокси из пула или введите свой."
+                )
+
+            cands = [
+                u_item
+                for u_item in combined
+                if extract_country_code_from_geo(geo_map.get(u_item)) == phone_cc
+            ]
+            if not cands:
+                flag = country_code_to_flag(phone_cc)
+                raise ValueError(
+                    f"В пуле нет прокси для страны номера {flag} {phone_cc}. "
+                    f"Вставьте свой прокси {flag} {phone_cc} или выберите другой из пула."
+                )
+            for cand in cands:
+                alive, _ = await check_proxy_connectivity(cand, timeout=4.5)
+                if alive:
+                    g_val = geo_map.get(cand)
+                    return cand, g_val, True
+            flag = country_code_to_flag(phone_cc)
+            raise ValueError(
+                f"Все прокси страны {flag} {phone_cc} в пуле сейчас недоступны. "
+                f"Вставьте рабочий прокси этой страны вручную."
+            )
+
+        if mode == "auto_rr":
+            uri = self.storage.pop_next_proxy_from_pool(uid, force=True, include_public=True)
+            if not uri:
+                return None, None, False
+            alive, detail = await check_proxy_connectivity(uri, timeout=4.5)
+            if not alive:
+                raise ValueError(f"Прокси из пула не отвечает ({detail}).")
+            geo = geo_map.get(uri) or await resolve_proxy_geo(uri, timeout=2.0)
+            cc = extract_country_code_from_geo(geo)
+            return uri, geo, bool(phone_cc and cc and cc == phone_cc)
+
+        raise ValueError("Неизвестный режим выбора прокси.")
+
+    async def _finalize_saved_account(
+        self,
+        uid: int,
+        uname: Optional[str],
+        temp_session_path: Path,
+        profile: dict[str, Any],
+        event_action: str,
+        event_details: str,
+    ) -> dict[str, Any]:
+        allowed, current_cnt, limit = await self.storage.can_add_account(uid, uname)
+        account_id = str(profile.get("user_id") or "")
+        if not account_id:
+            raise ValueError("Не удалось определить Telegram ID аккаунта.")
+        existing = self.storage.get_account(uid, account_id)
+        if not allowed and existing is None:
+            raise ValueError(f"Достигнут лимит лицензии ({current_cnt}/{limit}).")
+
+        if existing is not None:
+            await self.pool.evict(uid, account_id)
+
+        p_uri = str(profile.get("proxy") or "").strip()
+        if p_uri and not profile.get("proxy_geo"):
+            cached_geo = self.pool._proxy_geo_cache.get(p_uri)
+            if not cached_geo:
+                try:
+                    cached_geo = await resolve_proxy_geo(p_uri, timeout=2.0)
+                except Exception:
+                    cached_geo = None
+            if cached_geo:
+                self.pool._proxy_geo_cache[p_uri] = cached_geo
+                profile["proxy_geo"] = cached_geo
+
+        saved = self.storage.save_account(uid, account_id, temp_session_path, profile)
+        self.storage.append_account_event(uid, account_id, event_action, event_details)
+
+        settings = self.storage.get_user_settings(uid)
+        auto_cfg = dict(settings.get("auto_setup") or {})
+        session_path, _ = self.storage.get_account_paths(uid, account_id)
+        if any(
+            [
+                bool(auto_cfg.get("reset_sessions")),
+                str(auto_cfg.get("clear_chats_mode") or "none") != "none",
+                bool(auto_cfg.get("clear_contacts")),
+                bool(auto_cfg.get("hide_privacy")),
+                bool(str(auto_cfg.get("set_2fa_password") or "").strip()),
+            ]
+        ):
+            try:
+                auto_res = await self.tg_manager.run_auto_setup(
+                    session_path, saved, f"{uid}:{account_id}", auto_cfg
+                )
+                updates = dict(auto_res.get("updates") or {})
+                if updates:
+                    self.storage.update_account_metadata(uid, account_id, updates)
+            except Exception as exc:
+                logger.debug("Auto-setup skipped/partial for %s: %s", account_id, exc)
+
+        accs = self._serialize_user_accounts(uid)
+        match = next((a for a in accs if a["account_id"] == account_id), None)
+        return match or {"account_id": account_id, "first_name": saved.get("first_name") or "Аккаунт"}
+
+    async def handle_proxy_candidates(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        phone = (request.query.get("phone") or "").strip()
+        probe = (request.query.get("probe", "1") or "1").strip() != "0"
+        data = await self._build_proxy_candidates(uid, phone=phone, probe_missing=probe)
+        return web.json_response({"ok": True, **data})
+
+    async def handle_test_custom_proxy(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        raw_proxy = str(body.get("proxy") or "").strip()
+        phone = str(body.get("phone") or "").strip()
+        save_flag = bool(body.get("save", False))
+        if not raw_proxy:
+            return web.json_response({"ok": False, "error": "Введите адрес прокси."}, status=400)
+        try:
+            uri = self._validate_proxy_uri_safe(raw_proxy)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        alive, detail = await check_proxy_connectivity(uri, timeout=5.0)
+        geo: Optional[str] = None
+        if alive:
+            geo = await resolve_proxy_geo(uri, timeout=3.0)
+            if geo:
+                self.pool._proxy_geo_cache[uri] = geo
+            if save_flag:
+                s = self.storage.get_user_settings(uid)
+                pool = list(s.get("proxy_pool") or [])
+                u_geo = dict(s.get("proxy_geo") or {})
+                updates: dict[str, Any] = {}
+                if uri not in pool:
+                    pool.append(uri)
+                    updates["proxy_pool"] = pool
+                if geo:
+                    u_geo[uri] = geo
+                    updates["proxy_geo"] = u_geo
+                if updates:
+                    self.storage.update_user_settings(uid, updates)
+
+        phone_cc = infer_phone_country(phone) if phone else None
+        proxy_cc = extract_country_code_from_geo(geo)
+        matches = bool(phone_cc and proxy_cc and phone_cc == proxy_cc)
+        return web.json_response(
+            {
+                "ok": True,
+                "alive": alive,
+                "detail": detail,
+                "display": format_proxy_display(uri),
+                "geo": geo or "",
+                "country_code": proxy_cc or "",
+                "phone_country": phone_cc or "",
+                "matches_phone": matches,
+            }
+        )
+
+    async def handle_register_send_code(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        self._cleanup_expired_flows()
+
+        allowed, cur_cnt, limit = await self.storage.can_add_account(uid, uname)
+        if not allowed:
+            return web.json_response(
+                {"ok": False, "error": f"Достигнут лимит лицензии ({cur_cnt}/{limit})."},
+                status=403,
+            )
+        if SendCodeRequest is None or SignInRequest is None or SignUpRequest is None:
+            return web.json_response(
+                {"ok": False, "error": "Модуль регистрации Telethon недоступен на сервере."},
+                status=500,
+            )
+
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+
+        try:
+            phone = normalize_phone(str(body.get("phone") or ""))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        first_name = str(body.get("first_name") or "").strip()[:64]
+        last_name = str(body.get("last_name") or "").strip()[:64]
+        if not first_name:
+            return web.json_response(
+                {"ok": False, "error": "Укажите имя для нового Telegram-аккаунта."},
+                status=400,
+            )
+
+        proxy_mode = str(body.get("proxy_mode") or "auto_country").strip()
+        proxy_ref = str(body.get("proxy_ref") or "").strip()
+        custom_proxy = str(body.get("custom_proxy") or "").strip()
+        save_proxy = bool(body.get("save_proxy", True))
+
+        try:
+            proxy_uri, proxy_geo, matches_cc = await self._resolve_flow_proxy(
+                uid,
+                proxy_mode=proxy_mode,
+                phone=phone,
+                proxy_ref=proxy_ref,
+                custom_proxy=custom_proxy,
+                save_custom_to_pool=save_proxy,
+            )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        # Строго iOS-отпечаток для регистрации
+        api_meta = self._generate_ios_api_dict()
+        if proxy_uri:
+            api_meta["proxy"] = proxy_uri
+
+        flow_id = uuid.uuid4().hex[:16]
+        temp_dir = self._flows_root / flow_id
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_session = temp_dir / "reg_ios.session"
+
+        client = build_client(temp_session, api_meta)
+        try:
+            await client.connect()
+            sent = await self.tg_manager._send_phone_code_req(client, phone, api_meta)
+            info = self.tg_manager._describe_phone_sent_code(
+                sent, api_meta=api_meta, proxy_uri=proxy_uri
+            )
+            try:
+                client.session.save()
+            except Exception:
+                pass
+        except Exception as exc:
+            await self.tg_manager._safe_disconnect(client)
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            if PhoneNumberInvalidError is not None and isinstance(exc, PhoneNumberInvalidError):
+                return web.json_response({"ok": False, "error": "Неверный номер телефона."}, status=400)
+            if PhoneNumberBannedError is not None and isinstance(exc, PhoneNumberBannedError):
+                return web.json_response({"ok": False, "error": "Этот номер телефона заблокирован в Telegram."}, status=400)
+            if isinstance(exc, FloodWaitError):
+                return web.json_response(
+                    {"ok": False, "error": f"Слишком много попыток. Повторите через {exc.seconds} сек."},
+                    status=429,
+                )
+            msg_up = str(exc).upper()
+            if "SEND_CODE_UNAVAILABLE" in msg_up:
+                return web.json_response(
+                    {
+                        "ok": False,
+                        "error": "Telegram отклонил отправку кода (SEND_CODE_UNAVAILABLE). Проверьте прокси страны номера.",
+                    },
+                    status=400,
+                )
+            return web.json_response({"ok": False, "error": f"Ошибка отправки кода: {exc}"}, status=400)
+        finally:
+            await self.tg_manager._safe_disconnect(client)
+
+        phone_cc = infer_phone_country(phone) or ""
+        self._auth_flows[flow_id] = {
+            "flow_id": flow_id,
+            "kind": "register",
+            "user_id": uid,
+            "username": uname,
+            "phone": phone,
+            "first_name": first_name,
+            "last_name": last_name,
+            "phone_code_hash": str(sent.phone_code_hash),
+            "api_meta": api_meta,
+            "proxy_uri": proxy_uri,
+            "proxy_geo": proxy_geo,
+            "temp_dir": temp_dir,
+            "temp_session": temp_session,
+            "signup_ready": False,
+            "needs_2fa": False,
+            "created_at": int(time.time()),
+        }
+        return web.json_response(
+            {
+                "ok": True,
+                "flow_id": flow_id,
+                "phone": phone,
+                "phone_country": phone_cc,
+                "phone_badge": format_phone_country_badge(phone) or phone,
+                "platform": "ios",
+                "device_label": f"{api_meta['device']} • iOS {api_meta['sdk']}",
+                "proxy_display": format_proxy_display(proxy_uri) if proxy_uri else "Без прокси",
+                "proxy_geo": proxy_geo or "",
+                "matches_country": matches_cc,
+                **info,
+            }
+        )
+
+    async def handle_register_resend(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        try:
+            flow = self._get_user_flow(uid, str(body.get("flow_id") or ""), expected_kind="register")
+            res = await self.tg_manager.resend_phone_code(
+                flow["temp_session"],
+                flow["api_meta"],
+                flow["phone"],
+                flow["phone_code_hash"],
+            )
+            flow["phone_code_hash"] = str(res["phone_code_hash"])
+            return web.json_response({"ok": True, **res})
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def handle_register_verify(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+
+        try:
+            flow = self._get_user_flow(uid, str(body.get("flow_id") or ""), expected_kind="register")
+            code = parse_login_code(str(body.get("code") or ""))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        first_name = str(body.get("first_name") or flow.get("first_name") or "").strip()[:64]
+        last_name = str(body.get("last_name") or flow.get("last_name") or "").strip()[:64]
+        if not first_name:
+            first_name = "User"
+
+        api_meta = dict(flow["api_meta"])
+        api_meta["lang_pack"] = "ios"
+        api_meta["platform"] = "ios"
+        client = build_client(flow["temp_session"], api_meta)
+        signed_up_new = False
+        me: Any = None
+        try:
+            await client.connect()
+            try:
+                res = await client(
+                    SignInRequest(
+                        phone_number=str(flow["phone"]),
+                        phone_code_hash=str(flow["phone_code_hash"]),
+                        phone_code=str(code),
+                    )
+                )
+                is_signup_req = (
+                    (
+                        AuthorizationSignUpRequired is not None
+                        and isinstance(res, AuthorizationSignUpRequired)
+                    )
+                    or "AuthorizationSignUpRequired" in type(res).__name__
+                )
+                if is_signup_req:
+                    signed_up_new = True
+                    tos = getattr(res, "terms_of_service", None)
+                    su_kwargs: dict[str, Any] = {
+                        "phone_number": str(flow["phone"]),
+                        "phone_code_hash": str(flow["phone_code_hash"]),
+                        "first_name": first_name,
+                        "last_name": last_name,
+                    }
+                    try:
+                        sig = inspect.signature(SignUpRequest.__init__).parameters
+                        if "no_joined_notifications" in sig:
+                            su_kwargs["no_joined_notifications"] = False
+                    except Exception:
+                        pass
+                    su_res = await client(SignUpRequest(**su_kwargs))
+                    if tos is not None and getattr(tos, "id", None) is not None and AcceptTermsOfServiceRequest is not None:
+                        try:
+                            await client(AcceptTermsOfServiceRequest(id=tos.id))
+                        except Exception:
+                            pass
+                    me = getattr(su_res, "user", None)
+                else:
+                    me = getattr(res, "user", None)
+            except Exception as exc:
+                if SessionPasswordNeededError is not None and isinstance(exc, SessionPasswordNeededError):
+                    try:
+                        client.session.save()
+                    except Exception:
+                        pass
+                    flow["needs_2fa"] = True
+                    return web.json_response(
+                        {
+                            "ok": True,
+                            "status": "2fa_required",
+                            "message": "На этом номере уже есть аккаунт с облачным паролем (2FA).",
+                        }
+                    )
+                is_unoccupied = (
+                    (PhoneNumberUnoccupiedError is not None and isinstance(exc, PhoneNumberUnoccupiedError))
+                    or "PHONE_NUMBER_UNOCCUPIED" in str(exc).upper()
+                )
+                if is_unoccupied:
+                    signed_up_new = True
+                    su_res = await client(
+                        SignUpRequest(
+                            phone_number=str(flow["phone"]),
+                            phone_code_hash=str(flow["phone_code_hash"]),
+                            first_name=first_name,
+                            last_name=last_name,
+                        )
+                    )
+                    me = getattr(su_res, "user", None)
+                elif PhoneCodeInvalidError is not None and isinstance(exc, PhoneCodeInvalidError):
+                    return web.json_response({"ok": False, "error": "Неверный код подтверждения."}, status=400)
+                elif PhoneCodeExpiredError is not None and isinstance(exc, PhoneCodeExpiredError):
+                    self._discard_flow(flow["flow_id"])
+                    return web.json_response({"ok": False, "error": "Срок действия кода истёк. Начните заново."}, status=400)
+                elif isinstance(exc, FloodWaitError):
+                    return web.json_response(
+                        {"ok": False, "error": f"Ограничение Telegram (FloodWait {exc.seconds} сек.)."},
+                        status=429,
+                    )
+                else:
+                    return web.json_response({"ok": False, "error": f"Ошибка регистрации: {exc}"}, status=400)
+
+            if me is None:
+                me = await client.get_me()
+            if me is None:
+                return web.json_response(
+                    {"ok": False, "error": "Не удалось получить профиль созданного аккаунта."},
+                    status=400,
+                )
+
+            spb_status = await self.tg_manager._check_spamblock_best_effort(client)
+            extra: dict[str, Any] = {
+                "platform": "ios",
+                "registered_via": "ios",
+            }
+            if flow.get("proxy_uri"):
+                extra["proxy"] = flow["proxy_uri"]
+            if flow.get("proxy_geo"):
+                extra["proxy_geo"] = flow["proxy_geo"]
+            profile = build_profile_metadata(
+                me, api_meta, two_fa=None, extra=extra, spamblock_status=spb_status
+            )
+            profile["lang_pack"] = "ios"
+            profile["platform"] = "ios"
+            try:
+                client.session.save()
+            except Exception:
+                pass
+        finally:
+            await self.tg_manager._safe_disconnect(client)
+
+        try:
+            acc = await self._finalize_saved_account(
+                uid,
+                uname,
+                flow["temp_session"],
+                profile,
+                "Регистрация (iOS)" if signed_up_new else "Вход (iOS)",
+                f"{api_meta['device']} · {flow.get('proxy_geo') or 'без гео'}",
+            )
+        except ValueError as exc:
+            self._discard_flow(flow["flow_id"])
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        self._discard_flow(flow["flow_id"])
+        return web.json_response(
+            {
+                "ok": True,
+                "status": "ok",
+                "signed_up_new": signed_up_new,
+                "account": acc,
+            }
+        )
+
+    async def handle_add_phone_send_code(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        self._cleanup_expired_flows()
+
+        allowed, cur_cnt, limit = await self.storage.can_add_account(uid, uname)
+        if not allowed:
+            return web.json_response(
+                {"ok": False, "error": f"Достигнут лимит лицензии ({cur_cnt}/{limit})."},
+                status=403,
+            )
+
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+
+        try:
+            phone = normalize_phone(str(body.get("phone") or ""))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        platform = str(body.get("platform") or "ios").strip().lower()
+        proxy_mode = str(body.get("proxy_mode") or "none").strip()
+        proxy_ref = str(body.get("proxy_ref") or "").strip()
+        custom_proxy = str(body.get("custom_proxy") or "").strip()
+        save_proxy = bool(body.get("save_proxy", True))
+
+        try:
+            proxy_uri, proxy_geo, matches_cc = await self._resolve_flow_proxy(
+                uid,
+                proxy_mode=proxy_mode,
+                phone=phone,
+                proxy_ref=proxy_ref,
+                custom_proxy=custom_proxy,
+                save_custom_to_pool=save_proxy,
+            )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        api_meta = (
+            self._generate_ios_api_dict()
+            if platform == "ios"
+            else {**generate_desktop_api_dict(), "platform": "desktop"}
+        )
+        if proxy_uri:
+            api_meta["proxy"] = proxy_uri
+
+        flow_id = uuid.uuid4().hex[:16]
+        temp_dir = self._flows_root / flow_id
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_session = temp_dir / "login.session"
+
+        client = build_client(temp_session, api_meta)
+        try:
+            await client.connect()
+            sent = await self.tg_manager._send_phone_code_req(client, phone, api_meta)
+            info = self.tg_manager._describe_phone_sent_code(
+                sent, api_meta=api_meta, proxy_uri=proxy_uri
+            )
+            try:
+                client.session.save()
+            except Exception:
+                pass
+        except Exception as exc:
+            await self.tg_manager._safe_disconnect(client)
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            if PhoneNumberInvalidError is not None and isinstance(exc, PhoneNumberInvalidError):
+                return web.json_response({"ok": False, "error": "Неверный номер телефона."}, status=400)
+            if PhoneNumberBannedError is not None and isinstance(exc, PhoneNumberBannedError):
+                return web.json_response({"ok": False, "error": "Этот номер заблокирован в Telegram."}, status=400)
+            if isinstance(exc, FloodWaitError):
+                return web.json_response(
+                    {"ok": False, "error": f"Слишком много попыток. Повторите через {exc.seconds} сек."},
+                    status=429,
+                )
+            return web.json_response({"ok": False, "error": f"Ошибка отправки кода: {exc}"}, status=400)
+        finally:
+            await self.tg_manager._safe_disconnect(client)
+
+        self._auth_flows[flow_id] = {
+            "flow_id": flow_id,
+            "kind": "login_phone",
+            "user_id": uid,
+            "username": uname,
+            "phone": phone,
+            "platform": platform,
+            "phone_code_hash": str(sent.phone_code_hash),
+            "api_meta": api_meta,
+            "proxy_uri": proxy_uri,
+            "proxy_geo": proxy_geo,
+            "temp_dir": temp_dir,
+            "temp_session": temp_session,
+            "needs_2fa": False,
+            "created_at": int(time.time()),
+        }
+        return web.json_response(
+            {
+                "ok": True,
+                "flow_id": flow_id,
+                "phone": phone,
+                "phone_badge": format_phone_country_badge(phone) or phone,
+                "platform": platform,
+                "device_label": f"{api_meta['device']} ({api_meta['sdk']})",
+                "proxy_display": format_proxy_display(proxy_uri) if proxy_uri else "Без прокси",
+                "proxy_geo": proxy_geo or "",
+                "matches_country": matches_cc,
+                **info,
+            }
+        )
+
+    async def handle_add_phone_resend(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        try:
+            flow = self._get_user_flow(uid, str(body.get("flow_id") or ""), expected_kind="login_phone")
+            res = await self.tg_manager.resend_phone_code(
+                flow["temp_session"],
+                flow["api_meta"],
+                flow["phone"],
+                flow["phone_code_hash"],
+            )
+            flow["phone_code_hash"] = str(res["phone_code_hash"])
+            return web.json_response({"ok": True, **res})
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def handle_add_phone_verify_code(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+
+        try:
+            flow = self._get_user_flow(uid, str(body.get("flow_id") or ""), expected_kind="login_phone")
+            code = parse_login_code(str(body.get("code") or ""))
+            res = await self.tg_manager.sign_in_with_code(
+                flow["temp_session"],
+                flow["api_meta"],
+                flow["phone"],
+                code,
+                flow["phone_code_hash"],
+            )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        if res.get("status") == "2fa_required":
+            flow["needs_2fa"] = True
+            return web.json_response({"ok": True, "status": "2fa_required"})
+
+        profile = dict(res["profile"])
+        if flow.get("platform"):
+            profile["platform"] = flow["platform"]
+        if flow.get("proxy_geo"):
+            profile["proxy_geo"] = flow["proxy_geo"]
+        try:
+            acc = await self._finalize_saved_account(
+                uid,
+                uname,
+                flow["temp_session"],
+                profile,
+                "Вход по номеру",
+                f"{flow.get('platform', 'ios')} · {flow.get('proxy_geo') or 'без гео'}",
+            )
+        except ValueError as exc:
+            self._discard_flow(flow["flow_id"])
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        self._discard_flow(flow["flow_id"])
+        return web.json_response({"ok": True, "status": "ok", "account": acc})
+
+    async def handle_add_verify_2fa(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+
+        password = str(body.get("password") or "")
+        if not password:
+            return web.json_response({"ok": False, "error": "Введите облачный пароль (2FA)."}, status=400)
+
+        try:
+            flow = self._get_user_flow(uid, str(body.get("flow_id") or ""))
+            res = await self.tg_manager.sign_in_with_2fa(
+                flow["temp_session"], flow["api_meta"], password
+            )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        profile = dict(res["profile"])
+        if flow.get("platform"):
+            profile["platform"] = flow["platform"]
+        if flow.get("proxy_geo"):
+            profile["proxy_geo"] = flow["proxy_geo"]
+        try:
+            acc = await self._finalize_saved_account(
+                uid,
+                uname,
+                flow["temp_session"],
+                profile,
+                "Вход с 2FA",
+                str(flow.get("kind") or "auth"),
+            )
+        except ValueError as exc:
+            self._discard_flow(flow["flow_id"])
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        self._discard_flow(flow["flow_id"])
+        return web.json_response({"ok": True, "status": "ok", "account": acc})
+
+    async def handle_add_qr_start(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        self._cleanup_expired_flows()
+
+        allowed, cur_cnt, limit = await self.storage.can_add_account(uid, uname)
+        if not allowed:
+            return web.json_response(
+                {"ok": False, "error": f"Достигнут лимит лицензии ({cur_cnt}/{limit})."},
+                status=403,
+            )
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        proxy_mode = str(body.get("proxy_mode") or "none").strip()
+        proxy_ref = str(body.get("proxy_ref") or "").strip()
+        custom_proxy = str(body.get("custom_proxy") or "").strip()
+        save_proxy = bool(body.get("save_proxy", True))
+
+        try:
+            proxy_uri, proxy_geo, _ = await self._resolve_flow_proxy(
+                uid,
+                proxy_mode=proxy_mode,
+                phone=None,
+                proxy_ref=proxy_ref,
+                custom_proxy=custom_proxy,
+                save_custom_to_pool=save_proxy,
+            )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        api_meta = {**generate_desktop_api_dict(), "platform": "desktop"}
+        if proxy_uri:
+            api_meta["proxy"] = proxy_uri
+
+        flow_id = uuid.uuid4().hex[:16]
+        temp_dir = self._flows_root / flow_id
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_session = temp_dir / "qr_login.session"
+
+        ready_event = asyncio.Event()
+        flow: dict[str, Any] = {
+            "flow_id": flow_id,
+            "kind": "qr",
+            "user_id": uid,
+            "username": uname,
+            "platform": "desktop",
+            "api_meta": api_meta,
+            "proxy_uri": proxy_uri,
+            "proxy_geo": proxy_geo,
+            "temp_dir": temp_dir,
+            "temp_session": temp_session,
+            "status": "pending",
+            "attempt": 0,
+            "max_attempts": 5,
+            "qr_url": "",
+            "qr_png": None,
+            "error": None,
+            "account": None,
+            "needs_2fa": False,
+            "created_at": int(time.time()),
+        }
+        self._auth_flows[flow_id] = flow
+
+        async def _on_qr_url(url: str, attempt: int, max_attempts: int) -> None:
+            flow["qr_url"] = url
+            flow["attempt"] = attempt
+            flow["max_attempts"] = max_attempts
+            try:
+                flow["qr_png"] = await asyncio.to_thread(generate_qr_png_bytes, url)
+            except Exception as exc:
+                flow["error"] = str(exc)
+            ready_event.set()
+
+        async def _runner() -> None:
+            try:
+                res = await self.tg_manager.qr_login_flow(
+                    temp_session,
+                    api_meta,
+                    _on_qr_url,
+                    max_attempts=5,
+                    step_timeout=25,
+                )
+                st = res.get("status")
+                if st == "2fa_required":
+                    flow["status"] = "2fa_required"
+                    flow["needs_2fa"] = True
+                elif st == "expired":
+                    flow["status"] = "expired"
+                elif st == "ok":
+                    profile = dict(res["profile"])
+                    profile["platform"] = "desktop"
+                    if proxy_geo:
+                        profile["proxy_geo"] = proxy_geo
+                    acc = await self._finalize_saved_account(
+                        uid,
+                        uname,
+                        temp_session,
+                        profile,
+                        "QR-вход",
+                        proxy_geo or "без гео",
+                    )
+                    flow["account"] = acc
+                    flow["status"] = "ok"
+                else:
+                    flow["status"] = "error"
+                    flow["error"] = "Неожиданный ответ QR-авторизации."
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                flow["status"] = "error"
+                flow["error"] = str(exc)
+                ready_event.set()
+
+        flow["qr_task"] = asyncio.create_task(_runner())
+        try:
+            await asyncio.wait_for(ready_event.wait(), timeout=8.0)
+        except asyncio.TimeoutError:
+            pass
+
+        if flow.get("status") == "error":
+            err = flow.get("error") or "Не удалось сгенерировать QR-код."
+            self._discard_flow(flow_id)
+            return web.json_response({"ok": False, "error": err}, status=400)
+
+        return web.json_response(
+            {
+                "ok": True,
+                "flow_id": flow_id,
+                "status": flow["status"],
+                "attempt": flow["attempt"],
+                "max_attempts": flow["max_attempts"],
+                "qr_url": flow["qr_url"],
+                "has_image": flow.get("qr_png") is not None,
+                "proxy_display": format_proxy_display(proxy_uri) if proxy_uri else "Без прокси",
+                "proxy_geo": proxy_geo or "",
+            }
+        )
+
+    async def handle_add_qr_image(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.Response(status=401, text=str(exc))
+        uid = int(u["user_id"])
+        try:
+            flow = self._get_user_flow(uid, request.match_info["flow_id"], expected_kind="qr")
+        except ValueError:
+            return web.Response(status=404)
+        png = flow.get("qr_png")
+        if not png:
+            return web.Response(status=404)
+        return web.Response(
+            body=bytes(png),
+            content_type="image/png",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def handle_add_qr_status(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        fid = request.match_info["flow_id"]
+        try:
+            flow = self._get_user_flow(uid, fid, expected_kind="qr")
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=404)
+
+        payload = {
+            "ok": True,
+            "status": flow["status"],
+            "attempt": flow.get("attempt", 0),
+            "max_attempts": flow.get("max_attempts", 5),
+            "qr_url": flow.get("qr_url", ""),
+            "has_image": flow.get("qr_png") is not None,
+            "error": flow.get("error"),
+            "account": flow.get("account"),
+        }
+        if flow["status"] in ("ok", "expired", "error"):
+            self._discard_flow(fid)
+        return web.json_response(payload)
+
+    async def handle_add_files(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+
+        allowed, cur_cnt, limit = await self.storage.can_add_account(uid, uname)
+        if not allowed:
+            return web.json_response(
+                {"ok": False, "error": f"Достигнут лимит лицензии ({cur_cnt}/{limit})."},
+                status=403,
+            )
+
+        if "multipart/" not in (request.content_type or "").lower():
+            return web.json_response(
+                {"ok": False, "error": "Ожидается multipart/form-data с файлами."},
+                status=400,
+            )
+
+        proxy_mode = "none"
+        proxy_ref = ""
+        custom_proxy = ""
+        save_proxy = True
+        uploaded: list[tuple[str, bytes]] = []
+        total_bytes = 0
+        max_total_bytes = 80 * 1024 * 1024
+
+        reader = await request.multipart()
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+            pname = part.name or ""
+            if pname in ("proxy_mode", "proxy_ref", "custom_proxy", "save_proxy"):
+                val = (await part.text()).strip()
+                if pname == "proxy_mode":
+                    proxy_mode = val or "none"
+                elif pname == "proxy_ref":
+                    proxy_ref = val
+                elif pname == "custom_proxy":
+                    custom_proxy = val
+                elif pname == "save_proxy":
+                    save_proxy = val.lower() not in ("0", "false", "no")
+                continue
+
+            if pname in ("files", "file"):
+                raw_fn = Path(part.filename or "").name
+                if not raw_fn or raw_fn.startswith("."):
+                    continue
+                if len(uploaded) >= 40:
+                    return web.json_response(
+                        {"ok": False, "error": "Максимум 40 файлов за одну загрузку."},
+                        status=400,
+                    )
+                data = await part.read(decode=False)
+                if not data:
+                    continue
+                total_bytes += len(data)
+                if total_bytes > max_total_bytes:
+                    return web.json_response(
+                        {"ok": False, "error": "Общий размер файлов превышает 80 МБ."},
+                        status=400,
+                    )
+                uploaded.append((raw_fn, data))
+
+        if not uploaded:
+            return web.json_response(
+                {"ok": False, "error": "Выберите .session + .json или .zip архив (в т.ч. TData)."},
+                status=400,
+            )
+
+        assign_proxy: Optional[str] = None
+        assign_geo: Optional[str] = None
+        if proxy_mode != "none":
+            try:
+                assign_proxy, assign_geo, _ = await self._resolve_flow_proxy(
+                    uid,
+                    proxy_mode=proxy_mode,
+                    phone=None,
+                    proxy_ref=proxy_ref,
+                    custom_proxy=custom_proxy,
+                    save_custom_to_pool=save_proxy,
+                )
+            except ValueError as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        added_accs: list[dict[str, Any]] = []
+        errors: list[str] = []
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            up_dir = root / "uploads"
+            up_dir.mkdir(parents=True, exist_ok=True)
+            session_files: list[Path] = []
+            json_files: list[Path] = []
+            archive_files: list[Path] = []
+
+            for idx, (fname, data) in enumerate(uploaded):
+                safe_name = re.sub(r"[^\w.\-+]", "_", fname) or f"file_{idx}"
+                dest = up_dir / f"{idx}_{safe_name}"
+                # Сохраняем оригинальный stem без префикса внутри подпапки если нет конфликта
+                direct = up_dir / safe_name
+                target = direct if not direct.exists() else dest
+                await asyncio.to_thread(target.write_bytes, data)
+                low = target.name.lower()
+                if low.endswith(".session"):
+                    session_files.append(target)
+                elif low.endswith(".json"):
+                    json_files.append(target)
+                elif low.endswith((".zip", ".tar.gz", ".tgz", ".tar.xz")):
+                    archive_files.append(target)
+
+            async def _remaining_slots() -> Optional[int]:
+                ok_add, c_cnt, lim = await self.storage.can_add_account(uid, uname)
+                if lim is None:
+                    return None
+                if not ok_add:
+                    return 0
+                return max(0, int(lim) - int(c_cnt))
+
+            # 1) Прямые пары .session + .json и одиночные .session
+            if session_files:
+                pairs, orphan_sessions = self.tg_manager._pair_session_and_json_files(
+                    session_files, json_files, up_dir
+                )
+                for osf in orphan_sessions:
+                    synth_json = osf.with_suffix(".auto.json")
+                    await asyncio.to_thread(
+                        synth_json.write_text,
+                        json.dumps(generate_desktop_api_dict(), ensure_ascii=False),
+                        encoding="utf-8",
+                    )
+                    pairs.append({"session_path": osf, "json_path": synth_json, "label": osf.name})
+
+                for p_item in pairs:
+                    rem = await _remaining_slots()
+                    if rem is not None and rem <= 0:
+                        errors.append("Лимит лицензии исчерпан.")
+                        break
+                    try:
+                        profile = await self.tg_manager.validate_session_and_json(
+                            p_item["session_path"], p_item["json_path"]
+                        )
+                        if assign_proxy and not profile.get("proxy"):
+                            profile["proxy"] = assign_proxy
+                            if assign_geo:
+                                profile["proxy_geo"] = assign_geo
+                        acc = await self._finalize_saved_account(
+                            uid, uname, p_item["session_path"], profile, "Импорт файлов", p_item["label"]
+                        )
+                        added_accs.append(acc)
+                    except Exception as exc:
+                        errors.append(f"{p_item['label']}: {exc}")
+
+            # 2) Архивы (.zip — либо session+json, либо tdata)
+            for idx, arc in enumerate(archive_files):
+                rem = await _remaining_slots()
+                if rem is not None and rem <= 0:
+                    errors.append("Лимит лицензии исчерпан.")
+                    break
+                ext_dir = root / f"arc_{idx}"
+                handled_as_sessions = False
+                if zipfile.is_zipfile(arc):
+                    try:
+                        pairs, orphan_sessions = await self.tg_manager.discover_session_json_pairs_from_zip(
+                            arc, ext_dir
+                        )
+                        handled_as_sessions = True
+                        for osf in orphan_sessions:
+                            synth_json = osf.with_suffix(".auto.json")
+                            await asyncio.to_thread(
+                                synth_json.write_text,
+                                json.dumps(generate_desktop_api_dict(), ensure_ascii=False),
+                                encoding="utf-8",
+                            )
+                            pairs.append({"session_path": osf, "json_path": synth_json, "label": osf.name})
+                        for p_item in pairs:
+                            rem = await _remaining_slots()
+                            if rem is not None and rem <= 0:
+                                errors.append("Лимит лицензии исчерпан.")
+                                break
+                            try:
+                                profile = await self.tg_manager.validate_session_and_json(
+                                    p_item["session_path"], p_item["json_path"]
+                                )
+                                if assign_proxy and not profile.get("proxy"):
+                                    profile["proxy"] = assign_proxy
+                                    if assign_geo:
+                                        profile["proxy_geo"] = assign_geo
+                                acc = await self._finalize_saved_account(
+                                    uid, uname, p_item["session_path"], profile, "Импорт ZIP", p_item["label"]
+                                )
+                                added_accs.append(acc)
+                            except Exception as exc:
+                                errors.append(f"{arc.name}/{p_item['label']}: {exc}")
+                    except ValueError as exc:
+                        if "tdata" not in str(exc).lower():
+                            errors.append(f"{arc.name}: {exc}")
+                            handled_as_sessions = True
+
+                if not handled_as_sessions:
+                    tdata_work = root / f"tdata_{idx}"
+                    try:
+                        found = await self.tg_manager.discover_tdata_archive_accounts(
+                            arc, tdata_work, prefix=f"td_{idx}"
+                        )
+                        for item in found:
+                            rem = await _remaining_slots()
+                            if rem is not None and rem <= 0:
+                                errors.append("Лимит лицензии исчерпан.")
+                                break
+                            profile = dict(item["profile"])
+                            if assign_proxy and not profile.get("proxy"):
+                                profile["proxy"] = assign_proxy
+                                if assign_geo:
+                                    profile["proxy_geo"] = assign_geo
+                            acc = await self._finalize_saved_account(
+                                uid, uname, item["session_path"], profile, "Импорт TData", arc.name
+                            )
+                            added_accs.append(acc)
+                    except Exception as exc:
+                        errors.append(f"{arc.name}: {exc}")
+
+        if not added_accs:
+            return web.json_response(
+                {
+                    "ok": False,
+                    "error": "; ".join(errors) if errors else "Не удалось импортировать ни одного аккаунта.",
+                },
+                status=400,
+            )
+
+        return web.json_response(
+            {
+                "ok": True,
+                "added_count": len(added_accs),
+                "added": added_accs,
+                "errors": errors,
+                "accounts": self._serialize_user_accounts(uid),
+            }
+        )
+

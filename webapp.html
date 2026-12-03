@@ -649,6 +649,91 @@
     }
     .switch-btn.on::after { transform: translateX(20px); }
 
+    .ios-lock-badge {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.16), rgba(56, 189, 248, 0.05));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: var(--text);
+      font-size: 12.5px;
+      line-height: 1.35;
+    }
+    .country-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.34);
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    .country-chip.ok {
+      background: rgba(52, 211, 153, 0.14);
+      border-color: rgba(52, 211, 153, 0.38);
+      color: var(--online);
+    }
+    .country-chip.warn {
+      background: rgba(251, 191, 36, 0.14);
+      border-color: rgba(251, 191, 36, 0.36);
+      color: var(--warning);
+    }
+    .qr-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 14px;
+      border-radius: 18px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .qr-frame {
+      padding: 10px;
+      border-radius: 16px;
+      background: #ffffff;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+    }
+    .qr-frame img {
+      display: block;
+      width: 210px;
+      height: 210px;
+      object-fit: contain;
+    }
+    .file-drop {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      padding: 18px 14px;
+      border-radius: 16px;
+      border: 1px dashed rgba(56, 189, 248, 0.42);
+      background: rgba(56, 189, 248, 0.06);
+      color: var(--text);
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.18s ease, background 0.18s ease;
+    }
+    .file-drop:hover {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.11);
+    }
+    .proxy-pool-scroll {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+
     /* Messenger Two-Pane Layout */
     .chats-split {
       flex: 1;
@@ -1387,7 +1472,12 @@
         accounts: [],
         activeAccountId: null,
         mainTab: "chats", // chats | account | admin
-        accountSub: "hub", // hub | profile | privacy | password | email | sessions | ids | warmup | clear | export | proxy
+        accountSub: "hub", // hub | register | add | profile | privacy | password | email | sessions | ids | warmup | clear | export | proxy
+        addMethod: "phone", // phone | qr | files
+        regFlow: null,
+        addPhoneFlow: null,
+        qrFlow: null,
+        qrPollTimer: null,
         adminSub: "overview", // overview | licenses | tickets | proxies | database
         adminTicketFilter: "open",
         adminSelectedTicketId: null,
@@ -1508,6 +1598,11 @@
         download: () => makeSvg([{ d: "M12 3v12M7 10l5 5 5-5M4 20h16" }], 18),
         trash: () => makeSvg([{ d: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" }], 18),
         hash: () => makeSvg([{ d: "M9 4L7 20M17 4l-2 16M4 9h17M3 15h17" }], 18),
+        plus: () => makeSvg([{ d: "M12 5v14M5 12h14" }], 18),
+        smartphone: () => makeSvg([
+          { tag: "rect", x: 6, y: 2, width: 12, height: 20, rx: 3 },
+          { d: "M10 18h4" },
+        ], 18),
       };
 
       function hashColor(val) {
@@ -1766,8 +1861,23 @@
         }
       }
 
+      function stopQrPolling() {
+        if (state.qrPollTimer) {
+          clearInterval(state.qrPollTimer);
+          state.qrPollTimer = null;
+        }
+      }
+
+      function openAccountAction(sub) {
+        closeAllModals();
+        stopQrPolling();
+        state.accountSub = sub;
+        switchMainTab("account");
+      }
+
       function switchMainTab(tabId) {
         if (tabId === "admin" && state.isOwner !== true) return;
+        if (tabId !== "account") stopQrPolling();
         state.mainTab = tabId;
         el("tabChats").classList.toggle("active", tabId === "chats");
         el("tabAccount").classList.toggle("active", tabId === "account");
@@ -1800,10 +1910,28 @@
       function renderAccountModal() {
         const list = el("accModalList");
         list.textContent = "";
+
+        const quickBar = document.createElement("div");
+        quickBar.className = "lg-tile-grid";
+        quickBar.style.marginBottom = "8px";
+        const addQuickBtn = document.createElement("button");
+        addQuickBtn.type = "button";
+        addQuickBtn.className = "btn-glass primary sm";
+        addQuickBtn.textContent = "＋ Добавить аккаунт";
+        addQuickBtn.addEventListener("click", () => openAccountAction("add"));
+        const regQuickBtn = document.createElement("button");
+        regQuickBtn.type = "button";
+        regQuickBtn.className = "btn-glass sm";
+        regQuickBtn.textContent = "📱 Регистрация (iOS)";
+        regQuickBtn.addEventListener("click", () => openAccountAction("register"));
+        quickBar.appendChild(addQuickBtn);
+        quickBar.appendChild(regQuickBtn);
+        list.appendChild(quickBar);
+
         if (!state.accounts.length) {
           const empty = document.createElement("div");
           empty.className = "status-note";
-          empty.textContent = "В боте пока нет добавленных аккаунтов.";
+          empty.textContent = "В боте пока нет добавленных аккаунтов. Зарегистрируйте на iOS или добавьте существующий.";
           list.appendChild(empty);
           return;
         }
@@ -1951,8 +2079,23 @@
         if (!state.activeAccountId) {
           const note = document.createElement("div");
           note.className = "status-note";
-          note.textContent = "Нет доступных аккаунтов.";
+          note.textContent = "Нет доступных аккаунтов. Зарегистрируйте (iOS) или добавьте аккаунт:";
           container.appendChild(note);
+          const acts = document.createElement("div");
+          acts.style.display = "flex";
+          acts.style.flexDirection = "column";
+          acts.style.gap = "8px";
+          acts.style.padding = "4px 12px";
+          const bAdd = document.createElement("button");
+          bAdd.type = "button"; bAdd.className = "btn-glass primary";
+          bAdd.textContent = "＋ Добавить аккаунт";
+          bAdd.addEventListener("click", () => openAccountAction("add"));
+          const bReg = document.createElement("button");
+          bReg.type = "button"; bReg.className = "btn-glass";
+          bReg.textContent = "📱 Регистрация (только iOS)";
+          bReg.addEventListener("click", () => openAccountAction("register"));
+          acts.appendChild(bAdd); acts.appendChild(bReg);
+          container.appendChild(acts);
           return;
         }
         const qRaw = state.searchQuery.trim();
@@ -3110,25 +3253,324 @@
         return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" }) + " " + tm;
       }
 
+      function detectPhoneCountryLocal(rawPhone) {
+        const cleaned = "+" + String(rawPhone || "").replace(/\D+/g, "");
+        if (cleaned.length < 2) return null;
+        const prefixes = [
+          ["+380", "🇺🇦 UA"], ["+375", "🇧🇾 BY"], ["+998", "🇺🇿 UZ"], ["+996", "🇰🇬 KG"],
+          ["+995", "🇬🇪 GE"], ["+994", "🇦🇿 AZ"], ["+993", "🇹🇲 TM"], ["+992", "🇹🇯 TJ"],
+          ["+374", "🇦🇲 AM"], ["+373", "🇲🇩 MD"], ["+372", "🇪🇪 EE"], ["+371", "🇱🇻 LV"],
+          ["+370", "🇱🇹 LT"], ["+358", "🇫🇮 FI"], ["+357", "🇨🇾 CY"], ["+351", "🇵🇹 PT"],
+          ["+420", "🇨🇿 CZ"], ["+972", "🇮🇱 IL"], ["+971", "🇦🇪 AE"], ["+966", "🇸🇦 SA"],
+          ["+91", "🇮🇳 IN"], ["+90", "🇹🇷 TR"], ["+86", "🇨🇳 CN"], ["+84", "🇻🇳 VN"],
+          ["+82", "🇰🇷 KR"], ["+81", "🇯🇵 JP"], ["+66", "🇹🇭 TH"], ["+65", "🇸🇬 SG"],
+          ["+63", "🇵🇭 PH"], ["+62", "🇮🇩 ID"], ["+61", "🇦🇺 AU"], ["+60", "🇲🇾 MY"],
+          ["+55", "🇧🇷 BR"], ["+52", "🇲🇽 MX"], ["+49", "🇩🇪 DE"], ["+48", "🇵🇱 PL"],
+          ["+44", "🇬🇧 GB"], ["+43", "🇦🇹 AT"], ["+41", "🇨🇭 CH"], ["+39", "🇮🇹 IT"],
+          ["+34", "🇪🇸 ES"], ["+33", "🇫🇷 FR"], ["+31", "🇳🇱 NL"], ["+7", "🇷🇺/🇰🇿 +7"],
+          ["+1", "🇺🇸/🇨🇦 +1"],
+        ];
+        for (const [pref, lbl] of prefixes) {
+          if (cleaned.startsWith(pref)) return lbl;
+        }
+        return null;
+      }
+
+      function buildFlowProxyPicker(cfg) {
+        const allowAutoCountry = !!(cfg && cfg.allowAutoCountry);
+        const allowAutoRr = !!(cfg && cfg.allowAutoRr);
+        let mode = (cfg && cfg.defaultMode) || (allowAutoCountry ? "auto_country" : "none");
+        let selectedRef = "";
+        let lastData = null;
+        let currentPhone = (cfg && cfg.initialPhone) || "";
+        let testDebounce = null;
+
+        const wrap = document.createElement("div");
+        wrap.className = "rule-card";
+        wrap.style.gap = "10px";
+
+        const head = document.createElement("div");
+        head.className = "rule-head";
+        const hTitle = document.createElement("div");
+        hTitle.className = "rule-title";
+        hTitle.textContent = (cfg && cfg.title) || "Прокси подключения (VPN)";
+        const cBadge = document.createElement("span");
+        cBadge.className = "country-chip";
+        cBadge.style.display = "none";
+        head.appendChild(hTitle);
+        head.appendChild(cBadge);
+        wrap.appendChild(head);
+
+        const modeRow = document.createElement("div");
+        modeRow.className = "rule-pills";
+        const modes = [];
+        if (allowAutoCountry) modes.push(["auto_country", "🌍 Страна номера"]);
+        if (allowAutoRr) modes.push(["auto_rr", "🔀 Авто из пула"]);
+        modes.push(["pool_pick", "📋 Из пула"]);
+        modes.push(["custom", "✏️ Свой прокси"]);
+        modes.push(["none", "Без прокси"]);
+
+        const modeBtns = new Map();
+        const bodyBox = document.createElement("div");
+        bodyBox.style.display = "flex";
+        bodyBox.style.flexDirection = "column";
+        bodyBox.style.gap = "8px";
+
+        const customInp = document.createElement("input");
+        customInp.className = "field-inp";
+        customInp.placeholder = "socks5://user:pass@ip:port или ip:port:user:pass";
+        const saveObj = makeSavedPwdCheckbox("Сохранить свой прокси в личный пул");
+        saveObj.cb.checked = true;
+        const customStatus = document.createElement("div");
+        customStatus.className = "info-row";
+        customStatus.style.display = "none";
+
+        const renderBody = () => {
+          bodyBox.textContent = "";
+          for (const [mId, b] of modeBtns.entries()) b.classList.toggle("active", mId === mode);
+
+          if (mode === "none") {
+            const n = document.createElement("div");
+            n.className = "info-row";
+            n.textContent = allowAutoCountry
+              ? "⚠️ Без прокси: запрос пойдёт с IP сервера. Для регистрации лучше использовать прокси страны номера."
+              : "Подключение напрямую с IP сервера без прокси.";
+            bodyBox.appendChild(n);
+            return;
+          }
+
+          if (mode === "auto_rr") {
+            const n = document.createElement("div");
+            n.className = "info-row";
+            const cnt = lastData ? (lastData.all_proxies || []).length : 0;
+            n.textContent = cnt > 0
+              ? "Возьмёт следующий живой прокси из общего/личного пула (в пуле: " + cnt + ")."
+              : "В пуле нет прокси. Добавьте прокси во вкладке «Свой прокси».";
+            bodyBox.appendChild(n);
+            return;
+          }
+
+          if (mode === "auto_country") {
+            const box = document.createElement("div");
+            box.className = "info-row";
+            box.style.flexDirection = "column";
+            box.style.alignItems = "flex-start";
+            box.style.gap = "4px";
+            if (!currentPhone.trim()) {
+              box.textContent = "Введите номер телефона выше — система автоматически подберёт живой прокси страны этого номера.";
+            } else if (!lastData) {
+              box.textContent = "Определяю страну номера и прокси в пуле...";
+            } else if (!lastData.phone_country) {
+              box.textContent = "Не удалось определить страну по префиксу номера. Выберите прокси в «Из пула» или «Свой прокси».";
+            } else if ((lastData.matching_proxies || []).length > 0) {
+              const first = lastData.matching_proxies[0];
+              box.textContent = "✅ Найден прокси для " + lastData.phone_flag + " " + lastData.phone_country + ": " + first.display + (lastData.matching_proxies.length > 1 ? " (ещё " + (lastData.matching_proxies.length - 1) + ")" : "");
+            } else {
+              box.textContent = "⚠️ В пуле пока нет прокси страны " + lastData.phone_flag + " " + lastData.phone_country + ". Нажмите «Свой прокси» и вставьте прокси этой страны.";
+            }
+            bodyBox.appendChild(box);
+            return;
+          }
+
+          if (mode === "pool_pick") {
+            const list = document.createElement("div");
+            list.className = "proxy-pool-scroll";
+            const all = (lastData && lastData.all_proxies) || [];
+            if (!all.length) {
+              const emp = document.createElement("div");
+              emp.className = "info-row";
+              emp.textContent = "Пул прокси пуст. Используйте «Свой прокси» или добавьте прокси в настройках.";
+              list.appendChild(emp);
+            } else {
+              const sorted = all.slice().sort((a, b) => Number(!!b.matches_phone) - Number(!!a.matches_phone));
+              if (!selectedRef || !sorted.some((p) => p.ref === selectedRef)) {
+                const matchOne = sorted.find((p) => p.matches_phone) || sorted[0];
+                if (matchOne) selectedRef = matchOne.ref;
+              }
+              for (const p of sorted) {
+                const row = document.createElement("button");
+                row.type = "button";
+                row.className = "lg-card" + (selectedRef === p.ref ? " selected" : "");
+                row.style.padding = "9px 11px";
+                const rb = document.createElement("div"); rb.className = "lg-card-body";
+                const rh = document.createElement("div"); rh.className = "lg-card-head";
+                const rt = document.createElement("div"); rt.className = "lg-card-title";
+                rt.style.fontSize = "12.5px";
+                rt.textContent = (p.geo || "🌐") + " " + p.display;
+                rh.appendChild(rt);
+                if (p.matches_phone) {
+                  const tag = document.createElement("span");
+                  tag.className = "country-chip ok";
+                  tag.textContent = "Страна номера";
+                  rh.appendChild(tag);
+                }
+                const rs = document.createElement("div"); rs.className = "lg-card-sub";
+                rs.textContent = p.source === "personal" ? "Личный пул" : "Публичный пул";
+                rb.appendChild(rh); rb.appendChild(rs); row.appendChild(rb);
+                row.addEventListener("click", () => {
+                  selectedRef = p.ref;
+                  renderBody();
+                });
+                list.appendChild(row);
+              }
+            }
+            bodyBox.appendChild(list);
+            return;
+          }
+
+          if (mode === "custom") {
+            const lbl = document.createElement("label");
+            lbl.className = "field-lbl";
+            lbl.textContent = "Адрес прокси (рекомендуется прокси страны номера)";
+            const testBtn = document.createElement("button");
+            testBtn.type = "button";
+            testBtn.className = "btn-glass sm";
+            testBtn.textContent = "🧪 Проверить прокси и страну (GEO)";
+            testBtn.addEventListener("click", async () => {
+              const raw = customInp.value.trim();
+              if (!raw) return showToast("Введите адрес прокси");
+              testBtn.disabled = true;
+              testBtn.textContent = "Проверяю...";
+              try {
+                const res = await apiFetch("/api/accounts/proxy/test", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ proxy: raw, phone: currentPhone, save: !!saveObj.cb.checked }),
+                });
+                customStatus.style.display = "flex";
+                if (!res.alive) {
+                  customStatus.textContent = "🔴 Недоступен: " + (res.detail || "ошибка");
+                } else {
+                  let msg = "🟢 Работает (" + (res.detail || "OK") + ") • " + (res.geo || "GEO не определено");
+                  if (res.phone_country) {
+                    msg += res.matches_phone
+                      ? " • ✅ Совпадает с номером (" + res.phone_country + ")"
+                      : " • ⚠️ Отличается от страны номера (" + res.phone_country + ")";
+                  }
+                  customStatus.textContent = msg;
+                }
+              } catch (err) {
+                customStatus.style.display = "flex";
+                customStatus.textContent = "🔴 " + err.message;
+              } finally {
+                testBtn.disabled = false;
+                testBtn.textContent = "🧪 Проверить прокси и страну (GEO)";
+              }
+            });
+            bodyBox.appendChild(lbl);
+            bodyBox.appendChild(customInp);
+            bodyBox.appendChild(saveObj.wrap);
+            bodyBox.appendChild(testBtn);
+            bodyBox.appendChild(customStatus);
+          }
+        };
+
+        for (const [mId, lbl] of modes) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "seg-btn sm" + (mId === mode ? " active" : "");
+          b.textContent = lbl;
+          b.addEventListener("click", () => {
+            mode = mId;
+            renderBody();
+          });
+          modeBtns.set(mId, b);
+          modeRow.appendChild(b);
+        }
+
+        wrap.appendChild(modeRow);
+        wrap.appendChild(bodyBox);
+
+        const loadCandidates = async (phoneVal, probeFlag) => {
+          try {
+            const res = await apiFetch(
+              "/api/accounts/proxy_candidates?phone=" + encodeURIComponent(phoneVal || "") +
+              "&probe=" + (probeFlag ? "1" : "0")
+            );
+            lastData = res;
+            if (res.phone_badge) {
+              cBadge.style.display = "inline-flex";
+              cBadge.textContent = "Номер: " + res.phone_badge + (res.phone_country ? " (" + res.phone_country + ")" : "");
+            } else {
+              cBadge.style.display = "none";
+            }
+            renderBody();
+          } catch (_) {
+            renderBody();
+          }
+        };
+
+        const refreshForPhone = (phoneVal) => {
+          currentPhone = String(phoneVal || "");
+          const localLbl = detectPhoneCountryLocal(currentPhone);
+          if (localLbl) {
+            cBadge.style.display = "inline-flex";
+            cBadge.textContent = "Номер: " + localLbl;
+          } else {
+            cBadge.style.display = "none";
+          }
+          clearTimeout(testDebounce);
+          testDebounce = setTimeout(() => loadCandidates(currentPhone, false), 320);
+        };
+
+        renderBody();
+        loadCandidates(currentPhone, true);
+
+        return {
+          element: wrap,
+          refreshForPhone,
+          setMode: (m) => { mode = m; renderBody(); },
+          getPayload: () => ({
+            proxy_mode: mode,
+            proxy_ref: selectedRef,
+            custom_proxy: customInp.value.trim(),
+            save_proxy: !!saveObj.cb.checked,
+          }),
+        };
+      }
+
       async function renderAccountTab() {
         const root = el("tabAccount");
         root.textContent = "";
         const accId = state.activeAccountId;
         const acc = state.accounts.find((a) => a.account_id === accId);
-        if (!accId || !acc) {
-          const n = document.createElement("div");
-          n.className = "status-note";
-          n.textContent = "Добавьте аккаунт в Telegram-боте, чтобы управлять им здесь.";
-          root.appendChild(n);
-          return;
-        }
 
         const goSub = (sub) => {
+          if (state.accountSub === "add" && sub !== "add") stopQrPolling();
           state.accountSub = sub;
           state.emailAwaitingConfirm = false;
           updateBackButton();
           renderAccountTab();
         };
+
+        if ((!accId || !acc) && state.accountSub !== "register" && state.accountSub !== "add") {
+          const n = document.createElement("div");
+          n.className = "status-note";
+          n.textContent = "Аккаунтов пока нет. Зарегистрируйте новый на iOS или добавьте существующий.";
+          root.appendChild(n);
+
+          const g0 = document.createElement("div");
+          g0.className = "lg-tile-grid";
+          const startTiles = [
+            { sub: "register", ico: ICONS.smartphone, title: "Регистрация (iOS)", subTxt: "Новый аккаунт только через iOS + прокси страны", cyan: true },
+            { sub: "add", ico: ICONS.plus, title: "Добавить аккаунт", subTxt: "Телефон, QR-код, .session/.json или TData" },
+          ];
+          for (const t of startTiles) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "lg-tile" + (t.cyan ? " cyan" : "");
+            const top = document.createElement("div"); top.className = "lg-tile-top";
+            const ico = document.createElement("div"); ico.className = "lg-tile-ico"; ico.appendChild(t.ico());
+            top.appendChild(ico);
+            const tt = document.createElement("div"); tt.className = "lg-tile-title"; tt.textContent = t.title;
+            const ts = document.createElement("div"); ts.className = "lg-tile-sub"; ts.textContent = t.subTxt;
+            btn.appendChild(top); btn.appendChild(tt); btn.appendChild(ts);
+            btn.addEventListener("click", () => goSub(t.sub));
+            g0.appendChild(btn);
+          }
+          root.appendChild(g0);
+          return;
+        }
 
         if (state.accountSub === "hub") {
           const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Аккаунт";
@@ -3164,6 +3606,33 @@
             updateBackButton();
           });
           root.appendChild(headCard);
+
+          const sec0 = document.createElement("div");
+          sec0.className = "lg-section-title";
+          sec0.textContent = "Регистрация и добавление";
+          root.appendChild(sec0);
+
+          const g0 = document.createElement("div");
+          g0.className = "lg-tile-grid";
+          g0.style.marginBottom = "14px";
+          const onboardingTiles = [
+            { sub: "register", ico: ICONS.smartphone, title: "Регистрация (iOS)", subTxt: "Только iOS • прокси страны номера", cyan: true },
+            { sub: "add", ico: ICONS.plus, title: "Добавить аккаунт", subTxt: "Номер, QR-код, .session / TData" },
+          ];
+          for (const t of onboardingTiles) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "lg-tile" + (t.cyan ? " cyan" : "");
+            const top = document.createElement("div"); top.className = "lg-tile-top";
+            const ico = document.createElement("div"); ico.className = "lg-tile-ico"; ico.appendChild(t.ico());
+            top.appendChild(ico);
+            const tt = document.createElement("div"); tt.className = "lg-tile-title"; tt.textContent = t.title;
+            const ts = document.createElement("div"); ts.className = "lg-tile-sub"; ts.textContent = t.subTxt;
+            btn.appendChild(top); btn.appendChild(tt); btn.appendChild(ts);
+            btn.addEventListener("click", () => goSub(t.sub));
+            g0.appendChild(btn);
+          }
+          root.appendChild(g0);
 
           const sec1 = document.createElement("div");
           sec1.className = "lg-section-title";
@@ -3226,6 +3695,8 @@
         }
 
         const subTitles = {
+          register: "Регистрация (только iOS)",
+          add: "Добавить аккаунт",
           profile: "Профиль",
           privacy: "Настройки приватности",
           password: "Пароль (2FA)",
@@ -3245,6 +3716,575 @@
         panel.style.flexDirection = "column";
         panel.style.gap = "10px";
         root.appendChild(panel);
+
+        if (state.accountSub === "register") {
+          const iosBadge = document.createElement("div");
+          iosBadge.className = "ios-lock-badge";
+          iosBadge.appendChild(ICONS.smartphone());
+          const iosTxt = document.createElement("div");
+          iosTxt.textContent = "Регистрация строго через iOS (Apple iPhone • lang_pack: ios). Подберите или вставьте прокси страны вашего номера.";
+          iosBadge.appendChild(iosTxt);
+          panel.appendChild(iosBadge);
+
+          const rf = state.regFlow;
+          if (!rf) {
+            const pLbl = document.createElement("label"); pLbl.className = "field-lbl";
+            pLbl.textContent = "Номер телефона для регистрации";
+            const pInp = document.createElement("input");
+            pInp.type = "tel";
+            pInp.className = "field-inp";
+            pInp.placeholder = "+79991234567 или +4915123456789";
+
+            const fnLbl = document.createElement("label"); fnLbl.className = "field-lbl";
+            fnLbl.textContent = "Имя (обязательно)";
+            const fnInp = document.createElement("input");
+            fnInp.className = "field-inp";
+            fnInp.maxLength = 64;
+            fnInp.placeholder = "Например: Alex";
+
+            const lnLbl = document.createElement("label"); lnLbl.className = "field-lbl";
+            lnLbl.textContent = "Фамилия (необязательно)";
+            const lnInp = document.createElement("input");
+            lnInp.className = "field-inp";
+            lnInp.maxLength = 64;
+            lnInp.placeholder = "Необязательно";
+
+            const proxyPicker = buildFlowProxyPicker({
+              allowAutoCountry: true,
+              defaultMode: "auto_country",
+              title: "Прокси страны номера",
+            });
+            pInp.addEventListener("input", () => proxyPicker.refreshForPhone(pInp.value));
+
+            const sendBtn = document.createElement("button");
+            sendBtn.type = "button";
+            sendBtn.className = "btn-glass primary";
+            sendBtn.textContent = "📲 Отправить код регистрации (iOS)";
+            sendBtn.addEventListener("click", async () => {
+              const phone = pInp.value.trim();
+              const fn = fnInp.value.trim();
+              if (!phone) return showToast("Введите номер телефона");
+              if (!fn) return showToast("Укажите имя для нового аккаунта");
+              const pCfg = proxyPicker.getPayload();
+              sendBtn.disabled = true;
+              sendBtn.textContent = "Подключаю прокси и iOS...";
+              try {
+                const res = await apiFetch("/api/accounts/register/send_code", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(Object.assign({
+                    phone,
+                    first_name: fn,
+                    last_name: lnInp.value.trim(),
+                  }, pCfg)),
+                });
+                state.regFlow = Object.assign({}, res, { first_name: fn, last_name: lnInp.value.trim(), needs2FA: false });
+                showToast("Код отправлен через iOS!");
+                renderAccountTab();
+              } catch (err) {
+                showToast(err.message);
+              } finally {
+                sendBtn.disabled = false;
+                sendBtn.textContent = "📲 Отправить код регистрации (iOS)";
+              }
+            });
+
+            panel.appendChild(pLbl); panel.appendChild(pInp);
+            panel.appendChild(fnLbl); panel.appendChild(fnInp);
+            panel.appendChild(lnLbl); panel.appendChild(lnInp);
+            panel.appendChild(proxyPicker.element);
+            panel.appendChild(sendBtn);
+            return;
+          }
+
+          // Шаг 2 регистрации: ввод кода / 2FA
+          const metaCard = document.createElement("div");
+          metaCard.className = "rule-card";
+          const mkMetaLine = (k, v) => {
+            const row = document.createElement("div");
+            row.className = "rule-head";
+            const kl = document.createElement("span"); kl.style.fontSize = "12px"; kl.style.color = "var(--text-sec)"; kl.textContent = k;
+            const vl = document.createElement("span"); vl.style.fontSize = "12.5px"; vl.style.fontWeight = "600"; vl.textContent = v;
+            row.appendChild(kl); row.appendChild(vl);
+            metaCard.appendChild(row);
+          };
+          mkMetaLine("Номер", rf.phone_badge || rf.phone);
+          mkMetaLine("Устройство", rf.device_label || "Apple iPhone (iOS)");
+          mkMetaLine("Прокси", (rf.proxy_geo ? rf.proxy_geo + " · " : "") + (rf.proxy_display || "Без прокси"));
+          mkMetaLine("Способ доставки", rf.delivery || "SMS / Telegram");
+          panel.appendChild(metaCard);
+
+          if (rf.needs2FA) {
+            const pwdLbl = document.createElement("label"); pwdLbl.className = "field-lbl";
+            pwdLbl.textContent = "Облачный пароль (2FA)";
+            const pwdInp = document.createElement("input");
+            pwdInp.type = "password"; pwdInp.className = "field-inp";
+            pwdInp.placeholder = "Введите облачный пароль";
+            const ok2fa = document.createElement("button");
+            ok2fa.type = "button"; ok2fa.className = "btn-glass primary";
+            ok2fa.textContent = "🔐 Войти с 2FA";
+            ok2fa.addEventListener("click", async () => {
+              const pwd = pwdInp.value;
+              if (!pwd) return showToast("Введите пароль 2FA");
+              ok2fa.disabled = true;
+              try {
+                const res = await apiFetch("/api/accounts/add/verify_2fa", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ flow_id: rf.flow_id, password: pwd }),
+                });
+                state.regFlow = null;
+                state.accountSub = "hub";
+                await refreshAccountsList();
+                if (res.account && res.account.account_id) await selectAccount(res.account.account_id);
+                showToast("Аккаунт добавлен!");
+              } catch (err) { showToast(err.message); }
+              finally { ok2fa.disabled = false; }
+            });
+            panel.appendChild(pwdLbl); panel.appendChild(pwdInp); panel.appendChild(ok2fa);
+          } else {
+            const cLbl = document.createElement("label"); cLbl.className = "field-lbl";
+            cLbl.textContent = "Код подтверждения (SMS или звонок)";
+            const cInp = document.createElement("input");
+            cInp.className = "field-inp";
+            cInp.placeholder = "Например: 12345";
+            cInp.inputMode = "numeric";
+
+            const verBtn = document.createElement("button");
+            verBtn.type = "button"; verBtn.className = "btn-glass primary";
+            verBtn.textContent = "✅ Подтвердить и создать аккаунт";
+            verBtn.addEventListener("click", async () => {
+              const code = cInp.value.trim();
+              if (!code) return showToast("Введите код подтверждения");
+              verBtn.disabled = true;
+              verBtn.textContent = "Регистрирую на iOS...";
+              try {
+                const res = await apiFetch("/api/accounts/register/verify", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    flow_id: rf.flow_id,
+                    code,
+                    first_name: rf.first_name,
+                    last_name: rf.last_name,
+                  }),
+                });
+                if (res.status === "2fa_required") {
+                  state.regFlow.needs2FA = true;
+                  showToast(res.message || "Требуется облачный пароль 2FA");
+                  renderAccountTab();
+                  return;
+                }
+                state.regFlow = null;
+                state.accountSub = "hub";
+                await refreshAccountsList();
+                if (res.account && res.account.account_id) await selectAccount(res.account.account_id);
+                showToast(res.signed_up_new ? "Новый iOS-аккаунт зарегистрирован!" : "Выполнен вход через iOS!");
+              } catch (err) {
+                showToast(err.message);
+              } finally {
+                verBtn.disabled = false;
+                verBtn.textContent = "✅ Подтвердить и создать аккаунт";
+              }
+            });
+
+            const rowBtns = document.createElement("div");
+            rowBtns.className = "lg-tile-grid";
+            const resBtn = document.createElement("button");
+            resBtn.type = "button"; resBtn.className = "btn-glass sm";
+            resBtn.textContent = "↻ Переотправить код";
+            resBtn.addEventListener("click", async () => {
+              resBtn.disabled = true;
+              try {
+                const rr = await apiFetch("/api/accounts/register/resend", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ flow_id: rf.flow_id }),
+                });
+                state.regFlow.delivery = rr.delivery || state.regFlow.delivery;
+                showToast("Код запрошен повторно: " + (rr.delivery || "OK"));
+                renderAccountTab();
+              } catch (err) { showToast(err.message); }
+              finally { resBtn.disabled = false; }
+            });
+            const resetBtn = document.createElement("button");
+            resetBtn.type = "button"; resetBtn.className = "btn-glass danger sm";
+            resetBtn.textContent = "🌐 Сменить номер / прокси";
+            resetBtn.addEventListener("click", () => {
+              state.regFlow = null;
+              renderAccountTab();
+            });
+            rowBtns.appendChild(resBtn); rowBtns.appendChild(resetBtn);
+            panel.appendChild(cLbl); panel.appendChild(cInp); panel.appendChild(verBtn); panel.appendChild(rowBtns);
+          }
+          return;
+        }
+
+        if (state.accountSub === "add") {
+          const mTabs = document.createElement("div");
+          mTabs.className = "sub-pill-row";
+          const addMethods = [
+            ["phone", "📲 По номеру"],
+            ["qr", "📷 QR-код"],
+            ["files", "📁 Файлы / TData"],
+          ];
+          for (const [mId, mLbl] of addMethods) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "seg-btn" + (state.addMethod === mId ? " active" : "");
+            b.textContent = mLbl;
+            b.addEventListener("click", () => {
+              if (state.addMethod === mId) return;
+              stopQrPolling();
+              state.addMethod = mId;
+              renderAccountTab();
+            });
+            mTabs.appendChild(b);
+          }
+          panel.appendChild(mTabs);
+
+          if (state.addMethod === "phone") {
+            const pf = state.addPhoneFlow;
+            if (!pf) {
+              let addPlatform = "ios";
+              const platLbl = document.createElement("label"); platLbl.className = "field-lbl";
+              platLbl.textContent = "Платформа сессии";
+              const platRow = document.createElement("div"); platRow.className = "rule-pills";
+              const pIos = document.createElement("button"); pIos.type = "button"; pIos.className = "seg-btn active"; pIos.textContent = "📱 Apple iOS";
+              const pDesk = document.createElement("button"); pDesk.type = "button"; pDesk.className = "seg-btn"; pDesk.textContent = "🖥 Desktop";
+              const syncPlat = () => {
+                pIos.classList.toggle("active", addPlatform === "ios");
+                pDesk.classList.toggle("active", addPlatform === "desktop");
+              };
+              pIos.addEventListener("click", () => { addPlatform = "ios"; syncPlat(); });
+              pDesk.addEventListener("click", () => { addPlatform = "desktop"; syncPlat(); });
+              platRow.appendChild(pIos); platRow.appendChild(pDesk);
+
+              const phLbl = document.createElement("label"); phLbl.className = "field-lbl";
+              phLbl.textContent = "Номер телефона";
+              const phInp = document.createElement("input");
+              phInp.type = "tel"; phInp.className = "field-inp";
+              phInp.placeholder = "+79991234567";
+
+              const proxyPicker = buildFlowProxyPicker({
+                allowAutoCountry: true,
+                allowAutoRr: true,
+                defaultMode: "none",
+                title: "Прокси (опционально)",
+              });
+              phInp.addEventListener("input", () => proxyPicker.refreshForPhone(phInp.value));
+
+              const sendBtn = document.createElement("button");
+              sendBtn.type = "button"; sendBtn.className = "btn-glass primary";
+              sendBtn.textContent = "📲 Получить код входа";
+              sendBtn.addEventListener("click", async () => {
+                const phone = phInp.value.trim();
+                if (!phone) return showToast("Введите номер телефона");
+                sendBtn.disabled = true;
+                sendBtn.textContent = "Отправляю запрос...";
+                try {
+                  const res = await apiFetch("/api/accounts/add/phone/send_code", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(Object.assign({ phone, platform: addPlatform }, proxyPicker.getPayload())),
+                  });
+                  state.addPhoneFlow = Object.assign({}, res, { needs2FA: false });
+                  showToast("Код отправлен");
+                  renderAccountTab();
+                } catch (err) { showToast(err.message); }
+                finally {
+                  sendBtn.disabled = false;
+                  sendBtn.textContent = "📲 Получить код входа";
+                }
+              });
+
+              panel.appendChild(platLbl); panel.appendChild(platRow);
+              panel.appendChild(phLbl); panel.appendChild(phInp);
+              panel.appendChild(proxyPicker.element);
+              panel.appendChild(sendBtn);
+            } else {
+              const info = document.createElement("div");
+              info.className = "info-row";
+              info.textContent = (pf.phone_badge || pf.phone) + " • " + (pf.delivery || "") + " • " + (pf.proxy_geo || pf.proxy_display || "Без прокси");
+              panel.appendChild(info);
+
+              if (pf.needs2FA) {
+                const pwdLbl = document.createElement("label"); pwdLbl.className = "field-lbl"; pwdLbl.textContent = "Облачный пароль (2FA)";
+                const pwdInp = document.createElement("input"); pwdInp.type = "password"; pwdInp.className = "field-inp"; pwdInp.placeholder = "Введите пароль 2FA";
+                const b2fa = document.createElement("button"); b2fa.type = "button"; b2fa.className = "btn-glass primary"; b2fa.textContent = "🔐 Завершить вход";
+                b2fa.addEventListener("click", async () => {
+                  const pwd = pwdInp.value;
+                  if (!pwd) return showToast("Введите пароль 2FA");
+                  b2fa.disabled = true;
+                  try {
+                    const res = await apiFetch("/api/accounts/add/verify_2fa", {
+                      method: "POST", headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ flow_id: pf.flow_id, password: pwd }),
+                    });
+                    state.addPhoneFlow = null;
+                    state.accountSub = "hub";
+                    await refreshAccountsList();
+                    if (res.account && res.account.account_id) await selectAccount(res.account.account_id);
+                    showToast("Аккаунт добавлен!");
+                  } catch (err) { showToast(err.message); }
+                  finally { b2fa.disabled = false; }
+                });
+                panel.appendChild(pwdLbl); panel.appendChild(pwdInp); panel.appendChild(b2fa);
+              } else {
+                const cLbl = document.createElement("label"); cLbl.className = "field-lbl"; cLbl.textContent = "Код подтверждения";
+                const cInp = document.createElement("input"); cInp.className = "field-inp"; cInp.placeholder = "Например: 12345"; cInp.inputMode = "numeric";
+                const vBtn = document.createElement("button"); vBtn.type = "button"; vBtn.className = "btn-glass primary"; vBtn.textContent = "✅ Войти";
+                vBtn.addEventListener("click", async () => {
+                  const code = cInp.value.trim();
+                  if (!code) return showToast("Введите код");
+                  vBtn.disabled = true;
+                  try {
+                    const res = await apiFetch("/api/accounts/add/phone/verify_code", {
+                      method: "POST", headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ flow_id: pf.flow_id, code }),
+                    });
+                    if (res.status === "2fa_required") {
+                      state.addPhoneFlow.needs2FA = true;
+                      showToast("Введите облачный пароль 2FA");
+                      renderAccountTab();
+                      return;
+                    }
+                    state.addPhoneFlow = null;
+                    state.accountSub = "hub";
+                    await refreshAccountsList();
+                    if (res.account && res.account.account_id) await selectAccount(res.account.account_id);
+                    showToast("Аккаунт успешно добавлен!");
+                  } catch (err) { showToast(err.message); }
+                  finally { vBtn.disabled = false; }
+                });
+
+                const rowBtns = document.createElement("div"); rowBtns.className = "lg-tile-grid";
+                const resBtn = document.createElement("button"); resBtn.type = "button"; resBtn.className = "btn-glass sm"; resBtn.textContent = "↻ Переотправить";
+                resBtn.addEventListener("click", async () => {
+                  try {
+                    const rr = await apiFetch("/api/accounts/add/phone/resend", {
+                      method: "POST", headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ flow_id: pf.flow_id }),
+                    });
+                    showToast("Код переотправлен: " + (rr.delivery || "OK"));
+                  } catch (err) { showToast(err.message); }
+                });
+                const rstBtn = document.createElement("button"); rstBtn.type = "button"; rstBtn.className = "btn-glass danger sm"; rstBtn.textContent = "Назад к номеру";
+                rstBtn.addEventListener("click", () => { state.addPhoneFlow = null; renderAccountTab(); });
+                rowBtns.appendChild(resBtn); rowBtns.appendChild(rstBtn);
+                panel.appendChild(cLbl); panel.appendChild(cInp); panel.appendChild(vBtn); panel.appendChild(rowBtns);
+              }
+            }
+            return;
+          }
+
+          if (state.addMethod === "qr") {
+            const qf = state.qrFlow;
+            if (!qf) {
+              const proxyPicker = buildFlowProxyPicker({
+                allowAutoRr: true,
+                defaultMode: "none",
+                title: "Прокси для QR-сессии (опционально)",
+              });
+              const startQrBtn = document.createElement("button");
+              startQrBtn.type = "button"; startQrBtn.className = "btn-glass primary";
+              startQrBtn.textContent = "📷 Сгенерировать QR-код";
+              startQrBtn.addEventListener("click", async () => {
+                startQrBtn.disabled = true;
+                startQrBtn.textContent = "Создаю QR-код...";
+                try {
+                  const res = await apiFetch("/api/accounts/add/qr/start", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(proxyPicker.getPayload()),
+                  });
+                  state.qrFlow = res;
+                  renderAccountTab();
+                } catch (err) { showToast(err.message); }
+                finally {
+                  startQrBtn.disabled = false;
+                  startQrBtn.textContent = "📷 Сгенерировать QR-код";
+                }
+              });
+              panel.appendChild(proxyPicker.element);
+              panel.appendChild(startQrBtn);
+            } else if (qf.status === "2fa_required") {
+              const note = document.createElement("div"); note.className = "info-row";
+              note.textContent = "QR-код отсканирован! Введите облачный пароль (2FA).";
+              const pInp = document.createElement("input"); pInp.type = "password"; pInp.className = "field-inp"; pInp.placeholder = "Пароль 2FA";
+              const okBtn = document.createElement("button"); okBtn.type = "button"; okBtn.className = "btn-glass primary"; okBtn.textContent = "🔐 Подтвердить 2FA";
+              okBtn.addEventListener("click", async () => {
+                const pwd = pInp.value;
+                if (!pwd) return showToast("Введите пароль 2FA");
+                okBtn.disabled = true;
+                try {
+                  const res = await apiFetch("/api/accounts/add/verify_2fa", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ flow_id: qf.flow_id, password: pwd }),
+                  });
+                  stopQrPolling();
+                  state.qrFlow = null;
+                  state.accountSub = "hub";
+                  await refreshAccountsList();
+                  if (res.account && res.account.account_id) await selectAccount(res.account.account_id);
+                  showToast("Аккаунт добавлен по QR!");
+                } catch (err) { showToast(err.message); }
+                finally { okBtn.disabled = false; }
+              });
+              panel.appendChild(note); panel.appendChild(pInp); panel.appendChild(okBtn);
+            } else {
+              const qrCard = document.createElement("div");
+              qrCard.className = "qr-box";
+              const qrFrame = document.createElement("div");
+              qrFrame.className = "qr-frame";
+              const qrImg = document.createElement("img");
+              qrImg.alt = "QR код входа";
+              qrImg.src = "/api/accounts/add/qr/" + encodeURIComponent(qf.flow_id) + "/image?token=" + encodeURIComponent(state.token) + "&t=" + Date.now();
+              qrFrame.appendChild(qrImg);
+
+              const qrStat = document.createElement("div");
+              qrStat.style.fontSize = "12.5px";
+              qrStat.style.color = "var(--text-sec)";
+              qrStat.style.textAlign = "center";
+              qrStat.textContent = "Отсканируйте в Telegram → Настройки → Устройства → Подключить устройство (обновление " + (qf.attempt || 1) + "/" + (qf.max_attempts || 5) + ")";
+
+              const qrBtns = document.createElement("div");
+              qrBtns.className = "lg-tile-grid";
+              qrBtns.style.width = "100%";
+              const copyLinkBtn = document.createElement("button");
+              copyLinkBtn.type = "button"; copyLinkBtn.className = "btn-glass sm";
+              copyLinkBtn.textContent = "📋 Копировать tg:// ссылку";
+              copyLinkBtn.addEventListener("click", () => {
+                if (state.qrFlow && state.qrFlow.qr_url) copyText(state.qrFlow.qr_url, "QR-ссылка");
+              });
+              const cancelQrBtn = document.createElement("button");
+              cancelQrBtn.type = "button"; cancelQrBtn.className = "btn-glass danger sm";
+              cancelQrBtn.textContent = "Отменить";
+              cancelQrBtn.addEventListener("click", () => {
+                stopQrPolling();
+                state.qrFlow = null;
+                renderAccountTab();
+              });
+              qrBtns.appendChild(copyLinkBtn); qrBtns.appendChild(cancelQrBtn);
+              qrCard.appendChild(qrFrame); qrCard.appendChild(qrStat); qrCard.appendChild(qrBtns);
+              panel.appendChild(qrCard);
+
+              stopQrPolling();
+              state.qrPollTimer = setInterval(async () => {
+                if (!state.qrFlow || state.mainTab !== "account" || state.accountSub !== "add" || state.addMethod !== "qr") {
+                  stopQrPolling();
+                  return;
+                }
+                try {
+                  const st = await apiFetch("/api/accounts/add/qr/" + encodeURIComponent(state.qrFlow.flow_id) + "/status");
+                  if (st.attempt && st.attempt !== state.qrFlow.attempt) {
+                    state.qrFlow.attempt = st.attempt;
+                    state.qrFlow.qr_url = st.qr_url || state.qrFlow.qr_url;
+                    qrImg.src = "/api/accounts/add/qr/" + encodeURIComponent(state.qrFlow.flow_id) + "/image?token=" + encodeURIComponent(state.token) + "&t=" + Date.now();
+                    qrStat.textContent = "Отсканируйте в Telegram → Настройки → Устройства (попытка " + st.attempt + "/" + (st.max_attempts || 5) + ")";
+                  }
+                  if (st.status === "ok") {
+                    stopQrPolling();
+                    state.qrFlow = null;
+                    state.accountSub = "hub";
+                    await refreshAccountsList();
+                    if (st.account && st.account.account_id) await selectAccount(st.account.account_id);
+                    showToast("Аккаунт успешно добавлен по QR!");
+                  } else if (st.status === "2fa_required") {
+                    stopQrPolling();
+                    state.qrFlow.status = "2fa_required";
+                    renderAccountTab();
+                  } else if (st.status === "expired" || st.status === "error") {
+                    stopQrPolling();
+                    showToast(st.error || "Время QR-кода истекло");
+                    state.qrFlow = null;
+                    renderAccountTab();
+                  }
+                } catch (_) {}
+              }, 1600);
+            }
+            return;
+          }
+
+          if (state.addMethod === "files") {
+            let selectedFiles = [];
+            const fileInp = document.createElement("input");
+            fileInp.type = "file";
+            fileInp.multiple = true;
+            fileInp.accept = ".session,.json,.zip,.tar.gz,.tgz,.tar.xz";
+            fileInp.hidden = true;
+
+            const dropBtn = document.createElement("button");
+            dropBtn.type = "button";
+            dropBtn.className = "file-drop";
+            const dropTitle = document.createElement("div");
+            dropTitle.style.fontWeight = "650";
+            dropTitle.textContent = "📁 Выбрать файлы (.session + .json, .zip, tdata.zip)";
+            const dropSub = document.createElement("div");
+            dropSub.style.fontSize = "12px";
+            dropSub.style.color = "var(--text-sec)";
+            dropSub.textContent = "Поддерживается массовый импорт из ZIP-архивов";
+            dropBtn.appendChild(dropTitle); dropBtn.appendChild(dropSub);
+            dropBtn.addEventListener("click", () => fileInp.click());
+
+            const filesSummary = document.createElement("div");
+            filesSummary.className = "info-row";
+            filesSummary.style.display = "none";
+
+            fileInp.addEventListener("change", () => {
+              selectedFiles = Array.from(fileInp.files || []);
+              if (!selectedFiles.length) {
+                filesSummary.style.display = "none";
+                return;
+              }
+              filesSummary.style.display = "flex";
+              filesSummary.textContent = "Выбрано файлов: " + selectedFiles.length + " (" + selectedFiles.map((f) => f.name).slice(0, 4).join(", ") + (selectedFiles.length > 4 ? "..." : "") + ")";
+            });
+
+            const proxyPicker = buildFlowProxyPicker({
+              allowAutoRr: true,
+              defaultMode: "none",
+              title: "Прокси для импортируемых аккаунтов",
+            });
+
+            const upBtn = document.createElement("button");
+            upBtn.type = "button"; upBtn.className = "btn-glass primary";
+            upBtn.textContent = "⬆️ Загрузить и импортировать";
+            upBtn.addEventListener("click", async () => {
+              if (!selectedFiles.length) return showToast("Выберите файлы для загрузки");
+              const pCfg = proxyPicker.getPayload();
+              const fd = new FormData();
+              fd.append("proxy_mode", pCfg.proxy_mode || "none");
+              if (pCfg.proxy_ref) fd.append("proxy_ref", pCfg.proxy_ref);
+              if (pCfg.custom_proxy) fd.append("custom_proxy", pCfg.custom_proxy);
+              fd.append("save_proxy", pCfg.save_proxy ? "true" : "false");
+              for (const f of selectedFiles) fd.append("files", f, f.name);
+
+              upBtn.disabled = true;
+              upBtn.textContent = "Импортирую...";
+              try {
+                const res = await apiFetch("/api/accounts/add/files", { method: "POST", body: fd });
+                state.accountSub = "hub";
+                await refreshAccountsList();
+                const firstAdded = res.added && res.added[0];
+                if (firstAdded && firstAdded.account_id) await selectAccount(firstAdded.account_id);
+                const errSuffix = res.errors && res.errors.length ? " (ошибок: " + res.errors.length + ")" : "";
+                showToast("Добавлено аккаунтов: " + (res.added_count || 0) + errSuffix);
+              } catch (err) {
+                showToast(err.message);
+              } finally {
+                upBtn.disabled = false;
+                upBtn.textContent = "⬆️ Загрузить и импортировать";
+              }
+            });
+
+            panel.appendChild(fileInp);
+            panel.appendChild(dropBtn);
+            panel.appendChild(filesSummary);
+            panel.appendChild(proxyPicker.element);
+            panel.appendChild(upBtn);
+          }
+          return;
+        }
 
         if (state.accountSub === "profile") {
           const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Загружаю профиль...";
@@ -4608,6 +5648,7 @@
               renderDialogs();
               updateBackButton();
             } else if (state.mainTab === "account" && state.accountSub !== "hub") {
+              stopQrPolling();
               state.accountSub = "hub";
               updateBackButton();
               renderAccountTab();
