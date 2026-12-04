@@ -1687,6 +1687,151 @@
       flex-direction: column;
       gap: 10px;
     }
+
+    /* Centered Cleanup Progress Modal (#C64600 -> #4E0303) */
+    .clear-progress-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 95;
+      background: rgba(2, 4, 8, 0.82);
+      backdrop-filter: blur(12px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    .clear-progress-backdrop.visible { display: flex; }
+    .clear-progress-card {
+      position: relative;
+      width: 100%;
+      max-width: 380px;
+      border-radius: 26px;
+      padding: 24px 20px 20px;
+      background: linear-gradient(165deg, rgba(44, 12, 6, 0.96), rgba(14, 4, 4, 0.98));
+      border: 1px solid transparent;
+      box-shadow: inset 0 1px 0 rgba(255, 140, 80, 0.28), 0 0 42px rgba(198, 70, 0, 0.42), 0 26px 70px rgba(0, 0, 0, 0.94);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 12px;
+      overflow: hidden;
+    }
+    .clear-progress-card::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      padding: 2.5px;
+      background: linear-gradient(120deg, #C64600, #ff7e38, #4E0303, #C64600);
+      background-size: 260% 260%;
+      animation: vipBorderFlow 2.6s ease-in-out infinite;
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
+      z-index: 4;
+    }
+    .clear-broom-stage {
+      position: relative;
+      width: 170px;
+      height: 74px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 2px;
+    }
+    .clear-broom-floor {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 6px;
+      height: 2px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, transparent, rgba(198, 70, 0, 0.75), rgba(255, 150, 90, 0.85), rgba(78, 3, 3, 0.75), transparent);
+    }
+    .clear-broom-wrap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transform-origin: 50% 10%;
+      animation: broomSweep 1.15s ease-in-out infinite;
+      filter: drop-shadow(0 6px 14px rgba(198, 70, 0, 0.48));
+    }
+    .clear-broom-wrap.paused {
+      animation: none;
+      transform: translateX(0) rotate(0deg);
+    }
+    @keyframes broomSweep {
+      0% { transform: translateX(-34px) rotate(14deg); }
+      25% { transform: translateX(0px) rotate(2deg) translateY(2px); }
+      50% { transform: translateX(34px) rotate(-14deg); }
+      75% { transform: translateX(0px) rotate(-2deg) translateY(2px); }
+      100% { transform: translateX(-34px) rotate(14deg); }
+    }
+    .clear-spark {
+      position: absolute;
+      bottom: 10px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #ff9c5e;
+      box-shadow: 0 0 8px #C64600;
+      opacity: 0;
+      animation: broomDust 1.15s ease-in-out infinite;
+    }
+    .clear-spark.s1 { left: 32px; animation-delay: 0s; }
+    .clear-spark.s2 { right: 32px; animation-delay: 0.57s; background: #fbbf24; }
+    @keyframes broomDust {
+      0%, 100% { opacity: 0; transform: translateY(0) scale(0.5); }
+      35% { opacity: 0.9; transform: translateY(-10px) scale(1.1); }
+      70% { opacity: 0; transform: translateY(-18px) scale(0.4); }
+    }
+    .clear-progress-title {
+      font-size: 16px;
+      font-weight: 800;
+      color: #fff;
+      line-height: 1.25;
+    }
+    .clear-progress-counter {
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: 0.02em;
+      background: linear-gradient(90deg, #ffb080, #ff7e38, #C64600, #ffb080);
+      background-size: 240% 240%;
+      animation: vipBorderFlow 2.6s ease-in-out infinite;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      color: #ff9457;
+    }
+    .clear-progress-track {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(198, 70, 0, 0.35);
+      overflow: hidden;
+    }
+    .clear-progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #4E0303, #C64600, #ff8b4d);
+      background-size: 200% 100%;
+      animation: vipBorderFlow 2s ease-in-out infinite;
+      box-shadow: 0 0 12px rgba(198, 70, 0, 0.72);
+      transition: width 0.25s ease;
+    }
+    .clear-progress-sub {
+      width: 100%;
+      font-size: 12.5px;
+      color: rgba(255, 224, 206, 0.88);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-height: 18px;
+    }
     .lightbox {
       position: fixed;
       inset: 0;
@@ -2132,6 +2277,40 @@
         <div id="announcementModalText" style="font-size:14px;line-height:1.5;white-space:pre-wrap;word-break:break-word"></div>
         <button type="button" class="btn-glass primary" id="announcementModalOkBtn">Понятно</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Centered Cleanup Progress Modal -->
+  <div class="clear-progress-backdrop" id="clearProgressModal">
+    <div class="clear-progress-card">
+      <div class="clear-broom-stage">
+        <span class="clear-spark s1"></span>
+        <span class="clear-spark s2"></span>
+        <div class="clear-broom-wrap" id="clearBroomAnim">
+          <svg viewBox="0 0 64 64" width="56" height="56" fill="none">
+            <path d="M40 6L28 32" stroke="#d97706" stroke-width="5" stroke-linecap="round"/>
+            <path d="M40 6L28 32" stroke="#fbbf24" stroke-width="1.8" stroke-linecap="round" opacity="0.7"/>
+            <path d="M18 32C18 29 21 28 28 30C35 32 37 35 36 38L16 34C16 33 17 32 18 32Z" fill="#C64600" stroke="#ffb080" stroke-width="1.5"/>
+            <path d="M16 34L9 54C12 56 17 57 22 57C28 57 34 55 38 52L36 38L16 34Z" fill="url(#broomBristles)" stroke="#fb923c" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M21 37L16 55M26 38L23 56M31 39L31 54" stroke="#7c2d12" stroke-width="1.4" stroke-linecap="round" opacity="0.75"/>
+            <defs>
+              <linearGradient id="broomBristles" x1="16" y1="34" x2="34" y2="57" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#ff9c42"/>
+                <stop offset="65%" stop-color="#C64600"/>
+                <stop offset="100%" stop-color="#4E0303"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="clear-broom-floor"></div>
+      </div>
+      <div class="clear-progress-title" id="clearProgressTitle">Очистка аккаунта</div>
+      <div class="clear-progress-counter" id="clearProgressCounter">0 из 0</div>
+      <div class="clear-progress-track">
+        <div class="clear-progress-fill" id="clearProgressFill"></div>
+      </div>
+      <div class="clear-progress-sub" id="clearProgressSub">Подготовка к очистке...</div>
+      <button type="button" class="btn-glass sm" id="clearProgressCloseBtn" style="display:none;margin-top:4px;min-width:130px">Закрыть</button>
     </div>
   </div>
 
@@ -6897,6 +7076,130 @@
           const note = document.createElement("div"); note.className = "info-row";
           note.textContent = "Сервисный чат Telegram (777000) при очистке сообщений всегда сохраняется.";
           panel.appendChild(note);
+
+          const runClearWithProgress = async (titleLabel, endpoint, bodyObj) => {
+            const modal = el("clearProgressModal");
+            const broom = el("clearBroomAnim");
+            const titleEl = el("clearProgressTitle");
+            const counterEl = el("clearProgressCounter");
+            const fillEl = el("clearProgressFill");
+            const subEl = el("clearProgressSub");
+            const closeBtn = el("clearProgressCloseBtn");
+
+            titleEl.textContent = titleLabel;
+            counterEl.textContent = "Поиск...";
+            fillEl.style.width = "8%";
+            subEl.textContent = "Собираю список элементов для очистки...";
+            broom.classList.remove("paused");
+            closeBtn.style.display = "none";
+            modal.classList.add("visible");
+
+            try {
+              const startRes = await apiFetch(endpoint, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(Object.assign({}, bodyObj || {}, { async_job: true })),
+              });
+              const jobId = startRes && startRes.job_id;
+              if (!jobId) throw new Error("Не удалось запустить задачу очистки");
+
+              let finalJob = null;
+              while (true) {
+                await new Promise((r) => setTimeout(r, 340));
+                const stRes = await apiFetch(
+                  "/api/accounts/" + encodeURIComponent(accId) + "/clear/status?job_id=" + encodeURIComponent(jobId),
+                  { timeoutMs: 12000 }
+                );
+                const job = stRes && stRes.job;
+                if (!job) throw new Error("Потерян статус очистки");
+
+                const total = Number(job.total || 0);
+                const proc = Number(job.processed || 0);
+                if (job.status === "scanning") {
+                  counterEl.textContent = "Поиск...";
+                  fillEl.style.width = "10%";
+                  subEl.textContent = job.current_label || "Сканирую аккаунт...";
+                } else {
+                  const pct = total > 0 ? Math.min(100, Math.round((proc / total) * 100)) : 100;
+                  counterEl.textContent = proc + " из " + total;
+                  fillEl.style.width = (total > 0 ? Math.max(5, pct) : 100) + "%";
+                  if (job.status === "running") {
+                    subEl.textContent = (job.current_label ? (job.current_label + " • ") : "") + pct + "%";
+                  } else if (job.status === "refreshing") {
+                    fillEl.style.width = "100%";
+                    subEl.textContent = "Обновляю аккаунт и все чаты...";
+                  }
+                }
+
+                if (job.status === "done" || job.status === "error") {
+                  finalJob = job;
+                  break;
+                }
+              }
+
+              if (finalJob.status === "error") {
+                broom.classList.add("paused");
+                if (finalJob.is_proxy_error) markAccountProxyError(accId, finalJob.error);
+                subEl.textContent = finalJob.error || "Ошибка при очистке";
+                closeBtn.style.display = "inline-flex";
+                return;
+              }
+
+              const totalDone = Number(finalJob.total || 0);
+              const delCount = Number(finalJob.deleted || 0);
+              const failCount = Number(finalJob.failed || 0);
+              fillEl.style.width = "100%";
+              counterEl.textContent = Number(finalJob.processed || delCount) + " из " + totalDone;
+              subEl.textContent = "Обновляю аккаунт и чаты...";
+
+              for (const k of Array.from(state.dialogsCache.keys())) {
+                if (k.startsWith(accId + ":")) state.dialogsCache.delete(k);
+              }
+              for (const k of Array.from(state.chatCache.keys())) {
+                if (k.startsWith(accId + ":")) state.chatCache.delete(k);
+              }
+              if (state.activeAccountId === accId) {
+                state.dialogs = [];
+                state.allDialogsCache = [];
+                state.messages = [];
+                state.activePeerId = null;
+                state.activePeerInfo = null;
+                setReply(null);
+                setEdit(null);
+                el("chatActive").style.display = "none";
+                el("chatEmpty").style.display = "flex";
+              }
+
+              await refreshAccountsList({ skipDialogs: true });
+              if (state.activeAccountId === accId) {
+                await loadDialogs(true);
+              }
+              if (state.mainTab === "account" && state.activeAccountId === accId) {
+                renderHeaderAndCapsules();
+                renderBottomDock();
+              }
+
+              broom.classList.add("paused");
+              subEl.textContent = totalDone === 0
+                ? "Нечего удалять • Чаты обновлены"
+                : ("Готово! Очищено " + delCount + " из " + totalDone + (failCount ? (" • пропущено: " + failCount) : ""));
+
+              setTimeout(() => {
+                modal.classList.remove("visible");
+                showToast("Очищено: " + delCount + " из " + totalDone);
+              }, 900);
+            } catch (err) {
+              broom.classList.add("paused");
+              if (err && err.isProxyError) {
+                modal.classList.remove("visible");
+                showToast(err.message);
+                return;
+              }
+              subEl.textContent = (err && err.message) || "Ошибка очистки";
+              closeBtn.style.display = "inline-flex";
+            }
+          };
+
           const targets = [
             ["bots", "Очистить чаты с ботами", false],
             ["groups", "Выйти из всех групп и каналов", false],
@@ -6907,22 +7210,24 @@
             const b = document.createElement("button"); b.type = "button";
             b.className = "btn-glass" + (danger ? " danger" : "");
             b.textContent = lbl;
-            b.addEventListener("click", () => openConfirm(lbl + " на этом аккаунте?", "Очистить", async () => {
-              const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/clear", {
-                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }),
-              });
-              showToast("Удалено диалогов: " + (res.deleted || 0));
-              state.dialogsCache.clear();
-              state.chatCache.clear();
+            b.addEventListener("click", () => openConfirm(lbl + " на этом аккаунте?", "Очистить", () => {
+              runClearWithProgress(
+                lbl,
+                "/api/accounts/" + encodeURIComponent(accId) + "/clear",
+                { mode }
+              );
             }));
             panel.appendChild(b);
           }
           const cBtn = document.createElement("button"); cBtn.type = "button";
           cBtn.className = "btn-glass danger";
           cBtn.textContent = "👥 Удалить все контакты из адресной книги";
-          cBtn.addEventListener("click", () => openConfirm("Удалить ВСЕ контакты из адресной книги Telegram?", "Удалить контакты", async () => {
-            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/clear_contacts", { method: "POST" });
-            showToast("Удалено контактов: " + (res.deleted || 0));
+          cBtn.addEventListener("click", () => openConfirm("Удалить ВСЕ контакты из адресной книги Telegram?", "Удалить контакты", () => {
+            runClearWithProgress(
+              "Очистка контактов",
+              "/api/accounts/" + encodeURIComponent(accId) + "/clear_contacts",
+              {}
+            );
           }));
           panel.appendChild(cBtn);
           return;
@@ -8235,6 +8540,9 @@
 
       ["closeAccModalBtn", "closeInfoModalBtn", "closeMsgActionBtn", "closeForwardBtn", "closeConfirmBtn", "confirmCancelBtn", "lightbox"].forEach((id) => {
         el(id).addEventListener("click", closeAllModals);
+      });
+      el("clearProgressCloseBtn").addEventListener("click", () => {
+        el("clearProgressModal").classList.remove("visible");
       });
       ["closeAnnouncementModalBtn", "announcementModalOkBtn"].forEach((id) => {
         el(id).addEventListener("click", () => {

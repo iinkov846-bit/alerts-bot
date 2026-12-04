@@ -1692,6 +1692,7 @@ class WebAppServer:
         self._lic_adjust_lock = asyncio.Lock()
         self._one_time_announcement: Optional[dict[str, Any]] = None
         self._announcement_seen_uids: set[int] = set()
+        self._clear_jobs: dict[str, dict[str, Any]] = {}
         self._flows_root = Path(tempfile.gettempdir()) / "tg_mgr_webapp_flows"
         self._flows_root.mkdir(parents=True, exist_ok=True)
 
@@ -1809,6 +1810,7 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/warmup", self.handle_warmup)
         app.router.add_post("/api/accounts/{account_id}/clear", self.handle_clear_chats)
         app.router.add_post("/api/accounts/{account_id}/clear_contacts", self.handle_clear_contacts)
+        app.router.add_get("/api/accounts/{account_id}/clear/status", self.handle_clear_status)
         app.router.add_get("/api/accounts/{account_id}/authkey", self.handle_auth_key)
         app.router.add_get("/api/accounts/{account_id}/proxy", self.handle_account_proxy_get)
         app.router.add_post("/api/accounts/{account_id}/proxy", self.handle_account_proxy_post)
@@ -4412,6 +4414,139 @@ class WebAppServer:
             {"ok": True, "chats_read": chats_read, "posts_viewed": posts_viewed, "views_sent": posts_viewed}
         )
 
+    def _prune_clear_jobs(self) -> None:
+        now = time.monotonic()
+        stale = [
+            jid
+            for jid, job in list(self._clear_jobs.items())
+            if (now - float(job.get("updated_at") or job.get("created_at") or 0)) > 600
+        ]
+        for jid in stale:
+            self._clear_jobs.pop(jid, None)
+
+    async def _refresh_account_and_dialogs_after_clear(
+        self, uid: int, acc_id: str, entry: _ManagedClient
+    ) -> None:
+        entry.dialogs_cache = None
+        entry.messages_cache.clear()
+        entry.msg_obj_cache.clear()
+        entry.peer_meta_cache.clear()
+        entry.read_outbox_cache.clear()
+        entry.dialogs_warmed = False
+        entry.unread_total = 0
+
+        try:
+            me = await asyncio.wait_for(entry.client.get_me(), timeout=8)
+            if me is not None:
+                entry.me_id = int(me.id)
+                entry.entities[int(me.id)] = me
+                self.storage.update_account_metadata(
+                    uid,
+                    acc_id,
+                    {
+                        "first_name": str(getattr(me, "first_name", None) or ""),
+                        "last_name": str(getattr(me, "last_name", None) or ""),
+                        "username": getattr(me, "username", None),
+                        "phone": getattr(me, "phone", None) or entry.meta.get("phone"),
+                        "is_premium": bool(getattr(me, "premium", False)),
+                        "session_active": True,
+                    },
+                )
+        except Exception:
+            pass
+
+        try:
+            async with entry.dialogs_lock:
+                dialogs = await asyncio.wait_for(
+                    entry.client.get_dialogs(limit=60), timeout=15
+                )
+                entry.dialogs_warmed = True
+                base_items: list[dict[str, Any]] = []
+                unread_total = 0
+                archived_count = 0
+                for d in dialogs:
+                    pid = int(d.id)
+                    if d.entity is not None:
+                        entry.entities[pid] = d.entity
+                    ro = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
+                    if ro:
+                        entry.read_outbox_cache[pid] = ro
+                    is_arch = bool(getattr(d, "archived", False))
+                    if is_arch:
+                        archived_count += 1
+                    else:
+                        unread_total += int(d.unread_count or 0)
+                    base_items.append(self.pool._serialize_dialog_item(d, entry.me_id))
+                entry.unread_total = unread_total
+                entry.dialogs_cache = (
+                    time.monotonic(),
+                    base_items,
+                    unread_total,
+                    archived_count,
+                )
+        except Exception:
+            entry.dialogs_cache = None
+
+    async def _delete_single_dialog(
+        self, entry: _ManagedClient, dialog: Any, is_user: bool
+    ) -> None:
+        if is_user:
+            try:
+                await asyncio.wait_for(
+                    entry.client(
+                        DeleteHistoryRequest(
+                            peer=dialog.input_entity,
+                            max_id=0,
+                            just_clear=False,
+                            revoke=True,
+                        )
+                    ),
+                    timeout=10,
+                )
+            except RPCError:
+                await asyncio.wait_for(
+                    entry.client.delete_dialog(dialog.input_entity, revoke=False),
+                    timeout=10,
+                )
+        else:
+            try:
+                await asyncio.wait_for(
+                    entry.client.delete_dialog(dialog.input_entity, revoke=True),
+                    timeout=10,
+                )
+            except RPCError:
+                await asyncio.wait_for(
+                    entry.client(
+                        DeleteHistoryRequest(
+                            peer=dialog.input_entity,
+                            max_id=0,
+                            just_clear=False,
+                            revoke=False,
+                        )
+                    ),
+                    timeout=10,
+                )
+
+    async def handle_clear_status(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        job_id = str(request.query.get("job_id") or "").strip()
+        job = self._clear_jobs.get(job_id)
+        if not job or int(job.get("user_id") or 0) != uid or str(job.get("account_id") or "") != acc_id:
+            return web.json_response({"ok": False, "error": "Задача очистки не найдена."}, status=404)
+        safe_job = {
+            k: v
+            for k, v in job.items()
+            if k not in ("created_at", "updated_at", "user_id")
+        }
+        return web.json_response({"ok": True, "job": safe_job})
+
     async def handle_clear_chats(self, request: web.Request) -> web.Response:
         try:
             u = await self._require_user(request)
@@ -4429,79 +4564,130 @@ class WebAppServer:
         if mode not in ("groups", "bots", "users", "all"):
             return web.json_response({"ok": False, "error": "Некорректный режим очистки."}, status=400)
 
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+
+        async def _collect_targets() -> tuple[list[tuple[Any, bool, str]], bool]:
+            dialogs = await asyncio.wait_for(entry.client.get_dialogs(limit=250), timeout=25)
+            targets: list[tuple[Any, bool, str]] = []
+            kept = False
+            for dialog in dialogs:
+                ent = getattr(dialog, "entity", None)
+                if ent is None:
+                    continue
+                ent_id = getattr(ent, "id", None)
+                if ent_id == 777000 or int(dialog.id) == 777000:
+                    kept = True
+                    continue
+                is_user = isinstance(ent, User)
+                is_bot = bool(is_user and getattr(ent, "bot", False))
+                is_group_or_chan = isinstance(ent, (Chat, Channel)) or not is_user
+                if mode == "groups" and not is_group_or_chan:
+                    continue
+                if mode == "bots" and not is_bot:
+                    continue
+                if mode == "users" and not (is_user and not is_bot):
+                    continue
+                label = _entity_display_name(ent) or str(getattr(dialog, "name", "") or "Чат")
+                targets.append((dialog, is_user, label))
+            return targets, kept
+
+        if bool(body.get("async_job")):
+            self._prune_clear_jobs()
+            job_id = uuid.uuid4().hex
+            job: dict[str, Any] = {
+                "id": job_id,
+                "user_id": uid,
+                "account_id": acc_id,
+                "mode": mode,
+                "status": "scanning",
+                "total": 0,
+                "processed": 0,
+                "deleted": 0,
+                "failed": 0,
+                "current_label": "Собираю список диалогов...",
+                "kept_notifications": False,
+                "error": "",
+                "is_proxy_error": False,
+                "created_at": time.monotonic(),
+                "updated_at": time.monotonic(),
+            }
+            self._clear_jobs[job_id] = job
+
+            async def _run_job() -> None:
+                try:
+                    async with entry.op_lock:
+                        entry.last_used = time.monotonic()
+                        targets, kept = await _collect_targets()
+                        job["kept_notifications"] = kept
+                        job["total"] = len(targets)
+                        job["status"] = "running"
+                        job["current_label"] = (
+                            "Подготовка к удалению..." if targets else "Нет диалогов для очистки"
+                        )
+                        job["updated_at"] = time.monotonic()
+                        for dialog, is_user, label in targets:
+                            job["current_label"] = label
+                            job["updated_at"] = time.monotonic()
+                            try:
+                                await self._delete_single_dialog(entry, dialog, is_user)
+                                job["deleted"] += 1
+                            except Exception:
+                                job["failed"] += 1
+                            job["processed"] += 1
+                            job["updated_at"] = time.monotonic()
+                    job["status"] = "refreshing"
+                    job["current_label"] = "Обновляю аккаунт и чаты..."
+                    job["updated_at"] = time.monotonic()
+                    await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
+                    job["status"] = "done"
+                    job["current_label"] = "Очистка завершена"
+                    job["updated_at"] = time.monotonic()
+                except Exception as exc:
+                    acc_meta = self.storage.get_account(uid, acc_id) or {}
+                    has_proxy = bool(str(acc_meta.get("proxy") or "").strip())
+                    is_p_err = isinstance(exc, ProxyUnavailableError) or _is_proxy_exception(
+                        exc, has_proxy=has_proxy
+                    )
+                    job["status"] = "error"
+                    job["is_proxy_error"] = is_p_err
+                    job["error"] = (
+                        str(exc)
+                        if isinstance(exc, ProxyUnavailableError)
+                        else (
+                            f"Ваш прокси завис или не отвечает ({exc})."
+                            if is_p_err
+                            else str(exc)
+                        )
+                    )
+                    job["updated_at"] = time.monotonic()
+
+            asyncio.create_task(_run_job())
+            return web.json_response({"ok": True, "job_id": job_id})
+
         deleted = 0
         failed = 0
         kept_777000 = False
         try:
-            entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                dialogs = await asyncio.wait_for(
-                    entry.client.get_dialogs(limit=250), timeout=25
-                )
-                for dialog in dialogs:
-                    ent = getattr(dialog, "entity", None)
-                    if ent is None:
-                        continue
-                    ent_id = getattr(ent, "id", None)
-                    if ent_id == 777000 or int(dialog.id) == 777000:
-                        kept_777000 = True
-                        continue
-                    is_user = isinstance(ent, User)
-                    is_bot = bool(is_user and getattr(ent, "bot", False))
-                    is_group_or_chan = isinstance(ent, (Chat, Channel)) or not is_user
-                    if mode == "groups" and not is_group_or_chan:
-                        continue
-                    if mode == "bots" and not is_bot:
-                        continue
-                    if mode == "users" and not (is_user and not is_bot):
-                        continue
+                targets, kept_777000 = await _collect_targets()
+                for dialog, is_user, _ in targets:
                     try:
-                        if is_user:
-                            try:
-                                await asyncio.wait_for(
-                                    entry.client(
-                                        DeleteHistoryRequest(
-                                            peer=dialog.input_entity,
-                                            max_id=0,
-                                            just_clear=False,
-                                            revoke=True,
-                                        )
-                                    ),
-                                    timeout=10,
-                                )
-                            except RPCError:
-                                await asyncio.wait_for(
-                                    entry.client.delete_dialog(dialog.input_entity, revoke=False),
-                                    timeout=10,
-                                )
-                        else:
-                            try:
-                                await asyncio.wait_for(
-                                    entry.client.delete_dialog(dialog.input_entity, revoke=True),
-                                    timeout=10,
-                                )
-                            except RPCError:
-                                await asyncio.wait_for(
-                                    entry.client(
-                                        DeleteHistoryRequest(
-                                            peer=dialog.input_entity,
-                                            max_id=0,
-                                            just_clear=False,
-                                            revoke=False,
-                                        )
-                                    ),
-                                    timeout=10,
-                                )
+                        await self._delete_single_dialog(entry, dialog, is_user)
                         deleted += 1
                     except Exception:
                         failed += 1
+            await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
         return web.json_response(
             {
                 "ok": True,
+                "total": deleted + failed,
                 "deleted": deleted,
                 "failed": failed,
                 "kept_notifications": kept_777000,
@@ -4517,34 +4703,124 @@ class WebAppServer:
             return web.json_response({"ok": False, "error": str(exc)}, status=401)
         uid = int(u["user_id"])
         acc_id = request.match_info["account_id"]
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
 
         try:
             entry = await self.pool.get_entry(uid, acc_id)
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+
+        async def _collect_contacts() -> list[Any]:
+            res = await asyncio.wait_for(entry.client(GetContactsRequest(hash=0)), timeout=15)
+            contacts = list(getattr(res, "contacts", []) or [])
+            users = list(getattr(res, "users", []) or [])
+            users_by_id = {
+                int(cu.id): cu for cu in users if getattr(cu, "id", None) is not None
+            }
+            seen_ids: set[int] = set()
+            input_users: list[Any] = []
+            for c in contacts:
+                cuid = getattr(c, "user_id", None)
+                if cuid is None or int(cuid) in seen_ids:
+                    continue
+                seen_ids.add(int(cuid))
+                cu = users_by_id.get(int(cuid))
+                if cu is not None:
+                    input_users.append(
+                        InputUser(
+                            user_id=int(cu.id),
+                            access_hash=int(getattr(cu, "access_hash", 0) or 0),
+                        )
+                    )
+            return input_users
+
+        if bool(body.get("async_job")):
+            self._prune_clear_jobs()
+            job_id = uuid.uuid4().hex
+            job: dict[str, Any] = {
+                "id": job_id,
+                "user_id": uid,
+                "account_id": acc_id,
+                "mode": "contacts",
+                "status": "scanning",
+                "total": 0,
+                "processed": 0,
+                "deleted": 0,
+                "failed": 0,
+                "current_label": "Получаю список контактов...",
+                "kept_notifications": False,
+                "error": "",
+                "is_proxy_error": False,
+                "created_at": time.monotonic(),
+                "updated_at": time.monotonic(),
+            }
+            self._clear_jobs[job_id] = job
+
+            async def _run_contacts_job() -> None:
+                try:
+                    async with entry.op_lock:
+                        entry.last_used = time.monotonic()
+                        input_users = await _collect_contacts()
+                        total = len(input_users)
+                        job["total"] = total
+                        job["status"] = "running"
+                        job["current_label"] = (
+                            f"Удаляю контакты ({total})..." if total else "Список контактов пуст"
+                        )
+                        job["updated_at"] = time.monotonic()
+                        for start in range(0, total, 10):
+                            batch = input_users[start : start + 10]
+                            job["current_label"] = f"Контакты {start + 1}–{start + len(batch)} из {total}"
+                            job["updated_at"] = time.monotonic()
+                            try:
+                                await asyncio.wait_for(
+                                    entry.client(DeleteContactsRequest(id=batch)), timeout=12
+                                )
+                                job["deleted"] += len(batch)
+                            except Exception:
+                                job["failed"] += len(batch)
+                            job["processed"] += len(batch)
+                            job["updated_at"] = time.monotonic()
+                        try:
+                            await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
+                        except Exception:
+                            pass
+                    job["status"] = "refreshing"
+                    job["current_label"] = "Обновляю аккаунт и чаты..."
+                    job["updated_at"] = time.monotonic()
+                    await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
+                    job["status"] = "done"
+                    job["current_label"] = "Контакты очищены"
+                    job["updated_at"] = time.monotonic()
+                except Exception as exc:
+                    acc_meta = self.storage.get_account(uid, acc_id) or {}
+                    has_proxy = bool(str(acc_meta.get("proxy") or "").strip())
+                    is_p_err = isinstance(exc, ProxyUnavailableError) or _is_proxy_exception(
+                        exc, has_proxy=has_proxy
+                    )
+                    job["status"] = "error"
+                    job["is_proxy_error"] = is_p_err
+                    job["error"] = (
+                        str(exc)
+                        if isinstance(exc, ProxyUnavailableError)
+                        else (
+                            f"Ваш прокси завис или не отвечает ({exc})."
+                            if is_p_err
+                            else str(exc)
+                        )
+                    )
+                    job["updated_at"] = time.monotonic()
+
+            asyncio.create_task(_run_contacts_job())
+            return web.json_response({"ok": True, "job_id": job_id})
+
+        try:
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                res = await asyncio.wait_for(
-                    entry.client(GetContactsRequest(hash=0)), timeout=15
-                )
-                contacts = list(getattr(res, "contacts", []) or [])
-                users = list(getattr(res, "users", []) or [])
-                users_by_id = {
-                    int(cu.id): cu for cu in users if getattr(cu, "id", None) is not None
-                }
-                seen_ids: set[int] = set()
-                input_users: list[Any] = []
-                for c in contacts:
-                    cuid = getattr(c, "user_id", None)
-                    if cuid is None or int(cuid) in seen_ids:
-                        continue
-                    seen_ids.add(int(cuid))
-                    cu = users_by_id.get(int(cuid))
-                    if cu is not None:
-                        input_users.append(
-                            InputUser(
-                                user_id=int(cu.id),
-                                access_hash=int(getattr(cu, "access_hash", 0) or 0),
-                            )
-                        )
+                input_users = await _collect_contacts()
                 deleted = 0
                 failed = 0
                 for start in range(0, len(input_users), 50):
@@ -4560,11 +4836,12 @@ class WebAppServer:
                     await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
                 except Exception:
                     pass
+            await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
         return web.json_response(
-            {"ok": True, "total": len(seen_ids), "deleted": deleted, "failed": failed}
+            {"ok": True, "total": len(input_users), "deleted": deleted, "failed": failed}
         )
 
     async def handle_auth_key(self, request: web.Request) -> web.Response:
