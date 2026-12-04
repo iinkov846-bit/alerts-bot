@@ -545,10 +545,12 @@ def _serialize_message(
     entities_map: Optional[dict[int, Any]] = None,
     peer_entity: Any = None,
     me_id: Optional[int] = None,
+    vip_resolver: Any = None,
 ) -> dict[str, Any]:
     media_info = _describe_media(msg)
     service_text = _describe_service_action(msg)
     text = getattr(msg, "message", None) or ""
+    out = bool(getattr(msg, "out", False))
     sender = getattr(msg, "sender", None)
     sender_name = _resolve_msg_sender_name(
         msg,
@@ -561,6 +563,24 @@ def _serialize_message(
         or getattr(msg, "sender_id", 0)
         or _peer_id_from_peer_obj(getattr(msg, "from_id", None))
         or 0
+    )
+    if sender_id == 0 and not out and isinstance(peer_entity, User):
+        sender_id = int(getattr(peer_entity, "id", 0) or 0)
+
+    sender_ent = sender
+    if sender_ent is None and sender_id and entities_map and int(sender_id) in entities_map:
+        sender_ent = entities_map[int(sender_id)]
+    if sender_ent is None and not out and isinstance(peer_entity, User):
+        sender_ent = peer_entity
+    sender_username = getattr(sender_ent, "username", None) if isinstance(sender_ent, User) else None
+    if sender_username is None and out and me_id and entities_map and int(me_id) in entities_map:
+        me_ent = entities_map[int(me_id)]
+        if isinstance(me_ent, User):
+            sender_username = getattr(me_ent, "username", None)
+    sender_vip_tier = (
+        vip_resolver(sender_id if sender_id > 0 else None, sender_username)
+        if vip_resolver is not None and (sender_id > 0 or sender_username)
+        else None
     )
 
     reply_obj = None
@@ -575,12 +595,17 @@ def _serialize_message(
     )
     reply_from = getattr(reply_hdr, "reply_from", None) if reply_hdr is not None else None
     reply_from_name = ""
+    reply_from_pid: Optional[int] = None
+    reply_from_uname: Optional[str] = None
     if reply_from is not None:
         reply_from_name = str(getattr(reply_from, "from_name", None) or "").strip()
-        if not reply_from_name and entities_map:
-            rf_pid = _peer_id_from_peer_obj(getattr(reply_from, "from_id", None))
-            if rf_pid is not None and rf_pid in entities_map:
-                nm = _entity_display_name(entities_map[rf_pid])
+        reply_from_pid = _peer_id_from_peer_obj(getattr(reply_from, "from_id", None))
+        if reply_from_pid is not None and entities_map and reply_from_pid in entities_map:
+            rf_ent = entities_map[reply_from_pid]
+            if isinstance(rf_ent, User):
+                reply_from_uname = getattr(rf_ent, "username", None)
+            if not reply_from_name:
+                nm = _entity_display_name(rf_ent)
                 if nm and nm != "Неизвестно":
                     reply_from_name = nm
 
@@ -612,24 +637,58 @@ def _serialize_message(
             )
             or reply_from_name
         )
+        r_sender = getattr(rmsg, "sender", None)
+        r_sid = int(
+            getattr(r_sender, "id", 0)
+            or getattr(rmsg, "sender_id", 0)
+            or _peer_id_from_peer_obj(getattr(rmsg, "from_id", None))
+            or 0
+        )
+        if r_sid == 0 and not getattr(rmsg, "out", False) and isinstance(peer_entity, User):
+            r_sid = int(getattr(peer_entity, "id", 0) or 0)
+        r_sent = r_sender
+        if r_sent is None and r_sid and entities_map and int(r_sid) in entities_map:
+            r_sent = entities_map[int(r_sid)]
+        r_uname = getattr(r_sent, "username", None) if isinstance(r_sent, User) else reply_from_uname
+        r_vip = (
+            vip_resolver(r_sid if r_sid > 0 else None, r_uname)
+            if vip_resolver is not None and (r_sid > 0 or r_uname)
+            else None
+        )
         reply_obj = {
             "id": int(rmsg.id),
             "sender": r_sender_name,
+            "sender_id": r_sid,
+            "sender_vip_tier": r_vip,
             "text": r_text,
             "is_quote": bool(quote_text),
         }
     elif quote_text:
         qt = quote_text if len(quote_text) <= 110 else (quote_text[:107] + "...")
+        rf_vip = (
+            vip_resolver(reply_from_pid if (reply_from_pid and reply_from_pid > 0) else None, reply_from_uname)
+            if vip_resolver is not None and ((reply_from_pid and reply_from_pid > 0) or reply_from_uname)
+            else None
+        )
         reply_obj = {
             "id": int(reply_to_id) if reply_to_id else 0,
             "sender": reply_from_name,
+            "sender_id": int(reply_from_pid or 0),
+            "sender_vip_tier": rf_vip,
             "text": qt,
             "is_quote": True,
         }
     elif reply_to_id and not forum_topic_only:
+        rf_vip = (
+            vip_resolver(reply_from_pid if (reply_from_pid and reply_from_pid > 0) else None, reply_from_uname)
+            if vip_resolver is not None and ((reply_from_pid and reply_from_pid > 0) or reply_from_uname)
+            else None
+        )
         reply_obj = {
             "id": int(reply_to_id),
             "sender": reply_from_name,
+            "sender_id": int(reply_from_pid or 0),
+            "sender_vip_tier": rf_vip,
             "text": "Сообщение удалено",
             "deleted": True,
         }
@@ -652,7 +711,6 @@ def _serialize_message(
     if fwd is not None:
         fwd_name = getattr(fwd, "from_name", None) or "Переслано"
 
-    out = bool(getattr(msg, "out", False))
     is_read = bool(out and read_outbox_max_id and msg.id <= read_outbox_max_id)
     date_obj = getattr(msg, "date", None)
     ts = int(date_obj.timestamp()) if date_obj is not None else int(time.time())
@@ -668,6 +726,8 @@ def _serialize_message(
         "text": text,
         "sender_id": sender_id,
         "sender_name": sender_name,
+        "sender_username": sender_username,
+        "sender_vip_tier": sender_vip_tier,
         "media": media_info,
         "reply": reply_obj,
         "reactions": reactions,
@@ -727,7 +787,42 @@ class WebAppClientPool:
             tuple[int, str, int, int], asyncio.Future[Optional[tuple[bytes, str, str]]]
         ] = {}
         self._proxy_geo_cache: dict[str, str] = {}
+        self._owner_username: Optional[str] = None
         self._reaper_task: Optional[asyncio.Task[None]] = None
+
+    def resolve_vip_tier(
+        self,
+        peer_id: Optional[int] = None,
+        username: Optional[str] = None,
+    ) -> Optional[str]:
+        owner_id = int(getattr(self.storage, "owner_id", 0) or 0)
+        if peer_id is not None:
+            try:
+                pid_int = int(peer_id)
+            except (TypeError, ValueError):
+                pid_int = 0
+            if pid_int > 0 and owner_id > 0 and pid_int == owner_id:
+                return "owner"
+        else:
+            pid_int = 0
+
+        uname = str(username or "").strip().lstrip("@").lower()
+        if uname and self._owner_username and uname == self._owner_username:
+            return "owner"
+
+        licenses_dict = getattr(self.storage, "_licenses", None) or {}
+        for entry in list(licenses_dict.get("users") or []):
+            l_uid = entry.get("user_id")
+            if pid_int > 0 and l_uid is not None:
+                try:
+                    if int(l_uid) == pid_int:
+                        return "licensed"
+                except (TypeError, ValueError):
+                    pass
+            l_uname = str(entry.get("username") or "").strip().lstrip("@").lower()
+            if uname and l_uname and uname == l_uname:
+                return "licensed"
+        return None
 
     def start(self) -> None:
         if self._reaper_task is None or self._reaper_task.done():
@@ -817,8 +912,7 @@ class WebAppClientPool:
         except Exception:
             pass
 
-    @staticmethod
-    def _serialize_dialog_item(d: Any, me_id: Optional[int]) -> dict[str, Any]:
+    def _serialize_dialog_item(self, d: Any, me_id: Optional[int]) -> dict[str, Any]:
         entity = d.entity
         peer_id = int(d.id)
         ptype = _classify_peer_type(entity)
@@ -844,15 +938,21 @@ class WebAppClientPool:
             if getattr(last_msg, "date", None):
                 msg_date = int(last_msg.date.timestamp())
         online, status_text = (False, "")
+        vip_tier: Optional[str] = None
         if isinstance(entity, User):
             online, status_text = _format_user_status(getattr(entity, "status", None))
             if getattr(entity, "bot", False):
                 status_text = "бот"
+            owner_id = int(getattr(self.storage, "owner_id", 0) or 0)
+            if owner_id > 0 and peer_id == owner_id and username:
+                self._owner_username = str(username).lstrip("@").lower()
+            vip_tier = self.resolve_vip_tier(peer_id, username)
         return {
             "peer_id": peer_id,
             "title": title,
             "username": username,
             "type": ptype,
+            "vip_tier": vip_tier,
             "unread_count": unread,
             "pinned": bool(getattr(d, "pinned", False)),
             "archived": is_archived,
@@ -1258,6 +1358,9 @@ class WebAppClientPool:
                     raise ValueError("Сессия аккаунта неактивна или разлогинена.")
                 entry.me_id = int(me.id)
                 entry.entities[int(me.id)] = me
+                owner_id = int(getattr(self.storage, "owner_id", 0) or 0)
+                if owner_id > 0 and int(me.id) == owner_id and getattr(me, "username", None):
+                    self._owner_username = str(me.username).lstrip("@").lower()
             except Exception:
                 try:
                     await asyncio.wait_for(client.disconnect(), timeout=4)
@@ -1329,6 +1432,7 @@ class WebAppClientPool:
                     entities_map=entry.entities,
                     peer_entity=chat_obj,
                     me_id=entry.me_id,
+                    vip_resolver=self.resolve_vip_tier,
                 )
                 await _broadcast(
                     {
@@ -1376,6 +1480,7 @@ class WebAppClientPool:
                     entities_map=entry.entities,
                     peer_entity=chat_obj,
                     me_id=entry.me_id,
+                    vip_resolver=self.resolve_vip_tier,
                 )
                 await _broadcast(
                     {
@@ -1491,6 +1596,8 @@ class WebAppServer:
             "last_seen": int(time.time()),
             "last_action": action or prev.get("last_action") or "",
         }
+        if uid == self.owner_id and uname:
+            self.pool._owner_username = str(uname).lstrip("@").lower()
 
     def _build_app(self) -> web.Application:
         @web.middleware
@@ -1639,6 +1746,22 @@ class WebAppServer:
         app.router.add_get("/ws", self.handle_ws)
         return app
 
+    async def _prefetch_owner_username(self) -> None:
+        if not self.bot_token or self.owner_id <= 0:
+            return
+        url = f"https://api.telegram.org/bot{self.bot_token}/getChat"
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=6)) as sess:
+                async with sess.post(url, json={"chat_id": int(self.owner_id)}) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        res = (data or {}).get("result") or {}
+                        uname = str(res.get("username") or "").strip().lstrip("@").lower()
+                        if uname:
+                            self.pool._owner_username = uname
+        except Exception:
+            pass
+
     async def handle_robots(self, request: web.Request) -> web.Response:
         return web.Response(text="User-agent: *\nDisallow: /\n", content_type="text/plain")
 
@@ -1648,6 +1771,8 @@ class WebAppServer:
         raw_port = (os.environ.get("PORT") or "").strip()
         listen_port = port or (int(raw_port) if raw_port.isdigit() else 8080)
         self.pool.start()
+        if self.owner_id > 0 and self.bot_token:
+            asyncio.create_task(self._prefetch_owner_username())
         app = self._build_app()
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
@@ -1937,12 +2062,21 @@ class WebAppServer:
                     deleted=False,
                 )
 
+            acc_uid: Optional[int] = None
+            raw_uid = a.get("user_id")
+            if raw_uid is not None and str(raw_uid).lstrip("-").isdigit():
+                acc_uid = int(raw_uid)
+            elif acc_id.isdigit():
+                acc_uid = int(acc_id)
+            acc_vip_tier = self.pool.resolve_vip_tier(acc_uid, a.get("username"))
+
             out.append(
                 {
                     "account_id": acc_id,
                     "first_name": str(a.get("first_name") or "Без имени"),
                     "last_name": str(a.get("last_name") or ""),
                     "username": a.get("username") or None,
+                    "vip_tier": acc_vip_tier,
                     "phone": phone_str,
                     "phone_country": phone_cc,
                     "phone_flag": phone_flag,
@@ -2049,6 +2183,7 @@ class WebAppServer:
                     "username": uname,
                     "first_name": tg_user.get("first_name") or "",
                     "last_name": tg_user.get("last_name") or "",
+                    "vip_tier": "owner" if is_owner else ("licensed" if lic_record else None),
                 },
                 "license": {
                     "limit": None if is_owner else (lic_record or {}).get("limit", 0),
@@ -2196,6 +2331,11 @@ class WebAppServer:
                 if q not in hay:
                     continue
 
+            if it.get("type") in ("user", "bot"):
+                it["vip_tier"] = self.pool.resolve_vip_tier(it.get("peer_id"), it.get("username"))
+            else:
+                it["vip_tier"] = None
+
             items.append(it)
 
         return web.json_response(
@@ -2253,6 +2393,9 @@ class WebAppServer:
                             "title": _entity_display_name(ent),
                             "username": getattr(ent, "username", None),
                             "type": _classify_peer_type(ent),
+                            "vip_tier": self.pool.resolve_vip_tier(pid, getattr(ent, "username", None))
+                            if isinstance(ent, User)
+                            else None,
                             "verified": bool(getattr(ent, "verified", False)),
                         }
                     )
@@ -2276,6 +2419,9 @@ class WebAppServer:
                                 "title": _entity_display_name(ent),
                                 "username": getattr(ent, "username", None),
                                 "type": _classify_peer_type(ent),
+                                "vip_tier": self.pool.resolve_vip_tier(pid, getattr(ent, "username", None))
+                                if isinstance(ent, User)
+                                else None,
                                 "verified": bool(getattr(ent, "verified", False)),
                             }
                         )
@@ -2443,15 +2589,25 @@ class WebAppServer:
                 entities_map=entry.entities,
                 peer_entity=entity,
                 me_id=entry.me_id,
+                vip_resolver=self.pool.resolve_vip_tier,
             )
             for m in reversed(msgs_list)
         ]
+        peer_username = getattr(entity, "username", None)
+        peer_vip_tier = (
+            self.pool.resolve_vip_tier(peer_id, peer_username)
+            if isinstance(entity, User)
+            else None
+        )
+        if isinstance(entity, User) and peer_id == self.owner_id and peer_username:
+            self.pool._owner_username = str(peer_username).lstrip("@").lower()
         peer_info = {
             "peer_id": peer_id,
             "title": _entity_display_name(entity),
-            "username": getattr(entity, "username", None),
+            "username": peer_username,
             "phone": getattr(entity, "phone", None),
             "type": _classify_peer_type(entity),
+            "vip_tier": peer_vip_tier,
             "verified": bool(getattr(entity, "verified", False)),
             "online": online,
             "status_text": status_text,
@@ -2571,6 +2727,7 @@ class WebAppServer:
                     entities_map=entry.entities,
                     peer_entity=entity,
                     me_id=entry.me_id,
+                    vip_resolver=self.pool.resolve_vip_tier,
                 ),
             }
         )
@@ -2901,6 +3058,7 @@ class WebAppServer:
                 entities_map=entry.entities,
                 peer_entity=entity,
                 me_id=entry.me_id,
+                vip_resolver=self.pool.resolve_vip_tier,
             )
             for m in reversed(msg_list)
         ]
@@ -2947,6 +3105,7 @@ class WebAppServer:
                     entities_map=entry.entities,
                     peer_entity=entity,
                     me_id=entry.me_id,
+                    vip_resolver=self.pool.resolve_vip_tier,
                 ),
             }
         )
@@ -3206,6 +3365,9 @@ class WebAppServer:
                 "title": _entity_display_name(entity),
                 "username": getattr(entity, "username", None),
                 "type": _classify_peer_type(entity),
+                "vip_tier": self.pool.resolve_vip_tier(pid, getattr(entity, "username", None))
+                if isinstance(entity, User)
+                else None,
                 "verified": bool(getattr(entity, "verified", False)),
                 "online": False,
                 "status_text": "",
@@ -5613,6 +5775,7 @@ class WebAppServer:
             {
                 **it,
                 "key": self.storage.license_key(it),
+                "vip_tier": "owner" if it.get("user_id") == self.owner_id else "licensed",
             }
             for it in items
         ]

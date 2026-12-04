@@ -441,6 +441,199 @@
       mask-composite: exclude;
       pointer-events: none;
     }
+    @keyframes vipBorderFlow {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    .vip-crown {
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+      line-height: 1;
+      font-style: normal;
+      margin-right: 3px;
+      filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.55));
+    }
+    .vip-text-owner {
+      font-weight: 800 !important;
+      background: linear-gradient(90deg, #ff7e38, #C64600, #a81c1c, #4E0303, #C64600, #ff7e38);
+      background-size: 260% 260%;
+      animation: vipBorderFlow 3.4s ease-in-out infinite;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      color: #ff7e38;
+      filter: drop-shadow(0 0 8px rgba(198, 70, 0, 0.52));
+    }
+    .vip-text-licensed {
+      font-weight: 800 !important;
+      background: linear-gradient(90deg, #EFFF5F, #FF6C6C, #EFFF5F);
+      background-size: 240% 240%;
+      animation: vipBorderFlow 3.4s ease-in-out infinite;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      color: #EFFF5F;
+      filter: drop-shadow(0 0 8px rgba(255, 108, 108, 0.36));
+    }
+    .vip-border-owner,
+    .vip-border-lic {
+      position: relative;
+      border-color: transparent !important;
+    }
+    .vip-border-owner {
+      background-image: linear-gradient(155deg, rgba(198, 70, 0, 0.16), rgba(78, 3, 3, 0.24));
+      box-shadow: inset 0 1px 0 rgba(255, 138, 76, 0.24), 0 0 18px rgba(198, 70, 0, 0.24);
+    }
+    .vip-border-lic {
+      background-image: linear-gradient(155deg, rgba(239, 255, 95, 0.08), rgba(255, 108, 108, 0.12));
+      box-shadow: inset 0 1px 0 rgba(239, 255, 95, 0.2), 0 0 18px rgba(255, 108, 108, 0.2);
+    }
+    .vip-border-owner::after,
+    .vip-border-lic::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      padding: 1.5px;
+      background-size: 260% 260%;
+      animation: vipBorderFlow 3.2s ease-in-out infinite;
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .vip-border-owner::after {
+      background-image: linear-gradient(120deg, #C64600, #4E0303, #C64600);
+    }
+    .vip-border-lic::after {
+      background-image: linear-gradient(120deg, #EFFF5F, #FF6C6C, #EFFF5F);
+    }
+    .avatar.vip-owner-ring,
+    .avatar.vip-lic-ring {
+      border-color: transparent !important;
+    }
+    .avatar.vip-owner-ring {
+      box-shadow: 0 0 15px rgba(198, 70, 0, 0.55);
+    }
+    .avatar.vip-lic-ring {
+      box-shadow: 0 0 15px rgba(255, 108, 108, 0.45);
+    }
+    .avatar.vip-owner-ring::after,
+    .avatar.vip-lic-ring::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      padding: 2px;
+      background-size: 260% 260%;
+      animation: vipBorderFlow 3s ease-in-out infinite;
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .avatar.vip-owner-ring::after {
+      background-image: linear-gradient(120deg, #C64600, #4E0303, #C64600);
+    }
+    .avatar.vip-lic-ring::after {
+      background-image: linear-gradient(120deg, #EFFF5F, #FF6C6C, #EFFF5F);
+    }
+    .modal-sheet.vip-owner-sheet,
+    .modal-sheet.vip-lic-sheet {
+      border-color: transparent !important;
+    }
+    .modal-sheet.vip-owner-sheet {
+      background: linear-gradient(170deg, rgba(42, 12, 8, 0.96), rgba(14, 4, 4, 0.99));
+      box-shadow: inset 0 1px 0 rgba(255, 140, 80, 0.3), 0 0 36px rgba(198, 70, 0, 0.42), 0 24px 60px rgba(0, 0, 0, 0.92);
+    }
+    .modal-sheet.vip-lic-sheet {
+      background: linear-gradient(170deg, rgba(36, 32, 16, 0.96), rgba(20, 10, 12, 0.99));
+      box-shadow: inset 0 1px 0 rgba(239, 255, 95, 0.28), 0 0 34px rgba(255, 108, 108, 0.34), 0 24px 60px rgba(0, 0, 0, 0.92);
+    }
+    .modal-sheet.vip-owner-sheet::after,
+    .modal-sheet.vip-lic-sheet::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      padding: 2.5px;
+      background-size: 260% 260%;
+      animation: vipBorderFlow 3s ease-in-out infinite;
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
+      z-index: 6;
+    }
+    .modal-sheet.vip-owner-sheet::after {
+      background-image: linear-gradient(120deg, #C64600, #4E0303, #C64600);
+    }
+    .modal-sheet.vip-lic-sheet::after {
+      background-image: linear-gradient(120deg, #EFFF5F, #FF6C6C, #EFFF5F);
+    }
+    .chat-header.vip-head-owner {
+      border-bottom-color: transparent;
+      background: linear-gradient(180deg, rgba(78, 3, 3, 0.42) 0%, rgba(10, 14, 20, 0.94) 100%);
+      box-shadow: 0 6px 24px rgba(198, 70, 0, 0.25);
+    }
+    .chat-header.vip-head-lic {
+      border-bottom-color: transparent;
+      background: linear-gradient(180deg, rgba(255, 108, 108, 0.14) 0%, rgba(10, 14, 20, 0.94) 100%);
+      box-shadow: 0 6px 24px rgba(255, 108, 108, 0.18);
+    }
+    .chat-header.vip-head-owner::after,
+    .chat-header.vip-head-lic::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      background-size: 260% 260%;
+      animation: vipBorderFlow 3.2s ease-in-out infinite;
+      pointer-events: none;
+    }
+    .chat-header.vip-head-owner::after {
+      background-image: linear-gradient(90deg, #C64600, #4E0303, #C64600);
+    }
+    .chat-header.vip-head-lic::after {
+      background-image: linear-gradient(90deg, #EFFF5F, #FF6C6C, #EFFF5F);
+    }
+    .reply-quote.vip-quote-owner {
+      border-left-color: #C64600;
+      background: linear-gradient(90deg, rgba(198, 70, 0, 0.20), rgba(78, 3, 3, 0.10));
+    }
+    .reply-quote.vip-quote-lic {
+      border-left-color: #EFFF5F;
+      background: linear-gradient(90deg, rgba(239, 255, 95, 0.13), rgba(255, 108, 108, 0.10));
+    }
+    .vip-role-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+    }
+    .vip-role-pill.owner {
+      background: linear-gradient(120deg, rgba(198, 70, 0, 0.34), rgba(78, 3, 3, 0.56));
+      border: 1px solid rgba(198, 70, 0, 0.72);
+      color: #ffd7c2;
+      box-shadow: 0 0 12px rgba(198, 70, 0, 0.32);
+    }
+    .vip-role-pill.licensed {
+      background: linear-gradient(120deg, rgba(239, 255, 95, 0.18), rgba(255, 108, 108, 0.24));
+      border: 1px solid rgba(255, 108, 108, 0.65);
+      color: #fef9c3;
+      box-shadow: 0 0 12px rgba(255, 108, 108, 0.24);
+    }
     .acc-tag-chip {
       display: inline-flex;
       align-items: center;
@@ -1079,6 +1272,7 @@
       flex-direction: column;
     }
     .chat-header {
+      position: relative;
       flex-shrink: 0;
       padding: max(8px, env(safe-area-inset-top)) 12px 8px;
       display: flex;
@@ -1089,7 +1283,8 @@
       backdrop-filter: blur(20px);
     }
     .chat-head-info { flex: 1; min-width: 0; cursor: pointer; }
-    .chat-head-title { font-weight: 650; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chat-head-title { display: flex; align-items: center; gap: 4px; font-weight: 650; font-size: 14.5px; min-width: 0; }
+    .chat-head-title-txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .chat-head-sub { font-size: 12px; color: var(--text-sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .chat-head-sub.online { color: var(--accent); }
 
@@ -1329,6 +1524,7 @@
     }
     .modal-backdrop.visible { display: flex; }
     .modal-sheet {
+      position: relative;
       width: 100%;
       max-width: 460px;
       max-height: 84dvh;
@@ -2294,6 +2490,54 @@
         return chip;
       }
 
+      function getVipTierFromObj(obj) {
+        if (!obj) return "";
+        const raw = String(obj.vip_tier || obj.sender_vip_tier || "").trim().toLowerCase();
+        if (raw === "owner" || raw === "licensed") return raw;
+        if (obj.is_owner === true) return "owner";
+        if (obj.has_license === true) return "licensed";
+        return "";
+      }
+
+      function applyVipBorderClass(elNode, tier) {
+        if (!elNode) return;
+        elNode.classList.remove("vip-border-owner", "vip-border-lic");
+        if (tier === "owner") elNode.classList.add("vip-border-owner");
+        else if (tier === "licensed") elNode.classList.add("vip-border-lic");
+      }
+
+      function applyVipAvatarRing(avEl, tier) {
+        if (!avEl) return;
+        avEl.classList.remove("vip-owner-ring", "vip-lic-ring");
+        if (tier === "owner") avEl.classList.add("vip-owner-ring");
+        else if (tier === "licensed") avEl.classList.add("vip-lic-ring");
+      }
+
+      function applyVipTextClass(elNode, tier) {
+        if (!elNode) return;
+        elNode.classList.remove("vip-text-owner", "vip-text-licensed");
+        if (tier === "owner") elNode.classList.add("vip-text-owner");
+        else if (tier === "licensed") elNode.classList.add("vip-text-licensed");
+      }
+
+      function appendVipInlineName(container, text, tier, opts) {
+        if (!container) return;
+        const cleanText = String(text || "");
+        const t = tier === "owner" || tier === "licensed" ? tier : "";
+        if (t === "owner" && !(opts && opts.noCrown)) {
+          const crown = document.createElement("span");
+          crown.className = "vip-crown";
+          crown.textContent = "👑";
+          container.appendChild(crown);
+        }
+        const span = document.createElement("span");
+        span.textContent = cleanText;
+        if (opts && opts.spanClass) span.className = opts.spanClass;
+        applyVipTextClass(span, t);
+        container.appendChild(span);
+        return span;
+      }
+
       function _badgesStorageKey() {
         const uid = state.user && state.user.id ? String(state.user.id) : "default";
         return "tgmgr_acc_badges_v1_" + uid;
@@ -2535,6 +2779,8 @@
 
       function closeAllModals() {
         getAllModalIds().forEach((id) => el(id).classList.remove("visible"));
+        const infoSheet = el("infoModal") && el("infoModal").querySelector(".modal-sheet");
+        if (infoSheet) infoSheet.classList.remove("vip-owner-sheet", "vip-lic-sheet");
         updateBackButton();
       }
 
@@ -2550,42 +2796,75 @@
       }
 
       function renderHeaderAndCapsules() {
+        const userVip = state.isOwner
+          ? "owner"
+          : (state.user && state.user.vip_tier) || (state.license && state.license.active ? "licensed" : "");
         const bs = el("brandSquircle");
         bs.textContent = "";
         bs.appendChild(state.isOwner ? ICONS.shield() : ICONS.sparkles());
+        applyVipBorderClass(bs, userVip);
 
         const licLimit = state.license && state.license.limit !== null && state.license.limit !== undefined
           ? "/" + state.license.limit
           : "";
-        el("roleTitleText").textContent = state.isOwner ? "Владелец" : "Лицензия";
+        const roleTitleEl = el("roleTitleText");
+        roleTitleEl.textContent = "";
+        appendVipInlineName(roleTitleEl, state.isOwner ? "Владелец" : "Лицензия", userVip);
         el("roleAccCounter").textContent = "Аккаунтов: " + state.accounts.length + licLimit;
 
         const acc = state.accounts.find((a) => a.account_id === state.activeAccountId);
         const accCapBtn = el("accSwitchBtn");
+        const roleSubEl = el("roleSubText");
+        const activeNameEl = el("activeAccName");
         if (!acc) {
-          el("roleSubText").textContent = state.user && state.user.username ? "@" + state.user.username : "Нет активных аккаунтов";
-          el("activeAccName").textContent = "Нет аккаунта";
+          roleSubEl.textContent = "";
+          if (state.user && state.user.username) {
+            appendVipInlineName(roleSubEl, "@" + state.user.username, userVip, { noCrown: true });
+          } else {
+            roleSubEl.textContent = "Нет активных аккаунтов";
+          }
+          activeNameEl.textContent = "Нет аккаунта";
+          applyVipTextClass(activeNameEl, "");
           el("activeAccAvatar").textContent = "!";
+          applyVipAvatarRing(el("activeAccAvatar"), "");
           el("proxyCapsuleText").textContent = "Нет активного аккаунта";
           el("proxyCapsuleBtn").classList.remove("has-proxy");
-          if (accCapBtn) applyCardTagStyle(accCapBtn, "", false);
+          if (accCapBtn) {
+            applyCardTagStyle(accCapBtn, "", false);
+            applyVipBorderClass(accCapBtn, "");
+          }
           el("otherUnreadBadge").style.display = "none";
           return;
         }
 
+        const accVip = getVipTierFromObj(acc);
         const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
-        el("activeAccName").textContent = acc.tag_label ? (full + " · " + acc.tag_label) : full;
+        activeNameEl.textContent = "";
+        appendVipInlineName(activeNameEl, acc.tag_label ? (full + " · " + acc.tag_label) : full, accVip);
         if (accCapBtn) {
-          applyCardTagStyle(accCapBtn, acc.tag_label ? acc.tag_color : "", false);
+          if (acc.tag_label && acc.tag_color) {
+            applyVipBorderClass(accCapBtn, "");
+            applyCardTagStyle(accCapBtn, acc.tag_color, false);
+          } else {
+            applyCardTagStyle(accCapBtn, "", false);
+            applyVipBorderClass(accCapBtn, accVip);
+          }
         }
         renderAvatar(el("activeAccAvatar"), acc.account_id, full, false, acc.session_active);
+        applyVipAvatarRing(el("activeAccAvatar"), accVip);
 
-        const subParts = [];
+        roleSubEl.textContent = "";
         const phoneStr = formatPhoneWithFlag(acc);
-        if (phoneStr) subParts.push(phoneStr);
-        if (acc.username) subParts.push("@" + acc.username);
-        subParts.push(getSpamblockDotEmoji(acc));
-        el("roleSubText").textContent = subParts.join(" • ") || ("ID " + acc.account_id);
+        const subItems = [];
+        if (phoneStr) subItems.push({ txt: phoneStr, vip: "" });
+        if (acc.username) subItems.push({ txt: "@" + acc.username, vip: accVip });
+        subItems.push({ txt: getSpamblockDotEmoji(acc), vip: "" });
+        if (!subItems.length) subItems.push({ txt: "ID " + acc.account_id, vip: "" });
+        subItems.forEach((it, idx) => {
+          if (idx > 0) roleSubEl.appendChild(document.createTextNode(" • "));
+          if (it.vip) appendVipInlineName(roleSubEl, it.txt, it.vip, { noCrown: true });
+          else roleSubEl.appendChild(document.createTextNode(it.txt));
+        });
 
         const capBtn = el("proxyCapsuleBtn");
         el("proxyCapsuleText").textContent = formatVpnCountryLabel(acc);
@@ -2814,14 +3093,21 @@
         }
         for (const acc of state.accounts) {
           const selected = acc.account_id === state.activeAccountId;
+          const accVip = getVipTierFromObj(acc);
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "lg-card" + (selected ? " selected" : "");
-          applyCardTagStyle(btn, acc.tag_color, selected);
+          if (acc.tag_color) {
+            applyCardTagStyle(btn, acc.tag_color, selected);
+          } else {
+            applyCardTagStyle(btn, "", selected);
+            applyVipBorderClass(btn, accVip);
+          }
           const av = document.createElement("div");
           av.className = "avatar md";
           const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
           renderAvatar(av, acc.account_id, full, false, acc.session_active);
+          applyVipAvatarRing(av, accVip);
 
           const body = document.createElement("div");
           body.className = "lg-card-body";
@@ -2829,7 +3115,7 @@
           head.className = "lg-card-head";
           const title = document.createElement("div");
           title.className = "lg-card-title";
-          title.textContent = full;
+          appendVipInlineName(title, full, accVip);
           head.appendChild(title);
 
           const badges = document.createElement("div");
@@ -2853,12 +3139,16 @@
           sub.className = "lg-card-sub";
           const subParts = [];
           const phoneWithFlag = formatPhoneWithFlag(acc);
-          if (phoneWithFlag) subParts.push(phoneWithFlag);
-          if (acc.username) subParts.push("@" + acc.username);
-          subParts.push(acc.proxy_country ? acc.proxy_country : (acc.has_proxy ? "🌐 VPN" : "Без VPN"));
-          if (!acc.session_active) subParts.push("неактивен");
-          subParts.push(getSpamblockDotEmoji(acc));
-          sub.textContent = subParts.join(" · ");
+          if (phoneWithFlag) subParts.push({ txt: phoneWithFlag, vip: "" });
+          if (acc.username) subParts.push({ txt: "@" + acc.username, vip: accVip });
+          subParts.push({ txt: acc.proxy_country ? acc.proxy_country : (acc.has_proxy ? "🌐 VPN" : "Без VPN"), vip: "" });
+          if (!acc.session_active) subParts.push({ txt: "неактивен", vip: "" });
+          subParts.push({ txt: getSpamblockDotEmoji(acc), vip: "" });
+          subParts.forEach((sp, idx) => {
+            if (idx > 0) sub.appendChild(document.createTextNode(" · "));
+            if (sp.vip) appendVipInlineName(sub, sp.txt, sp.vip, { noCrown: true });
+            else sub.appendChild(document.createTextNode(sp.txt));
+          });
 
           body.appendChild(head);
           body.appendChild(sub);
@@ -2874,14 +3164,17 @@
 
       // ===== MESSENGER =====
       function buildDialogRow(d, isGlobal) {
+        const vipTier = d.is_self ? "" : getVipTierFromObj(d);
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "dialog-row" + (state.activePeerId === d.peer_id ? " active" : "");
+        applyVipBorderClass(btn, vipTier);
 
         const av = document.createElement("div");
         av.className = "avatar";
         const displayTitle = d.is_self ? "Избранное" : (d.title || "Чат");
         renderAvatar(av, d.peer_id, displayTitle, !!d.is_self, !!d.online);
+        applyVipAvatarRing(av, vipTier);
 
         const body = document.createElement("div");
         body.className = "d-body";
@@ -2896,9 +3189,16 @@
           pin.style.fontSize = "11px";
           titleWrap.appendChild(pin);
         }
+        if (vipTier === "owner") {
+          const crown = document.createElement("span");
+          crown.className = "vip-crown";
+          crown.textContent = "👑";
+          titleWrap.appendChild(crown);
+        }
         const titleTxt = document.createElement("span");
         titleTxt.className = "d-title-txt";
         titleTxt.textContent = displayTitle;
+        applyVipTextClass(titleTxt, vipTier);
         titleWrap.appendChild(titleTxt);
         if (d.muted) {
           const mIcon = document.createElement("span");
@@ -2923,7 +3223,12 @@
           timeBox.appendChild(ticks);
         }
         const timeTxt = document.createElement("span");
-        timeTxt.textContent = isGlobal ? (d.username ? "@" + d.username : "") : formatDialogDate(d.date);
+        if (isGlobal) {
+          timeTxt.textContent = d.username ? "@" + d.username : "";
+          if (d.username) applyVipTextClass(timeTxt, vipTier);
+        } else {
+          timeTxt.textContent = formatDialogDate(d.date);
+        }
         timeBox.appendChild(timeTxt);
 
         top.appendChild(titleWrap);
@@ -2935,6 +3240,11 @@
         preview.className = "d-preview";
         if (isGlobal) {
           preview.textContent = d.type === "channel" ? "Канал" : d.type === "group" ? "Группа" : d.type === "bot" ? "Бот" : "Пользователь";
+        } else if (vipTier && d.username && d.last_message) {
+          appendVipInlineName(preview, "@" + d.username, vipTier, { noCrown: true });
+          preview.appendChild(document.createTextNode(" · " + d.last_message));
+        } else if (vipTier && d.username && !d.last_message) {
+          appendVipInlineName(preview, "@" + d.username, vipTier, { noCrown: true });
         } else {
           preview.textContent = d.last_message || (d.username ? "@" + d.username : "");
         }
@@ -3159,35 +3469,58 @@
 
       function renderChatHeader(peer, typingAction) {
         if (!peer) return;
+        const vipTier = peer.is_self ? "" : getVipTierFromObj(peer);
+        const headerEl = el("chatActive") && el("chatActive").querySelector(".chat-header");
+        if (headerEl) {
+          headerEl.classList.remove("vip-head-owner", "vip-head-lic");
+          if (vipTier === "owner") headerEl.classList.add("vip-head-owner");
+          else if (vipTier === "licensed") headerEl.classList.add("vip-head-lic");
+        }
         const title = peer.is_self ? "Избранное" : (peer.title || "Чат");
-        el("chatHeadTitle").textContent = title;
+        const titleBox = el("chatHeadTitle");
+        titleBox.textContent = "";
+        appendVipInlineName(titleBox, title, vipTier, { spanClass: "chat-head-title-txt" });
+
         const sub = el("chatHeadSub");
+        sub.textContent = "";
         if (typingAction) {
           sub.textContent = typingAction === "record_audio" ? "записывает голосовое..." : "печатает...";
           sub.classList.add("online");
+        } else if (peer.is_self) {
+          sub.textContent = "Сохранённые сообщения";
+          sub.classList.remove("online");
         } else {
-          sub.textContent = peer.is_self
-            ? "Сохранённые сообщения"
-            : peer.status_text || (peer.username ? "@" + peer.username : "");
           sub.classList.toggle("online", !!peer.online);
+          if (vipTier && peer.username) {
+            appendVipInlineName(sub, "@" + peer.username, vipTier, { noCrown: true });
+            const st = String(peer.status_text || "").trim();
+            if (st && st !== "@" + peer.username) {
+              sub.appendChild(document.createTextNode(" • " + st));
+            }
+          } else {
+            sub.textContent = peer.status_text || (peer.username ? "@" + peer.username : "");
+          }
         }
-        renderAvatar(el("chatHeadAvatar"), peer.peer_id, title, !!peer.is_self, !!peer.online);
+        const avEl = el("chatHeadAvatar");
+        renderAvatar(avEl, peer.peer_id, title, !!peer.is_self, !!peer.online);
+        applyVipAvatarRing(avEl, vipTier);
       }
 
       function computeChatSignature(messages, hasMore, loadingMore, hasNewer) {
         const parts = [
           String(state.activeAccountId || ""),
           String(state.activePeerId || ""),
+          getVipTierFromObj(state.activePeerInfo),
           hasMore ? "1" : "0",
           loadingMore ? "1" : "0",
           hasNewer ? "1" : "0",
         ];
         for (const m of messages || []) {
-          const r = m.reply ? (m.reply.id + ":" + (m.reply.sender || "") + ":" + (m.reply.text || "")) : "";
+          const r = m.reply ? (m.reply.id + ":" + (m.reply.sender || "") + ":" + (m.reply.sender_vip_tier || "") + ":" + (m.reply.text || "")) : "";
           const rx = (m.reactions || []).map((x) => x.emoji + x.count + (x.chosen ? "!" : "")).join(",");
           parts.push(
             m.id + "|" + (m.edited ? 1 : 0) + "|" + (m.pinned ? 1 : 0) + "|" +
-            (m.is_read ? 1 : 0) + "|" + (m.text || "") + "|" + r + "|" + rx
+            (m.is_read ? 1 : 0) + "|" + (m.sender_vip_tier || "") + "|" + (m.text || "") + "|" + r + "|" + rx
           );
         }
         return parts.join("\n");
@@ -3201,6 +3534,9 @@
           if (!m.reply || !m.reply.id) continue;
           const target = byId.get(m.reply.id);
           if (!target) continue;
+          if (!m.reply.sender_vip_tier && target.sender_vip_tier) {
+            m.reply.sender_vip_tier = target.sender_vip_tier;
+          }
           const needsText = !m.reply.text || m.reply.deleted || m.reply.text === "Ответ на сообщение" || m.reply.text === "Сообщение удалено";
           const needsSender = !m.reply.sender;
           if (needsText || needsSender) {
@@ -3299,8 +3635,14 @@
           row.className = "msg-row" + (m.out ? " out" : "");
           row.dataset.msgId = String(m.id);
 
+          const peerVip = !isGroupOrChannel && state.activePeerInfo && !state.activePeerInfo.is_self
+            ? getVipTierFromObj(state.activePeerInfo)
+            : "";
+          const senderVip = m.sender_vip_tier || (m.out ? "" : peerVip) || "";
+
           const bubble = document.createElement("div");
           bubble.className = "bubble";
+          applyVipBorderClass(bubble, senderVip);
           bubble.addEventListener("click", (ev) => {
             if (ev.target.closest("a, img, audio, video, .reply-quote, .react-chip")) return;
             openMsgActionModal(m);
@@ -3316,19 +3658,36 @@
             fl.textContent = "↪️ Переслано: " + m.fwd_name;
             bubble.appendChild(fl);
           }
-          if (!m.out && isGroupOrChannel && m.sender_name) {
+          const resolvedSenderName = m.sender_name || (!m.out && state.activePeerInfo ? state.activePeerInfo.title : "");
+          const resolvedSenderUsername = m.sender_username || (!m.out && !isGroupOrChannel && state.activePeerInfo ? state.activePeerInfo.username : "");
+          if ((!m.out && (isGroupOrChannel || senderVip) && resolvedSenderName) || (m.out && senderVip && resolvedSenderName)) {
             const sn = document.createElement("div");
             sn.className = "sender-name";
-            sn.textContent = m.sender_name;
+            sn.style.display = "flex";
+            sn.style.alignItems = "center";
+            sn.style.flexWrap = "wrap";
+            sn.style.gap = "4px";
+            appendVipInlineName(sn, resolvedSenderName, senderVip);
+            if (senderVip && resolvedSenderUsername) {
+              sn.appendChild(document.createTextNode(" "));
+              appendVipInlineName(sn, "@" + resolvedSenderUsername, senderVip, { noCrown: true });
+            }
             bubble.appendChild(sn);
           }
           if (m.reply) {
+            const replyVip = m.reply.sender_vip_tier ||
+              (m.reply.sender_id && state.activePeerInfo && m.reply.sender_id === state.activePeerInfo.peer_id ? peerVip : "") || "";
             const rq = document.createElement("div");
-            rq.className = "reply-quote" + (m.reply.deleted ? " deleted" : "");
+            rq.className = "reply-quote" +
+              (m.reply.deleted ? " deleted" : "") +
+              (replyVip === "owner" ? " vip-quote-owner" : replyVip === "licensed" ? " vip-quote-lic" : "");
             if (m.reply.sender) {
               const rqs = document.createElement("div");
               rqs.className = "reply-quote-sender";
-              rqs.textContent = m.reply.sender;
+              rqs.style.display = "flex";
+              rqs.style.alignItems = "center";
+              rqs.style.gap = "3px";
+              appendVipInlineName(rqs, m.reply.sender, replyVip);
               rq.appendChild(rqs);
             }
             const rqt = document.createElement("div");
@@ -3878,6 +4237,15 @@
       function openDialogActionsModal(peer) {
         const p = peer || state.activePeerInfo;
         if (!p) return;
+        const vipTier = p.is_self ? "" : getVipTierFromObj(p);
+        const infoModalEl = el("infoModal");
+        const sheet = infoModalEl && infoModalEl.querySelector(".modal-sheet");
+        if (sheet) {
+          sheet.classList.remove("vip-owner-sheet", "vip-lic-sheet");
+          if (vipTier === "owner") sheet.classList.add("vip-owner-sheet");
+          else if (vipTier === "licensed") sheet.classList.add("vip-lic-sheet");
+        }
+
         const body = el("infoModalBody");
         body.textContent = "";
 
@@ -3889,31 +4257,43 @@
         av.className = "avatar lg";
         const title = p.is_self ? "Избранное" : (p.title || "Чат");
         renderAvatar(av, p.peer_id, title, !!p.is_self, !!p.online);
+        applyVipAvatarRing(av, vipTier);
         const hMeta = document.createElement("div");
         hMeta.style.minWidth = "0";
         const hT = document.createElement("div");
         hT.style.fontWeight = "650";
         hT.style.fontSize = "16px";
-        hT.textContent = title;
+        hT.style.display = "flex";
+        hT.style.alignItems = "center";
+        hT.style.flexWrap = "wrap";
+        hT.style.gap = "4px";
+        appendVipInlineName(hT, title, vipTier);
         const hS = document.createElement("div");
         hS.style.fontSize = "12.5px";
         hS.style.color = "var(--text-sec)";
         hS.textContent = p.status_text || "";
         hMeta.appendChild(hT);
         hMeta.appendChild(hS);
+        if (vipTier === "owner" || vipTier === "licensed") {
+          const rolePill = document.createElement("span");
+          rolePill.className = "vip-role-pill " + (vipTier === "owner" ? "owner" : "licensed");
+          rolePill.textContent = vipTier === "owner" ? "👑 Король • Владелец бота" : "✨ Лицензия";
+          hMeta.appendChild(rolePill);
+        }
         head.appendChild(av);
         head.appendChild(hMeta);
         body.appendChild(head);
 
         const rows = [
-          ["Peer ID (нажмите, чтобы скопировать)", String(p.peer_id), true],
-          p.username ? ["Юзернейм", "@" + p.username, true] : null,
-          p.phone ? ["Телефон", "+" + String(p.phone).replace(/^\+/, ""), true] : null,
-          p.bio ? ["О себе / описание", p.bio, false] : null,
+          ["Peer ID (нажмите, чтобы скопировать)", String(p.peer_id), true, false],
+          p.username ? ["Юзернейм", "@" + p.username, true, true] : null,
+          p.phone ? ["Телефон", "+" + String(p.phone).replace(/^\+/, ""), true, false] : null,
+          p.bio ? ["О себе / описание", p.bio, false, false] : null,
         ].filter(Boolean);
-        for (const [lbl, val, canCopy] of rows) {
+        for (const [lbl, val, canCopy, isUsername] of rows) {
           const box = document.createElement("div");
           box.className = "info-row";
+          if (isUsername && vipTier) applyVipBorderClass(box, vipTier);
           if (canCopy) {
             box.style.cursor = "pointer";
             box.addEventListener("click", () => copyText(val, lbl.split(" ")[0]));
@@ -3923,7 +4303,11 @@
           l.textContent = lbl;
           const v = document.createElement("div");
           v.className = "info-val";
-          v.textContent = val;
+          if (isUsername && vipTier) {
+            appendVipInlineName(v, val, vipTier, { noCrown: true });
+          } else {
+            v.textContent = val;
+          }
           box.appendChild(l);
           box.appendChild(v);
           body.appendChild(box);
@@ -4663,21 +5047,28 @@
 
         if (state.accountSub === "hub") {
           const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Аккаунт";
+          const accVip = getVipTierFromObj(acc);
           const headCard = document.createElement("button");
           headCard.type = "button";
           headCard.className = "lg-card selected";
           headCard.style.marginBottom = "14px";
-          applyCardTagStyle(headCard, acc.tag_color, true);
+          if (acc.tag_color) {
+            applyCardTagStyle(headCard, acc.tag_color, true);
+          } else {
+            applyCardTagStyle(headCard, "", true);
+            applyVipBorderClass(headCard, accVip);
+          }
           const av = document.createElement("div");
           av.className = "avatar lg";
           renderAvatar(av, accId, full, false, acc.session_active);
+          applyVipAvatarRing(av, accVip);
           const hb = document.createElement("div");
           hb.className = "lg-card-body";
           const hhead = document.createElement("div");
           hhead.className = "lg-card-head";
           const ht = document.createElement("div");
           ht.className = "lg-card-title";
-          ht.textContent = full + (acc.is_premium ? " ⭐" : "");
+          appendVipInlineName(ht, full + (acc.is_premium ? " ⭐" : ""), accVip);
           const hbadges = document.createElement("div");
           hbadges.className = "lg-card-badges";
           const hchip = buildTagChip(acc.tag_label, acc.tag_color);
@@ -4690,12 +5081,17 @@
           hhead.appendChild(hbadges);
           const hs = document.createElement("div");
           hs.className = "lg-card-sub";
-          hs.textContent = [
-            formatPhoneWithFlag(acc),
-            acc.username ? "@" + acc.username : "",
-            "ID " + accId,
-            getSpamblockDotEmoji(acc),
-          ].filter(Boolean).join(" • ");
+          const hsParts = [];
+          const pFlag = formatPhoneWithFlag(acc);
+          if (pFlag) hsParts.push({ txt: pFlag, vip: "" });
+          if (acc.username) hsParts.push({ txt: "@" + acc.username, vip: accVip });
+          hsParts.push({ txt: "ID " + accId, vip: "" });
+          hsParts.push({ txt: getSpamblockDotEmoji(acc), vip: "" });
+          hsParts.forEach((sp, idx) => {
+            if (idx > 0) hs.appendChild(document.createTextNode(" • "));
+            if (sp.vip) appendVipInlineName(hs, sp.txt, sp.vip, { noCrown: true });
+            else hs.appendChild(document.createTextNode(sp.txt));
+          });
           hb.appendChild(hhead);
           hb.appendChild(hs);
           headCard.appendChild(av);
@@ -6753,9 +7149,11 @@
               uPanel.appendChild(emptyU);
             } else {
               for (const bu of botUsers) {
+                const buVip = bu.is_owner ? "owner" : (bu.has_license ? "licensed" : "");
                 const card = document.createElement("div");
                 card.className = "lg-card" + (bu.online ? " selected" : "");
                 card.style.cursor = "default";
+                applyVipBorderClass(card, buVip);
 
                 const cb = document.createElement("div");
                 cb.className = "lg-card-body";
@@ -6763,14 +7161,19 @@
                 const ch = document.createElement("div");
                 ch.className = "lg-card-head";
 
-                const titleParts = [];
-                if (bu.full_name) titleParts.push(bu.full_name);
-                if (bu.username) titleParts.push("@" + bu.username);
-                if (!titleParts.length && bu.user_id) titleParts.push("ID " + bu.user_id);
-
                 const ct = document.createElement("div");
                 ct.className = "lg-card-title";
-                ct.textContent = (bu.is_owner ? "👑 " : "") + (titleParts.join(" • ") || "Пользователь");
+                if (bu.full_name) {
+                  appendVipInlineName(ct, bu.full_name, buVip);
+                  if (bu.username) {
+                    ct.appendChild(document.createTextNode(" • "));
+                    appendVipInlineName(ct, "@" + bu.username, buVip, { noCrown: true });
+                  }
+                } else if (bu.username) {
+                  appendVipInlineName(ct, "@" + bu.username, buVip);
+                } else {
+                  appendVipInlineName(ct, bu.user_id ? ("ID " + bu.user_id) : "Пользователь", buVip);
+                }
 
                 const tag = document.createElement("span");
                 tag.className = "lg-selected-tag";
@@ -6908,7 +7311,9 @@
               const list = document.createElement("div"); list.style.display = "flex"; list.style.flexDirection = "column"; list.style.gap = "8px";
               for (const lic of lics) {
                 const targetVal = lic.user_id ? String(lic.user_id) : ("@" + lic.username);
+                const licVip = getVipTierFromObj(lic) || "licensed";
                 const card = document.createElement("div"); card.className = "lg-card lic-card"; card.style.cursor = "default";
+                applyVipBorderClass(card, licVip);
 
                 const headRow = document.createElement("div");
                 headRow.style.display = "flex";
@@ -6918,7 +7323,10 @@
 
                 const cb = document.createElement("div"); cb.className = "lg-card-body";
                 const ct = document.createElement("div"); ct.className = "lg-card-title";
-                ct.textContent = (lic.username ? "@" + lic.username : "ID " + lic.user_id) + (lic.user_id ? " [" + lic.user_id + "]" : "");
+                appendVipInlineName(ct, lic.username ? "@" + lic.username : "ID " + lic.user_id, licVip);
+                if (lic.user_id && lic.username) {
+                  ct.appendChild(document.createTextNode(" [" + lic.user_id + "]"));
+                }
                 const cs = document.createElement("div"); cs.className = "lg-card-sub";
                 const usedCnt = Number(lic.used || 0);
                 const limCnt = Number(lic.limit || 0);
