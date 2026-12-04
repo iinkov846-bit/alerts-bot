@@ -531,6 +531,9 @@
       margin-right: 3px;
       filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.55));
     }
+    .vip-crown.queen {
+      filter: drop-shadow(0 0 7px rgba(255, 94, 168, 0.72)) drop-shadow(0 0 5px rgba(56, 189, 248, 0.55));
+    }
     .vip-text-owner {
       font-weight: 800 !important;
       background: linear-gradient(90deg, #ff7e38, #C64600, #a81c1c, #4E0303, #C64600, #ff7e38);
@@ -541,6 +544,17 @@
       -webkit-text-fill-color: transparent;
       color: #ff7e38;
       filter: drop-shadow(0 0 8px rgba(198, 70, 0, 0.52));
+    }
+    .vip-text-queen {
+      font-weight: 800 !important;
+      background: linear-gradient(90deg, #ff5ea8, #ff85c8, #67e8f9, #38bdf8, #ff5ea8);
+      background-size: 260% 260%;
+      animation: vipBorderFlow 3.4s ease-in-out infinite;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      color: #ff77bc;
+      filter: drop-shadow(0 0 8px rgba(255, 94, 168, 0.50));
     }
     .vip-text-licensed {
       font-weight: 800 !important;
@@ -554,6 +568,7 @@
       filter: drop-shadow(0 0 8px rgba(255, 108, 108, 0.36));
     }
     .vip-border-owner,
+    .vip-border-queen,
     .vip-border-lic {
       position: relative;
       border-color: transparent !important;
@@ -562,11 +577,16 @@
       background-image: linear-gradient(155deg, rgba(198, 70, 0, 0.16), rgba(78, 3, 3, 0.24));
       box-shadow: inset 0 1px 0 rgba(255, 138, 76, 0.24), 0 0 18px rgba(198, 70, 0, 0.24);
     }
+    .vip-border-queen {
+      background-image: linear-gradient(155deg, rgba(255, 94, 168, 0.14), rgba(56, 189, 248, 0.16));
+      box-shadow: inset 0 1px 0 rgba(255, 150, 210, 0.26), 0 0 18px rgba(255, 94, 168, 0.24);
+    }
     .vip-border-lic {
       background-image: linear-gradient(155deg, rgba(239, 255, 95, 0.08), rgba(255, 108, 108, 0.12));
       box-shadow: inset 0 1px 0 rgba(239, 255, 95, 0.2), 0 0 18px rgba(255, 108, 108, 0.2);
     }
     .vip-border-owner::after,
+    .vip-border-queen::after,
     .vip-border-lic::after {
       content: "";
       position: absolute;
@@ -584,20 +604,28 @@
     .vip-border-owner::after {
       background-image: linear-gradient(120deg, #C64600, #4E0303, #C64600);
     }
+    .vip-border-queen::after {
+      background-image: linear-gradient(120deg, #ff5ea8, #38bdf8, #ff5ea8);
+    }
     .vip-border-lic::after {
       background-image: linear-gradient(120deg, #EFFF5F, #FF6C6C, #EFFF5F);
     }
     .avatar.vip-owner-ring,
+    .avatar.vip-queen-ring,
     .avatar.vip-lic-ring {
       border-color: transparent !important;
     }
     .avatar.vip-owner-ring {
       box-shadow: 0 0 15px rgba(198, 70, 0, 0.55);
     }
+    .avatar.vip-queen-ring {
+      box-shadow: 0 0 15px rgba(255, 94, 168, 0.52), 0 0 10px rgba(56, 189, 248, 0.36);
+    }
     .avatar.vip-lic-ring {
       box-shadow: 0 0 15px rgba(255, 108, 108, 0.45);
     }
     .avatar.vip-owner-ring::after,
+    .avatar.vip-queen-ring::after,
     .avatar.vip-lic-ring::after {
       content: "";
       position: absolute;
@@ -615,10 +643,14 @@
     .avatar.vip-owner-ring::after {
       background-image: linear-gradient(120deg, #C64600, #4E0303, #C64600);
     }
+    .avatar.vip-queen-ring::after {
+      background-image: linear-gradient(120deg, #ff5ea8, #38bdf8, #ff5ea8);
+    }
     .avatar.vip-lic-ring::after {
       background-image: linear-gradient(120deg, #EFFF5F, #FF6C6C, #EFFF5F);
     }
     .modal-sheet.vip-owner-sheet,
+    .modal-sheet.vip-queen-sheet,
     .modal-sheet.vip-lic-sheet {
       border-color: transparent !important;
     }
@@ -626,11 +658,16 @@
       background: linear-gradient(170deg, rgba(42, 12, 8, 0.96), rgba(14, 4, 4, 0.99));
       box-shadow: inset 0 1px 0 rgba(255, 140, 80, 0.3), 0 0 36px rgba(198, 70, 0, 0.42), 0 24px 60px rgba(0, 0, 0, 0.92);
     }
+    .modal-sheet.vip-queen-sheet {
+      background: linear-gradient(170deg, rgba(46, 14, 34, 0.96), rgba(10, 24, 42, 0.99));
+      box-shadow: inset 0 1px 0 rgba(255, 130, 200, 0.3), 0 0 36px rgba(255, 94, 168, 0.36), 0 24px 60px rgba(0, 0, 0, 0.92);
+    }
     .modal-sheet.vip-lic-sheet {
       background: linear-gradient(170deg, rgba(36, 32, 16, 0.96), rgba(20, 10, 12, 0.99));
       box-shadow: inset 0 1px 0 rgba(239, 255, 95, 0.28), 0 0 34px rgba(255, 108, 108, 0.34), 0 24px 60px rgba(0, 0, 0, 0.92);
     }
     .modal-sheet.vip-owner-sheet::after,
+    .modal-sheet.vip-queen-sheet::after,
     .modal-sheet.vip-lic-sheet::after {
       content: "";
       position: absolute;
@@ -648,6 +685,9 @@
     .modal-sheet.vip-owner-sheet::after {
       background-image: linear-gradient(120deg, #C64600, #4E0303, #C64600);
     }
+    .modal-sheet.vip-queen-sheet::after {
+      background-image: linear-gradient(120deg, #ff5ea8, #38bdf8, #ff5ea8);
+    }
     .modal-sheet.vip-lic-sheet::after {
       background-image: linear-gradient(120deg, #EFFF5F, #FF6C6C, #EFFF5F);
     }
@@ -656,12 +696,18 @@
       background: linear-gradient(180deg, rgba(78, 3, 3, 0.42) 0%, rgba(10, 14, 20, 0.94) 100%);
       box-shadow: 0 6px 24px rgba(198, 70, 0, 0.25);
     }
+    .chat-header.vip-head-queen {
+      border-bottom-color: transparent;
+      background: linear-gradient(180deg, rgba(255, 94, 168, 0.22) 0%, rgba(56, 189, 248, 0.14) 55%, rgba(10, 14, 20, 0.94) 100%);
+      box-shadow: 0 6px 24px rgba(255, 94, 168, 0.22);
+    }
     .chat-header.vip-head-lic {
       border-bottom-color: transparent;
       background: linear-gradient(180deg, rgba(255, 108, 108, 0.14) 0%, rgba(10, 14, 20, 0.94) 100%);
       box-shadow: 0 6px 24px rgba(255, 108, 108, 0.18);
     }
     .chat-header.vip-head-owner::after,
+    .chat-header.vip-head-queen::after,
     .chat-header.vip-head-lic::after {
       content: "";
       position: absolute;
@@ -676,12 +722,19 @@
     .chat-header.vip-head-owner::after {
       background-image: linear-gradient(90deg, #C64600, #4E0303, #C64600);
     }
+    .chat-header.vip-head-queen::after {
+      background-image: linear-gradient(90deg, #ff5ea8, #38bdf8, #ff5ea8);
+    }
     .chat-header.vip-head-lic::after {
       background-image: linear-gradient(90deg, #EFFF5F, #FF6C6C, #EFFF5F);
     }
     .reply-quote.vip-quote-owner {
       border-left-color: #C64600;
       background: linear-gradient(90deg, rgba(198, 70, 0, 0.20), rgba(78, 3, 3, 0.10));
+    }
+    .reply-quote.vip-quote-queen {
+      border-left-color: #ff5ea8;
+      background: linear-gradient(90deg, rgba(255, 94, 168, 0.20), rgba(56, 189, 248, 0.14));
     }
     .reply-quote.vip-quote-lic {
       border-left-color: #EFFF5F;
@@ -703,6 +756,12 @@
       border: 1px solid rgba(198, 70, 0, 0.72);
       color: #ffd7c2;
       box-shadow: 0 0 12px rgba(198, 70, 0, 0.32);
+    }
+    .vip-role-pill.queen {
+      background: linear-gradient(120deg, rgba(255, 94, 168, 0.30), rgba(56, 189, 248, 0.32));
+      border: 1px solid rgba(255, 120, 195, 0.72);
+      color: #fce7f3;
+      box-shadow: 0 0 12px rgba(255, 94, 168, 0.34);
     }
     .vip-role-pill.licensed {
       background: linear-gradient(120deg, rgba(239, 255, 95, 0.18), rgba(255, 108, 108, 0.24));
@@ -2755,43 +2814,50 @@
         return chip;
       }
 
+      const QUEEN_USER_ID = 8022526318;
+
       function getVipTierFromObj(obj) {
         if (!obj) return "";
         const raw = String(obj.vip_tier || obj.sender_vip_tier || "").trim().toLowerCase();
-        if (raw === "owner" || raw === "licensed") return raw;
+        if (raw === "owner" || raw === "queen" || raw === "licensed") return raw;
         if (obj.is_owner === true) return "owner";
+        const uidNum = Number(obj.user_id || obj.id || obj.peer_id || obj.sender_id || 0);
+        if (uidNum === QUEEN_USER_ID) return "queen";
         if (obj.has_license === true) return "licensed";
         return "";
       }
 
       function applyVipBorderClass(elNode, tier) {
         if (!elNode) return;
-        elNode.classList.remove("vip-border-owner", "vip-border-lic");
+        elNode.classList.remove("vip-border-owner", "vip-border-queen", "vip-border-lic");
         if (tier === "owner") elNode.classList.add("vip-border-owner");
+        else if (tier === "queen") elNode.classList.add("vip-border-queen");
         else if (tier === "licensed") elNode.classList.add("vip-border-lic");
       }
 
       function applyVipAvatarRing(avEl, tier) {
         if (!avEl) return;
-        avEl.classList.remove("vip-owner-ring", "vip-lic-ring");
+        avEl.classList.remove("vip-owner-ring", "vip-queen-ring", "vip-lic-ring");
         if (tier === "owner") avEl.classList.add("vip-owner-ring");
+        else if (tier === "queen") avEl.classList.add("vip-queen-ring");
         else if (tier === "licensed") avEl.classList.add("vip-lic-ring");
       }
 
       function applyVipTextClass(elNode, tier) {
         if (!elNode) return;
-        elNode.classList.remove("vip-text-owner", "vip-text-licensed");
+        elNode.classList.remove("vip-text-owner", "vip-text-queen", "vip-text-licensed");
         if (tier === "owner") elNode.classList.add("vip-text-owner");
+        else if (tier === "queen") elNode.classList.add("vip-text-queen");
         else if (tier === "licensed") elNode.classList.add("vip-text-licensed");
       }
 
       function appendVipInlineName(container, text, tier, opts) {
         if (!container) return;
         const cleanText = String(text || "");
-        const t = tier === "owner" || tier === "licensed" ? tier : "";
-        if (t === "owner" && !(opts && opts.noCrown)) {
+        const t = tier === "owner" || tier === "queen" || tier === "licensed" ? tier : "";
+        if ((t === "owner" || t === "queen") && !(opts && opts.noCrown)) {
           const crown = document.createElement("span");
-          crown.className = "vip-crown";
+          crown.className = "vip-crown" + (t === "queen" ? " queen" : "");
           crown.textContent = "👑";
           container.appendChild(crown);
         }
@@ -3102,7 +3168,7 @@
       function closeAllModals() {
         getAllModalIds().forEach((id) => el(id).classList.remove("visible"));
         const infoSheet = el("infoModal") && el("infoModal").querySelector(".modal-sheet");
-        if (infoSheet) infoSheet.classList.remove("vip-owner-sheet", "vip-lic-sheet");
+        if (infoSheet) infoSheet.classList.remove("vip-owner-sheet", "vip-queen-sheet", "vip-lic-sheet");
         updateBackButton();
       }
 
@@ -3131,7 +3197,8 @@
           : "";
         const roleTitleEl = el("roleTitleText");
         roleTitleEl.textContent = "";
-        appendVipInlineName(roleTitleEl, state.isOwner ? "Владелец" : "Лицензия", userVip);
+        const roleLabel = state.isOwner ? "Владелец" : (userVip === "queen" ? "Королева" : "Лицензия");
+        appendVipInlineName(roleTitleEl, roleLabel, userVip);
         el("roleAccCounter").textContent = "Аккаунтов: " + state.accounts.length + licLimit;
 
         const acc = state.accounts.find((a) => a.account_id === state.activeAccountId);
@@ -3523,9 +3590,9 @@
           pin.style.fontSize = "11px";
           titleWrap.appendChild(pin);
         }
-        if (vipTier === "owner") {
+        if (vipTier === "owner" || vipTier === "queen") {
           const crown = document.createElement("span");
-          crown.className = "vip-crown";
+          crown.className = "vip-crown" + (vipTier === "queen" ? " queen" : "");
           crown.textContent = "👑";
           titleWrap.appendChild(crown);
         }
@@ -3841,8 +3908,9 @@
         const vipTier = peer.is_self ? "" : getVipTierFromObj(peer);
         const headerEl = el("chatActive") && el("chatActive").querySelector(".chat-header");
         if (headerEl) {
-          headerEl.classList.remove("vip-head-owner", "vip-head-lic");
+          headerEl.classList.remove("vip-head-owner", "vip-head-queen", "vip-head-lic");
           if (vipTier === "owner") headerEl.classList.add("vip-head-owner");
+          else if (vipTier === "queen") headerEl.classList.add("vip-head-queen");
           else if (vipTier === "licensed") headerEl.classList.add("vip-head-lic");
         }
         const title = peer.is_self ? "Избранное" : (peer.title || "Чат");
@@ -4049,7 +4117,13 @@
             const rq = document.createElement("div");
             rq.className = "reply-quote" +
               (m.reply.deleted ? " deleted" : "") +
-              (replyVip === "owner" ? " vip-quote-owner" : replyVip === "licensed" ? " vip-quote-lic" : "");
+              (replyVip === "owner"
+                ? " vip-quote-owner"
+                : replyVip === "queen"
+                  ? " vip-quote-queen"
+                  : replyVip === "licensed"
+                    ? " vip-quote-lic"
+                    : "");
             if (m.reply.sender) {
               const rqs = document.createElement("div");
               rqs.className = "reply-quote-sender";
@@ -4630,8 +4704,9 @@
         const infoModalEl = el("infoModal");
         const sheet = infoModalEl && infoModalEl.querySelector(".modal-sheet");
         if (sheet) {
-          sheet.classList.remove("vip-owner-sheet", "vip-lic-sheet");
+          sheet.classList.remove("vip-owner-sheet", "vip-queen-sheet", "vip-lic-sheet");
           if (vipTier === "owner") sheet.classList.add("vip-owner-sheet");
+          else if (vipTier === "queen") sheet.classList.add("vip-queen-sheet");
           else if (vipTier === "licensed") sheet.classList.add("vip-lic-sheet");
         }
 
@@ -4663,10 +4738,15 @@
         hS.textContent = p.status_text || "";
         hMeta.appendChild(hT);
         hMeta.appendChild(hS);
-        if (vipTier === "owner" || vipTier === "licensed") {
+        if (vipTier === "owner" || vipTier === "queen" || vipTier === "licensed") {
           const rolePill = document.createElement("span");
-          rolePill.className = "vip-role-pill " + (vipTier === "owner" ? "owner" : "licensed");
-          rolePill.textContent = vipTier === "owner" ? "👑 Король • Владелец бота" : "✨ Лицензия";
+          rolePill.className = "vip-role-pill " + vipTier;
+          rolePill.textContent =
+            vipTier === "owner"
+              ? "👑 Король • Владелец бота"
+              : vipTier === "queen"
+                ? "👑 Королева"
+                : "✨ Лицензия";
           hMeta.appendChild(rolePill);
         }
         head.appendChild(av);
@@ -7593,7 +7673,11 @@
               uPanel.appendChild(emptyU);
             } else {
               for (const bu of botUsers) {
-                const buVip = bu.is_owner ? "owner" : (bu.has_license ? "licensed" : "");
+                const buVip = bu.is_owner
+                  ? "owner"
+                  : (bu.vip_tier === "queen" || Number(bu.user_id) === QUEEN_USER_ID)
+                    ? "queen"
+                    : (bu.has_license ? "licensed" : "");
                 const card = document.createElement("div");
                 card.className = "lg-card" + (bu.online ? " selected" : "");
                 card.style.cursor = "default";
@@ -7628,6 +7712,7 @@
 
                 const details = [];
                 if (bu.user_id) details.push("ID: " + bu.user_id);
+                if (buVip === "queen") details.push("Королева");
                 if (bu.is_owner) details.push("Владелец (безлимит)");
                 else details.push("Аккаунтов: " + (bu.accounts_count || 0) + " / " + (bu.license_limit || 0));
                 if (bu.active_clients > 0 || bu.ws_count > 0) {

@@ -203,6 +203,7 @@ _MESSAGES_CACHE_TTL_SECONDS = 30.0
 _MSG_OBJ_CACHE_PER_PEER = 180
 _MSG_CACHE_PEERS_MAX = 40
 _PROXY_FAIL_COOLDOWN_SECONDS = 25.0
+QUEEN_USER_ID = 8022526318
 
 
 class ProxyUnavailableError(RuntimeError):
@@ -816,6 +817,7 @@ class WebAppClientPool:
         self._proxy_geo_cache: dict[str, str] = {}
         self._proxy_fail_cache: dict[tuple[int, str], tuple[float, str, str]] = {}
         self._owner_username: Optional[str] = None
+        self._queen_username: Optional[str] = None
         self._reaper_task: Optional[asyncio.Task[None]] = None
 
     def get_proxy_error(
@@ -865,12 +867,16 @@ class WebAppClientPool:
                 pid_int = 0
             if pid_int > 0 and owner_id > 0 and pid_int == owner_id:
                 return "owner"
+            if pid_int > 0 and pid_int == QUEEN_USER_ID:
+                return "queen"
         else:
             pid_int = 0
 
         uname = str(username or "").strip().lstrip("@").lower()
         if uname and self._owner_username and uname == self._owner_username:
             return "owner"
+        if uname and self._queen_username and uname == self._queen_username:
+            return "queen"
 
         licenses_dict = getattr(self.storage, "_licenses", None) or {}
         for entry in list(licenses_dict.get("users") or []):
@@ -1010,6 +1016,8 @@ class WebAppClientPool:
             owner_id = int(getattr(self.storage, "owner_id", 0) or 0)
             if owner_id > 0 and peer_id == owner_id and username:
                 self._owner_username = str(username).lstrip("@").lower()
+            if peer_id == QUEEN_USER_ID and username:
+                self._queen_username = str(username).lstrip("@").lower()
             vip_tier = self.resolve_vip_tier(peer_id, username)
         return {
             "peer_id": peer_id,
@@ -1460,6 +1468,8 @@ class WebAppClientPool:
                 owner_id = int(getattr(self.storage, "owner_id", 0) or 0)
                 if owner_id > 0 and int(me.id) == owner_id and getattr(me, "username", None):
                     self._owner_username = str(me.username).lstrip("@").lower()
+                if int(me.id) == QUEEN_USER_ID and getattr(me, "username", None):
+                    self._queen_username = str(me.username).lstrip("@").lower()
             except Exception as exc:
                 try:
                     await asyncio.wait_for(client.disconnect(), timeout=2)
@@ -1705,6 +1715,8 @@ class WebAppServer:
         }
         if uid == self.owner_id and uname:
             self.pool._owner_username = str(uname).lstrip("@").lower()
+        if uid == QUEEN_USER_ID and uname:
+            self.pool._queen_username = str(uname).lstrip("@").lower()
 
     def _build_app(self) -> web.Application:
         @web.middleware
@@ -1854,18 +1866,32 @@ class WebAppServer:
         return app
 
     async def _prefetch_owner_username(self) -> None:
-        if not self.bot_token or self.owner_id <= 0:
+        if not self.bot_token:
+            return
+        targets: list[tuple[int, str]] = []
+        if self.owner_id > 0:
+            targets.append((int(self.owner_id), "owner"))
+        if QUEEN_USER_ID > 0 and QUEEN_USER_ID != self.owner_id:
+            targets.append((int(QUEEN_USER_ID), "queen"))
+        if not targets:
             return
         url = f"https://api.telegram.org/bot{self.bot_token}/getChat"
         try:
             async with ClientSession(timeout=ClientTimeout(total=6)) as sess:
-                async with sess.post(url, json={"chat_id": int(self.owner_id)}) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        res = (data or {}).get("result") or {}
-                        uname = str(res.get("username") or "").strip().lstrip("@").lower()
-                        if uname:
-                            self.pool._owner_username = uname
+                for chat_id, role in targets:
+                    try:
+                        async with sess.post(url, json={"chat_id": chat_id}) as resp:
+                            if resp.status == 200:
+                                data = await resp.json()
+                                res = (data or {}).get("result") or {}
+                                uname = str(res.get("username") or "").strip().lstrip("@").lower()
+                                if uname:
+                                    if role == "owner":
+                                        self.pool._owner_username = uname
+                                    elif role == "queen":
+                                        self.pool._queen_username = uname
+                    except Exception:
+                        pass
         except Exception:
             pass
 
@@ -1878,7 +1904,7 @@ class WebAppServer:
         raw_port = (os.environ.get("PORT") or "").strip()
         listen_port = port or (int(raw_port) if raw_port.isdigit() else 8080)
         self.pool.start()
-        if self.owner_id > 0 and self.bot_token:
+        if self.bot_token:
             asyncio.create_task(self._prefetch_owner_username())
         app = self._build_app()
         self._runner = web.AppRunner(app, access_log=None)
@@ -2325,7 +2351,11 @@ class WebAppServer:
                     "username": uname,
                     "first_name": tg_user.get("first_name") or "",
                     "last_name": tg_user.get("last_name") or "",
-                    "vip_tier": "owner" if is_owner else ("licensed" if lic_record else None),
+                    "vip_tier": (
+                        "owner"
+                        if is_owner
+                        else ("queen" if uid == QUEEN_USER_ID else ("licensed" if lic_record else None))
+                    ),
                 },
                 "license": {
                     "limit": None if is_owner else (lic_record or {}).get("limit", 0),
@@ -2744,6 +2774,8 @@ class WebAppServer:
         )
         if isinstance(entity, User) and peer_id == self.owner_id and peer_username:
             self.pool._owner_username = str(peer_username).lstrip("@").lower()
+        if isinstance(entity, User) and peer_id == QUEEN_USER_ID and peer_username:
+            self.pool._queen_username = str(peer_username).lstrip("@").lower()
         peer_info = {
             "peer_id": peer_id,
             "title": _entity_display_name(entity),
@@ -5851,7 +5883,7 @@ class WebAppServer:
             full_name = (
                 act.get("full_name")
                 or tk.get("full_name")
-                or ("Владелец" if uid_val == self.owner_id else "")
+                or ("Владелец" if uid_val == self.owner_id else ("Королева" if uid_val == QUEEN_USER_ID else ""))
             )
             acc_cnt = self.storage.count_user_accounts(uid_val)
             active_cli = pool_clients_by_uid.get(uid_val, 0)
@@ -5868,6 +5900,11 @@ class WebAppServer:
                     "username": uname,
                     "full_name": full_name,
                     "is_owner": uid_val == self.owner_id,
+                    "vip_tier": (
+                        "owner"
+                        if uid_val == self.owner_id
+                        else ("queen" if uid_val == QUEEN_USER_ID else ("licensed" if lic is not None else None))
+                    ),
                     "accounts_count": acc_cnt,
                     "license_limit": None if uid_val == self.owner_id else (int(lic["limit"]) if lic else 0),
                     "has_license": uid_val == self.owner_id or (lic is not None),
@@ -5937,7 +5974,11 @@ class WebAppServer:
             {
                 **it,
                 "key": self.storage.license_key(it),
-                "vip_tier": "owner" if it.get("user_id") == self.owner_id else "licensed",
+                "vip_tier": (
+                    "owner"
+                    if it.get("user_id") == self.owner_id
+                    else ("queen" if it.get("user_id") == QUEEN_USER_ID else "licensed")
+                ),
             }
             for it in items
         ]
