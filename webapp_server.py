@@ -202,6 +202,33 @@ _DIALOGS_CACHE_TTL_SECONDS = 25.0
 _MESSAGES_CACHE_TTL_SECONDS = 30.0
 _MSG_OBJ_CACHE_PER_PEER = 180
 _MSG_CACHE_PEERS_MAX = 40
+_PROXY_FAIL_COOLDOWN_SECONDS = 25.0
+
+
+class ProxyUnavailableError(RuntimeError):
+    def __init__(self, message: str, detail: str = "", proxy_display: str = "") -> None:
+        super().__init__(message)
+        self.detail = detail or message
+        self.proxy_display = proxy_display
+
+
+def _is_proxy_exception(exc: BaseException, has_proxy: bool = False) -> bool:
+    cur: Optional[BaseException] = exc
+    visited: set[int] = set()
+    while cur is not None and id(cur) not in visited:
+        visited.add(id(cur))
+        if isinstance(cur, ProxyUnavailableError):
+            return True
+        cname = type(cur).__name__.lower()
+        if "proxy" in cname or "socks" in cname:
+            return True
+        msg = str(cur).lower()
+        if any(k in msg for k in ("proxy", "socks", "proxytimeout", "proxyconnection")):
+            return True
+        if has_proxy and isinstance(cur, (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError)):
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
 
 
 def get_webapp_url(account_id: Optional[str] = None) -> Optional[str]:
@@ -787,8 +814,43 @@ class WebAppClientPool:
             tuple[int, str, int, int], asyncio.Future[Optional[tuple[bytes, str, str]]]
         ] = {}
         self._proxy_geo_cache: dict[str, str] = {}
+        self._proxy_fail_cache: dict[tuple[int, str], tuple[float, str, str]] = {}
         self._owner_username: Optional[str] = None
         self._reaper_task: Optional[asyncio.Task[None]] = None
+
+    def get_proxy_error(
+        self, user_id: int, account_id: str, proxy_uri: Optional[str] = None
+    ) -> Optional[str]:
+        key = (int(user_id), str(account_id))
+        rec = self._proxy_fail_cache.get(key)
+        if not rec:
+            return None
+        exp, cached_uri, msg = rec
+        if exp <= time.monotonic() or (proxy_uri is not None and cached_uri != proxy_uri):
+            self._proxy_fail_cache.pop(key, None)
+            return None
+        return msg
+
+    def mark_proxy_error(
+        self, user_id: int, account_id: str, proxy_uri: str, detail: str = ""
+    ) -> str:
+        key = (int(user_id), str(account_id))
+        disp = format_proxy_display(proxy_uri) if proxy_uri else ""
+        clean_detail = str(detail or "").strip()
+        suffix = f" ({clean_detail})" if clean_detail else ""
+        msg = (
+            f"Ваш прокси {disp} завис или недоступен{suffix}. Смените его или отключите."
+            .replace("  ", " ")
+        )
+        self._proxy_fail_cache[key] = (
+            time.monotonic() + _PROXY_FAIL_COOLDOWN_SECONDS,
+            proxy_uri,
+            msg,
+        )
+        return msg
+
+    def clear_proxy_error(self, user_id: int, account_id: str) -> None:
+        self._proxy_fail_cache.pop((int(user_id), str(account_id)), None)
 
     def resolve_vip_tier(
         self,
@@ -843,6 +905,7 @@ class WebAppClientPool:
 
     async def evict(self, user_id: int, account_id: str) -> None:
         key = (int(user_id), str(account_id))
+        self._proxy_fail_cache.pop(key, None)
         async with self._pool_lock:
             entry = self._clients.pop(key, None)
         if entry is not None:
@@ -855,6 +918,7 @@ class WebAppClientPool:
                 self._media_cache_bytes = max(0, self._media_cache_bytes - len(item[1]))
 
     async def evict_all(self) -> None:
+        self._proxy_fail_cache.clear()
         async with self._pool_lock:
             entries = list(self._clients.values())
             self._clients.clear()
@@ -1271,7 +1335,9 @@ class WebAppClientPool:
         except Exception:
             pass
 
-    async def get_entry(self, user_id: int, account_id: str) -> _ManagedClient:
+    async def get_entry(
+        self, user_id: int, account_id: str, force_probe: bool = False
+    ) -> _ManagedClient:
         acc_meta = self.storage.get_account(user_id, account_id)
         if acc_meta is None:
             raise ValueError("Аккаунт не найден.")
@@ -1280,16 +1346,29 @@ class WebAppClientPool:
             raise ValueError("Файл сессии не найден.")
 
         key = (int(user_id), str(account_id))
+        proxy_uri = str(acc_meta.get("proxy") or "").strip()
+        if force_probe:
+            self.clear_proxy_error(user_id, account_id)
+
         async with self._pool_lock:
             existing = self._clients.get(key)
             if existing is not None:
                 if existing.meta.get("proxy") != acc_meta.get("proxy"):
                     self._clients.pop(key, None)
+                    self.clear_proxy_error(user_id, account_id)
                     asyncio.create_task(self._close_entry(existing))
                 else:
                     existing.last_used = time.monotonic()
                     if existing.client.is_connected():
+                        self.clear_proxy_error(user_id, account_id)
                         return existing
+            if proxy_uri and not force_probe:
+                cached_err = self.get_proxy_error(user_id, account_id, proxy_uri)
+                if cached_err:
+                    raise ProxyUnavailableError(
+                        cached_err,
+                        proxy_display=format_proxy_display(proxy_uri),
+                    )
             c_lock = self._connect_locks.get(key)
             if c_lock is None:
                 c_lock = asyncio.Lock()
@@ -1304,7 +1383,26 @@ class WebAppClientPool:
                     and existing.client.is_connected()
                 ):
                     existing.last_used = time.monotonic()
+                    self.clear_proxy_error(user_id, account_id)
                     return existing
+
+            if proxy_uri and not force_probe:
+                cached_err = self.get_proxy_error(user_id, account_id, proxy_uri)
+                if cached_err:
+                    raise ProxyUnavailableError(
+                        cached_err,
+                        proxy_display=format_proxy_display(proxy_uri),
+                    )
+
+            if proxy_uri:
+                ok, p_detail = await check_proxy_connectivity(proxy_uri, timeout=3.5)
+                if not ok:
+                    msg = self.mark_proxy_error(user_id, account_id, proxy_uri, p_detail)
+                    raise ProxyUnavailableError(
+                        msg,
+                        detail=p_detail,
+                        proxy_display=format_proxy_display(proxy_uri),
+                    )
 
             # Читаем auth_key из SQLiteSession под AccountLockManager, затем работаем через StringSession
             disk_lock = self.lock_manager.get_lock(f"{user_id}:{account_id}")
@@ -1331,9 +1429,9 @@ class WebAppClientPool:
                 "app_version": str(params["app_version"]),
                 "lang_code": str(params["lang_code"]),
                 "system_lang_code": str(params["system_lang_code"]),
-                "connection_retries": 2,
-                "request_retries": 2,
-                "timeout": 15,
+                "connection_retries": 1,
+                "request_retries": 1,
+                "timeout": 8,
                 "flood_sleep_threshold": 5,
             }
             if proxy_arg is not None:
@@ -1351,21 +1449,30 @@ class WebAppClientPool:
             self._attach_live_handlers(entry)
 
             try:
-                await asyncio.wait_for(client.connect(), timeout=15)
+                await asyncio.wait_for(client.connect(), timeout=8)
                 # Один RTT вместо пары is_user_authorized() + get_me()
-                me = await asyncio.wait_for(client.get_me(), timeout=10)
+                me = await asyncio.wait_for(client.get_me(), timeout=8)
                 if me is None:
                     raise ValueError("Сессия аккаунта неактивна или разлогинена.")
                 entry.me_id = int(me.id)
                 entry.entities[int(me.id)] = me
+                self.clear_proxy_error(user_id, account_id)
                 owner_id = int(getattr(self.storage, "owner_id", 0) or 0)
                 if owner_id > 0 and int(me.id) == owner_id and getattr(me, "username", None):
                     self._owner_username = str(me.username).lstrip("@").lower()
-            except Exception:
+            except Exception as exc:
                 try:
-                    await asyncio.wait_for(client.disconnect(), timeout=4)
+                    await asyncio.wait_for(client.disconnect(), timeout=2)
                 except Exception:
                     pass
+                if proxy_uri and _is_proxy_exception(exc, has_proxy=True):
+                    detail = str(exc) or type(exc).__name__
+                    msg = self.mark_proxy_error(user_id, account_id, proxy_uri, detail)
+                    raise ProxyUnavailableError(
+                        msg,
+                        detail=detail,
+                        proxy_display=format_proxy_display(proxy_uri),
+                    ) from exc
                 raise
 
             async with self._pool_lock:
@@ -2070,6 +2177,8 @@ class WebAppServer:
                 acc_uid = int(acc_id)
             acc_vip_tier = self.pool.resolve_vip_tier(acc_uid, a.get("username"))
 
+            acc_proxy_err = self.pool.get_proxy_error(user_id, acc_id, p_uri) if p_uri else None
+
             out.append(
                 {
                     "account_id": acc_id,
@@ -2084,6 +2193,8 @@ class WebAppServer:
                     "has_proxy": bool(p_uri),
                     "proxy_country": str(p_geo) if p_geo else None,
                     "proxy_display": format_proxy_display(p_uri) if p_uri else None,
+                    "proxy_status": "error" if acc_proxy_err else ("ok" if p_uri else "direct"),
+                    "proxy_error": acc_proxy_err,
                     "spamblock_status": a.get("spamblock_status") or None,
                     "spamblock_state": a.get("spamblock_state") or classify_spamblock(a.get("spamblock_status")),
                     "spamblock_has": a.get("spamblock_has") if isinstance(a.get("spamblock_has"), bool) else None,
@@ -2097,6 +2208,37 @@ class WebAppServer:
                 }
             )
         return out
+
+    def _rpc_error_response(
+        self,
+        exc: Exception,
+        uid: Optional[int] = None,
+        acc_id: Optional[str] = None,
+    ) -> web.Response:
+        has_proxy = False
+        proxy_display = ""
+        if uid is not None and acc_id:
+            acc_meta = self.storage.get_account(uid, acc_id) or {}
+            p_uri = str(acc_meta.get("proxy") or "").strip()
+            has_proxy = bool(p_uri)
+            if p_uri:
+                proxy_display = format_proxy_display(p_uri)
+        if isinstance(exc, ProxyUnavailableError) or _is_proxy_exception(exc, has_proxy=has_proxy):
+            msg = (
+                str(exc)
+                if isinstance(exc, ProxyUnavailableError)
+                else f"Ваш прокси завис или не отвечает ({exc}). Смените прокси или отключите его."
+            )
+            return web.json_response(
+                {
+                    "ok": False,
+                    "code": "proxy_error",
+                    "error": msg,
+                    "proxy_display": getattr(exc, "proxy_display", "") or proxy_display,
+                },
+                status=502,
+            )
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def handle_health(self, request: web.Request) -> web.Response:
         return web.json_response({"ok": True})
@@ -2240,9 +2382,10 @@ class WebAppServer:
         flt = (request.query.get("filter") or "all").lower()
         q = (request.query.get("q") or "").strip().lower()
         force_refresh = request.query.get("refresh", "0") == "1"
+        force_probe = request.query.get("retry", "0") == "1"
 
         try:
-            entry = await self.pool.get_entry(uid, acc_id)
+            entry = await self.pool.get_entry(uid, acc_id, force_probe=force_probe)
             entry.last_used = time.monotonic()
 
             base_items: list[dict[str, Any]]
@@ -2304,7 +2447,7 @@ class WebAppServer:
                         )
                         self.pool.schedule_prefetch_top_dialogs(entry, top_peer_ids)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         items: list[dict[str, Any]] = []
         for it in base_items:
@@ -2428,7 +2571,7 @@ class WebAppServer:
                 except Exception:
                     pass
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         return web.json_response({"ok": True, "results": results})
 
@@ -2569,7 +2712,7 @@ class WebAppServer:
                     except Exception:
                         pass
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         online, status_text = (False, "")
         if isinstance(entity, User):
@@ -2712,7 +2855,7 @@ class WebAppServer:
         except RPCError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         self.pool.upsert_live_message(entry, peer_id_val, sent, update_dialog=True)
         reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id_val, [sent])
@@ -2799,7 +2942,7 @@ class WebAppServer:
             )
             self.pool.remove_live_messages(entry, peer_id, msg_ids)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response({"ok": True})
 
     async def handle_react(self, request: web.Request) -> web.Response:
@@ -2836,7 +2979,7 @@ class WebAppServer:
             )
             entry.messages_cache.pop(peer_id, None)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response({"ok": True})
 
     async def handle_avatar(self, request: web.Request) -> web.Response:
@@ -2877,12 +3020,20 @@ class WebAppServer:
                 headers={"Cache-Control": f"private, max-age={_AVATAR_TTL_SECONDS}"},
             )
 
+        if self.pool.get_proxy_error(uid, acc_id) is not None:
+            return web.Response(status=204, headers={"Cache-Control": "no-store"})
+
+        live_entry = self.pool._clients.get((uid, acc_id))
+        if live_entry is None or not live_entry.client.is_connected():
+            # Не блокируем HTTP-пул браузера ожиданием подключения прокси ради аватаров
+            return web.Response(status=204, headers={"Cache-Control": "no-store"})
+
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[Optional[bytes]] = loop.create_future()
         self.pool._inflight_avatars[cache_key] = fut
         data: Optional[bytes] = None
         try:
-            entry = await self.pool.get_entry(uid, acc_id)
+            entry = live_entry
             async with entry.avatar_sem:
                 entry.last_used = time.monotonic()
                 entity = await self.pool.resolve_peer_entity(entry, peer_id)
@@ -3048,7 +3199,7 @@ class WebAppServer:
             msg_list = list(msgs)
             reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id, msg_list)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
         ro = entry.read_outbox_cache.get(peer_id, 0)
         serialized = [
             _serialize_message(
@@ -3093,7 +3244,7 @@ class WebAppServer:
             self.pool.upsert_live_message(entry, peer_id, edited, update_dialog=True)
             reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id, [edited])
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
         ro = entry.read_outbox_cache.get(peer_id, 0)
         return web.json_response(
             {
@@ -3142,7 +3293,7 @@ class WebAppServer:
             entry.messages_cache.pop(to_peer_id, None)
             entry.dialogs_cache = None
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response({"ok": True})
 
     async def handle_pin(self, request: web.Request) -> web.Response:
@@ -3175,7 +3326,7 @@ class WebAppServer:
                 )
             entry.messages_cache.pop(peer_id, None)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response({"ok": True})
 
     async def handle_typing(self, request: web.Request) -> web.Response:
@@ -3295,7 +3446,7 @@ class WebAppServer:
                 raise ValueError("Неизвестное действие.")
             entry.dialogs_cache = None
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response({"ok": True})
 
     async def handle_join(self, request: web.Request) -> web.Response:
@@ -3380,7 +3531,7 @@ class WebAppServer:
                 status=429,
             )
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response({"ok": True, "peer": peer_obj})
 
     async def handle_login_code(self, request: web.Request) -> web.Response:
@@ -3400,7 +3551,7 @@ class WebAppServer:
                 timeout=12,
             )
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         for strict_mode in (True, False):
             for msg in msgs:
@@ -3437,7 +3588,7 @@ class WebAppServer:
                 asyncio.wait_for(entry.client(GetFullUserRequest(InputUserSelf())), timeout=10),
             )
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response(
             {
                 "ok": True,
@@ -3502,7 +3653,7 @@ class WebAppServer:
                 status=429,
             )
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         self.storage.update_account_metadata(
             uid,
@@ -3554,7 +3705,7 @@ class WebAppServer:
             for ck in [k for k in self.pool._avatar_cache if k[0] == uid and k[1] == acc_id]:
                 self.pool._avatar_cache.pop(ck, None)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response({"ok": True})
 
     @staticmethod
@@ -3689,7 +3840,7 @@ class WebAppServer:
                 if val is not None:
                     privacy_map[k] = val
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         return web.json_response(
             {
@@ -3844,7 +3995,7 @@ class WebAppServer:
                 status=429,
             )
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
     async def handle_sessions_get(self, request: web.Request) -> web.Response:
         try:
@@ -3862,7 +4013,7 @@ class WebAppServer:
                 entry.client(GetAuthorizationsRequest()), timeout=12
             )
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         items: list[dict[str, Any]] = []
         for a in getattr(res, "authorizations", None) or []:
@@ -3923,7 +4074,7 @@ class WebAppServer:
                 )
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response({"ok": True})
 
     async def handle_account_check(self, request: web.Request) -> web.Response:
@@ -3943,11 +4094,17 @@ class WebAppServer:
         proxy_ok: Optional[bool] = None
         proxy_msg = "Прямое подключение (IP сервера)"
         if proxy_uri:
-            proxy_ok, p_detail = await check_proxy_connectivity(str(proxy_uri))
+            proxy_ok, p_detail = await check_proxy_connectivity(str(proxy_uri), timeout=4.0)
             proxy_msg = f"{format_proxy_display(proxy_uri)} — {p_detail}"
+            if proxy_ok:
+                self.pool.clear_proxy_error(uid, acc_id)
+            else:
+                self.pool.mark_proxy_error(uid, acc_id, str(proxy_uri), p_detail)
 
         spb_status = "⚠️ Не удалось проверить"
         try:
+            if proxy_uri and proxy_ok is False:
+                raise ProxyUnavailableError("Прокси недоступен")
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
@@ -4034,7 +4191,7 @@ class WebAppServer:
                 asyncio.wait_for(entry.client.get_dialogs(limit=180), timeout=20),
             )
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         sess_obj = getattr(entry.client, "session", None)
         dc_id = getattr(sess_obj, "dc_id", None)
@@ -4214,7 +4371,7 @@ class WebAppServer:
                     except Exception:
                         pass
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         self.storage.update_account_metadata(
             uid, acc_id, {"last_warmup_ts": int(time.time())}
@@ -4308,7 +4465,7 @@ class WebAppServer:
                     except Exception:
                         failed += 1
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         return web.json_response(
             {
@@ -4372,7 +4529,7 @@ class WebAppServer:
                 except Exception:
                     pass
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         return web.json_response(
             {"ok": True, "total": len(seen_ids), "deleted": deleted, "failed": failed}
@@ -4484,8 +4641,13 @@ class WebAppServer:
         if action == "test":
             cur = acc_meta.get("proxy")
             if not cur:
+                self.pool.clear_proxy_error(uid, acc_id)
                 return web.json_response({"ok": True, "alive": True, "detail": "Прокси не привязан (прямой IP сервера)."})
-            alive, detail = await check_proxy_connectivity(str(cur))
+            alive, detail = await check_proxy_connectivity(str(cur), timeout=4.5)
+            if alive:
+                self.pool.clear_proxy_error(uid, acc_id)
+            else:
+                self.pool.mark_proxy_error(uid, acc_id, str(cur), detail)
             return web.json_response({"ok": True, "alive": alive, "detail": detail})
 
         if action == "unlink":
@@ -4595,7 +4757,7 @@ class WebAppServer:
                     asyncio.wait_for(entry.client.get_dialogs(limit=250), timeout=20),
                 )
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
         is_premium = bool(getattr(me, "premium", False))
         bio = str(getattr(getattr(full_u, "full_user", None), "about", "") or "")
@@ -4784,7 +4946,7 @@ class WebAppServer:
         except FloodWaitError as exc:
             return web.json_response({"ok": False, "error": f"Ограничение Telegram (FloodWait {exc.seconds} сек.)."}, status=429)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
     async def handle_account_export(self, request: web.Request) -> web.Response:
         try:
@@ -4835,7 +4997,7 @@ class WebAppServer:
                         asyncio.wait_for(entry.client(GetContactsRequest(hash=0)), timeout=15),
                     )
             except Exception as exc:
-                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+                return self._rpc_error_response(exc, uid, acc_id)
 
             contact_users = list(getattr(contacts_res, "users", []) or [])
             dlg_csv = io.StringIO()
@@ -5132,7 +5294,7 @@ class WebAppServer:
             entry.last_used = time.monotonic()
             pwd = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response(
             {
                 "ok": True,
@@ -5213,7 +5375,7 @@ class WebAppServer:
                 return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
     async def handle_email_get(self, request: web.Request) -> web.Response:
         return await self.handle_password_get(request)
@@ -5313,7 +5475,7 @@ class WebAppServer:
                 return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return self._rpc_error_response(exc, uid, acc_id)
 
     # ==========================================================================
     # НАСТРОЙКИ ПОЛЬЗОВАТЕЛЯ И ПОДДЕРЖКА
@@ -6411,8 +6573,23 @@ class WebAppServer:
                         await ws.send_str("pong")
                 elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
                     break
-        except Exception:
-            pass
+        except Exception as exc:
+            acc_meta = self.storage.get_account(uid, acc_id) or {}
+            has_proxy = bool(str(acc_meta.get("proxy") or "").strip())
+            if isinstance(exc, ProxyUnavailableError) or _is_proxy_exception(exc, has_proxy=has_proxy):
+                try:
+                    await ws.send_json(
+                        {
+                            "type": "proxy_error",
+                            "account_id": acc_id,
+                            "error": str(exc)
+                            if isinstance(exc, ProxyUnavailableError)
+                            else f"Ваш прокси завис или недоступен ({exc}). Смените его или отключите.",
+                        }
+                    )
+                    await ws.close(code=4002, message=b"proxy_error")
+                except Exception:
+                    pass
         finally:
             if entry is not None:
                 entry.websockets.discard(ws)

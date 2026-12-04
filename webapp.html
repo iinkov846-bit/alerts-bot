@@ -223,6 +223,13 @@
     }
     .proxy-capsule:active { transform: scale(0.99); }
     .proxy-capsule.has-proxy { border-color: rgba(56, 189, 248, 0.36); }
+    .proxy-capsule.proxy-broken {
+      border-color: rgba(251, 113, 133, 0.72);
+      background: linear-gradient(180deg, rgba(244, 63, 94, 0.18), rgba(20, 8, 12, 0.92));
+      box-shadow: inset 0 1px 0 rgba(254, 205, 211, 0.2), 0 0 16px rgba(244, 63, 94, 0.22);
+    }
+    .proxy-capsule.proxy-broken .proxy-globe { color: #fb7185; }
+    .proxy-capsule.proxy-broken .proxy-capsule-txt { color: #fecdd3; font-weight: 600; }
     .proxy-globe { color: var(--accent); flex-shrink: 0; display: inline-flex; }
     .proxy-capsule-txt {
       flex: 1;
@@ -233,6 +240,75 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+
+    /* Proxy Hang / Error Alert Card */
+    .proxy-alert-card {
+      margin: 6px 4px 10px;
+      padding: 12px 13px;
+      border-radius: 16px;
+      background: linear-gradient(160deg, rgba(244, 63, 94, 0.17), rgba(18, 10, 14, 0.94));
+      border: 1px solid rgba(251, 113, 133, 0.56);
+      box-shadow: inset 0 1px 0 rgba(254, 205, 211, 0.16), 0 10px 24px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .proxy-alert-card.compact {
+      margin: 0 0 12px;
+    }
+    .proxy-alert-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .proxy-alert-badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: rgba(244, 63, 94, 0.26);
+      border: 1px solid rgba(251, 113, 133, 0.55);
+      color: #fecdd3;
+      flex-shrink: 0;
+    }
+    .proxy-alert-title {
+      font-size: 12.5px;
+      font-weight: 650;
+      color: #ffe4e6;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .proxy-alert-desc {
+      font-size: 12px;
+      line-height: 1.42;
+      color: #cbd5e1;
+      word-break: break-word;
+    }
+    .proxy-alert-actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .proxy-alert-actions .btn-glass {
+      padding: 8px 10px;
+      font-size: 12px;
+      border-radius: 11px;
+    }
+    .proxy-err-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      background: rgba(244, 63, 94, 0.22);
+      border: 1px solid rgba(251, 113, 133, 0.52);
+      color: #fda4af;
+      flex-shrink: 0;
     }
     .acc-pill-btn {
       height: 38px;
@@ -2055,6 +2131,9 @@
         dialogsCache: new Map(),
         chatCache: new Map(),
         noAvatarSet: new Set(),
+        connectedAccounts: new Set(),
+        proxyErrors: new Map(),
+        accAbortController: null,
         activePeerId: null,
         activePeerInfo: null,
         messages: [],
@@ -2194,7 +2273,7 @@
         return (parts[0][0] + parts[1][0]).toUpperCase();
       }
 
-      function renderAvatar(node, peerId, title, isSelf, online) {
+      function renderAvatar(node, peerId, title, isSelf, online, avatarAccountId) {
         node.textContent = "";
         node.style.background = isSelf ? "linear-gradient(135deg,#0ea5e9,#1d4ed8)" : hashColor(peerId);
         if (isSelf) {
@@ -2203,20 +2282,33 @@
           const span = document.createElement("span");
           span.textContent = initials(title);
           node.appendChild(span);
-          const noKey = state.activeAccountId + ":" + peerId;
-          if (state.activeAccountId && state.token && peerId && !state.noAvatarSet.has(noKey)) {
+          const targetAccId = avatarAccountId || state.activeAccountId;
+          const noKey = targetAccId + ":" + peerId;
+          if (
+            targetAccId &&
+            state.token &&
+            peerId &&
+            !state.noAvatarSet.has(noKey) &&
+            state.connectedAccounts.has(targetAccId) &&
+            !state.proxyErrors.has(targetAccId)
+          ) {
             const img = document.createElement("img");
             img.loading = "lazy";
             img.alt = "";
             img.src =
-              "/api/accounts/" + encodeURIComponent(state.activeAccountId) +
+              "/api/accounts/" + encodeURIComponent(targetAccId) +
               "/avatar?peer_id=" + encodeURIComponent(peerId) +
               "&token=" + encodeURIComponent(state.token);
             img.onload = () => {
               if (img.naturalWidth > 0) span.style.display = "none";
               else { state.noAvatarSet.add(noKey); img.remove(); }
             };
-            img.onerror = () => { state.noAvatarSet.add(noKey); img.remove(); };
+            img.onerror = () => {
+              if (state.connectedAccounts.has(targetAccId) && !state.proxyErrors.has(targetAccId)) {
+                state.noAvatarSet.add(noKey);
+              }
+              img.remove();
+            };
             node.appendChild(img);
           }
         }
@@ -2268,9 +2360,182 @@
 
       function formatVpnCountryLabel(acc) {
         if (!acc) return "Нет активного аккаунта";
+        if (state.proxyErrors.has(acc.account_id) || acc.proxy_status === "error") {
+          return "⚠️ Прокси завис • Сменить";
+        }
         if (acc.proxy_country) return "VPN: " + acc.proxy_country;
         if (acc.has_proxy) return "🌐 VPN подключён";
         return "Без VPN (IP сервера)";
+      }
+
+      function syncProxyStatesFromAccounts(accounts) {
+        if (!Array.isArray(accounts)) return;
+        for (const a of accounts) {
+          if (!a || !a.account_id) continue;
+          if (a.proxy_status === "error" && a.proxy_error) {
+            state.proxyErrors.set(a.account_id, { message: a.proxy_error, ts: Date.now() });
+            state.connectedAccounts.delete(a.account_id);
+          } else if (a.proxy_status !== "error" && !a.has_proxy) {
+            state.proxyErrors.delete(a.account_id);
+          }
+        }
+      }
+
+      function markAccountProxyError(accId, message) {
+        if (!accId) return;
+        const cleanMsg = String(message || "Ваш прокси завис или недоступен. Смените его или отключите.");
+        state.proxyErrors.set(accId, { message: cleanMsg, ts: Date.now() });
+        state.connectedAccounts.delete(accId);
+        if (accId === state.activeAccountId) {
+          clearTimeout(state.wsReconnectTimer);
+          state.wsReconnectTimer = null;
+          renderHeaderAndCapsules();
+          if (el("accModal").classList.contains("visible")) renderAccountModal();
+          if (state.mainTab === "account" && state.accountSub === "hub") renderAccountTab();
+        }
+      }
+
+      function clearAccountProxyError(accId) {
+        if (!accId) return;
+        if (state.proxyErrors.has(accId)) {
+          state.proxyErrors.delete(accId);
+          if (accId === state.activeAccountId) {
+            renderHeaderAndCapsules();
+            if (el("accModal").classList.contains("visible")) renderAccountModal();
+          }
+        }
+      }
+
+      function buildProxyAlertCard(accId, errMsg, opts) {
+        const compact = !!(opts && opts.compact);
+        const acc = state.accounts.find((a) => a.account_id === accId);
+        const accName = acc ? (((acc.first_name || "") + " " + (acc.last_name || "")).trim() || ("ID " + accId)) : ("ID " + accId);
+        const card = document.createElement("div");
+        card.className = "proxy-alert-card" + (compact ? " compact" : "");
+
+        const head = document.createElement("div");
+        head.className = "proxy-alert-head";
+        const badge = document.createElement("span");
+        badge.className = "proxy-alert-badge";
+        badge.textContent = "⚠️ Прокси завис";
+        const title = document.createElement("span");
+        title.className = "proxy-alert-title";
+        title.textContent = accName + (acc && acc.proxy_display ? (" • " + acc.proxy_display) : "");
+        head.appendChild(badge);
+        head.appendChild(title);
+
+        const desc = document.createElement("div");
+        desc.className = "proxy-alert-desc";
+        desc.textContent = errMsg || "Ваш прокси завис или не отвечает. Смените или отключите прокси, либо переключитесь на другой аккаунт — MiniApp продолжает работать.";
+
+        const actions = document.createElement("div");
+        actions.className = "proxy-alert-actions";
+
+        const makeActBtn = (label, cls, handler) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn-glass sm" + (cls ? (" " + cls) : "");
+          b.textContent = label;
+          b.addEventListener("click", handler);
+          return b;
+        };
+
+        const replaceBtn = makeActBtn("🔄 Заменить на живой", "primary", async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          btn.textContent = "Ищу живой...";
+          try {
+            await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/proxy", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "replace" }),
+              timeoutMs: 32000,
+            });
+            clearAccountProxyError(accId);
+            showToast("Прокси заменён на рабочий!");
+            await refreshAccountsList();
+            if (state.activeAccountId === accId) connectWs();
+          } catch (e) {
+            showToast(e.message || "Не удалось заменить прокси");
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "🔄 Заменить на живой";
+          }
+        });
+
+        const cfgBtn = makeActBtn("⚙️ Сменить прокси", "", () => {
+          state.accountSub = "proxy";
+          switchMainTab("account");
+        });
+
+        const switchBtn = makeActBtn("👤 Другой аккаунт", "", () => {
+          renderAccountModal();
+          el("accModal").classList.add("visible");
+          updateBackButton();
+        });
+
+        const unlinkBtn = makeActBtn("🔌 Отключить прокси", "danger", () => {
+          openConfirm("Отключить прокси у этого аккаунта (прямое подключение)?", "Отключить", async () => {
+            try {
+              await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/proxy", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "unlink" }),
+              });
+              clearAccountProxyError(accId);
+              showToast("Прокси отключён");
+              await refreshAccountsList();
+              if (state.activeAccountId === accId) connectWs();
+            } catch (e) {
+              showToast(e.message);
+            }
+          });
+        });
+
+        const retryBtn = makeActBtn("↻ Повторить", "", async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          clearAccountProxyError(accId);
+          try {
+            if (state.mainTab === "chats") {
+              await loadDialogs(true, true);
+              if (state.activePeerInfo) await openChat(state.activePeerInfo, true);
+            } else if (state.mainTab === "account") {
+              renderAccountTab();
+            }
+            connectWs();
+          } finally {
+            btn.disabled = false;
+          }
+        });
+
+        actions.appendChild(replaceBtn);
+        actions.appendChild(cfgBtn);
+        actions.appendChild(switchBtn);
+        actions.appendChild(unlinkBtn);
+        actions.appendChild(retryBtn);
+
+        card.appendChild(head);
+        card.appendChild(desc);
+        card.appendChild(actions);
+        return card;
+      }
+
+      function renderProxyOrErrorNote(container, accId, err, fallbackMsg) {
+        if (err && (err.isAbort || err.name === "AbortError")) return;
+        if (err && err.isProxyError) {
+          markAccountProxyError(accId, err.message);
+        }
+        container.textContent = "";
+        if ((err && err.isProxyError) || state.proxyErrors.has(accId)) {
+          const eObj = state.proxyErrors.get(accId);
+          container.appendChild(buildProxyAlertCard(accId, (err && err.message) || (eObj && eObj.message) || fallbackMsg));
+        } else {
+          const note = document.createElement("div");
+          note.className = "status-note";
+          note.textContent = (err && err.message) || fallbackMsg || "Ошибка загрузки";
+          container.appendChild(note);
+        }
       }
 
       const PHONE_PREFIX_FLAGS = [
@@ -2719,13 +2984,70 @@
         if (state.token) headers["Authorization"] = "Bearer " + state.token;
         else if (tg && tg.initData) headers["X-Telegram-Init-Data"] = tg.initData;
         opts.headers = headers;
-        const resp = await fetch(path, opts);
+
+        const timeoutMs = typeof opts.timeoutMs === "number" ? opts.timeoutMs : 22000;
+        const extSignal = opts.signal;
+        delete opts.timeoutMs;
+
+        const ctrl = new AbortController();
+        let timedOut = false;
+        const onExtAbort = () => { try { ctrl.abort(); } catch (_) {} };
+        if (extSignal) {
+          if (extSignal.aborted) {
+            const ae = new Error("Запрос отменён");
+            ae.name = "AbortError";
+            ae.isAbort = true;
+            throw ae;
+          }
+          extSignal.addEventListener("abort", onExtAbort, { once: true });
+        }
+        opts.signal = ctrl.signal;
+        const timer = timeoutMs > 0
+          ? setTimeout(() => {
+              timedOut = true;
+              try { ctrl.abort(); } catch (_) {}
+            }, timeoutMs)
+          : null;
+
+        let resp;
+        try {
+          resp = await fetch(path, opts);
+        } catch (fetchErr) {
+          if (timedOut) {
+            const te = new Error("Сервер или прокси не отвечает (таймаут ожидания).");
+            te.isTimeout = true;
+            te.isProxyError = /\/api\/accounts\/[^/]+\//.test(path);
+            throw te;
+          }
+          if (fetchErr && fetchErr.name === "AbortError") {
+            fetchErr.isAbort = true;
+          }
+          throw fetchErr;
+        } finally {
+          if (timer) clearTimeout(timer);
+          if (extSignal) extSignal.removeEventListener("abort", onExtAbort);
+        }
+
         let data = null;
         try { data = await resp.json(); } catch (_) {}
         if (!resp.ok || (data && data.ok === false)) {
           const msg = (data && data.error) || "Ошибка (" + resp.status + ")";
           if (resp.status === 401) showGate("Доступ ограничен", msg);
-          throw new Error(msg);
+          const err = new Error(msg);
+          err.status = resp.status;
+          err.code = (data && data.code) || "";
+          err.isProxyError = err.code === "proxy_error";
+          err.proxyDisplay = (data && data.proxy_display) || "";
+          if (err.isProxyError) {
+            const m = String(path || "").match(/^\/api\/accounts\/([^/?#]+)\//);
+            if (m && m[1] !== "add") {
+              const targetId = decodeURIComponent(m[1]);
+              if (state.accounts.some((a) => a.account_id === targetId)) {
+                markAccountProxyError(targetId, msg);
+              }
+            }
+          }
+          throw err;
         }
         return data;
       }
@@ -2867,8 +3189,10 @@
         });
 
         const capBtn = el("proxyCapsuleBtn");
+        const isProxyErr = !!(state.proxyErrors.has(acc.account_id) || acc.proxy_status === "error");
         el("proxyCapsuleText").textContent = formatVpnCountryLabel(acc);
-        capBtn.classList.toggle("has-proxy", !!acc.has_proxy);
+        capBtn.classList.toggle("has-proxy", !!acc.has_proxy && !isProxyErr);
+        capBtn.classList.toggle("proxy-broken", isProxyErr);
 
         const otherUnread = state.accounts
           .filter((a) => a.account_id !== state.activeAccountId)
@@ -3039,12 +3363,13 @@
         host.appendChild(card);
       }
 
-      async function refreshAccountsList() {
+      async function refreshAccountsList(opts) {
         const btn = el("globalRefreshBtn");
         btn.classList.add("spinning");
         try {
           const res = await apiFetch("/api/accounts");
           state.accounts = res.accounts || [];
+          syncProxyStatesFromAccounts(state.accounts);
           syncAccountBadgesWithServer(state.accounts);
           if (Array.isArray(res.tag_presets)) syncTagPresetsWithServer(res.tag_presets);
           if (res.license) state.license = res.license;
@@ -3053,11 +3378,13 @@
           renderAnnouncementBanner();
           renderBottomDock();
           if (el("accModal").classList.contains("visible")) renderAccountModal();
-          if (state.mainTab === "chats") await loadDialogs(true);
-          else if (state.mainTab === "account") renderAccountTab();
-          else if (state.mainTab === "admin" && state.isOwner === true) await renderAdminTab();
+          if (!(opts && opts.skipDialogs)) {
+            if (state.mainTab === "chats") await loadDialogs(true);
+            else if (state.mainTab === "account") renderAccountTab();
+            else if (state.mainTab === "admin" && state.isOwner === true) await renderAdminTab();
+          }
         } catch (err) {
-          showToast(err.message);
+          if (!(err && (err.isAbort || err.name === "AbortError"))) showToast(err.message);
         } finally {
           btn.classList.remove("spinning");
         }
@@ -3094,6 +3421,7 @@
         for (const acc of state.accounts) {
           const selected = acc.account_id === state.activeAccountId;
           const accVip = getVipTierFromObj(acc);
+          const hasProxyErr = !!(state.proxyErrors.has(acc.account_id) || acc.proxy_status === "error");
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "lg-card" + (selected ? " selected" : "");
@@ -3106,7 +3434,7 @@
           const av = document.createElement("div");
           av.className = "avatar md";
           const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
-          renderAvatar(av, acc.account_id, full, false, acc.session_active);
+          renderAvatar(av, acc.account_id, full, false, acc.session_active, acc.account_id);
           applyVipAvatarRing(av, accVip);
 
           const body = document.createElement("div");
@@ -3120,6 +3448,12 @@
 
           const badges = document.createElement("div");
           badges.className = "lg-card-badges";
+          if (hasProxyErr) {
+            const pe = document.createElement("span");
+            pe.className = "proxy-err-pill";
+            pe.textContent = "⚠️ прокси завис";
+            badges.appendChild(pe);
+          }
           const tagChip = buildTagChip(acc.tag_label, acc.tag_color);
           if (tagChip) badges.appendChild(tagChip);
           if (selected) {
@@ -3141,7 +3475,7 @@
           const phoneWithFlag = formatPhoneWithFlag(acc);
           if (phoneWithFlag) subParts.push({ txt: phoneWithFlag, vip: "" });
           if (acc.username) subParts.push({ txt: "@" + acc.username, vip: accVip });
-          subParts.push({ txt: acc.proxy_country ? acc.proxy_country : (acc.has_proxy ? "🌐 VPN" : "Без VPN"), vip: "" });
+          subParts.push({ txt: hasProxyErr ? "⚠️ прокси не отвечает" : (acc.proxy_country ? acc.proxy_country : (acc.has_proxy ? "🌐 VPN" : "Без VPN")), vip: "" });
           if (!acc.session_active) subParts.push({ txt: "неактивен", vip: "" });
           subParts.push({ txt: getSpamblockDotEmoji(acc), vip: "" });
           subParts.forEach((sp, idx) => {
@@ -3294,6 +3628,11 @@
           container.appendChild(acts);
           return;
         }
+        const proxyErrObj = state.proxyErrors.get(state.activeAccountId);
+        if (proxyErrObj) {
+          container.appendChild(buildProxyAlertCard(state.activeAccountId, proxyErrObj.message));
+        }
+
         const qRaw = state.searchQuery.trim();
         const q = qRaw.toLowerCase();
         if (qRaw && (qRaw.includes("t.me/") || qRaw.startsWith("@") || qRaw.startsWith("+"))) {
@@ -3314,6 +3653,7 @@
         });
 
         if (!filtered.length && !state.searchResults.length) {
+          if (proxyErrObj) return;
           const note = document.createElement("div");
           note.className = "status-note";
           note.textContent = q ? "Ничего не найдено." : (state.filter === "archive" ? "Архив пуст." : "Диалогов пока нет.");
@@ -3337,10 +3677,11 @@
         }
       }
 
-      async function loadDialogs(forceRefresh) {
+      async function loadDialogs(forceRefresh, retryProxy) {
         if (!state.activeAccountId) return;
         const accSnap = state.activeAccountId;
         const fltSnap = state.filter;
+        const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
         const cKey = accSnap + ":" + fltSnap;
         const cached = state.dialogsCache.get(cKey);
         const container = el("dialogList");
@@ -3353,18 +3694,26 @@
           renderDialogs();
         } else if (!state.dialogs.length) {
           container.textContent = "";
-          const note = document.createElement("div");
-          note.className = "status-note";
-          note.textContent = "Загрузка чатов...";
-          container.appendChild(note);
+          if (state.proxyErrors.has(accSnap) && !retryProxy) {
+            container.appendChild(buildProxyAlertCard(accSnap, state.proxyErrors.get(accSnap).message));
+          } else {
+            const note = document.createElement("div");
+            note.className = "status-note";
+            note.textContent = "Загрузка чатов...";
+            container.appendChild(note);
+          }
         }
 
         try {
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(accSnap) +
             "/dialogs?limit=60&filter=" + encodeURIComponent(fltSnap) +
-            (forceRefresh ? "&refresh=1" : "")
+            (forceRefresh ? "&refresh=1" : "") +
+            (retryProxy ? "&retry=1" : ""),
+            { signal: accSignal }
           );
+          state.connectedAccounts.add(accSnap);
+          clearAccountProxyError(accSnap);
           state.dialogsCache.set(cKey, {
             dialogs: res.dialogs || [],
             me_id: res.me_id || null,
@@ -3380,12 +3729,19 @@
           const activeAcc = state.accounts.find((a) => a.account_id === accSnap);
           if (activeAcc && typeof res.unread_total === "number") {
             activeAcc.unread_total = res.unread_total;
-            renderHeaderAndCapsules();
-            renderBottomDock();
           }
+          renderHeaderAndCapsules();
+          renderBottomDock();
           renderDialogs();
           prefetchTopChats(accSnap);
         } catch (err) {
+          if (err && (err.isAbort || err.name === "AbortError")) return;
+          if (state.activeAccountId !== accSnap || state.filter !== fltSnap) return;
+          if (err && err.isProxyError) {
+            markAccountProxyError(accSnap, err.message);
+            renderDialogs();
+            return;
+          }
           if (!cached) {
             container.textContent = "";
             const note = document.createElement("div");
@@ -3397,19 +3753,21 @@
       }
 
       async function prefetchTopChats(accSnap) {
-        if (!accSnap || state.activeAccountId !== accSnap) return;
+        if (!accSnap || state.activeAccountId !== accSnap || state.proxyErrors.has(accSnap)) return;
+        const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
         const candidates = (state.allDialogsCache.length ? state.allDialogsCache : state.dialogs)
           .filter((d) => !d.archived)
           .slice(0, 3);
         for (const d of candidates) {
-          if (state.activeAccountId !== accSnap) return;
+          if (state.activeAccountId !== accSnap || state.proxyErrors.has(accSnap)) return;
           const cKey = accSnap + ":" + d.peer_id;
           const existing = state.chatCache.get(cKey);
           if (existing && (Date.now() - existing.ts) < 25000) continue;
           try {
             const res = await apiFetch(
               "/api/accounts/" + encodeURIComponent(accSnap) +
-              "/messages?peer_id=" + encodeURIComponent(d.peer_id) + "&limit=30&info=0"
+              "/messages?peer_id=" + encodeURIComponent(d.peer_id) + "&limit=30&info=0",
+              { signal: accSignal }
             );
             state.chatCache.set(cKey, {
               peer: res.peer || d,
@@ -3417,7 +3775,9 @@
               has_more: !!res.has_more,
               ts: Date.now(),
             });
-          } catch (_) {}
+          } catch (e) {
+            if (e && (e.isAbort || e.name === "AbortError" || e.isProxyError)) return;
+          }
           await new Promise((r) => setTimeout(r, 120));
         }
       }
@@ -3428,16 +3788,25 @@
           renderDialogs();
           return;
         }
+        const accSnap = state.activeAccountId;
+        const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
         try {
           const res = await apiFetch(
-            "/api/accounts/" + encodeURIComponent(state.activeAccountId) +
-            "/search?q=" + encodeURIComponent(q.trim())
+            "/api/accounts/" + encodeURIComponent(accSnap) +
+            "/search?q=" + encodeURIComponent(q.trim()),
+            { signal: accSignal }
           );
-          if (state.searchQuery.trim() === q.trim()) {
+          if (state.activeAccountId === accSnap && state.searchQuery.trim() === q.trim()) {
             state.searchResults = res.results || [];
             renderDialogs();
           }
-        } catch (_) {}
+        } catch (err) {
+          if (err && (err.isAbort || err.name === "AbortError")) return;
+          if (err && err.isProxyError && state.activeAccountId === accSnap) {
+            markAccountProxyError(accSnap, err.message);
+            renderDialogs();
+          }
+        }
       }
 
       async function joinLinkAndOpen(link) {
@@ -3887,12 +4256,16 @@
           updateScrollBottomBtn();
         }
 
+        const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
         try {
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(accSnap) +
             "/messages?peer_id=" + encodeURIComponent(peer.peer_id) + "&limit=30&info=1" +
-            (forceReload ? "&refresh=1" : "")
+            (forceReload ? "&refresh=1" : ""),
+            { signal: accSignal }
           );
+          state.connectedAccounts.add(accSnap);
+          clearAccountProxyError(accSnap);
           state.chatCache.set(cKey, {
             peer: res.peer || peer,
             messages: res.messages || [],
@@ -3914,7 +4287,19 @@
           renderMessages(!!cached && !forceReload);
           if (state.messages.length) markRead(peer.peer_id, state.messages[state.messages.length - 1].id);
         } catch (err) {
-          if (!cached && reqSeq === state.chatOpenSeq) {
+          if (err && (err.isAbort || err.name === "AbortError")) return;
+          if (reqSeq !== state.chatOpenSeq || state.activeAccountId !== accSnap || state.activePeerId !== peer.peer_id) return;
+          if (err && err.isProxyError) {
+            markAccountProxyError(accSnap, err.message);
+            if (!cached) {
+              box.textContent = "";
+              box.appendChild(buildProxyAlertCard(accSnap, err.message));
+            } else {
+              showToast("Прокси завис: показан кэш чата");
+            }
+            return;
+          }
+          if (!cached) {
             box.textContent = "";
             const note = document.createElement("div");
             note.className = "status-note";
@@ -3928,6 +4313,7 @@
         if (!state.activePeerId || !state.messages.length || state.loadingMore) return;
         const accSnap = state.activeAccountId;
         const peerSnap = state.activePeerId;
+        const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
         state.loadingMore = true;
         renderMessages(true);
         const oldestId = state.messages[0].id;
@@ -3935,7 +4321,8 @@
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(accSnap) +
             "/messages?peer_id=" + encodeURIComponent(peerSnap) +
-            "&limit=35&offset_id=" + encodeURIComponent(oldestId)
+            "&limit=35&offset_id=" + encodeURIComponent(oldestId),
+            { signal: accSignal }
           );
           if (state.activeAccountId !== accSnap || state.activePeerId !== peerSnap) return;
           const older = res.messages || [];
@@ -3951,6 +4338,8 @@
             }
           }
         } catch (err) {
+          if (err && (err.isAbort || err.name === "AbortError")) return;
+          if (err && err.isProxyError) markAccountProxyError(accSnap, err.message);
           showToast(err.message);
         } finally {
           state.loadingMore = false;
@@ -4534,7 +4923,7 @@
 
       function connectWs() {
         closeWs();
-        if (!state.activeAccountId || !state.token) return;
+        if (!state.activeAccountId || !state.token || state.proxyErrors.has(state.activeAccountId)) return;
         const accSnapshot = state.activeAccountId;
         const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
         const url =
@@ -4564,6 +4953,18 @@
             return;
           }
           if (!data || data.account_id !== state.activeAccountId) return;
+          if (data.type === "ready") {
+            state.connectedAccounts.add(accSnapshot);
+            clearAccountProxyError(accSnapshot);
+            renderHeaderAndCapsules();
+            return;
+          }
+          if (data.type === "proxy_error") {
+            markAccountProxyError(accSnapshot, data.error);
+            if (state.mainTab === "chats") renderDialogs();
+            closeWs();
+            return;
+          }
           if (data.type === "new_message" && data.message) {
             appendOrUpdateMessage(data.peer_id, data.message, true);
           } else if (data.type === "edit_message" && data.message) {
@@ -4602,14 +5003,20 @@
 
         ws.onclose = () => {
           clearInterval(state.wsPingTimer);
-          if (state.activeAccountId === accSnapshot && state.token) {
-            state.wsReconnectTimer = setTimeout(connectWs, 3500);
+          if (state.ws === ws) state.ws = null;
+          if (state.activeAccountId === accSnapshot && state.token && !state.proxyErrors.has(accSnapshot)) {
+            state.wsReconnectTimer = setTimeout(connectWs, 4500);
           }
         };
       }
 
       function selectAccount(accountId) {
         if (!accountId) return;
+        if (state.accAbortController) {
+          try { state.accAbortController.abort(); } catch (_) {}
+        }
+        state.accAbortController = new AbortController();
+        closeWs();
         state.activeAccountId = accountId;
         state.activePeerId = null;
         state.activePeerInfo = null;
@@ -4630,7 +5037,7 @@
         renderBottomDock();
         loadDialogs();
         if (state.mainTab === "account") renderAccountTab();
-        connectWs();
+        if (!state.proxyErrors.has(accountId)) connectWs();
       }
 
       // ===== ACCOUNT CONTROL HUB (CLEANED TO REQUESTED FEATURES ONLY) =====
@@ -5103,6 +5510,13 @@
           });
           root.appendChild(headCard);
 
+          const hubProxyErr = state.proxyErrors.get(accId);
+          if (hubProxyErr || acc.proxy_status === "error") {
+            root.appendChild(
+              buildProxyAlertCard(accId, (hubProxyErr && hubProxyErr.message) || acc.proxy_error, { compact: true })
+            );
+          }
+
           const sec0 = document.createElement("div");
           sec0.className = "lg-section-title";
           sec0.textContent = "Подключение и поддержка";
@@ -5214,6 +5628,7 @@
         panel.style.flexDirection = "column";
         panel.style.gap = "10px";
         root.appendChild(panel);
+        const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
 
         if (state.accountSub === "support") {
           stopSupportPolling();
@@ -5755,7 +6170,8 @@
           const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Загружаю профиль...";
           panel.appendChild(note);
           try {
-            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile");
+            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile", { signal: accSignal });
+            if (state.activeAccountId !== accId || state.accountSub !== "profile") return;
             panel.textContent = "";
             const p = res.profile;
             const mkField = (lblTxt, val, maxLen) => {
@@ -5804,7 +6220,7 @@
               } catch (err) { showToast(err.message); }
             });
             panel.appendChild(avaInp); panel.appendChild(avaBtn);
-          } catch (err) { panel.textContent = err.message; }
+          } catch (err) { renderProxyOrErrorNote(panel, accId, err, "Не удалось загрузить профиль"); }
           return;
         }
 
@@ -5812,7 +6228,8 @@
           const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Читаю все настройки приватности Telegram...";
           panel.appendChild(note);
           try {
-            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/privacy");
+            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/privacy", { signal: accSignal });
+            if (state.activeAccountId !== accId || state.accountSub !== "privacy") return;
             panel.textContent = "";
             const priv = res.privacy || {};
             const globalPriv = res.global_privacy || {};
@@ -6035,7 +6452,7 @@
               card.appendChild(pills);
               panel.appendChild(card);
             }
-          } catch (err) { panel.textContent = err.message; }
+          } catch (err) { renderProxyOrErrorNote(panel, accId, err, "Не удалось загрузить приватность"); }
           return;
         }
 
@@ -6043,7 +6460,8 @@
           const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Проверяю статус пароля 2FA...";
           panel.appendChild(note);
           try {
-            const st = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/password");
+            const st = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/password", { signal: accSignal });
+            if (state.activeAccountId !== accId || state.accountSub !== "password") return;
             panel.textContent = "";
 
             const stRow = document.createElement("div"); stRow.className = "info-row";
@@ -6139,7 +6557,7 @@
               }));
               panel.appendChild(delBtn);
             }
-          } catch (err) { panel.textContent = err.message; }
+          } catch (err) { renderProxyOrErrorNote(panel, accId, err, "Не удалось проверить пароль 2FA"); }
           return;
         }
 
@@ -6147,7 +6565,8 @@
           const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Проверяю статус почты...";
           panel.appendChild(note);
           try {
-            const st = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email");
+            const st = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", { signal: accSignal });
+            if (state.activeAccountId !== accId || state.accountSub !== "email") return;
             panel.textContent = "";
 
             const stRow = document.createElement("div"); stRow.className = "info-row";
@@ -6276,7 +6695,7 @@
               finally { sendEmBtn.disabled = false; }
             });
             panel.appendChild(sendEmBtn);
-          } catch (err) { panel.textContent = err.message; }
+          } catch (err) { renderProxyOrErrorNote(panel, accId, err, "Не удалось проверить почту"); }
           return;
         }
 
@@ -6284,7 +6703,8 @@
           const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Загружаю активные сессии...";
           panel.appendChild(note);
           try {
-            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/sessions");
+            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/sessions", { signal: accSignal });
+            if (state.activeAccountId !== accId || state.accountSub !== "sessions") return;
             panel.textContent = "";
             for (const s of res.sessions || []) {
               const card = document.createElement("div");
@@ -6328,7 +6748,7 @@
               renderAccountTab();
             }));
             panel.appendChild(rAll);
-          } catch (err) { panel.textContent = err.message; }
+          } catch (err) { renderProxyOrErrorNote(panel, accId, err, "Не удалось загрузить сессии"); }
           return;
         }
 
@@ -6336,7 +6756,8 @@
           const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Загружаю ID...";
           panel.appendChild(note);
           try {
-            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/ids");
+            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/ids", { signal: accSignal });
+            if (state.activeAccountId !== accId || state.accountSub !== "ids") return;
             panel.textContent = "";
             const me = res.me || {};
             const meRow = document.createElement("div"); meRow.className = "info-row";
@@ -6369,7 +6790,7 @@
             fltInp.addEventListener("input", draw);
             draw();
             panel.appendChild(fltInp); panel.appendChild(listBox);
-          } catch (err) { panel.textContent = err.message; }
+          } catch (err) { renderProxyOrErrorNote(panel, accId, err, "Не удалось загрузить ID"); }
           return;
         }
 
@@ -6440,6 +6861,14 @@
         }
 
         if (state.accountSub === "proxy") {
+          if (state.proxyErrors.has(accId)) {
+            const warnRow = document.createElement("div");
+            warnRow.className = "info-row";
+            warnRow.style.borderColor = "rgba(251,113,133,0.45)";
+            warnRow.style.color = "#fecdd3";
+            warnRow.textContent = "⚠️ " + state.proxyErrors.get(accId).message;
+            panel.appendChild(warnRow);
+          }
           const curBox = document.createElement("div"); curBox.className = "info-row";
           const cl = document.createElement("div"); cl.className = "info-lbl"; cl.textContent = "VPN / Прокси аккаунта";
           const cv = document.createElement("div"); cv.className = "info-val"; cv.textContent = "Загрузка...";
@@ -6466,9 +6895,24 @@
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(Object.assign({ action }, extra || {})),
+              timeoutMs: (action === "replace" || action === "test") ? 32000 : 18000,
             });
             await refreshProxyInfo();
-            await refreshAccountsList();
+            if (action === "test") {
+              if (res.alive) {
+                clearAccountProxyError(accId);
+                if (state.activeAccountId === accId) connectWs();
+              } else {
+                markAccountProxyError(accId, res.detail || "Прокси не отвечает");
+              }
+            } else {
+              clearAccountProxyError(accId);
+            }
+            await refreshAccountsList({ skipDialogs: true });
+            if (action !== "test" && state.activeAccountId === accId) {
+              loadDialogs(true, true);
+              connectWs();
+            }
             return res;
           };
 
@@ -7700,9 +8144,9 @@
         renderAccountModal();
         el("accModal").classList.add("visible");
         updateBackButton();
-        refreshAccountsList();
+        refreshAccountsList({ skipDialogs: true });
       });
-      el("refreshAccsBtn").addEventListener("click", refreshAccountsList);
+      el("refreshAccsBtn").addEventListener("click", () => refreshAccountsList({ skipDialogs: true }));
 
       ["closeAccModalBtn", "closeInfoModalBtn", "closeMsgActionBtn", "closeForwardBtn", "closeConfirmBtn", "confirmCancelBtn", "lightbox"].forEach((id) => {
         el(id).addEventListener("click", closeAllModals);
@@ -7725,7 +8169,7 @@
         }
       });
 
-      el("refreshDialogsBtn").addEventListener("click", () => loadDialogs(true));
+      el("refreshDialogsBtn").addEventListener("click", () => loadDialogs(true, true));
       el("refreshChatBtn").addEventListener("click", () => { if (state.activePeerInfo) openChat(state.activePeerInfo, true); });
       el("scrollBottomBtn").addEventListener("click", () => {
         state.pendingScrollUnread = 0;
@@ -7975,6 +8419,7 @@
           state.license = auth.license || null;
           state.announcement = auth.announcement || null;
           state.accounts = auth.accounts || [];
+          syncProxyStatesFromAccounts(state.accounts);
           syncAccountBadgesWithServer(state.accounts);
           syncTagPresetsWithServer(auth.tag_presets);
 
