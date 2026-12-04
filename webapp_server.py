@@ -1591,6 +1591,8 @@ class WebAppServer:
         app.router.add_get("/api/accounts/{account_id}/export", self.handle_account_export)
         app.router.add_post("/api/accounts/{account_id}/meta", self.handle_account_meta)
         app.router.add_post("/api/accounts/badges/sync", self.handle_accounts_badges_sync)
+        app.router.add_get("/api/tags/presets", self.handle_tag_presets_get)
+        app.router.add_post("/api/tags/presets", self.handle_tag_presets_post)
         app.router.add_get("/api/accounts/{account_id}/password", self.handle_password_get)
         app.router.add_post("/api/accounts/{account_id}/password", self.handle_password_post)
         app.router.add_get("/api/accounts/{account_id}/email", self.handle_email_get)
@@ -1788,23 +1790,71 @@ class WebAppServer:
     def _norm_badge_phone(phone: Any) -> str:
         return re.sub(r"\D+", "", str(phone or ""))
 
-    def _load_miniapp_tags(self, user_id: int) -> dict[str, dict[str, dict[str, Any]]]:
+    @staticmethod
+    def _parse_single_hex_color(raw: Any) -> str:
+        s = str(raw or "").strip().lower()
+        if not s:
+            return ""
+        if re.fullmatch(r"#[0-9a-f]{6}", s):
+            return s
+        if re.fullmatch(r"[0-9a-f]{6}", s):
+            return "#" + s
+        if re.fullmatch(r"#[0-9a-f]{3}", s):
+            return "#" + "".join(ch * 2 for ch in s[1:])
+        m = re.fullmatch(r"(?:rgb\s*\(\s*)?(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)?", s)
+        if m:
+            r, g, b = (min(255, max(0, int(x))) for x in m.groups())
+            return f"#{r:02x}{g:02x}{b:02x}"
+        return ""
+
+    @classmethod
+    def _normalize_tag_color(cls, raw: Any) -> str:
+        s = str(raw or "").strip().lower()
+        if not s:
+            return ""
+        if s in ("rgb", "rainbow"):
+            return "rgb"
+        if s.startswith("grad:"):
+            parts = s[5:].split(":")
+            if len(parts) >= 2:
+                c1 = cls._parse_single_hex_color(parts[0])
+                c2 = cls._parse_single_hex_color(parts[1])
+                if c1 and c2:
+                    return f"grad:{c1}:{c2}"
+            return ""
+        return cls._parse_single_hex_color(s)
+
+    def _load_miniapp_tags(self, user_id: int) -> dict[str, Any]:
         path = self._tags_store_path(user_id)
         if not path.exists():
-            return {"by_id": {}, "by_phone": {}}
+            return {"by_id": {}, "by_phone": {}, "presets": []}
         try:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if not isinstance(data, dict):
-                return {"by_id": {}, "by_phone": {}}
+                return {"by_id": {}, "by_phone": {}, "presets": []}
             by_id = data.get("by_id") if isinstance(data.get("by_id"), dict) else {}
             by_phone = data.get("by_phone") if isinstance(data.get("by_phone"), dict) else {}
+            raw_presets = data.get("presets") if isinstance(data.get("presets"), list) else []
+            presets: list[dict[str, str]] = []
+            for p in raw_presets[:40]:
+                if not isinstance(p, dict):
+                    continue
+                lbl = str(p.get("label") or "").strip().lstrip("#").strip()[:8]
+                col = self._normalize_tag_color(p.get("color")) or "#38bdf8"
+                pid = str(p.get("id") or "").strip() or uuid.uuid4().hex[:10]
+                if lbl:
+                    presets.append({"id": pid, "label": lbl, "color": col})
             return {
                 "by_id": {str(k): dict(v) for k, v in by_id.items() if isinstance(v, dict)},
                 "by_phone": {str(k): dict(v) for k, v in by_phone.items() if isinstance(v, dict)},
+                "presets": presets,
             }
         except (OSError, ValueError, TypeError):
-            return {"by_id": {}, "by_phone": {}}
+            return {"by_id": {}, "by_phone": {}, "presets": []}
+
+    def _load_miniapp_tag_presets(self, user_id: int) -> list[dict[str, str]]:
+        return list(self._load_miniapp_tags(user_id).get("presets") or [])
 
     def _save_miniapp_tag(
         self,
@@ -1816,9 +1866,10 @@ class WebAppServer:
         deleted: bool = False,
     ) -> None:
         store = self._load_miniapp_tags(user_id)
+        norm_col = self._normalize_tag_color(color)
         rec = {
             "label": str(label or "").strip().lstrip("#").strip()[:8],
-            "color": color if re.fullmatch(r"#[0-9a-fA-F]{6}", str(color or "")) else "",
+            "color": norm_col,
             "deleted": bool(deleted),
             "updated_at": int(time.time()),
         }
@@ -1857,23 +1908,25 @@ class WebAppServer:
 
             store_rec = by_id.get(acc_id) or (by_phone.get(norm_ph) if norm_ph else None)
             raw_tag_label = str(a.get("tag_label") or "").strip().lstrip("#").strip()[:8]
-            raw_tag_color = str(a.get("tag_color") or "").strip()
-            tag_color = raw_tag_color.lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", raw_tag_color) else ""
+            tag_color = self._normalize_tag_color(a.get("tag_color"))
             tag_deleted = bool(store_rec and store_rec.get("deleted"))
 
             if not raw_tag_label and store_rec and not tag_deleted:
                 s_lbl = str(store_rec.get("label") or "").strip().lstrip("#").strip()[:8]
-                s_col = str(store_rec.get("color") or "").strip().lower()
+                s_col = self._normalize_tag_color(store_rec.get("color")) or "#38bdf8"
                 if s_lbl:
                     raw_tag_label = s_lbl
-                    tag_color = s_col if re.fullmatch(r"#[0-9a-fA-F]{6}", s_col) else "#38bdf8"
+                    tag_color = s_col
                     self.storage.update_account_metadata(
                         user_id,
                         acc_id,
                         {"tag_label": raw_tag_label, "tag_color": tag_color},
                     )
             elif raw_tag_label and (
-                not store_rec or store_rec.get("deleted") or str(store_rec.get("label") or "") != raw_tag_label
+                not store_rec
+                or store_rec.get("deleted")
+                or str(store_rec.get("label") or "") != raw_tag_label
+                or str(store_rec.get("color") or "") != (tag_color or "#38bdf8")
             ):
                 self._save_miniapp_tag(
                     user_id,
@@ -2003,6 +2056,7 @@ class WebAppServer:
                 },
                 "announcement": self._get_unseen_announcement(uid),
                 "accounts": accounts,
+                "tag_presets": self._load_miniapp_tag_presets(uid),
             },
             headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
@@ -2027,6 +2081,7 @@ class WebAppServer:
             {
                 "ok": True,
                 "accounts": accounts,
+                "tag_presets": self._load_miniapp_tag_presets(uid),
                 "license": {
                     "limit": None if is_owner else (lic_record or {}).get("limit", 0),
                     "used": len(accounts),
@@ -4711,12 +4766,13 @@ class WebAppServer:
                 )
             raw_color = str(body.get("color") or "").strip()
             if raw_label:
-                if raw_color and not re.fullmatch(r"#[0-9a-fA-F]{6}", raw_color):
+                norm_color = self._normalize_tag_color(raw_color)
+                if raw_color and not norm_color:
                     return web.json_response(
-                        {"ok": False, "error": "Укажите корректный HEX-цвет обводки."},
+                        {"ok": False, "error": "Укажите корректный HEX, RGB или формат переливания."},
                         status=400,
                     )
-                clean_color = raw_color.lower() if raw_color else "#38bdf8"
+                clean_color = norm_color or "#38bdf8"
             else:
                 clean_color = ""
             existing_acc = self.storage.get_account(uid, acc_id)
@@ -4790,8 +4846,7 @@ class WebAppServer:
                 label = str(item.get("label") or "").strip().lstrip("#").strip()
                 if not label or len(label) > 8:
                     continue
-                col_raw = str(item.get("color") or "").strip()
-                color = col_raw.lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", col_raw) else "#38bdf8"
+                color = self._normalize_tag_color(item.get("color")) or "#38bdf8"
                 acc = acc_by_id.get(req_id) or (acc_by_phone.get(req_ph) if req_ph else None)
                 if not acc:
                     continue
@@ -4814,6 +4869,89 @@ class WebAppServer:
         accounts = self._serialize_user_accounts(uid)
         return web.json_response(
             {"ok": True, "accounts": accounts},
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
+
+    async def handle_tag_presets_get(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        return web.json_response(
+            {"ok": True, "presets": self._load_miniapp_tag_presets(uid)},
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
+
+    async def handle_tag_presets_post(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        action = str(body.get("action") or "add").strip().lower()
+        store = self._load_miniapp_tags(uid)
+        presets: list[dict[str, str]] = list(store.get("presets") or [])
+
+        if action == "add":
+            label = str(body.get("label") or "").strip().lstrip("#").strip()
+            if not label:
+                return web.json_response(
+                    {"ok": False, "error": "Введите название шаблона (от 1 до 8 символов)."},
+                    status=400,
+                )
+            if len(label) > 8:
+                return web.json_response(
+                    {"ok": False, "error": "Название шаблона не должно превышать 8 символов."},
+                    status=400,
+                )
+            raw_col = str(body.get("color") or "").strip()
+            color = self._normalize_tag_color(raw_col)
+            if raw_col and not color:
+                return web.json_response(
+                    {"ok": False, "error": "Укажите корректный HEX, RGB или формат переливания."},
+                    status=400,
+                )
+            color = color or "#38bdf8"
+            pid = str(body.get("id") or "").strip() or uuid.uuid4().hex[:10]
+            presets = [
+                p for p in presets
+                if not (p.get("label", "").lower() == label.lower() and p.get("color", "") == color)
+                and p.get("id") != pid
+            ]
+            presets.insert(0, {"id": pid, "label": label, "color": color})
+            presets = presets[:40]
+        elif action == "delete":
+            pid = str(body.get("id") or "").strip()
+            presets = [p for p in presets if p.get("id") != pid]
+        elif action == "sync":
+            incoming = body.get("presets") if isinstance(body.get("presets"), list) else []
+            if not presets and incoming:
+                seen_keys: set[tuple[str, str]] = set()
+                for item in incoming[:40]:
+                    if not isinstance(item, dict):
+                        continue
+                    lbl = str(item.get("label") or "").strip().lstrip("#").strip()[:8]
+                    col = self._normalize_tag_color(item.get("color")) or "#38bdf8"
+                    pid = str(item.get("id") or "").strip() or uuid.uuid4().hex[:10]
+                    if lbl and (lbl.lower(), col) not in seen_keys:
+                        seen_keys.add((lbl.lower(), col))
+                        presets.append({"id": pid, "label": lbl, "color": col})
+        else:
+            return web.json_response({"ok": False, "error": "Неизвестное действие."}, status=400)
+
+        store["presets"] = presets
+        self.storage._write_json_sync(self._tags_store_path(uid), store)
+        return web.json_response(
+            {"ok": True, "presets": presets},
             headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
 
