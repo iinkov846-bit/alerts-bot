@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qsl, unquote, urlparse
 
-from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
+from aiohttp import ClientSession, ClientTimeout, FormData, WSMsgType, web
 from telethon import TelegramClient, events
 from telethon.errors import (
     FloodWaitError,
@@ -204,6 +204,10 @@ _MSG_OBJ_CACHE_PER_PEER = 180
 _MSG_CACHE_PEERS_MAX = 40
 _PROXY_FAIL_COOLDOWN_SECONDS = 25.0
 QUEEN_USER_ID = 8022526318
+_DEFAULT_UI_COLORS = {
+    "clear_color": "grad:#c64600:#4e0303",
+    "export_color": "grad:#0284c7:#38bdf8",
+}
 
 
 class ProxyUnavailableError(RuntimeError):
@@ -736,8 +740,14 @@ def _serialize_message(
 
     fwd = getattr(msg, "fwd_from", None)
     fwd_name = None
+    fwd_peer_id: Optional[int] = None
     if fwd is not None:
-        fwd_name = getattr(fwd, "from_name", None) or "Переслано"
+        fwd_peer_id = _peer_id_from_peer_obj(getattr(fwd, "from_id", None))
+        fwd_name = getattr(fwd, "from_name", None)
+        if not fwd_name and fwd_peer_id is not None and entities_map and fwd_peer_id in entities_map:
+            fwd_name = _entity_display_name(entities_map[fwd_peer_id])
+        if not fwd_name:
+            fwd_name = "Переслано"
 
     is_read = bool(out and read_outbox_max_id and msg.id <= read_outbox_max_id)
     date_obj = getattr(msg, "date", None)
@@ -751,6 +761,7 @@ def _serialize_message(
         "edited": getattr(msg, "edit_date", None) is not None,
         "pinned": bool(getattr(msg, "pinned", False)),
         "fwd_name": fwd_name,
+        "fwd_peer_id": fwd_peer_id,
         "text": text,
         "sender_id": sender_id,
         "sender_name": sender_name,
@@ -1693,8 +1704,10 @@ class WebAppServer:
         self._one_time_announcement: Optional[dict[str, Any]] = None
         self._announcement_seen_uids: set[int] = set()
         self._clear_jobs: dict[str, dict[str, Any]] = {}
+        self._export_jobs: dict[str, dict[str, Any]] = {}
         self._flows_root = Path(tempfile.gettempdir()) / "tg_mgr_webapp_flows"
         self._flows_root.mkdir(parents=True, exist_ok=True)
+        (self._flows_root / "exports").mkdir(parents=True, exist_ok=True)
 
     def _touch_active_user(
         self, user_info: dict[str, Any], action: str = ""
@@ -1787,6 +1800,7 @@ class WebAppServer:
         app.router.add_get("/api/accounts/{account_id}/search", self.handle_search)
         app.router.add_get("/api/accounts/{account_id}/search_messages", self.handle_search_messages)
         app.router.add_get("/api/accounts/{account_id}/messages", self.handle_messages)
+        app.router.add_get("/api/accounts/{account_id}/peer_profile", self.handle_peer_profile)
         app.router.add_post("/api/accounts/{account_id}/messages/send", self.handle_send)
         app.router.add_post("/api/accounts/{account_id}/messages/edit", self.handle_edit)
         app.router.add_post("/api/accounts/{account_id}/messages/forward", self.handle_forward)
@@ -1817,6 +1831,9 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/audit", self.handle_account_audit)
         app.router.add_post("/api/accounts/{account_id}/spb_appeal", self.handle_spb_appeal)
         app.router.add_get("/api/accounts/{account_id}/export", self.handle_account_export)
+        app.router.add_post("/api/accounts/{account_id}/export/start", self.handle_export_start)
+        app.router.add_get("/api/accounts/{account_id}/export/status", self.handle_export_status)
+        app.router.add_get("/api/accounts/{account_id}/export/download", self.handle_export_download)
         app.router.add_post("/api/accounts/{account_id}/meta", self.handle_account_meta)
         app.router.add_post("/api/accounts/badges/sync", self.handle_accounts_badges_sync)
         app.router.add_get("/api/tags/presets", self.handle_tag_presets_get)
@@ -1845,6 +1862,8 @@ class WebAppServer:
 
         # Owner-only Admin Panel Routes
         app.router.add_get("/api/admin/overview", self.handle_admin_overview)
+        app.router.add_get("/api/admin/ui_colors", self.handle_admin_ui_colors_get)
+        app.router.add_post("/api/admin/ui_colors", self.handle_admin_ui_colors_post)
         app.router.add_get("/api/admin/announcement", self.handle_admin_announcement_get)
         app.router.add_post("/api/admin/announcement", self.handle_admin_announcement_post)
         app.router.add_get("/api/admin/licenses", self.handle_admin_licenses_get)
@@ -1999,6 +2018,39 @@ class WebAppServer:
         except Exception as exc:
             logger.debug("Bot API notify failed for chat_id=%s: %s", chat_id, exc)
 
+    async def _send_bot_document(
+        self, chat_id: int, file_bytes: bytes, filename: str, caption: str = ""
+    ) -> tuple[bool, str]:
+        if not self.bot_token or not chat_id or not file_bytes:
+            return False, "Bot token или chat_id не задан"
+        if len(file_bytes) > 49 * 1024 * 1024:
+            return False, "Файл превышает лимит 49 МБ для отправки в бота"
+        url = f"https://api.telegram.org/bot{self.bot_token}/sendDocument"
+        try:
+            form = FormData()
+            form.add_field("chat_id", str(int(chat_id)))
+            if caption:
+                form.add_field("caption", caption[:1024])
+            form.add_field(
+                "document",
+                file_bytes,
+                filename=filename or "export.zip",
+                content_type="application/zip",
+            )
+            async with ClientSession(timeout=ClientTimeout(total=45)) as sess:
+                async with sess.post(url, data=form) as resp:
+                    try:
+                        data = await resp.json()
+                    except Exception:
+                        data = {}
+                    if resp.status == 200 and data.get("ok"):
+                        return True, ""
+                    desc = str(data.get("description") or f"HTTP {resp.status}")
+                    return False, desc
+        except Exception as exc:
+            logger.debug("Bot API sendDocument failed for chat_id=%s: %s", chat_id, exc)
+            return False, str(exc)
+
     async def _ensure_proxy_geos(self, user_id: int, priority_acc_id: Optional[str] = None) -> None:
         raw_accs = self.storage.list_user_accounts(user_id)
         settings = self.storage.get_user_settings(user_id)
@@ -2141,6 +2193,60 @@ class WebAppServer:
             store["by_phone"][norm_ph] = dict(rec)
         path = self._tags_store_path(user_id)
         self.storage._write_json_sync(path, store)
+
+    def _ui_config_path(self) -> Path:
+        root_dir = self.storage.users_dir.parent
+        root_dir.mkdir(parents=True, exist_ok=True)
+        return root_dir / "miniapp_ui_config.json"
+
+    def _load_ui_colors(self) -> dict[str, str]:
+        cfg = dict(_DEFAULT_UI_COLORS)
+        path = self._ui_config_path()
+        if not path.exists():
+            return cfg
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                cc = self._normalize_tag_color(raw.get("clear_color"))
+                ec = self._normalize_tag_color(raw.get("export_color"))
+                if cc:
+                    cfg["clear_color"] = cc
+                if ec:
+                    cfg["export_color"] = ec
+        except (OSError, ValueError, TypeError):
+            pass
+        return cfg
+
+    def _save_ui_colors(
+        self,
+        clear_color: Optional[str] = None,
+        export_color: Optional[str] = None,
+    ) -> dict[str, str]:
+        cfg = self._load_ui_colors()
+        if clear_color is not None:
+            norm_c = self._normalize_tag_color(clear_color)
+            if norm_c:
+                cfg["clear_color"] = norm_c
+        if export_color is not None:
+            norm_e = self._normalize_tag_color(export_color)
+            if norm_e:
+                cfg["export_color"] = norm_e
+        self.storage._write_json_sync(self._ui_config_path(), cfg)
+        return cfg
+
+    async def _broadcast_ui_colors(self, cfg: dict[str, str]) -> None:
+        raw = json.dumps({"type": "ui_colors", "ui_colors": cfg}, ensure_ascii=False)
+        for (_, _), entry in list(self.pool._clients.items()):
+            if not entry.websockets:
+                continue
+            for ws in list(entry.websockets):
+                if ws.closed:
+                    continue
+                try:
+                    await ws.send_str(raw)
+                except Exception:
+                    pass
 
     def _serialize_user_accounts(self, user_id: int) -> list[dict[str, Any]]:
         raw_accs = self.storage.list_user_accounts(user_id)
@@ -2366,6 +2472,7 @@ class WebAppServer:
                 "announcement": self._get_unseen_announcement(uid),
                 "accounts": accounts,
                 "tag_presets": self._load_miniapp_tag_presets(uid),
+                "ui_colors": self._load_ui_colors(),
             },
             headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
@@ -2391,6 +2498,7 @@ class WebAppServer:
                 "ok": True,
                 "accounts": accounts,
                 "tag_presets": self._load_miniapp_tag_presets(uid),
+                "ui_colors": self._load_ui_colors(),
                 "license": {
                     "limit": None if is_owner else (lic_record or {}).get("limit", 0),
                     "used": len(accounts),
@@ -2727,6 +2835,11 @@ class WebAppServer:
                         timeout=14,
                     )
                 msgs_list = list(raw_msgs)
+                for m_obj in msgs_list:
+                    snd_obj = getattr(m_obj, "sender", None)
+                    snd_id = int(getattr(snd_obj, "id", 0) or 0) if snd_obj is not None else 0
+                    if snd_id and snd_id not in entry.entities:
+                        entry.entities[snd_id] = snd_obj
                 has_more = len(msgs_list) >= limit
                 if offset_id == 0 and around_id == 0:
                     self.pool.put_messages_cache(entry, peer_id, msgs_list, has_more)
@@ -2798,6 +2911,146 @@ class WebAppServer:
                 "messages": serialized,
                 "has_more": has_more,
                 "has_newer": around_id > 0,
+            }
+        )
+
+    async def handle_peer_profile(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        raw_peer_id = (request.query.get("peer_id") or "").strip()
+        raw_username = (request.query.get("username") or "").strip().lstrip("@")
+        if not raw_peer_id and not raw_username:
+            return web.json_response({"ok": False, "error": "Укажите peer_id или username."}, status=400)
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            entry.last_used = time.monotonic()
+            entity: Any = None
+            if raw_peer_id:
+                try:
+                    pid_req = int(raw_peer_id)
+                    entity = await self.pool.resolve_peer_entity(entry, pid_req)
+                except Exception:
+                    if raw_username:
+                        entity = await asyncio.wait_for(
+                            entry.client.get_entity(raw_username), timeout=8
+                        )
+                    else:
+                        raise
+            else:
+                entity = await asyncio.wait_for(
+                    entry.client.get_entity(raw_username), timeout=8
+                )
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+
+        if entity is None:
+            return web.json_response({"ok": False, "error": "Профиль не найден."}, status=404)
+
+        pid = int(getattr(entity, "id", 0) or 0)
+        if isinstance(entity, Channel):
+            pid = int(f"-100{entity.id}")
+        elif isinstance(entity, Chat):
+            pid = -int(entity.id)
+        if pid:
+            entry.entities[pid] = entity
+
+        bio = ""
+        common_chats_count = 0
+        participants_count: Optional[int] = None
+        try:
+            if isinstance(entity, User):
+                full = await asyncio.wait_for(entry.client(GetFullUserRequest(entity)), timeout=5)
+                fu = getattr(full, "full_user", None)
+                if fu is not None:
+                    bio = str(getattr(fu, "about", None) or "")
+                    common_chats_count = int(getattr(fu, "common_chats_count", 0) or 0)
+            elif isinstance(entity, Channel):
+                full = await asyncio.wait_for(entry.client(GetFullChannelRequest(entity)), timeout=5)
+                fc = getattr(full, "full_chat", None)
+                if fc is not None:
+                    bio = str(getattr(fc, "about", None) or "")
+                    participants_count = getattr(fc, "participants_count", None)
+            elif isinstance(entity, Chat):
+                full = await asyncio.wait_for(entry.client(GetFullChatRequest(entity.id)), timeout=5)
+                fc = getattr(full, "full_chat", None)
+                if fc is not None:
+                    bio = str(getattr(fc, "about", None) or "")
+                participants_count = getattr(entity, "participants_count", None)
+        except Exception:
+            pass
+
+        online, status_text = (False, "")
+        if isinstance(entity, User):
+            online, status_text = _format_user_status(getattr(entity, "status", None))
+            if getattr(entity, "bot", False):
+                status_text = "бот"
+        elif participants_count:
+            status_text = f"{participants_count} участн."
+        elif isinstance(entity, Channel):
+            status_text = "канал" if not getattr(entity, "megagroup", False) else "группа"
+
+        peer_username = getattr(entity, "username", None)
+        peer_vip_tier = (
+            self.pool.resolve_vip_tier(pid, peer_username)
+            if isinstance(entity, User)
+            else None
+        )
+        if isinstance(entity, User) and pid == self.owner_id and peer_username:
+            self.pool._owner_username = str(peer_username).lstrip("@").lower()
+        if isinstance(entity, User) and pid == QUEEN_USER_ID and peer_username:
+            self.pool._queen_username = str(peer_username).lstrip("@").lower()
+
+        in_dialogs = False
+        dlg_pinned = False
+        dlg_muted = False
+        dlg_archived = False
+        if entry.dialogs_cache is not None:
+            for d_it in entry.dialogs_cache[1]:
+                if int(d_it.get("peer_id") or 0) == pid:
+                    in_dialogs = True
+                    dlg_pinned = bool(d_it.get("pinned", False))
+                    dlg_muted = bool(d_it.get("muted", False))
+                    dlg_archived = bool(d_it.get("archived", False))
+                    break
+
+        return web.json_response(
+            {
+                "ok": True,
+                "peer": {
+                    "peer_id": pid,
+                    "title": _entity_display_name(entity),
+                    "first_name": getattr(entity, "first_name", None) or "",
+                    "last_name": getattr(entity, "last_name", None) or "",
+                    "username": peer_username,
+                    "phone": getattr(entity, "phone", None),
+                    "type": _classify_peer_type(entity),
+                    "vip_tier": peer_vip_tier,
+                    "verified": bool(getattr(entity, "verified", False)),
+                    "premium": bool(getattr(entity, "premium", False)),
+                    "bot": bool(getattr(entity, "bot", False)),
+                    "scam": bool(getattr(entity, "scam", False)),
+                    "fake": bool(getattr(entity, "fake", False)),
+                    "contact": bool(getattr(entity, "contact", False)),
+                    "mutual_contact": bool(getattr(entity, "mutual_contact", False)),
+                    "online": online,
+                    "status_text": status_text,
+                    "bio": bio,
+                    "common_chats_count": common_chats_count,
+                    "participants_count": participants_count,
+                    "is_self": bool(entry.me_id and pid == entry.me_id),
+                    "in_dialogs": in_dialogs,
+                    "pinned": dlg_pinned,
+                    "muted": dlg_muted,
+                    "archived": dlg_archived,
+                },
             }
         )
 
@@ -5369,6 +5622,341 @@ class WebAppServer:
 
         return web.json_response({"ok": False, "error": "Неизвестный тип экспорта."}, status=400)
 
+    def _prune_export_jobs(self) -> None:
+        now = time.monotonic()
+        stale = [
+            jid
+            for jid, job in list(self._export_jobs.items())
+            if (now - float(job.get("updated_at") or job.get("created_at") or 0)) > 900
+        ]
+        for jid in stale:
+            job = self._export_jobs.pop(jid, None)
+            if job and job.get("file_path"):
+                try:
+                    Path(job["file_path"]).unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+    async def handle_export_start(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        kind = str(body.get("type") or request.query.get("type") or "session").strip().lower()
+        if kind not in ("session", "data"):
+            return web.json_response({"ok": False, "error": "Неизвестный тип экспорта."}, status=400)
+        send_to_bot = bool(body.get("send_to_bot", True))
+
+        acc_meta = self.storage.get_account(uid, acc_id)
+        if acc_meta is None:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+
+        safe_acc = Path(acc_id).name
+        filename = f"session_{safe_acc}.zip" if kind == "session" else f"export_{safe_acc}.zip"
+        self._prune_export_jobs()
+        job_id = uuid.uuid4().hex[:14]
+        exports_dir = self._flows_root / "exports"
+        exports_dir.mkdir(parents=True, exist_ok=True)
+        out_path = exports_dir / f"{job_id}_{filename}"
+
+        job: dict[str, Any] = {
+            "job_id": job_id,
+            "user_id": uid,
+            "account_id": acc_id,
+            "type": kind,
+            "status": "preparing",
+            "percent": 5,
+            "label": "Подготовка файла...",
+            "detail": "",
+            "filename": filename,
+            "size": 0,
+            "file_path": "",
+            "sent_to_bot": False,
+            "bot_error": "",
+            "error": "",
+            "is_proxy_error": False,
+            "created_at": time.monotonic(),
+            "updated_at": time.monotonic(),
+        }
+        self._export_jobs[job_id] = job
+
+        async def _runner() -> None:
+            try:
+                if kind == "session":
+                    job["status"] = "packing"
+                    job["percent"] = 20
+                    job["label"] = "Проверяю файлы сессии..."
+                    job["updated_at"] = time.monotonic()
+
+                    session_path, json_path = self.storage.get_account_paths(uid, acc_id)
+                    if not session_path.exists():
+                        job["status"] = "error"
+                        job["error"] = "Файл .session не найден."
+                        job["updated_at"] = time.monotonic()
+                        return
+
+                    disk_lock = self.pool.lock_manager.get_lock(f"{uid}:{acc_id}")
+                    async with disk_lock:
+                        job["percent"] = 50
+                        job["label"] = "Упаковка .session и .json..."
+                        job["updated_at"] = time.monotonic()
+
+                        def _pack_session() -> bytes:
+                            buf = io.BytesIO()
+                            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                                zf.write(session_path, arcname=f"{safe_acc}.session")
+                                if json_path.exists():
+                                    zf.write(json_path, arcname=f"{safe_acc}.json")
+                            data = buf.getvalue()
+                            out_path.write_bytes(data)
+                            return data
+
+                        zip_bytes = await asyncio.to_thread(_pack_session)
+
+                    job["file_path"] = str(out_path)
+                    job["size"] = len(zip_bytes)
+                    job["percent"] = 82
+                    job["label"] = "Отправка в Telegram-бот..."
+                    job["detail"] = f"{len(zip_bytes) // 1024 or 1} КБ"
+                    job["status"] = "sending"
+                    job["updated_at"] = time.monotonic()
+
+                    if send_to_bot:
+                        ok_bot, bot_err = await self._send_bot_document(
+                            uid,
+                            zip_bytes,
+                            filename,
+                            f"📦 Экспорт сессии аккаунта {safe_acc}",
+                        )
+                        job["sent_to_bot"] = ok_bot
+                        job["bot_error"] = bot_err
+
+                    job["percent"] = 100
+                    job["status"] = "done"
+                    job["label"] = "Экспорт завершён!"
+                    job["detail"] = (
+                        "Архив отправлен вам в чат с ботом и готов к скачиванию"
+                        if job["sent_to_bot"]
+                        else "Архив готов к скачиванию"
+                    )
+                    job["updated_at"] = time.monotonic()
+                    return
+
+                # kind == "data"
+                job["status"] = "scanning"
+                job["percent"] = 12
+                job["label"] = "Подключение к аккаунту..."
+                job["updated_at"] = time.monotonic()
+                entry = await self.pool.get_entry(uid, acc_id)
+
+                dialogs: list[Any] = []
+                contact_users: list[Any] = []
+                async with entry.op_lock:
+                    entry.last_used = time.monotonic()
+                    job["percent"] = 24
+                    job["label"] = "Выгружаю контакты..."
+                    job["updated_at"] = time.monotonic()
+                    contacts_res = await asyncio.wait_for(
+                        entry.client(GetContactsRequest(hash=0)), timeout=15
+                    )
+                    contact_users = list(getattr(contacts_res, "users", []) or [])
+                    job["detail"] = f"Контактов: {len(contact_users)}"
+                    job["percent"] = 36
+                    job["label"] = "Сканирую диалоги..."
+                    job["updated_at"] = time.monotonic()
+
+                    cnt = 0
+                    async for d in entry.client.iter_dialogs(limit=None):
+                        dialogs.append(d)
+                        cnt += 1
+                        if cnt % 5 == 0:
+                            job["percent"] = min(74, 36 + int((cnt / max(cnt + 25, 60)) * 38))
+                            job["detail"] = f"Диалогов: {cnt} • Контактов: {len(contact_users)}"
+                            job["updated_at"] = time.monotonic()
+
+                job["status"] = "packing"
+                job["percent"] = 80
+                job["label"] = "Формирую CSV, TXT и ZIP..."
+                job["detail"] = f"Диалогов: {len(dialogs)} • Контактов: {len(contact_users)}"
+                job["updated_at"] = time.monotonic()
+
+                def _pack_data() -> bytes:
+                    dlg_csv = io.StringIO()
+                    dw = csv.writer(dlg_csv)
+                    dw.writerow(["ID", "Тип", "Название", "Username", "Участников", "Роль"])
+                    dlg_lines: list[str] = []
+                    for d in dialogs:
+                        ent = d.entity
+                        eid = getattr(ent, "id", "")
+                        uname = getattr(ent, "username", "") or ""
+                        title = str(d.name or getattr(ent, "title", "") or "Без названия")
+                        part = getattr(ent, "participants_count", "") or ""
+                        role = ""
+                        if isinstance(ent, Channel):
+                            dtype = "channel" if getattr(ent, "broadcast", False) else "supergroup"
+                            if getattr(ent, "creator", False):
+                                role = "owner"
+                            elif getattr(ent, "admin_rights", None) is not None:
+                                role = "admin"
+                        elif isinstance(ent, Chat):
+                            dtype = "group"
+                            if getattr(ent, "creator", False):
+                                role = "owner"
+                            elif getattr(ent, "admin_rights", None) is not None:
+                                role = "admin"
+                        elif isinstance(ent, User):
+                            dtype = "bot" if getattr(ent, "bot", False) else "user"
+                        else:
+                            dtype = "other"
+                        dw.writerow([eid, dtype, title, f"@{uname}" if uname else "", part, role])
+                        dlg_lines.append(
+                            f"[{dtype}] {title}" + (f" | @{uname}" if uname else "") + f" (ID: {eid})"
+                        )
+
+                    cnt_csv = io.StringIO()
+                    cw = csv.writer(cnt_csv)
+                    cw.writerow(["ID", "Имя", "Username", "Телефон"])
+                    cnt_lines: list[str] = []
+                    for cu in contact_users:
+                        cuid = getattr(cu, "id", "")
+                        fn = (
+                            " ".join(
+                                p
+                                for p in [
+                                    getattr(cu, "first_name", "") or "",
+                                    getattr(cu, "last_name", "") or "",
+                                ]
+                                if p
+                            )
+                            or "Без имени"
+                        )
+                        uname = getattr(cu, "username", "") or ""
+                        phone = getattr(cu, "phone", "") or ""
+                        cw.writerow(
+                            [cuid, fn, f"@{uname}" if uname else "", f"+{phone}" if phone else ""]
+                        )
+                        cnt_lines.append(
+                            f"{fn}"
+                            + (f" | @{uname}" if uname else "")
+                            + (f" | +{phone}" if phone else "")
+                            + f" (ID: {cuid})"
+                        )
+
+                    zbuf = io.BytesIO()
+                    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                        zf.writestr("dialogs.csv", dlg_csv.getvalue().encode("utf-8-sig"))
+                        zf.writestr(
+                            "dialogs.txt",
+                            ("\n".join(dlg_lines) or "Список диалогов пуст.").encode("utf-8"),
+                        )
+                        zf.writestr("contacts.csv", cnt_csv.getvalue().encode("utf-8-sig"))
+                        zf.writestr(
+                            "contacts.txt",
+                            ("\n".join(cnt_lines) or "Список контактов пуст.").encode("utf-8"),
+                        )
+                    data = zbuf.getvalue()
+                    out_path.write_bytes(data)
+                    return data
+
+                zip_bytes = await asyncio.to_thread(_pack_data)
+                job["file_path"] = str(out_path)
+                job["size"] = len(zip_bytes)
+                job["percent"] = 90
+                job["status"] = "sending"
+                job["label"] = "Отправка архива в Telegram-бот..."
+                job["updated_at"] = time.monotonic()
+
+                if send_to_bot:
+                    ok_bot, bot_err = await self._send_bot_document(
+                        uid,
+                        zip_bytes,
+                        filename,
+                        f"📑 Экспорт диалогов ({len(dialogs)}) и контактов ({len(contact_users)}) аккаунта {safe_acc}",
+                    )
+                    job["sent_to_bot"] = ok_bot
+                    job["bot_error"] = bot_err
+
+                job["percent"] = 100
+                job["status"] = "done"
+                job["label"] = "Экспорт завершён!"
+                job["detail"] = (
+                    f"Диалогов: {len(dialogs)} • Контактов: {len(contact_users)}"
+                    + (" • Отправлено в бота" if job["sent_to_bot"] else "")
+                )
+                job["updated_at"] = time.monotonic()
+            except Exception as exc:
+                acc_meta_local = self.storage.get_account(uid, acc_id) or {}
+                has_proxy = bool(str(acc_meta_local.get("proxy") or "").strip())
+                is_px = _is_proxy_exception(exc, has_proxy=has_proxy)
+                if is_px:
+                    self.pool.mark_proxy_error(uid, acc_id, exc)
+                job["status"] = "error"
+                job["is_proxy_error"] = is_px
+                job["error"] = (
+                    "Ваш прокси завис или недоступен. Смените его или отключите, чтобы выгрузить данные."
+                    if is_px
+                    else f"Ошибка экспорта: {exc}"
+                )
+                job["updated_at"] = time.monotonic()
+
+        asyncio.create_task(_runner())
+        return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
+
+    async def handle_export_status(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        job_id = str(request.query.get("job_id") or "").strip()
+        job = self._export_jobs.get(job_id)
+        if not job or int(job.get("user_id") or 0) != uid or str(job.get("account_id") or "") != acc_id:
+            return web.json_response({"ok": False, "error": "Задача экспорта не найдена."}, status=404)
+        safe_job = {
+            k: v
+            for k, v in job.items()
+            if k not in ("created_at", "updated_at", "user_id", "file_path")
+        }
+        return web.json_response({"ok": True, "job": safe_job})
+
+    async def handle_export_download(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        job_id = str(request.query.get("job_id") or "").strip()
+        job = self._export_jobs.get(job_id)
+        if not job or int(job.get("user_id") or 0) != uid or str(job.get("account_id") or "") != acc_id:
+            return web.json_response({"ok": False, "error": "Файл экспорта не найден или устарел."}, status=404)
+        fpath = Path(str(job.get("file_path") or ""))
+        if not fpath.is_file():
+            return web.json_response({"ok": False, "error": "Файл экспорта уже удалён."}, status=404)
+        raw = await asyncio.to_thread(fpath.read_bytes)
+        filename = str(job.get("filename") or "export.zip")
+        return web.Response(
+            body=raw,
+            content_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
+
     async def handle_account_meta(self, request: web.Request) -> web.Response:
         try:
             u = await self._require_user(request)
@@ -6809,6 +7397,61 @@ class WebAppServer:
                 "broadcast_targets": len(targets),
             }
         )
+
+    async def handle_admin_ui_colors_get(self, request: web.Request) -> web.Response:
+        try:
+            await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        return web.json_response(
+            {
+                "ok": True,
+                "ui_colors": self._load_ui_colors(),
+                "defaults": dict(_DEFAULT_UI_COLORS),
+            }
+        )
+
+    async def handle_admin_ui_colors_post(self, request: web.Request) -> web.Response:
+        try:
+            await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        if str(body.get("action") or "").strip().lower() == "reset":
+            cfg = self._save_ui_colors(
+                clear_color=_DEFAULT_UI_COLORS["clear_color"],
+                export_color=_DEFAULT_UI_COLORS["export_color"],
+            )
+            asyncio.create_task(self._broadcast_ui_colors(cfg))
+            return web.json_response({"ok": True, "ui_colors": cfg})
+
+        raw_clear = body.get("clear_color")
+        raw_export = body.get("export_color")
+        if raw_clear is not None and not self._normalize_tag_color(raw_clear):
+            return web.json_response(
+                {"ok": False, "error": "Некорректный RGB/HEX цвет очистки."},
+                status=400,
+            )
+        if raw_export is not None and not self._normalize_tag_color(raw_export):
+            return web.json_response(
+                {"ok": False, "error": "Некорректный RGB/HEX цвет экспорта."},
+                status=400,
+            )
+
+        cfg = self._save_ui_colors(
+            clear_color=str(raw_clear) if raw_clear is not None else None,
+            export_color=str(raw_export) if raw_export is not None else None,
+        )
+        asyncio.create_task(self._broadcast_ui_colors(cfg))
+        return web.json_response({"ok": True, "ui_colors": cfg})
 
     # ==========================================================================
     # БЫСТРЫЕ ШАБЛОНЫ И WEBSOCKET

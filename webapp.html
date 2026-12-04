@@ -1688,7 +1688,7 @@
       gap: 10px;
     }
 
-    /* Centered Cleanup Progress Modal (#C64600 -> #4E0303) */
+    /* Centered Cleanup & Export Progress Modals (Admin-configurable RGB) */
     .clear-progress-backdrop {
       position: fixed;
       inset: 0;
@@ -1707,9 +1707,9 @@
       max-width: 380px;
       border-radius: 26px;
       padding: 24px 20px 20px;
-      background: linear-gradient(165deg, rgba(44, 12, 6, 0.96), rgba(14, 4, 4, 0.98));
+      background: var(--clear-bg, linear-gradient(165deg, rgba(44, 12, 6, 0.96), rgba(14, 4, 4, 0.98)));
       border: 1px solid transparent;
-      box-shadow: inset 0 1px 0 rgba(255, 140, 80, 0.28), 0 0 42px rgba(198, 70, 0, 0.42), 0 26px 70px rgba(0, 0, 0, 0.94);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 42px var(--clear-glow, rgba(198, 70, 0, 0.42)), 0 26px 70px rgba(0, 0, 0, 0.94);
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -1723,7 +1723,7 @@
       inset: 0;
       border-radius: inherit;
       padding: 2.5px;
-      background: linear-gradient(120deg, #C64600, #ff7e38, #4E0303, #C64600);
+      background: var(--clear-border-grad, linear-gradient(120deg, #C64600, #ff7e38, #4E0303, #C64600));
       background-size: 260% 260%;
       animation: vipBorderFlow 2.6s ease-in-out infinite;
       -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
@@ -1731,6 +1731,13 @@
       mask-composite: exclude;
       pointer-events: none;
       z-index: 4;
+    }
+    .clear-progress-card.export-progress-card {
+      background: var(--export-bg, linear-gradient(165deg, rgba(7, 26, 48, 0.96), rgba(6, 12, 22, 0.98)));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 42px var(--export-glow, rgba(56, 189, 248, 0.38)), 0 26px 70px rgba(0, 0, 0, 0.94);
+    }
+    .clear-progress-card.export-progress-card::after {
+      background: var(--export-border-grad, linear-gradient(120deg, #0284c7, #38bdf8, #0369a1, #0284c7));
     }
     .clear-broom-stage {
       position: relative;
@@ -1748,7 +1755,8 @@
       bottom: 6px;
       height: 2px;
       border-radius: 999px;
-      background: linear-gradient(90deg, transparent, rgba(198, 70, 0, 0.75), rgba(255, 150, 90, 0.85), rgba(78, 3, 3, 0.75), transparent);
+      background: var(--clear-fill-grad, linear-gradient(90deg, transparent, rgba(198, 70, 0, 0.85), rgba(78, 3, 3, 0.75), transparent));
+      opacity: 0.75;
     }
     .clear-broom-wrap {
       display: inline-flex;
@@ -1756,7 +1764,7 @@
       justify-content: center;
       transform-origin: 50% 10%;
       animation: broomSweep 1.15s ease-in-out infinite;
-      filter: drop-shadow(0 6px 14px rgba(198, 70, 0, 0.48));
+      filter: drop-shadow(0 6px 14px var(--clear-glow, rgba(198, 70, 0, 0.48)));
     }
     .clear-broom-wrap.paused {
       animation: none;
@@ -1769,6 +1777,31 @@
       75% { transform: translateX(0px) rotate(-2deg) translateY(2px); }
       100% { transform: translateX(-34px) rotate(14deg); }
     }
+    .export-anim-wrap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      animation: exportFloat 1.5s ease-in-out infinite;
+      filter: drop-shadow(0 6px 16px var(--export-glow, rgba(56, 189, 248, 0.48)));
+    }
+    .export-anim-wrap.done {
+      animation: none;
+      transform: translateY(0) scale(1.04);
+    }
+    @keyframes exportFloat {
+      0%, 100% { transform: translateY(3px) scale(0.97); }
+      50% { transform: translateY(-6px) scale(1.05); }
+    }
+    .export-stage-floor {
+      position: absolute;
+      left: 22px;
+      right: 22px;
+      bottom: 6px;
+      height: 2px;
+      border-radius: 999px;
+      background: var(--export-fill-grad, linear-gradient(90deg, #0284c7, #38bdf8, #0284c7));
+      opacity: 0.75;
+    }
     .clear-spark {
       position: absolute;
       bottom: 10px;
@@ -1776,12 +1809,17 @@
       height: 6px;
       border-radius: 50%;
       background: #ff9c5e;
-      box-shadow: 0 0 8px #C64600;
+      box-shadow: 0 0 8px var(--clear-glow, #C64600);
       opacity: 0;
       animation: broomDust 1.15s ease-in-out infinite;
     }
+    .export-progress-card .clear-spark {
+      background: #7dd3fc;
+      box-shadow: 0 0 8px var(--export-glow, #38bdf8);
+    }
     .clear-spark.s1 { left: 32px; animation-delay: 0s; }
     .clear-spark.s2 { right: 32px; animation-delay: 0.57s; background: #fbbf24; }
+    .export-progress-card .clear-spark.s2 { background: #a5f3fc; }
     @keyframes broomDust {
       0%, 100% { opacity: 0; transform: translateY(0) scale(0.5); }
       35% { opacity: 0.9; transform: translateY(-10px) scale(1.1); }
@@ -1797,7 +1835,7 @@
       font-size: 24px;
       font-weight: 900;
       letter-spacing: 0.02em;
-      background: linear-gradient(90deg, #ffb080, #ff7e38, #C64600, #ffb080);
+      background: var(--clear-text-grad, linear-gradient(90deg, #ffb080, #ff7e38, #C64600, #ffb080));
       background-size: 240% 240%;
       animation: vipBorderFlow 2.6s ease-in-out infinite;
       -webkit-background-clip: text;
@@ -1805,32 +1843,112 @@
       -webkit-text-fill-color: transparent;
       color: #ff9457;
     }
+    .export-progress-card .clear-progress-counter {
+      font-size: 28px;
+      background: var(--export-text-grad, linear-gradient(90deg, #bae6fd, #38bdf8, #0284c7, #bae6fd));
+      background-size: 240% 240%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      color: #38bdf8;
+    }
     .clear-progress-track {
       width: 100%;
       height: 10px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(198, 70, 0, 0.35);
+      border: 1px solid var(--clear-track-border, rgba(198, 70, 0, 0.35));
       overflow: hidden;
+    }
+    .export-progress-card .clear-progress-track {
+      border-color: var(--export-track-border, rgba(56, 189, 248, 0.4));
     }
     .clear-progress-fill {
       height: 100%;
       width: 0%;
       border-radius: 999px;
-      background: linear-gradient(90deg, #4E0303, #C64600, #ff8b4d);
+      background: var(--clear-fill-grad, linear-gradient(90deg, #4E0303, #C64600, #ff8b4d));
       background-size: 200% 100%;
       animation: vipBorderFlow 2s ease-in-out infinite;
-      box-shadow: 0 0 12px rgba(198, 70, 0, 0.72);
+      box-shadow: 0 0 12px var(--clear-glow, rgba(198, 70, 0, 0.72));
       transition: width 0.25s ease;
+    }
+    .export-progress-card .clear-progress-fill {
+      background: var(--export-fill-grad, linear-gradient(90deg, #0369a1, #0284c7, #38bdf8));
+      background-size: 200% 100%;
+      box-shadow: 0 0 12px var(--export-glow, rgba(56, 189, 248, 0.72));
     }
     .clear-progress-sub {
       width: 100%;
       font-size: 12.5px;
-      color: rgba(255, 224, 206, 0.88);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      color: rgba(235, 242, 250, 0.9);
+      line-height: 1.35;
+      word-break: break-word;
       min-height: 18px;
+    }
+    .progress-actions-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      margin-top: 4px;
+    }
+    .sender-name.clickable {
+      cursor: pointer;
+      transition: opacity 0.14s ease;
+    }
+    .sender-name.clickable:hover { opacity: 0.82; text-decoration: underline; }
+    .fwd-label.clickable { cursor: pointer; }
+    .fwd-label.clickable:hover { text-decoration: underline; }
+    .msg-mention {
+      color: var(--accent);
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .msg-mention:hover { text-decoration: underline; }
+    .profile-badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 4px;
+    }
+    .profile-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 650;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.34);
+      color: #bae6fd;
+    }
+    .modal-preview-mini {
+      position: relative;
+      border-radius: 18px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid transparent;
+      overflow: hidden;
+    }
+    .modal-preview-mini::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      padding: 2px;
+      background: var(--preview-border-grad, linear-gradient(120deg, #C64600, #4E0303, #C64600));
+      background-size: 240% 240%;
+      animation: vipBorderFlow 2.6s ease-in-out infinite;
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
     }
     .lightbox {
       position: fixed;
@@ -2110,8 +2228,8 @@
             <div class="chat-active" id="chatActive">
               <div class="chat-header">
                 <button type="button" class="glass-icon-btn mobile-only" id="mobileBackBtn">←</button>
-                <div class="avatar md" id="chatHeadAvatar">?</div>
-                <div class="chat-head-info" id="chatHeadInfo">
+                <div class="avatar md" id="chatHeadAvatar" style="cursor:pointer" title="Открыть профиль">?</div>
+                <div class="chat-head-info" id="chatHeadInfo" style="cursor:pointer" title="Открыть профиль">
                   <div class="chat-head-title" id="chatHeadTitle">Чат</div>
                   <div class="chat-head-sub" id="chatHeadSub"></div>
                 </div>
@@ -2224,6 +2342,7 @@
       </div>
       <div class="modal-body">
         <div class="react-palette" id="reactPalette"></div>
+        <button type="button" class="btn-glass" id="actProfileBtn">👤 Перейти в профиль</button>
         <button type="button" class="btn-glass" id="actReplyBtn">↩️ Ответить</button>
         <button type="button" class="btn-glass" id="actEditBtn">✏️ Редактировать</button>
         <button type="button" class="btn-glass" id="actForwardBtn">↪️ Переслать</button>
@@ -2314,6 +2433,35 @@
     </div>
   </div>
 
+  <!-- Centered Export Progress Modal -->
+  <div class="clear-progress-backdrop" id="exportProgressModal">
+    <div class="clear-progress-card export-progress-card">
+      <div class="clear-broom-stage">
+        <span class="clear-spark s1"></span>
+        <span class="clear-spark s2"></span>
+        <div class="export-anim-wrap" id="exportAnimWrap">
+          <svg viewBox="0 0 64 64" width="54" height="54" fill="none">
+            <rect x="12" y="18" width="40" height="36" rx="8" fill="rgba(14, 165, 233, 0.18)" stroke="currentColor" stroke-width="2.2" style="color:#7dd3fc"/>
+            <path d="M12 26H52" stroke="#bae6fd" stroke-width="2" opacity="0.8"/>
+            <path d="M24 18L28 12H36L40 18" stroke="#bae6fd" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M32 30V46M32 46L25 39M32 46L39 39" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="export-stage-floor"></div>
+      </div>
+      <div class="clear-progress-title" id="exportProgressTitle">Экспорт файла</div>
+      <div class="clear-progress-counter" id="exportProgressPercent">0%</div>
+      <div class="clear-progress-track">
+        <div class="clear-progress-fill" id="exportProgressFill"></div>
+      </div>
+      <div class="clear-progress-sub" id="exportProgressSub">Подготовка файла...</div>
+      <div class="progress-actions-row" id="exportProgressActions" style="display:none">
+        <button type="button" class="btn-glass sm" id="exportDownloadBtn" style="display:none">⬇️ Скачать файл</button>
+        <button type="button" class="btn-glass primary sm" id="exportProgressOkBtn" style="min-width:110px">ОК</button>
+      </div>
+    </div>
+  </div>
+
   <div class="lightbox" id="lightbox"><img id="lightboxImg" alt="" /></div>
   <div class="toast" id="toast"></div>
   <script>
@@ -2388,6 +2536,7 @@
         actionMsg: null,
         templates: [],
         tagPresets: [],
+        uiColors: { clear_color: "grad:#c64600:#4e0303", export_color: "grad:#0284c7:#38bdf8" },
         sending: false,
         ws: null,
         wsReconnectTimer: null,
@@ -2993,6 +3142,70 @@
         return chip;
       }
 
+      const DEFAULT_UI_COLORS = {
+        clear_color: "grad:#c64600:#4e0303",
+        export_color: "grad:#0284c7:#38bdf8",
+      };
+
+      function buildModalThemeTokens(rawColor, fallbackColor) {
+        const spec = parseTagStyleSpec(rawColor) || parseTagStyleSpec(fallbackColor) || parseTagStyleSpec("#c64600");
+        if (spec.mode === "rgb") {
+          return {
+            spec,
+            borderGrad: spec.borderGrad,
+            fillGrad: "linear-gradient(90deg, #ff3b5c, #ffb800, #22d3ee, #4ade80, #a855f7, #ff3b5c)",
+            textGrad: "linear-gradient(90deg, #ff7eb3, #fde047, #38bdf8, #4ade80, #c084fc, #ff7eb3)",
+            glow: "rgba(56, 189, 248, 0.42)",
+            bg: "linear-gradient(165deg, rgba(20, 26, 44, 0.96), rgba(8, 10, 18, 0.98))",
+            trackBorder: "rgba(125, 211, 252, 0.42)",
+          };
+        }
+        if (spec.mode === "grad") {
+          const c1 = spec.c1;
+          const c2 = spec.c2;
+          return {
+            spec,
+            borderGrad: "linear-gradient(120deg, " + c1 + ", " + c2 + ", " + c1 + ")",
+            fillGrad: "linear-gradient(90deg, " + c2 + ", " + c1 + ", " + c2 + ")",
+            textGrad: "linear-gradient(90deg, #ffffff, " + c1 + ", " + c2 + ", #ffffff)",
+            glow: hexToRgba(c1, 0.46),
+            bg: "linear-gradient(165deg, " + hexToRgba(c1, 0.25) + ", " + hexToRgba(c2, 0.28) + ", rgba(8, 10, 14, 0.98))",
+            trackBorder: hexToRgba(c1, 0.42),
+          };
+        }
+        const c1 = spec.c1;
+        return {
+          spec,
+          borderGrad: "linear-gradient(120deg, " + c1 + ", " + c1 + ")",
+          fillGrad: "linear-gradient(90deg, " + c1 + ", " + c1 + ")",
+          textGrad: "linear-gradient(90deg, #ffffff, " + c1 + ", #ffffff)",
+          glow: hexToRgba(c1, 0.45),
+          bg: "linear-gradient(165deg, " + hexToRgba(c1, 0.24) + ", rgba(8, 10, 14, 0.98))",
+          trackBorder: hexToRgba(c1, 0.42),
+        };
+      }
+
+      function applyModalUiColors(cfg) {
+        const merged = Object.assign({}, DEFAULT_UI_COLORS, cfg || {});
+        state.uiColors = merged;
+        const rootStyle = document.documentElement.style;
+        const clearT = buildModalThemeTokens(merged.clear_color, DEFAULT_UI_COLORS.clear_color);
+        rootStyle.setProperty("--clear-border-grad", clearT.borderGrad);
+        rootStyle.setProperty("--clear-fill-grad", clearT.fillGrad);
+        rootStyle.setProperty("--clear-text-grad", clearT.textGrad);
+        rootStyle.setProperty("--clear-glow", clearT.glow);
+        rootStyle.setProperty("--clear-bg", clearT.bg);
+        rootStyle.setProperty("--clear-track-border", clearT.trackBorder);
+
+        const expT = buildModalThemeTokens(merged.export_color, DEFAULT_UI_COLORS.export_color);
+        rootStyle.setProperty("--export-border-grad", expT.borderGrad);
+        rootStyle.setProperty("--export-fill-grad", expT.fillGrad);
+        rootStyle.setProperty("--export-text-grad", expT.textGrad);
+        rootStyle.setProperty("--export-glow", expT.glow);
+        rootStyle.setProperty("--export-bg", expT.bg);
+        rootStyle.setProperty("--export-track-border", expT.trackBorder);
+      }
+
       const QUEEN_USER_ID = 8022526318;
 
       function getVipTierFromObj(obj) {
@@ -3297,7 +3510,42 @@
         return data;
       }
 
+      function triggerDirectDownload(absUrl, filename) {
+        if (!absUrl) return;
+        try {
+          if (tg && tg.initData && typeof tg.downloadFile === "function" && (!tg.isVersionAtLeast || tg.isVersionAtLeast("8.0"))) {
+            tg.downloadFile({ url: absUrl, file_name: filename || "export.zip" }, (accepted) => {
+              if (!accepted && typeof tg.openLink === "function") {
+                tg.openLink(absUrl);
+              }
+            });
+            return;
+          }
+        } catch (_) {}
+        if (tg && tg.initData && typeof tg.openLink === "function") {
+          tg.openLink(absUrl);
+          return;
+        }
+        const a = document.createElement("a");
+        a.href = absUrl;
+        a.download = filename || "download.zip";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+
       async function downloadWithAuth(path, fallbackFilename) {
+        const absUrl =
+          window.location.origin +
+          path +
+          (path.includes("?") ? "&" : "?") +
+          "token=" +
+          encodeURIComponent(state.token || "");
+        if (tg && tg.initData) {
+          showToast("Загружаю файл...");
+          triggerDirectDownload(absUrl, fallbackFilename || "download.zip");
+          return;
+        }
         showToast("Подготовка файла...");
         const headers = {};
         if (state.token) headers["Authorization"] = "Bearer " + state.token;
@@ -3618,6 +3866,7 @@
           syncProxyStatesFromAccounts(state.accounts);
           syncAccountBadgesWithServer(state.accounts);
           if (Array.isArray(res.tag_presets)) syncTagPresetsWithServer(res.tag_presets);
+          if (res.ui_colors) applyModalUiColors(res.ui_colors);
           if (res.license) state.license = res.license;
           if ("announcement" in res) state.announcement = res.announcement || null;
           renderHeaderAndCapsules();
@@ -4270,15 +4519,22 @@
 
           if (m.fwd_name) {
             const fl = document.createElement("div");
-            fl.className = "fwd-label";
+            fl.className = "fwd-label" + (m.fwd_peer_id ? " clickable" : "");
             fl.textContent = "↪️ Переслано: " + m.fwd_name;
+            if (m.fwd_peer_id) {
+              fl.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                openPeerProfile({ peer_id: m.fwd_peer_id, title: m.fwd_name });
+              });
+            }
             bubble.appendChild(fl);
           }
           const resolvedSenderName = m.sender_name || (!m.out && state.activePeerInfo ? state.activePeerInfo.title : "");
           const resolvedSenderUsername = m.sender_username || (!m.out && !isGroupOrChannel && state.activePeerInfo ? state.activePeerInfo.username : "");
+          const canOpenSenderProfile = !!(m.sender_id || resolvedSenderUsername);
           if ((!m.out && (isGroupOrChannel || senderVip) && resolvedSenderName) || (m.out && senderVip && resolvedSenderName)) {
             const sn = document.createElement("div");
-            sn.className = "sender-name";
+            sn.className = "sender-name" + (canOpenSenderProfile ? " clickable" : "");
             sn.style.display = "flex";
             sn.style.alignItems = "center";
             sn.style.flexWrap = "wrap";
@@ -4287,6 +4543,18 @@
             if (senderVip && resolvedSenderUsername) {
               sn.appendChild(document.createTextNode(" "));
               appendVipInlineName(sn, "@" + resolvedSenderUsername, senderVip, { noCrown: true });
+            }
+            if (canOpenSenderProfile) {
+              sn.title = "Открыть профиль";
+              sn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                openPeerProfile({
+                  peer_id: m.sender_id || undefined,
+                  title: resolvedSenderName,
+                  username: resolvedSenderUsername || undefined,
+                  vip_tier: senderVip || undefined,
+                });
+              });
             }
             bubble.appendChild(sn);
           }
@@ -4387,7 +4655,29 @@
           if (m.text) {
             const txt = document.createElement("div");
             txt.className = "msg-text";
-            txt.textContent = m.text;
+            const rawText = String(m.text);
+            const mentionRe = /@[a-zA-Z0-9_]{4,32}/g;
+            let lastIdx = 0;
+            let match;
+            while ((match = mentionRe.exec(rawText)) !== null) {
+              if (match.index > lastIdx) {
+                txt.appendChild(document.createTextNode(rawText.slice(lastIdx, match.index)));
+              }
+              const mentionToken = match[0];
+              const mSpan = document.createElement("span");
+              mSpan.className = "msg-mention";
+              mSpan.textContent = mentionToken;
+              mSpan.title = "Открыть профиль " + mentionToken;
+              mSpan.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                openPeerProfile({ username: mentionToken.slice(1), title: mentionToken });
+              });
+              txt.appendChild(mSpan);
+              lastIdx = match.index + mentionToken.length;
+            }
+            if (lastIdx < rawText.length) {
+              txt.appendChild(document.createTextNode(rawText.slice(lastIdx)));
+            }
             bubble.appendChild(txt);
           }
 
@@ -4799,6 +5089,29 @@
           b.addEventListener("click", () => { closeAllModals(); toggleReaction(msg, emoji); });
           pal.appendChild(b);
         }
+        const profBtn = el("actProfileBtn");
+        if (profBtn) {
+          const isGroup = state.activePeerInfo && (state.activePeerInfo.type === "group" || state.activePeerInfo.type === "channel");
+          const canShowProf = !!(
+            (msg.sender_id && !(state.activePeerInfo && state.activePeerInfo.is_self)) ||
+            msg.sender_username ||
+            (!msg.out && state.activePeerInfo && !state.activePeerInfo.is_self)
+          );
+          profBtn.style.display = canShowProf ? "flex" : "none";
+          profBtn.onclick = () => {
+            closeAllModals();
+            if (msg.sender_id || msg.sender_username) {
+              openPeerProfile({
+                peer_id: msg.sender_id || undefined,
+                title: msg.sender_name || (state.activePeerInfo ? state.activePeerInfo.title : ""),
+                username: msg.sender_username || (!isGroup && state.activePeerInfo ? state.activePeerInfo.username : undefined),
+                vip_tier: msg.sender_vip_tier || undefined,
+              });
+            } else if (state.activePeerInfo) {
+              openPeerProfile(state.activePeerInfo);
+            }
+          };
+        }
         el("actEditBtn").style.display = msg.out && msg.text ? "flex" : "none";
         el("actCopyBtn").style.display = msg.text ? "flex" : "none";
         el("actPinBtn").textContent = msg.pinned ? "📌 Открепить" : "📌 Закрепить";
@@ -4876,9 +5189,7 @@
         }
       }
 
-      function openDialogActionsModal(peer) {
-        const p = peer || state.activePeerInfo;
-        if (!p) return;
+      function renderPeerProfileBody(p, loadingExtra) {
         const vipTier = p.is_self ? "" : getVipTierFromObj(p);
         const infoModalEl = el("infoModal");
         const sheet = infoModalEl && infoModalEl.querySelector(".modal-sheet");
@@ -4898,8 +5209,8 @@
         head.style.gap = "12px";
         const av = document.createElement("div");
         av.className = "avatar lg";
-        const title = p.is_self ? "Избранное" : (p.title || "Чат");
-        renderAvatar(av, p.peer_id, title, !!p.is_self, !!p.online);
+        const title = p.is_self ? "Избранное" : (p.title || (p.username ? "@" + p.username : "Профиль"));
+        renderAvatar(av, p.peer_id || 0, title, !!p.is_self, !!p.online);
         applyVipAvatarRing(av, vipTier);
         const hMeta = document.createElement("div");
         hMeta.style.minWidth = "0";
@@ -4913,30 +5224,44 @@
         appendVipInlineName(hT, title, vipTier);
         const hS = document.createElement("div");
         hS.style.fontSize = "12.5px";
-        hS.style.color = "var(--text-sec)";
-        hS.textContent = p.status_text || "";
+        hS.style.color = p.online ? "var(--ok)" : "var(--text-sec)";
+        hS.textContent = loadingExtra
+          ? (p.status_text ? p.status_text + " • Загрузка профиля..." : "Загрузка профиля...")
+          : (p.status_text || "");
         hMeta.appendChild(hT);
         hMeta.appendChild(hS);
-        if (vipTier === "owner" || vipTier === "queen" || vipTier === "licensed") {
-          const rolePill = document.createElement("span");
-          rolePill.className = "vip-role-pill " + vipTier;
-          rolePill.textContent =
-            vipTier === "owner"
-              ? "👑 Король • Владелец бота"
-              : vipTier === "queen"
-                ? "👑 Королева"
-                : "✨ Лицензия";
-          hMeta.appendChild(rolePill);
+
+        const badges = [];
+        if (vipTier === "owner") badges.push({ cls: "vip-role-pill owner", txt: "👑 Король • Владелец бота" });
+        else if (vipTier === "queen") badges.push({ cls: "vip-role-pill queen", txt: "👑 Королева" });
+        else if (vipTier === "licensed") badges.push({ cls: "vip-role-pill licensed", txt: "✨ Лицензия" });
+        if (p.verified) badges.push({ cls: "profile-badge", txt: "☑️ Верифицирован" });
+        if (p.premium) badges.push({ cls: "profile-badge", txt: "⭐ Premium" });
+        if (p.bot) badges.push({ cls: "profile-badge", txt: "🤖 Бот" });
+        if (p.mutual_contact) badges.push({ cls: "profile-badge", txt: "🤝 Взаимный контакт" });
+        else if (p.contact) badges.push({ cls: "profile-badge", txt: "👤 В контактах" });
+        if (badges.length) {
+          const bRow = document.createElement("div");
+          bRow.className = "profile-badge-row";
+          for (const b of badges) {
+            const sp = document.createElement("span");
+            sp.className = b.cls;
+            sp.textContent = b.txt;
+            bRow.appendChild(sp);
+          }
+          hMeta.appendChild(bRow);
         }
+
         head.appendChild(av);
         head.appendChild(hMeta);
         body.appendChild(head);
 
         const rows = [
-          ["Peer ID (нажмите, чтобы скопировать)", String(p.peer_id), true, false],
+          p.peer_id ? ["Peer ID (нажмите, чтобы скопировать)", String(p.peer_id), true, false] : null,
           p.username ? ["Юзернейм", "@" + p.username, true, true] : null,
           p.phone ? ["Телефон", "+" + String(p.phone).replace(/^\+/, ""), true, false] : null,
           p.bio ? ["О себе / описание", p.bio, false, false] : null,
+          p.common_chats_count > 0 ? ["Общие группы", String(p.common_chats_count), false, false] : null,
         ].filter(Boolean);
         for (const [lbl, val, canCopy, isUsername] of rows) {
           const box = document.createElement("div");
@@ -4961,20 +5286,46 @@
           body.appendChild(box);
         }
 
+        if (p.peer_id && !p.is_self && Number(p.peer_id) !== Number(state.activePeerId)) {
+          const writeBtn = document.createElement("button");
+          writeBtn.type = "button";
+          writeBtn.className = "btn-glass primary";
+          writeBtn.textContent = "💬 Написать сообщение";
+          writeBtn.addEventListener("click", () => {
+            closeAllModals();
+            openChat(p, false);
+          });
+          body.appendChild(writeBtn);
+        }
+
         const grid = document.createElement("div");
         grid.className = "lg-tile-grid";
-        const actions = [
-          { label: p.pinned ? "Открепить" : "Закрепить", fn: () => runDialogAction(p, p.pinned ? "unpin" : "pin") },
-          { label: p.muted ? "Вкл. звук" : "Без звука", fn: () => runDialogAction(p, p.muted ? "unmute" : "mute") },
-          { label: p.archived ? "Из архива" : "В архив", fn: () => runDialogAction(p, p.archived ? "unarchive" : "archive") },
-          { label: "Копия ID", fn: () => copyText(p.peer_id, "ID") },
-        ];
-        if (!p.is_self) {
+        const actions = [];
+        if (p.username) {
           actions.push({
-            label: "Удалить / Выйти",
-            danger: true,
-            fn: () => openConfirm("Выйти / удалить чат «" + title + "»?", "Удалить", () => runDialogAction(p, "leave")),
+            label: "🔗 Открыть в TG",
+            fn: () => {
+              const url = "https://t.me/" + String(p.username).replace(/^@/, "");
+              if (tg && typeof tg.openTelegramLink === "function") tg.openTelegramLink(url);
+              else copyText(url, "Ссылка");
+            },
           });
+        }
+        if (p.peer_id) {
+          actions.push({ label: "Копия ID", fn: () => copyText(p.peer_id, "ID") });
+        }
+        const isCurrentOrInDialogs = !!(p.in_dialogs || (p.peer_id && Number(p.peer_id) === Number(state.activePeerId)));
+        if (isCurrentOrInDialogs && p.peer_id) {
+          actions.push({ label: p.pinned ? "Открепить" : "Закрепить", fn: () => runDialogAction(p, p.pinned ? "unpin" : "pin") });
+          actions.push({ label: p.muted ? "Вкл. звук" : "Без звука", fn: () => runDialogAction(p, p.muted ? "unmute" : "mute") });
+          actions.push({ label: p.archived ? "Из архива" : "В архив", fn: () => runDialogAction(p, p.archived ? "unarchive" : "archive") });
+          if (!p.is_self) {
+            actions.push({
+              label: "Удалить / Выйти",
+              danger: true,
+              fn: () => openConfirm("Выйти / удалить чат «" + title + "»?", "Удалить", () => runDialogAction(p, "leave")),
+            });
+          }
         }
         for (const act of actions) {
           const b = document.createElement("button");
@@ -4984,10 +5335,51 @@
           b.addEventListener("click", () => { closeAllModals(); act.fn(); });
           grid.appendChild(b);
         }
-        body.appendChild(grid);
+        if (actions.length) body.appendChild(grid);
+      }
 
+      async function openPeerProfile(peerOrQuery) {
+        const p = Object.assign({}, peerOrQuery || state.activePeerInfo || {});
+        if (!p.peer_id && !p.username) return;
+        const reqKey = String(p.peer_id || p.username || "");
+        el("infoModal").dataset.profileReqKey = reqKey;
+        renderPeerProfileBody(p, !!state.activeAccountId);
         el("infoModal").classList.add("visible");
         updateBackButton();
+
+        if (!state.activeAccountId) return;
+        try {
+          const qsParts = [];
+          if (p.peer_id) qsParts.push("peer_id=" + encodeURIComponent(p.peer_id));
+          if (p.username) qsParts.push("username=" + encodeURIComponent(p.username));
+          const res = await apiFetch(
+            "/api/accounts/" + encodeURIComponent(state.activeAccountId) +
+            "/peer_profile?" + qsParts.join("&"),
+            { timeoutMs: 10000 }
+          );
+          if (
+            !el("infoModal").classList.contains("visible") ||
+            el("infoModal").dataset.profileReqKey !== reqKey ||
+            !res ||
+            !res.peer
+          ) {
+            return;
+          }
+          const fullPeer = Object.assign({}, p, res.peer);
+          if (state.activePeerInfo && Number(state.activePeerInfo.peer_id) === Number(fullPeer.peer_id)) {
+            state.activePeerInfo = Object.assign({}, state.activePeerInfo, fullPeer);
+          }
+          renderPeerProfileBody(fullPeer, false);
+        } catch (err) {
+          if (el("infoModal").classList.contains("visible") && el("infoModal").dataset.profileReqKey === reqKey) {
+            renderPeerProfileBody(p, false);
+            if (err && err.message && !p.peer_id) showToast(err.message);
+          }
+        }
+      }
+
+      function openDialogActionsModal(peer) {
+        return openPeerProfile(peer);
       }
 
       async function loadTemplates() {
@@ -5209,6 +5601,10 @@
               renderAnnouncementBanner();
               showToast("📢 Новое объявление от имени бота");
             }
+            return;
+          }
+          if (data && data.type === "ui_colors" && data.ui_colors) {
+            applyModalUiColors(data.ui_colors);
             return;
           }
           if (!data || data.account_id !== state.activeAccountId) return;
@@ -7234,13 +7630,122 @@
         }
 
         if (state.accountSub === "export") {
+          const runAccountExportWithProgress = async (kind, titleLabel) => {
+            const modal = el("exportProgressModal");
+            const animWrap = el("exportAnimWrap");
+            const titleEl = el("exportProgressTitle");
+            const pctEl = el("exportProgressPercent");
+            const fillEl = el("exportProgressFill");
+            const subEl = el("exportProgressSub");
+            const actionsRow = el("exportProgressActions");
+            const dlBtn = el("exportDownloadBtn");
+            const okBtn = el("exportProgressOkBtn");
+
+            titleEl.textContent = titleLabel;
+            pctEl.textContent = "0%";
+            fillEl.style.width = "4%";
+            subEl.textContent = "Запускаю подготовку архива...";
+            animWrap.classList.remove("done");
+            actionsRow.style.display = "none";
+            dlBtn.style.display = "none";
+            okBtn.style.display = "inline-flex";
+            modal.classList.add("visible");
+
+            try {
+              const startRes = await apiFetch(
+                "/api/accounts/" + encodeURIComponent(accId) + "/export/start",
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ type: kind, send_to_bot: true }),
+                }
+              );
+              const jobId = startRes && startRes.job_id;
+              if (!jobId) throw new Error("Не удалось запустить экспорт");
+
+              let finalJob = null;
+              let shownPct = 5;
+              while (true) {
+                await new Promise((r) => setTimeout(r, 300));
+                const stRes = await apiFetch(
+                  "/api/accounts/" + encodeURIComponent(accId) + "/export/status?job_id=" + encodeURIComponent(jobId),
+                  { timeoutMs: 12000 }
+                );
+                const job = stRes && stRes.job;
+                if (!job) throw new Error("Потерян статус экспорта");
+
+                const targetPct = Math.max(shownPct, Math.min(100, Number(job.percent || 0)));
+                shownPct = targetPct;
+                pctEl.textContent = shownPct + "%";
+                fillEl.style.width = Math.max(4, shownPct) + "%";
+                subEl.textContent = [job.label, job.detail].filter(Boolean).join(" • ") || "Обработка...";
+
+                if (job.status === "done" || job.status === "error") {
+                  finalJob = job;
+                  break;
+                }
+              }
+
+              animWrap.classList.add("done");
+              if (finalJob.status === "error") {
+                if (finalJob.is_proxy_error) markAccountProxyError(accId, finalJob.error);
+                pctEl.textContent = "Ошибка";
+                subEl.textContent = finalJob.error || "Не удалось выполнить экспорт";
+                actionsRow.style.display = "flex";
+                dlBtn.style.display = "none";
+                return;
+              }
+
+              pctEl.textContent = "100%";
+              fillEl.style.width = "100%";
+              const filename = finalJob.filename || ("export_" + accId + ".zip");
+              const downloadUrl =
+                window.location.origin +
+                "/api/accounts/" + encodeURIComponent(accId) +
+                "/export/download?job_id=" + encodeURIComponent(jobId) +
+                "&token=" + encodeURIComponent(state.token || "");
+
+              subEl.textContent = finalJob.sent_to_bot
+                ? ("Готово! Архив «" + filename + "» отправлен в чат с ботом" + (finalJob.detail ? " (" + finalJob.detail + ")" : ""))
+                : ("Файл «" + filename + "» готов" + (finalJob.detail ? " • " + finalJob.detail : ""));
+
+              actionsRow.style.display = "flex";
+              dlBtn.style.display = "inline-flex";
+              dlBtn.onclick = () => triggerDirectDownload(downloadUrl, filename);
+
+              if (tg && tg.initData && typeof tg.downloadFile === "function" && (!tg.isVersionAtLeast || tg.isVersionAtLeast("8.0"))) {
+                try {
+                  tg.downloadFile({ url: downloadUrl, file_name: filename });
+                } catch (_) {}
+              } else if (!tg || !tg.initData) {
+                triggerDirectDownload(downloadUrl, filename);
+              }
+            } catch (err) {
+              animWrap.classList.add("done");
+              if (err && err.isProxyError) {
+                modal.classList.remove("visible");
+                showToast(err.message);
+                return;
+              }
+              pctEl.textContent = "Ошибка";
+              subEl.textContent = (err && err.message) || "Не удалось выполнить экспорт";
+              actionsRow.style.display = "flex";
+              dlBtn.style.display = "none";
+            }
+          };
+
+          const noteExp = document.createElement("div");
+          noteExp.className = "info-row";
+          noteExp.textContent = "Экспорт работает прямо в MiniApp: файл автоматически формируется с прогрессом, отправляется вам в чат с ботом и доступен для скачивания.";
+          panel.appendChild(noteExp);
+
           const b1 = document.createElement("button"); b1.type = "button"; b1.className = "btn-glass primary";
           b1.textContent = "📦 Скачать .session + .json (ZIP)";
-          b1.addEventListener("click", () => downloadWithAuth("/api/accounts/" + encodeURIComponent(accId) + "/export?type=session", "session_" + accId + ".zip").catch((e) => showToast(e.message)));
+          b1.addEventListener("click", () => runAccountExportWithProgress("session", "Экспорт .session + .json"));
 
           const b2 = document.createElement("button"); b2.type = "button"; b2.className = "btn-glass";
           b2.textContent = "📑 Выгрузить диалоги и контакты (CSV + TXT ZIP)";
-          b2.addEventListener("click", () => downloadWithAuth("/api/accounts/" + encodeURIComponent(accId) + "/export?type=data", "export_" + accId + ".zip").catch((e) => showToast(e.message)));
+          b2.addEventListener("click", () => runAccountExportWithProgress("data", "Экспорт диалогов и контактов"));
           panel.appendChild(b1); panel.appendChild(b2);
           return;
         }
@@ -7904,6 +8409,7 @@
           ["announcements", "Объявления"],
           ["tickets", "Тикеты"],
           ["proxies", "Публ. прокси"],
+          ["colors", "Цвета RGB"],
           ["database", "База данных"],
         ];
         for (const [id, lbl] of subTabs) {
@@ -8480,6 +8986,286 @@
             return;
           }
 
+          if (state.adminSub === "colors") {
+            const res = await apiFetch("/api/admin/ui_colors");
+            const curCfg = res.ui_colors || state.uiColors || DEFAULT_UI_COLORS;
+            applyModalUiColors(curCfg);
+            body.textContent = "";
+
+            const createModalColorConfigurator = (opts) => {
+              const initSpec = parseTagStyleSpec(opts.initialValue) || parseTagStyleSpec(opts.defaultValue);
+              let mode = initSpec.mode; // solid | grad | rgb
+              let c1 = initSpec.c1 || "#c64600";
+              let c2 = initSpec.mode === "grad" ? (initSpec.c2 || "#4e0303") : (opts.fallbackSecond || "#4e0303");
+
+              const getSpec = () => {
+                if (mode === "rgb") return "rgb";
+                if (mode === "grad") return "grad:" + c1 + ":" + c2;
+                return c1;
+              };
+
+              const card = document.createElement("div");
+              card.className = "lg-panel";
+              card.style.display = "flex";
+              card.style.flexDirection = "column";
+              card.style.gap = "10px";
+              card.style.marginBottom = "12px";
+
+              const title = document.createElement("div");
+              title.className = "lg-section-title";
+              title.textContent = opts.title;
+              card.appendChild(title);
+
+              const previewBox = document.createElement("div");
+              previewBox.className = "modal-preview-mini";
+              const pLbl = document.createElement("div");
+              pLbl.style.fontSize = "13.5px";
+              pLbl.style.fontWeight = "800";
+              pLbl.style.color = "#fff";
+              pLbl.textContent = opts.previewTitle;
+              const pTrack = document.createElement("div");
+              pTrack.className = "clear-progress-track";
+              const pFill = document.createElement("div");
+              pFill.className = "clear-progress-fill";
+              pFill.style.width = "68%";
+              pTrack.appendChild(pFill);
+              const pSub = document.createElement("div");
+              pSub.className = "mono";
+              pSub.style.fontSize = "11px";
+              pSub.style.color = "var(--text-sec)";
+              previewBox.appendChild(pLbl);
+              previewBox.appendChild(pTrack);
+              previewBox.appendChild(pSub);
+              card.appendChild(previewBox);
+
+              const mRow = document.createElement("div");
+              mRow.className = "seg-row";
+              const mBtns = [];
+              for (const [mId, mTxt] of [["solid", "Однотонный"], ["grad", "Переливание"], ["rgb", "RGB Перелив"]]) {
+                const b = document.createElement("button");
+                b.type = "button";
+                b.className = "seg-btn";
+                b.textContent = mTxt;
+                b.addEventListener("click", () => { mode = mId; sync(); });
+                mRow.appendChild(b);
+                mBtns.push({ id: mId, btn: b });
+              }
+              card.appendChild(mRow);
+
+              const row1 = document.createElement("div");
+              row1.className = "color-picker-row";
+              const l1 = document.createElement("span");
+              l1.className = "mono";
+              l1.style.fontSize = "11px";
+              l1.style.color = "var(--text-sec)";
+              l1.textContent = "Цвет 1";
+              const col1 = document.createElement("input");
+              col1.type = "color";
+              col1.className = "color-native-input";
+              const inp1 = document.createElement("input");
+              inp1.className = "color-code-inp";
+              inp1.placeholder = "#C64600 или rgb(198,70,0)";
+              row1.appendChild(l1);
+              row1.appendChild(col1);
+              row1.appendChild(inp1);
+
+              const row2 = document.createElement("div");
+              row2.className = "color-picker-row";
+              const l2 = document.createElement("span");
+              l2.className = "mono";
+              l2.style.fontSize = "11px";
+              l2.style.color = "var(--text-sec)";
+              l2.textContent = "Цвет 2";
+              const col2 = document.createElement("input");
+              col2.type = "color";
+              col2.className = "color-native-input";
+              const inp2 = document.createElement("input");
+              inp2.className = "color-code-inp";
+              inp2.placeholder = "#4E0303 или rgb(78,3,3)";
+              row2.appendChild(l2);
+              row2.appendChild(col2);
+              row2.appendChild(inp2);
+
+              const rgbBanner = document.createElement("div");
+              rgbBanner.className = "rgb-banner-preview";
+
+              const quickRow = document.createElement("div");
+              quickRow.className = "color-swatch-grid";
+              for (const qSpec of opts.presets) {
+                const qb = document.createElement("button");
+                qb.type = "button";
+                qb.className = "color-swatch-btn";
+                if (qSpec === "rgb") {
+                  qb.style.background = "conic-gradient(#ff3b5c, #ffb800, #22d3ee, #4ade80, #a855f7, #ff3b5c)";
+                  qb.title = "Полный RGB перелив";
+                } else if (qSpec.startsWith("grad:")) {
+                  const ps = qSpec.split(":");
+                  qb.style.background = "linear-gradient(135deg, " + ps[1] + ", " + ps[2] + ")";
+                  qb.title = ps[1].toUpperCase() + " → " + ps[2].toUpperCase();
+                } else {
+                  qb.style.background = qSpec;
+                  qb.title = qSpec.toUpperCase();
+                }
+                qb.addEventListener("click", () => {
+                  const parsed = parseTagStyleSpec(qSpec);
+                  if (!parsed) return;
+                  mode = parsed.mode;
+                  if (parsed.c1) c1 = parsed.c1;
+                  if (parsed.mode === "grad" && parsed.c2) c2 = parsed.c2;
+                  sync();
+                });
+                quickRow.appendChild(qb);
+              }
+
+              card.appendChild(quickRow);
+              card.appendChild(row1);
+              card.appendChild(row2);
+              card.appendChild(rgbBanner);
+
+              const sync = () => {
+                const cur = getSpec();
+                const t = buildModalThemeTokens(cur, opts.defaultValue);
+                previewBox.style.background = t.bg;
+                previewBox.style.boxShadow = "0 0 24px " + t.glow;
+                previewBox.style.setProperty("--preview-border-grad", t.borderGrad);
+                pTrack.style.borderColor = t.trackBorder;
+                pFill.style.background = t.fillGrad;
+                pFill.style.boxShadow = "0 0 10px " + t.glow;
+
+                for (const m of mBtns) m.btn.classList.toggle("active", m.id === mode);
+                row1.style.display = mode === "rgb" ? "none" : "flex";
+                row2.style.display = mode === "grad" ? "flex" : "none";
+                rgbBanner.style.display = mode === "rgb" ? "block" : "none";
+
+                col1.value = c1;
+                col2.value = c2;
+                if (document.activeElement !== inp1) inp1.value = c1.toUpperCase();
+                if (document.activeElement !== inp2) inp2.value = c2.toUpperCase();
+
+                pSub.textContent = mode === "rgb"
+                  ? "RGB-перелив по всему спектру"
+                  : mode === "grad"
+                    ? (c1.toUpperCase() + " (" + hexToRgbString(c1) + ") → " + c2.toUpperCase())
+                    : (c1.toUpperCase() + " • " + hexToRgbString(c1));
+              };
+
+              col1.addEventListener("input", () => { c1 = col1.value.toLowerCase(); sync(); });
+              col2.addEventListener("input", () => { c2 = col2.value.toLowerCase(); sync(); });
+              inp1.addEventListener("input", () => {
+                const p = parseSingleHexColor(inp1.value);
+                if (p) { c1 = p; sync(); }
+              });
+              inp2.addEventListener("input", () => {
+                const p = parseSingleHexColor(inp2.value);
+                if (p) { c2 = p; sync(); }
+              });
+
+              sync();
+              return { el: card, getSpec, setSpec: (val) => {
+                const sp = parseTagStyleSpec(val) || parseTagStyleSpec(opts.defaultValue);
+                mode = sp.mode;
+                if (sp.c1) c1 = sp.c1;
+                if (sp.mode === "grad" && sp.c2) c2 = sp.c2;
+                sync();
+              }};
+            };
+
+            const clearEd = createModalColorConfigurator({
+              title: "🧹 RGB цвет окна очистки",
+              previewTitle: "Очистка аккаунта • 12 из 18",
+              initialValue: curCfg.clear_color,
+              defaultValue: DEFAULT_UI_COLORS.clear_color,
+              fallbackSecond: "#4e0303",
+              presets: [
+                "grad:#c64600:#4e0303",
+                "grad:#efff5f:#ff6c6c",
+                "grad:#ff5ea8:#38bdf8",
+                "grad:#ef4444:#991b1b",
+                "grad:#f97316:#eab308",
+                "rgb",
+              ],
+            });
+
+            const exportEd = createModalColorConfigurator({
+              title: "📦 RGB цвет окна экспорта",
+              previewTitle: "Экспорт архива • 85%",
+              initialValue: curCfg.export_color,
+              defaultValue: DEFAULT_UI_COLORS.export_color,
+              fallbackSecond: "#38bdf8",
+              presets: [
+                "grad:#0284c7:#38bdf8",
+                "grad:#6366f1:#38bdf8",
+                "grad:#10b981:#06b6d4",
+                "grad:#ff5ea8:#38bdf8",
+                "grad:#c64600:#4e0303",
+                "rgb",
+              ],
+            });
+
+            body.appendChild(clearEd.el);
+            body.appendChild(exportEd.el);
+
+            const actPanel = document.createElement("div");
+            actPanel.className = "lg-panel";
+            actPanel.style.display = "flex";
+            actPanel.style.flexDirection = "column";
+            actPanel.style.gap = "8px";
+
+            const saveColorsBtn = document.createElement("button");
+            saveColorsBtn.type = "button";
+            saveColorsBtn.className = "btn-glass primary";
+            saveColorsBtn.textContent = "💾 Сохранить RGB цвета для всех пользователей";
+            saveColorsBtn.addEventListener("click", async () => {
+              saveColorsBtn.disabled = true;
+              try {
+                const r = await apiFetch("/api/admin/ui_colors", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    clear_color: clearEd.getSpec(),
+                    export_color: exportEd.getSpec(),
+                  }),
+                });
+                if (r && r.ui_colors) applyModalUiColors(r.ui_colors);
+                showToast("RGB цвета сохранены и применены!");
+              } catch (e) {
+                showToast(e.message);
+              } finally {
+                saveColorsBtn.disabled = false;
+              }
+            });
+
+            const resetColorsBtn = document.createElement("button");
+            resetColorsBtn.type = "button";
+            resetColorsBtn.className = "btn-glass";
+            resetColorsBtn.textContent = "🔄 Сбросить по умолчанию";
+            resetColorsBtn.addEventListener("click", async () => {
+              resetColorsBtn.disabled = true;
+              try {
+                const r = await apiFetch("/api/admin/ui_colors", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: "reset" }),
+                });
+                if (r && r.ui_colors) {
+                  applyModalUiColors(r.ui_colors);
+                  clearEd.setSpec(r.ui_colors.clear_color);
+                  exportEd.setSpec(r.ui_colors.export_color);
+                }
+                showToast("Цвета сброшены по умолчанию");
+              } catch (e) {
+                showToast(e.message);
+              } finally {
+                resetColorsBtn.disabled = false;
+              }
+            });
+
+            actPanel.appendChild(saveColorsBtn);
+            actPanel.appendChild(resetColorsBtn);
+            body.appendChild(actPanel);
+            return;
+          }
+
           if (state.adminSub === "database") {
             body.textContent = "";
             const panel = document.createElement("div"); panel.className = "lg-panel";
@@ -8544,6 +9330,9 @@
       el("clearProgressCloseBtn").addEventListener("click", () => {
         el("clearProgressModal").classList.remove("visible");
       });
+      el("exportProgressOkBtn").addEventListener("click", () => {
+        el("exportProgressModal").classList.remove("visible");
+      });
       ["closeAnnouncementModalBtn", "announcementModalOkBtn"].forEach((id) => {
         el(id).addEventListener("click", () => {
           const aid = el("announcementModal").dataset.annId || "";
@@ -8603,8 +9392,9 @@
         renderDialogs();
         updateBackButton();
       });
-      el("chatHeadInfo").addEventListener("click", () => openDialogActionsModal(state.activePeerInfo));
-      el("chatActionsBtn").addEventListener("click", () => openDialogActionsModal(state.activePeerInfo));
+      el("chatHeadAvatar").addEventListener("click", () => openPeerProfile(state.activePeerInfo));
+      el("chatHeadInfo").addEventListener("click", () => openPeerProfile(state.activePeerInfo));
+      el("chatActionsBtn").addEventListener("click", () => openPeerProfile(state.activePeerInfo));
 
       el("inChatSearchToggle").addEventListener("click", () => {
         const bar = el("inChatSearchBar");
@@ -8815,6 +9605,7 @@
           syncProxyStatesFromAccounts(state.accounts);
           syncAccountBadgesWithServer(state.accounts);
           syncTagPresetsWithServer(auth.tag_presets);
+          applyModalUiColors(auth.ui_colors || DEFAULT_UI_COLORS);
 
           el("gateScreen").style.display = "none";
           el("app").style.display = "flex";
