@@ -1315,6 +1315,105 @@
       line-height: 1.4;
     }
 
+    .acc-tags-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .acc-tag-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 9px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: #bae6fd;
+      background: rgba(14, 165, 233, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.34);
+      line-height: 1.35;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .acc-tag-chip.more {
+      color: var(--text-sec);
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.14);
+    }
+    .acc-tag-chip.btn {
+      padding: 6px 11px;
+      font-size: 12px;
+      border-radius: 11px;
+      cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    .acc-tag-chip.btn:active { transform: scale(0.95); }
+    .acc-tag-chip.removable {
+      background: rgba(14, 165, 233, 0.18);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #e0f2fe;
+    }
+    .acc-tag-chip.removable .tag-x {
+      color: rgba(254, 202, 202, 0.9);
+      font-weight: 800;
+      margin-left: 2px;
+    }
+    .acc-tag-chip.preset {
+      background: rgba(255, 255, 255, 0.05);
+      border-color: rgba(255, 255, 255, 0.16);
+      color: var(--text);
+    }
+    .acc-tag-chip.preset:hover {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: rgba(14, 165, 233, 0.12);
+    }
+    .acc-tag-chip.filter {
+      padding: 5px 10px;
+      font-size: 11.5px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.05);
+      border-color: rgba(255, 255, 255, 0.14);
+      color: var(--text-sec);
+      cursor: pointer;
+    }
+    .acc-tag-chip.filter.active {
+      background: rgba(14, 165, 233, 0.22);
+      border-color: rgba(56, 189, 248, 0.55);
+      color: #e0f2fe;
+    }
+    .acc-filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 2px 0 6px;
+    }
+    .acc-note-preview {
+      margin-top: 4px;
+      font-size: 11.5px;
+      color: var(--text-sec);
+      line-height: 1.3;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+    .meta-head-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .meta-counter {
+      font-size: 11px;
+      color: var(--text-sec);
+      font-variant-numeric: tabular-nums;
+    }
+
     .status-note { text-align: center; padding: 24px 12px; color: var(--text-sec); font-size: 13px; }
 
     .toast {
@@ -1594,6 +1693,8 @@
         "🖤","🤍","💔","🔥","✨","⚡","💥","🎉","🎊","🏆","📌","📎","🔒","🔑","🛡","✅",
       ];
 
+      const TAG_PRESETS = ["основа", "прогрев", "реклама", "отлёжка"];
+
       const state = {
         token: "",
         isOwner: false,
@@ -1601,8 +1702,10 @@
         license: null,
         accounts: [],
         activeAccountId: null,
+        accModalSearch: "",
+        accModalTag: "", // "" | "__note__" | lowercased tag
         mainTab: "chats", // chats | account | admin
-        accountSub: "hub", // hub | add | support | profile | privacy | password | email | sessions | ids | warmup | clear | export | proxy
+        accountSub: "hub", // hub | add | support | profile | privacy | password | email | sessions | ids | meta | warmup | clear | export | proxy
         addMethod: "phone", // phone | qr | files
         addPhoneFlow: null,
         qrFlow: null,
@@ -1732,6 +1835,10 @@
         download: () => makeSvg([{ d: "M12 3v12M7 10l5 5 5-5M4 20h16" }], 18),
         trash: () => makeSvg([{ d: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" }], 18),
         hash: () => makeSvg([{ d: "M9 4L7 20M17 4l-2 16M4 9h17M3 15h17" }], 18),
+        tag: () => makeSvg([
+          { d: "M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" },
+          { tag: "circle", cx: 7, cy: 7, r: 1.3 },
+        ], 18),
         plus: () => makeSvg([{ d: "M12 5v14M5 12h14" }], 18),
         support: () => makeSvg([
           { d: "M4 13v-2a8 8 0 0 1 16 0v2" },
@@ -1999,6 +2106,10 @@
         if (acc.phone) subParts.push(acc.phone);
         if (acc.username) subParts.push("@" + acc.username);
         if (acc.spamblock_status) subParts.push(acc.spamblock_status);
+        const hTags = Array.isArray(acc.tags) ? acc.tags.filter(Boolean) : [];
+        if (hTags.length) {
+          subParts.push(hTags.slice(0, 2).map((t) => "#" + t).join(" ") + (hTags.length > 2 ? " +" + (hTags.length - 2) : ""));
+        }
         el("roleSubText").textContent = subParts.join(" • ") || ("ID " + acc.account_id);
 
         const capBtn = el("proxyCapsuleBtn");
@@ -2115,6 +2226,50 @@
         }
       }
 
+      function buildAccTagsRow(tags, maxShow) {
+        const clean = Array.isArray(tags) ? tags.map((x) => String(x || "").trim()).filter(Boolean) : [];
+        if (!clean.length) return null;
+        const row = document.createElement("div");
+        row.className = "acc-tags-row";
+        const limit = maxShow && maxShow > 0 ? maxShow : clean.length;
+        for (const t of clean.slice(0, limit)) {
+          const ch = document.createElement("span");
+          ch.className = "acc-tag-chip";
+          ch.textContent = "#" + t;
+          row.appendChild(ch);
+        }
+        if (clean.length > limit) {
+          const more = document.createElement("span");
+          more.className = "acc-tag-chip more";
+          more.textContent = "+" + (clean.length - limit);
+          row.appendChild(more);
+        }
+        return row;
+      }
+
+      function collectUserTagStats() {
+        const counts = new Map();
+        const display = new Map();
+        let notesCount = 0;
+        for (const a of state.accounts) {
+          if (String(a.note || "").trim()) notesCount += 1;
+          for (const raw of (a.tags || [])) {
+            const t = String(raw || "").trim().replace(/^#+/, "").trim();
+            if (!t) continue;
+            const low = t.toLowerCase();
+            if (!display.has(low)) display.set(low, t);
+            counts.set(low, (counts.get(low) || 0) + 1);
+          }
+        }
+        const items = Array.from(counts.entries()).map(([low, count]) => ({
+          low,
+          label: display.get(low) || low,
+          count,
+        }));
+        items.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "ru"));
+        return { items, notesCount };
+      }
+
       function renderAccountModal() {
         const list = el("accModalList");
         list.textContent = "";
@@ -2143,55 +2298,160 @@
           list.appendChild(empty);
           return;
         }
-        for (const acc of state.accounts) {
-          const selected = acc.account_id === state.activeAccountId;
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "lg-card" + (selected ? " selected" : "");
-          const av = document.createElement("div");
-          av.className = "avatar md";
-          const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
-          renderAvatar(av, acc.account_id, full, false, acc.session_active);
 
-          const body = document.createElement("div");
-          body.className = "lg-card-body";
-          const head = document.createElement("div");
-          head.className = "lg-card-head";
-          const title = document.createElement("div");
-          title.className = "lg-card-title";
-          title.textContent = full;
-          head.appendChild(title);
-          if (selected) {
-            const tag = document.createElement("span");
-            tag.className = "lg-selected-tag";
-            tag.textContent = "ВЫБРАНО";
-            head.appendChild(tag);
-          } else if (acc.unread_total > 0) {
-            const b = document.createElement("span");
-            b.className = "unread-badge";
-            b.textContent = acc.unread_total > 99 ? "99+" : String(acc.unread_total);
-            head.appendChild(b);
+        const { items: tagItems, notesCount } = collectUserTagStats();
+        if (state.accModalTag && state.accModalTag !== "__note__" && !tagItems.some((ti) => ti.low === state.accModalTag)) {
+          state.accModalTag = "";
+        }
+        if (state.accModalTag === "__note__" && notesCount === 0) {
+          state.accModalTag = "";
+        }
+
+        const cardsWrap = document.createElement("div");
+        cardsWrap.style.display = "flex";
+        cardsWrap.style.flexDirection = "column";
+        cardsWrap.style.gap = "8px";
+
+        const renderFilteredCards = () => {
+          cardsWrap.textContent = "";
+          const rawQ = String(state.accModalSearch || "").trim().toLowerCase();
+          const qClean = rawQ.replace(/^[@#]+/, "");
+          const activeTag = state.accModalTag;
+
+          const matched = state.accounts.filter((acc) => {
+            const tags = Array.isArray(acc.tags) ? acc.tags : [];
+            const note = String(acc.note || "").trim();
+            if (activeTag === "__note__" && !note) return false;
+            if (activeTag && activeTag !== "__note__") {
+              if (!tags.some((t) => String(t || "").trim().toLowerCase() === activeTag)) return false;
+            }
+            if (!qClean) return true;
+            const hay = [
+              acc.first_name || "",
+              acc.last_name || "",
+              acc.username || "",
+              acc.phone || "",
+              acc.account_id || "",
+              tags.join(" "),
+              note,
+            ].join(" ").toLowerCase();
+            return hay.includes(qClean) || (rawQ && hay.includes(rawQ));
+          });
+
+          if (!matched.length) {
+            const empty = document.createElement("div");
+            empty.className = "status-note";
+            empty.textContent = "По выбранному фильтру аккаунты не найдены.";
+            cardsWrap.appendChild(empty);
+            return;
           }
 
-          const sub = document.createElement("div");
-          sub.className = "lg-card-sub";
-          const subParts = [];
-          if (acc.phone) subParts.push(acc.phone);
-          if (acc.username) subParts.push("@" + acc.username);
-          subParts.push(acc.proxy_country ? acc.proxy_country : (acc.has_proxy ? "🌐 VPN" : "Без VPN"));
-          if (!acc.session_active) subParts.push("неактивен");
-          sub.textContent = subParts.join(" · ");
+          for (const acc of matched) {
+            const selected = acc.account_id === state.activeAccountId;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "lg-card" + (selected ? " selected" : "");
+            const av = document.createElement("div");
+            av.className = "avatar md";
+            const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
+            renderAvatar(av, acc.account_id, full, false, acc.session_active);
 
-          body.appendChild(head);
-          body.appendChild(sub);
-          btn.appendChild(av);
-          btn.appendChild(body);
-          btn.addEventListener("click", () => {
-            closeAllModals();
-            selectAccount(acc.account_id);
+            const body = document.createElement("div");
+            body.className = "lg-card-body";
+            const head = document.createElement("div");
+            head.className = "lg-card-head";
+            const title = document.createElement("div");
+            title.className = "lg-card-title";
+            title.textContent = full;
+            head.appendChild(title);
+            if (selected) {
+              const tag = document.createElement("span");
+              tag.className = "lg-selected-tag";
+              tag.textContent = "ВЫБРАНО";
+              head.appendChild(tag);
+            } else if (acc.unread_total > 0) {
+              const b = document.createElement("span");
+              b.className = "unread-badge";
+              b.textContent = acc.unread_total > 99 ? "99+" : String(acc.unread_total);
+              head.appendChild(b);
+            }
+
+            const sub = document.createElement("div");
+            sub.className = "lg-card-sub";
+            const subParts = [];
+            if (acc.phone) subParts.push(acc.phone);
+            if (acc.username) subParts.push("@" + acc.username);
+            subParts.push(acc.proxy_country ? acc.proxy_country : (acc.has_proxy ? "🌐 VPN" : "Без VPN"));
+            if (!acc.session_active) subParts.push("неактивен");
+            sub.textContent = subParts.join(" · ");
+
+            body.appendChild(head);
+            body.appendChild(sub);
+
+            const tagsRow = buildAccTagsRow(acc.tags, 4);
+            if (tagsRow) body.appendChild(tagsRow);
+
+            const noteTxt = String(acc.note || "").trim();
+            if (noteTxt) {
+              const np = document.createElement("div");
+              np.className = "acc-note-preview";
+              np.textContent = "📝 " + noteTxt;
+              body.appendChild(np);
+            }
+
+            btn.appendChild(av);
+            btn.appendChild(body);
+            btn.addEventListener("click", () => {
+              closeAllModals();
+              selectAccount(acc.account_id);
+            });
+            cardsWrap.appendChild(btn);
+          }
+        };
+
+        if (state.accounts.length >= 4 || tagItems.length > 0 || notesCount > 0) {
+          const sInp = document.createElement("input");
+          sInp.className = "field-inp";
+          sInp.type = "search";
+          sInp.placeholder = "Поиск: имя, номер, @user, #тег или заметка…";
+          sInp.value = state.accModalSearch || "";
+          sInp.addEventListener("input", () => {
+            state.accModalSearch = sInp.value;
+            renderFilteredCards();
           });
-          list.appendChild(btn);
+          list.appendChild(sInp);
         }
+
+        if (tagItems.length > 0 || notesCount > 0) {
+          const fRow = document.createElement("div");
+          fRow.className = "acc-filter-row";
+          const mkChip = (label, val) => {
+            const cb = document.createElement("button");
+            cb.type = "button";
+            cb.className = "acc-tag-chip filter" + (state.accModalTag === val ? " active" : "");
+            cb.textContent = label;
+            cb.addEventListener("click", () => {
+              state.accModalTag = val;
+              for (const n of fRow.querySelectorAll(".acc-tag-chip.filter")) {
+                n.classList.remove("active");
+              }
+              cb.classList.add("active");
+              renderFilteredCards();
+            });
+            return cb;
+          };
+          fRow.appendChild(mkChip("Все (" + state.accounts.length + ")", ""));
+          for (const ti of tagItems.slice(0, 14)) {
+            fRow.appendChild(mkChip("#" + ti.label + " (" + ti.count + ")", ti.low));
+          }
+          if (notesCount > 0) {
+            fRow.appendChild(mkChip("📝 Заметки (" + notesCount + ")", "__note__"));
+          }
+          list.appendChild(fRow);
+        }
+
+        renderFilteredCards();
+        list.appendChild(cardsWrap);
       }
 
       // ===== MESSENGER =====
@@ -3808,6 +4068,15 @@
           hs.textContent = [acc.phone, acc.username ? "@" + acc.username : "", "ID " + accId].filter(Boolean).join(" • ");
           hb.appendChild(hhead);
           hb.appendChild(hs);
+          const headTags = buildAccTagsRow(acc.tags, 6);
+          if (headTags) hb.appendChild(headTags);
+          const headNote = String(acc.note || "").trim();
+          if (headNote) {
+            const hn = document.createElement("div");
+            hn.className = "acc-note-preview";
+            hn.textContent = "📝 " + headNote;
+            hb.appendChild(hn);
+          }
           headCard.appendChild(av);
           headCard.appendChild(hb);
           headCard.addEventListener("click", () => {
@@ -3882,7 +4151,13 @@
 
           const g2 = document.createElement("div");
           g2.className = "lg-tile-grid";
+          const accTagsCnt = Array.isArray(acc.tags) ? acc.tags.filter(Boolean).length : 0;
+          const hasAccNote = Boolean(String(acc.note || "").trim());
+          const metaSubTxt = accTagsCnt
+            ? ("Тегов: " + accTagsCnt + (hasAccNote ? " · есть заметка" : ""))
+            : (hasAccNote ? "Есть заметка · добавить теги" : "Теги (#основа) и заметка");
           const actionTiles = [
+            { sub: "meta", ico: ICONS.tag, title: "Теги и метки", subTxt: metaSubTxt },
             { sub: "warmup", ico: ICONS.flame, title: "Прогрев", subTxt: "Активность и просмотры каналов" },
             { sub: "export", ico: ICONS.download, title: "Экспорт", subTxt: ".session+.json и контакты ZIP" },
             { sub: "clear", ico: ICONS.trash, title: "Очистка", subTxt: "Удаление сообщений и контактов", danger: true },
@@ -3913,6 +4188,7 @@
           email: "Почта (Email для входа)",
           sessions: "Активные сессии",
           ids: "View IDs",
+          meta: "Теги, метки и заметка",
           warmup: "Прогрев аккаунта",
           clear: "Очистка сообщений и контактов",
           export: "Экспорт аккаунта и данных",
@@ -5136,6 +5412,226 @@
             showToast("Удалено контактов: " + (res.deleted || 0));
           }));
           panel.appendChild(cBtn);
+          return;
+        }
+
+        if (state.accountSub === "meta") {
+          const curTags = Array.isArray(acc.tags) ? acc.tags.map((x) => String(x || "").trim()).filter(Boolean) : [];
+          const existingLow = new Set(curTags.map((t) => t.toLowerCase()));
+          let metaBusy = false;
+
+          const callMeta = async (payload, okMsg) => {
+            if (metaBusy) return;
+            metaBusy = true;
+            try {
+              const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/meta", {
+                method: "POST",
+                body: JSON.stringify(payload),
+              });
+              acc.tags = Array.isArray(res.tags) ? res.tags : [];
+              acc.note = String(res.note || "");
+              renderHeaderAndCapsules();
+              if (okMsg) showToast(okMsg);
+              renderAccountTab();
+            } catch (e) {
+              showToast(e.message || "Не удалось обновить метки");
+            } finally {
+              metaBusy = false;
+            }
+          };
+
+          const tagHead = document.createElement("div");
+          tagHead.className = "meta-head-row";
+          const tagLbl = document.createElement("label");
+          tagLbl.className = "field-lbl";
+          tagLbl.style.margin = "0";
+          tagLbl.textContent = "Активные теги и метки";
+          const tagCnt = document.createElement("span");
+          tagCnt.className = "meta-counter";
+          tagCnt.textContent = curTags.length + " / 12";
+          tagHead.appendChild(tagLbl);
+          tagHead.appendChild(tagCnt);
+          panel.appendChild(tagHead);
+
+          if (!curTags.length) {
+            const emptyBox = document.createElement("div");
+            emptyBox.className = "info-row";
+            const ev = document.createElement("div");
+            ev.className = "info-lbl";
+            ev.textContent = "Тегов пока нет. Выберите быструю метку ниже или добавьте свой тег — по ним удобно искать и фильтровать аккаунты.";
+            emptyBox.appendChild(ev);
+            panel.appendChild(emptyBox);
+          } else {
+            const curRow = document.createElement("div");
+            curRow.className = "acc-tags-row";
+            curRow.style.marginTop = "0";
+            for (const t of curTags) {
+              const b = document.createElement("button");
+              b.type = "button";
+              b.className = "acc-tag-chip btn removable";
+              b.title = "Нажмите, чтобы удалить тег #" + t;
+              const txt = document.createElement("span");
+              txt.textContent = "#" + t;
+              const x = document.createElement("span");
+              x.className = "tag-x";
+              x.textContent = "×";
+              b.appendChild(txt);
+              b.appendChild(x);
+              b.addEventListener("click", () => {
+                callMeta({ action: "remove_tag", tag: t }, "Тег #" + t + " удалён");
+              });
+              curRow.appendChild(b);
+            }
+            panel.appendChild(curRow);
+          }
+
+          const addPresets = TAG_PRESETS.filter((p) => !existingLow.has(p.toLowerCase()));
+          if (addPresets.length && curTags.length < 12) {
+            const pLbl = document.createElement("label");
+            pLbl.className = "field-lbl";
+            pLbl.textContent = "Быстрые метки";
+            panel.appendChild(pLbl);
+            const pRow = document.createElement("div");
+            pRow.className = "acc-tags-row";
+            pRow.style.marginTop = "0";
+            for (const p of addPresets) {
+              const pb = document.createElement("button");
+              pb.type = "button";
+              pb.className = "acc-tag-chip btn preset";
+              pb.textContent = "＋ #" + p;
+              pb.addEventListener("click", () => {
+                callMeta({ action: "add_tag", tag: p }, "Добавлен тег #" + p);
+              });
+              pRow.appendChild(pb);
+            }
+            panel.appendChild(pRow);
+          }
+
+          const presetLow = new Set(TAG_PRESETS.map((p) => p.toLowerCase()));
+          const { items: userTags } = collectUserTagStats();
+          const reusable = userTags.filter((ti) => !existingLow.has(ti.low) && !presetLow.has(ti.low)).slice(0, 10);
+          if (reusable.length && curTags.length < 12) {
+            const uLbl = document.createElement("label");
+            uLbl.className = "field-lbl";
+            uLbl.textContent = "Ваши теги с других аккаунтов";
+            panel.appendChild(uLbl);
+            const uRow = document.createElement("div");
+            uRow.className = "acc-tags-row";
+            uRow.style.marginTop = "0";
+            for (const ti of reusable) {
+              const ub = document.createElement("button");
+              ub.type = "button";
+              ub.className = "acc-tag-chip btn preset";
+              ub.textContent = "＋ #" + ti.label;
+              ub.addEventListener("click", () => {
+                callMeta({ action: "add_tag", tag: ti.label }, "Добавлен тег #" + ti.label);
+              });
+              uRow.appendChild(ub);
+            }
+            panel.appendChild(uRow);
+          }
+
+          const cLbl = document.createElement("label");
+          cLbl.className = "field-lbl";
+          cLbl.textContent = "Добавить свой тег";
+          panel.appendChild(cLbl);
+
+          const addRow = document.createElement("div");
+          addRow.style.display = "flex";
+          addRow.style.gap = "8px";
+          addRow.style.alignItems = "center";
+          const tInp = document.createElement("input");
+          tInp.className = "field-inp";
+          tInp.maxLength = 24;
+          tInp.placeholder = "Например: vip, арбитраж, тест";
+          tInp.style.flex = "1";
+          const tAddBtn = document.createElement("button");
+          tAddBtn.type = "button";
+          tAddBtn.className = "btn-glass primary sm";
+          tAddBtn.textContent = "＋ Добавить";
+          const submitCustomTag = () => {
+            const clean = String(tInp.value || "").trim().replace(/^#+/, "").trim().slice(0, 24);
+            if (!clean) {
+              showToast("Введите название тега");
+              return;
+            }
+            if (existingLow.has(clean.toLowerCase())) {
+              showToast("Тег #" + clean + " уже добавлен");
+              return;
+            }
+            if (curTags.length >= 12) {
+              showToast("Достигнут лимит: максимум 12 тегов");
+              return;
+            }
+            callMeta({ action: "add_tag", tag: clean }, "Добавлен тег #" + clean);
+          };
+          tAddBtn.addEventListener("click", submitCustomTag);
+          tInp.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              submitCustomTag();
+            }
+          });
+          addRow.appendChild(tInp);
+          addRow.appendChild(tAddBtn);
+          panel.appendChild(addRow);
+
+          const notePanel = document.createElement("div");
+          notePanel.className = "lg-panel";
+          notePanel.style.display = "flex";
+          notePanel.style.flexDirection = "column";
+          notePanel.style.gap = "10px";
+          notePanel.style.marginTop = "12px";
+
+          const nHead = document.createElement("div");
+          nHead.className = "meta-head-row";
+          const nLbl = document.createElement("label");
+          nLbl.className = "field-lbl";
+          nLbl.style.margin = "0";
+          nLbl.textContent = "📝 Заметка / описание к аккаунту";
+          const nCnt = document.createElement("span");
+          nCnt.className = "meta-counter";
+          const initNote = String(acc.note || "");
+          nCnt.textContent = initNote.length + " / 400";
+          nHead.appendChild(nLbl);
+          nHead.appendChild(nCnt);
+          notePanel.appendChild(nHead);
+
+          const nArea = document.createElement("textarea");
+          nArea.className = "field-inp";
+          nArea.rows = 4;
+          nArea.maxLength = 400;
+          nArea.placeholder = "Любая пометка: откуда номер, для чего используется, дата покупки…";
+          nArea.value = initNote;
+          nArea.addEventListener("input", () => {
+            nCnt.textContent = nArea.value.length + " / 400";
+          });
+          notePanel.appendChild(nArea);
+
+          const nBtns = document.createElement("div");
+          nBtns.style.display = "flex";
+          nBtns.style.gap = "8px";
+          const saveNoteBtn = document.createElement("button");
+          saveNoteBtn.type = "button";
+          saveNoteBtn.className = "btn-glass primary";
+          saveNoteBtn.style.flex = "1";
+          saveNoteBtn.textContent = "💾 Сохранить заметку";
+          saveNoteBtn.addEventListener("click", () => {
+            callMeta({ action: "set_note", note: nArea.value.trim().slice(0, 400) }, "Заметка сохранена");
+          });
+          nBtns.appendChild(saveNoteBtn);
+          if (initNote.trim()) {
+            const delNoteBtn = document.createElement("button");
+            delNoteBtn.type = "button";
+            delNoteBtn.className = "btn-glass danger sm";
+            delNoteBtn.textContent = "🗑 Очистить";
+            delNoteBtn.addEventListener("click", () => {
+              callMeta({ action: "set_note", note: "" }, "Заметка очищена");
+            });
+            nBtns.appendChild(delNoteBtn);
+          }
+          notePanel.appendChild(nBtns);
+          root.appendChild(notePanel);
           return;
         }
 
