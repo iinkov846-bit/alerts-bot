@@ -57,27 +57,13 @@ class LocalStorage:
                     uid = item.get("user_id")
                     uname = item.get("username")
                     limit = int(item.get("limit", 0))
-                    exp_raw = item.get("expires_at")
-                    expires_at: Optional[int] = None
-                    if exp_raw is not None and exp_raw != "":
-                        try:
-                            exp_int = int(exp_raw)
-                            if exp_int > 0:
-                                expires_at = exp_int
-                        except (ValueError, TypeError):
-                            expires_at = None
-                    note_raw = item.get("note")
-                    note_str = str(note_raw).strip()[:120] if note_raw else None
-                    rec_item: dict[str, Any] = {
-                        "user_id": int(uid) if uid is not None else None,
-                        "username": str(uname).lstrip("@").lower() if uname else None,
-                        "limit": max(0, limit),
-                    }
-                    if expires_at is not None:
-                        rec_item["expires_at"] = expires_at
-                    if note_str:
-                        rec_item["note"] = note_str
-                    normalized.append(rec_item)
+                    normalized.append(
+                        {
+                            "user_id": int(uid) if uid is not None else None,
+                            "username": str(uname).lstrip("@").lower() if uname else None,
+                            "limit": max(0, limit),
+                        }
+                    )
                 self._licenses = {"users": normalized}
             else:
                 self._licenses = {"users": []}
@@ -287,18 +273,6 @@ class LocalStorage:
                     return idx
         return None
 
-    @staticmethod
-    def is_license_expired(entry: dict[str, Any], now_ts: Optional[int] = None) -> bool:
-        exp = entry.get("expires_at")
-        if exp is None:
-            return False
-        try:
-            exp_int = int(exp)
-        except (ValueError, TypeError):
-            return False
-        cur = int(time.time()) if now_ts is None else int(now_ts)
-        return exp_int > 0 and cur > exp_int
-
     async def resolve_and_bind_user(
         self, user_id: int, username: Optional[str]
     ) -> Optional[dict[str, Any]]:
@@ -319,8 +293,6 @@ class LocalStorage:
                     changed = True
                 if changed:
                     self._save_licenses_sync()
-                if self.is_license_expired(entry):
-                    return None
                 return dict(entry)
 
             if clean_uname:
@@ -332,25 +304,15 @@ class LocalStorage:
                         changed = True
                     if changed:
                         self._save_licenses_sync()
-                    if self.is_license_expired(entry):
-                        return None
                     return dict(entry)
 
             return None
 
     async def add_or_update_license(
-        self,
-        target: str,
-        limit: int,
-        *,
-        expires_at: Optional[int] = None,
-        update_expires: bool = False,
-        note: Optional[str] = None,
-        update_note: bool = False,
+        self, target: str, limit: int
     ) -> tuple[bool, dict[str, Any]]:
         """Выдает доступ или обновляет существующую лицензию. Возвращает (created, record)."""
         uid, uname = self.parse_target(target)
-        clean_limit = max(0, min(10000, int(limit)))
         async with self._lock:
             idx = self._find_entry_index(uid, uname)
             if idx is not None:
@@ -359,31 +321,15 @@ class LocalStorage:
                     entry["user_id"] = uid
                 if uname is not None:
                     entry["username"] = uname
-                entry["limit"] = clean_limit
-                if update_expires:
-                    if expires_at is not None and int(expires_at) > 0:
-                        entry["expires_at"] = int(expires_at)
-                    else:
-                        entry.pop("expires_at", None)
-                if update_note:
-                    clean_note = str(note or "").strip()[:120]
-                    if clean_note:
-                        entry["note"] = clean_note
-                    else:
-                        entry.pop("note", None)
+                entry["limit"] = limit
                 self._save_licenses_sync()
                 return False, dict(entry)
 
             record: dict[str, Any] = {
                 "user_id": uid,
                 "username": uname,
-                "limit": clean_limit,
+                "limit": limit,
             }
-            if expires_at is not None and int(expires_at) > 0:
-                record["expires_at"] = int(expires_at)
-            clean_note = str(note or "").strip()[:120]
-            if clean_note:
-                record["note"] = clean_note
             self._licenses["users"].append(record)
             self._save_licenses_sync()
             return True, dict(record)
@@ -398,76 +344,9 @@ class LocalStorage:
             if idx is None:
                 return None
             entry = self._licenses["users"][idx]
-            entry["limit"] = max(0, min(10000, int(new_limit)))
+            entry["limit"] = new_limit
             self._save_licenses_sync()
             return dict(entry)
-
-    async def update_license_details(
-        self,
-        target: str,
-        *,
-        limit: Optional[int] = None,
-        limit_delta: Optional[int] = None,
-        expires_mode: str = "keep",
-        expires_days: Optional[int] = None,
-        expires_days_delta: Optional[int] = None,
-        note: Optional[str] = None,
-        update_note: bool = False,
-        new_username: Optional[str] = None,
-        update_username: bool = False,
-    ) -> Optional[dict[str, Any]]:
-        """Точечное редактирование лицензии (лимит, дельта, срок действия, заметка, username)."""
-        uid, uname = self.parse_target(target)
-        now_ts = int(time.time())
-        async with self._lock:
-            idx = self._find_entry_index(uid, uname)
-            if idx is None:
-                return None
-            entry = self._licenses["users"][idx]
-            if limit is not None:
-                entry["limit"] = max(0, min(10000, int(limit)))
-            elif limit_delta is not None:
-                cur_lim = int(entry.get("limit", 0))
-                entry["limit"] = max(0, min(10000, cur_lim + int(limit_delta)))
-
-            mode = (expires_mode or "keep").strip().lower()
-            if mode == "unlimited":
-                entry.pop("expires_at", None)
-            elif mode == "set_days" and expires_days is not None:
-                days = max(1, min(3650, int(expires_days)))
-                entry["expires_at"] = now_ts + days * 86400
-            elif mode == "add_days" and expires_days_delta is not None:
-                delta_d = max(-3650, min(3650, int(expires_days_delta)))
-                cur_exp = entry.get("expires_at")
-                if cur_exp is not None:
-                    base_ts = int(cur_exp)
-                    if delta_d > 0 and base_ts < now_ts:
-                        base_ts = now_ts
-                    new_exp = base_ts + delta_d * 86400
-                    entry["expires_at"] = max(now_ts, new_exp) if delta_d > 0 else max(1, new_exp)
-                elif delta_d > 0:
-                    entry["expires_at"] = now_ts + delta_d * 86400
-
-            if update_note:
-                clean_note = str(note or "").strip()[:120]
-                if clean_note:
-                    entry["note"] = clean_note
-                else:
-                    entry.pop("note", None)
-
-            if update_username:
-                clean_un = str(new_username or "").strip().lstrip("@").lower()
-                if clean_un:
-                    entry["username"] = clean_un
-                elif entry.get("user_id") is not None:
-                    entry["username"] = None
-
-            self._save_licenses_sync()
-            res = dict(entry)
-            e_uid = res.get("user_id")
-            res["used"] = self.count_user_accounts(e_uid) if e_uid is not None else 0
-            res["expired"] = self.is_license_expired(res, now_ts)
-            return res
 
     async def delete_license(self, target: str) -> Optional[dict[str, Any]]:
         """Полностью удаляет пользователя из списка разрешенных."""
@@ -481,7 +360,6 @@ class LocalStorage:
             return dict(removed)
 
     async def list_licenses(self) -> list[dict[str, Any]]:
-        now_ts = int(time.time())
         async with self._lock:
             result: list[dict[str, Any]] = []
             for entry in self._licenses["users"]:
@@ -493,9 +371,6 @@ class LocalStorage:
                         "username": entry.get("username"),
                         "limit": entry.get("limit", 0),
                         "used": used,
-                        "expires_at": entry.get("expires_at"),
-                        "note": entry.get("note") or "",
-                        "expired": self.is_license_expired(entry, now_ts),
                     }
                 )
             return result
@@ -509,7 +384,6 @@ class LocalStorage:
             entry = dict(self._licenses["users"][idx])
             e_uid = entry.get("user_id")
             entry["used"] = self.count_user_accounts(e_uid) if e_uid is not None else 0
-            entry["expired"] = self.is_license_expired(entry)
             return entry
 
     async def clear_all_licenses(self) -> int:
@@ -1032,39 +906,6 @@ class LocalStorage:
                 if self.count_user_accounts(uid) > 0:
                     result.append(uid)
         return result
-
-    def list_all_known_user_ids(self, include_owner: bool = False) -> list[int]:
-        """Собирает все известные Telegram user_id пользователей бота (лицензии, тикеты, data/users/)."""
-        uids: set[int] = set()
-        for entry in self._licenses.get("users") or []:
-            uid = entry.get("user_id")
-            if uid is not None:
-                try:
-                    val = int(uid)
-                    if val > 0:
-                        uids.add(val)
-                except (ValueError, TypeError):
-                    pass
-        for t in self._tickets.get("tickets") or []:
-            uid = t.get("user_id")
-            if uid is not None:
-                try:
-                    val = int(uid)
-                    if val > 0:
-                        uids.add(val)
-                except (ValueError, TypeError):
-                    pass
-        if self.users_dir.exists():
-            for item in self.users_dir.iterdir():
-                if item.is_dir() and item.name.isdigit():
-                    val = int(item.name)
-                    if val > 0:
-                        uids.add(val)
-        if include_owner and self.owner_id > 0:
-            uids.add(int(self.owner_id))
-        elif not include_owner:
-            uids.discard(int(self.owner_id))
-        return sorted(uids)
 
     async def create_backup_zip(self, dest_zip_path: Path) -> Path:
         async with self._lock:

@@ -5197,62 +5197,6 @@ async def cb_add_phone_resend(callback: CallbackQuery, state: FSMContext) -> Non
     )
 
 
-@router.callback_query(F.data == "add:phone:country_proxy", AddAccountPhoneState.waiting_code)
-async def cb_add_phone_country_proxy(callback: CallbackQuery, state: FSMContext) -> None:
-    lic = await check_user_access_cb(callback)
-    if lic is None or not callback.message:
-        return
-    user_id = callback.from_user.id
-    data = await state.get_data()
-    phone = data.get("phone")
-    if not phone:
-        await callback.answer("Сессия устарела.", show_alert=True)
-        await cb_add_phone(callback, state)
-        return
-
-    cur_proxy = data.get("proxy_uri")
-    phone_cc = _infer_phone_cc(phone)
-    cc_badge = f"{country_code_to_flag(phone_cc)} {phone_cc}" if phone_cc else ""
-    await callback.answer(
-        f"Ищу прокси страны {cc_badge}..." if cc_badge else "Ищу прокси страны номера..."
-    )
-    chosen, geo_lbl, src_lbl, err_txt, _, matched_cc = await _find_live_proxy_for_country(
-        user_id, phone, current_proxy=cur_proxy
-    )
-    effective_pool, _ = storage.get_effective_proxy_pool(user_id)
-    if not chosen:
-        prev = dict(data.get("last_sent_info") or {})
-        try:
-            await callback.message.edit_text(
-                _format_phone_code_prompt(
-                    phone,
-                    prev,
-                    proxy_uri=cur_proxy,
-                    notice=f"⚠️ {html.escape(err_txt or 'Не найден рабочий прокси этой страны.')}",
-                ),
-                reply_markup=phone_wait_code_kb(
-                    has_resend=bool(data.get("phone_code_hash")),
-                    next_type_label=prev.get("next_type_label"),
-                    has_proxy_pool=bool(effective_pool),
-                    using_proxy=bool(cur_proxy),
-                    phone_country_label=cc_badge or None,
-                ),
-            )
-        except TelegramBadRequest:
-            pass
-        return
-
-    chosen_idx = effective_pool.index(chosen) if chosen in effective_pool else 0
-    await _send_phone_code_step(
-        callback.message,
-        state,
-        user_id,
-        phone=phone,
-        proxy_uri=chosen,
-        proxy_idx=chosen_idx,
-    )
-
-
 @router.callback_query(F.data == "add:phone:next_proxy", AddAccountPhoneState.waiting_code)
 async def cb_add_phone_next_proxy(callback: CallbackQuery, state: FSMContext) -> None:
     lic = await check_user_access_cb(callback)
@@ -8744,233 +8688,6 @@ async def cb_set_proxy_assign_all(callback: CallbackQuery) -> None:
     )
 
 
-def _infer_phone_cc(phone: Optional[str]) -> Optional[str]:
-    digits = re.sub(r"\D+", "", str(phone or ""))
-    if not digits:
-        return None
-    if len(digits) == 11 and digits.startswith(("76", "77")):
-        return "KZ"
-    return infer_phone_country("+" + digits)
-
-
-async def _ensure_effective_pool_geo(
-    user_id: int, max_probe: int = 40
-) -> tuple[list[str], dict[str, str], set[str]]:
-    """Возвращает (объединённый пул, карту GeoIP, множество личных прокси), доопределяя недостающий GeoIP."""
-    s = storage.get_user_settings(user_id)
-    personal_list = list(s.get("proxy_pool") or [])
-    personal_set = set(personal_list)
-    pub_data = storage.get_public_proxies_data() or {}
-    pub_list = list(pub_data.get("proxies") or [])
-    pub_set = set(pub_list)
-    pool, geo_map = storage.get_effective_proxy_pool(user_id)
-
-    missing = [u for u in pool if not geo_map.get(u)][:max_probe]
-    if missing:
-        sem = asyncio.Semaphore(8)
-
-        async def _probe_geo(uri: str) -> tuple[str, Optional[str]]:
-            async with sem:
-                try:
-                    return uri, await resolve_proxy_geo(uri, timeout=2.5)
-                except Exception:
-                    return uri, None
-
-        results = await asyncio.gather(*(_probe_geo(u) for u in missing))
-        user_geo = dict(s.get("proxy_geo") or {})
-        pub_geo = dict(pub_data.get("geo") or {})
-        u_changed = False
-        p_changed = False
-        for uri, g_val in results:
-            if g_val:
-                geo_map[uri] = g_val
-                if uri in personal_set and user_geo.get(uri) != g_val:
-                    user_geo[uri] = g_val
-                    u_changed = True
-                if uri in pub_set and pub_geo.get(uri) != g_val:
-                    pub_geo[uri] = g_val
-                    p_changed = True
-        if u_changed:
-            storage.update_user_settings(user_id, {"proxy_geo": user_geo})
-        if p_changed:
-            storage.set_public_proxies_data(pub_list, pub_geo)
-
-    return pool, geo_map, personal_set
-
-
-async def _find_live_proxy_for_country(
-    user_id: int,
-    phone: Optional[str],
-    current_proxy: Optional[str] = None,
-) -> tuple[Optional[str], str, str, str, str, Optional[str]]:
-    """Ищет рабочий прокси (в личном или публичном пуле) строго под страну номера.
-
-    Возвращает (proxy_uri, geo_label, source_label, error_text, check_detail, phone_cc).
-    """
-    phone_cc = _infer_phone_cc(phone)
-    if not phone_cc:
-        return (
-            None,
-            "",
-            "",
-            "Не удалось определить страну по номеру этого аккаунта.",
-            "",
-            None,
-        )
-    flag = country_code_to_flag(phone_cc)
-    pool, geo_map, personal_set = await _ensure_effective_pool_geo(user_id)
-    if not pool:
-        return (
-            None,
-            "",
-            "",
-            "Нет добавленных личных или публичных прокси.",
-            "",
-            phone_cc,
-        )
-
-    matched = [
-        u for u in pool if extract_country_code_from_geo(geo_map.get(u)) == phone_cc
-    ]
-    if not matched:
-        return (
-            None,
-            "",
-            "",
-            f"В личных и публичных прокси не найден прокси для страны {flag} {phone_cc}.",
-            "",
-            phone_cc,
-        )
-
-    cur = str(current_proxy or "").strip()
-    ordered = [u for u in matched if u != cur] + ([cur] if cur in matched else [])
-    sem = asyncio.Semaphore(6)
-
-    async def _check(uri: str) -> tuple[str, bool, str]:
-        async with sem:
-            ok, msg = await check_proxy_connectivity(uri, timeout=4.5)
-            return uri, ok, msg
-
-    for idx in range(0, len(ordered), 6):
-        batch = ordered[idx : idx + 6]
-        res_list = await asyncio.gather(*(_check(u) for u in batch))
-        for uri, ok, msg in res_list:
-            if ok:
-                geo_lbl = geo_map.get(uri) or f"{flag} {phone_cc}"
-                src_lbl = "личный пул" if uri in personal_set else "публичный пул"
-                return uri, geo_lbl, src_lbl, "", msg, phone_cc
-
-    return (
-        None,
-        "",
-        "",
-        f"Найдено прокси страны {flag} {phone_cc}: {len(matched)}, но ни один сейчас не отвечает.",
-        "",
-        phone_cc,
-    )
-
-
-@router.callback_query(F.data == "set:proxy:assign_country")
-async def cb_set_proxy_assign_country(callback: CallbackQuery) -> None:
-    lic = await check_user_access_cb(callback)
-    if lic is None:
-        return
-    user_id = callback.from_user.id
-    accounts = storage.list_user_accounts(user_id)
-    if not accounts:
-        await callback.answer("У вас нет добавленных аккаунтов.", show_alert=True)
-        return
-
-    await callback.answer("Определяю GeoIP и подбираю прокси по стране...")
-    await safe_edit_or_send(
-        callback,
-        "🌍 <b>Подбор прокси по стране номера для всех аккаунтов...</b>\n\n"
-        "Проверяю личные и публичные прокси (GeoIP и доступность)...",
-    )
-
-    pool, geo_map, personal_set = await _ensure_effective_pool_geo(user_id, max_probe=60)
-    if not pool:
-        await _render_proxy_pool(
-            callback, user_id, notice="⚠️ Нет доступных личных или публичных прокси."
-        )
-        return
-
-    by_cc: dict[str, list[str]] = {}
-    for uri in pool:
-        cc = extract_country_code_from_geo(geo_map.get(uri))
-        if cc:
-            by_cc.setdefault(cc, []).append(uri)
-
-    alive_cache: dict[str, bool] = {}
-    rr_cc: dict[str, int] = {}
-    assigned = 0
-    already_ok = 0
-    missing_ccs: set[str] = set()
-    no_cc = 0
-
-    for acc in accounts:
-        acc_id = str(acc["account_id"])
-        phone_cc = _infer_phone_cc(acc.get("phone"))
-        if not phone_cc:
-            no_cc += 1
-            continue
-        cur_p = str(acc.get("proxy") or "").strip()
-        if cur_p:
-            cur_geo = acc.get("proxy_geo") or geo_map.get(cur_p)
-            if extract_country_code_from_geo(cur_geo) == phone_cc:
-                already_ok += 1
-                continue
-        cands = by_cc.get(phone_cc) or []
-        if not cands:
-            missing_ccs.add(phone_cc)
-            continue
-
-        start = rr_cc.get(phone_cc, 0) % len(cands)
-        chosen_uri: Optional[str] = None
-        for offset in range(len(cands)):
-            cand = cands[(start + offset) % len(cands)]
-            if cand not in alive_cache:
-                ok, _ = await check_proxy_connectivity(cand, timeout=4.0)
-                alive_cache[cand] = ok
-            if alive_cache[cand]:
-                chosen_uri = cand
-                rr_cc[phone_cc] = (start + offset + 1) % len(cands)
-                break
-        if not chosen_uri:
-            missing_ccs.add(phone_cc)
-            continue
-
-        g_lbl = geo_map.get(chosen_uri) or f"{country_code_to_flag(phone_cc)} {phone_cc}"
-        src_lbl = "личный пул" if chosen_uri in personal_set else "публичный пул"
-        storage.update_account_metadata(
-            user_id, acc_id, {"proxy": chosen_uri, "proxy_geo": g_lbl}
-        )
-        await _evict_webapp_client(user_id, acc_id)
-        storage.append_account_event(
-            user_id,
-            acc_id,
-            "Прокси по стране номера",
-            f"{g_lbl} · {format_proxy_display(chosen_uri)} ({src_lbl})",
-        )
-        assigned += 1
-
-    lines = [
-        f"🌍 <b>Подключение прокси по стране завершено:</b>",
-        f"• Подключено: <b>{assigned}</b>",
-    ]
-    if already_ok:
-        lines.append(f"• Уже со своей страной: <b>{already_ok}</b>")
-    if missing_ccs:
-        miss_fmt = ", ".join(
-            f"{country_code_to_flag(c)} {c}" for c in sorted(missing_ccs)[:12]
-        )
-        lines.append(f"• Нет рабочего прокси для стран: {html.escape(miss_fmt)}")
-    if no_cc:
-        lines.append(f"• Страна номера не определена: <b>{no_cc}</b>")
-
-    await _render_proxy_pool(callback, user_id, notice="\n".join(lines))
-
-
 @router.callback_query(F.data == "set:proxy:clear")
 async def cb_set_proxy_clear(callback: CallbackQuery) -> None:
     lic = await check_user_access_cb(callback)
@@ -9001,23 +8718,12 @@ async def _render_account_proxy(
     s = storage.get_user_settings(user_id)
     pool_cnt = len(s.get("proxy_pool") or [])
     pub_cnt = len(storage.get_public_proxies())
-    _, eff_geo = storage.get_effective_proxy_pool(user_id)
-    cur_geo = acc.get("proxy_geo") or (eff_geo.get(proxy_uri) if proxy_uri else None)
-    cur_geo_str = f" ({html.escape(str(cur_geo))})" if cur_geo else ""
-    phone_cc = _infer_phone_cc(acc.get("phone"))
-    phone_country_lbl = f"{country_code_to_flag(phone_cc)} {phone_cc}" if phone_cc else None
-    phone_line = (
-        f"📱 Страна номера: <b>{html.escape(phone_country_lbl)}</b>\n"
-        if phone_country_lbl
-        else ""
-    )
     first_name = html.escape(str(acc.get("first_name") or "Без имени"))
     text = (
         f"{notice}\n\n" if notice else ""
     ) + (
         f"🌐 <b>Прокси аккаунта {first_name}</b>\n\n"
-        f"{phone_line}"
-        f"🔹 Текущий прокси: <code>{html.escape(format_proxy_display(proxy_uri))}</code>{cur_geo_str}\n"
+        f"🔹 Текущий прокси: <code>{html.escape(format_proxy_display(proxy_uri))}</code>\n"
         f"📦 Личный пул: <b>{pool_cnt}</b> | 🌍 Публичные: <b>{pub_cnt}</b>"
     )
     kb = account_proxy_kb(
@@ -9026,7 +8732,6 @@ async def _render_account_proxy(
         has_proxy=bool(proxy_uri),
         has_pool=(pool_cnt > 0),
         has_public_pool=(pub_cnt > 0),
-        phone_country_label=phone_country_lbl,
     )
     if isinstance(target, CallbackQuery):
         await safe_edit_or_send(target, text, reply_markup=kb)
@@ -9047,75 +8752,6 @@ async def cb_acc_proxy(callback: CallbackQuery, state: FSMContext) -> None:
     page = int(page_raw) if page_raw.isdigit() else 0
     await callback.answer()
     await _render_account_proxy(callback, callback.from_user.id, account_id, page)
-
-
-@router.callback_query(F.data.startswith("acc:proxy_country:"))
-async def cb_acc_proxy_country(callback: CallbackQuery) -> None:
-    lic = await check_user_access_cb(callback)
-    if lic is None:
-        return
-    parts = callback.data.split(":")
-    if len(parts) != 4:
-        return
-    _, _, account_id, page_raw = parts
-    page = int(page_raw) if page_raw.isdigit() else 0
-    user_id = callback.from_user.id
-    acc = storage.get_account(user_id, account_id)
-    if acc is None:
-        await callback.answer("Аккаунт не найден.", show_alert=True)
-        return
-
-    phone_cc = _infer_phone_cc(acc.get("phone"))
-    cc_badge = f"{country_code_to_flag(phone_cc)} {phone_cc}" if phone_cc else "номера"
-    await callback.answer(f"Ищу прокси страны {cc_badge}...")
-    await safe_edit_or_send(
-        callback,
-        f"🌍 <b>Ищу прокси страны {html.escape(cc_badge)}...</b>\n\n"
-        "Проверяю добавленные личные и публичные прокси (GeoIP и доступность)...",
-    )
-
-    cur_proxy = str(acc.get("proxy") or "").strip()
-    chosen, geo_lbl, src_lbl, err_txt, detail_msg, _ = await _find_live_proxy_for_country(
-        user_id, acc.get("phone"), current_proxy=cur_proxy
-    )
-    if not chosen:
-        await _render_account_proxy(
-            callback,
-            user_id,
-            account_id,
-            page,
-            notice=f"⚠️ {html.escape(err_txt or 'Подходящий прокси не найден.')}",
-        )
-        return
-
-    already_same = bool(cur_proxy and chosen == cur_proxy)
-    storage.update_account_metadata(
-        user_id, account_id, {"proxy": chosen, "proxy_geo": geo_lbl}
-    )
-    if not already_same:
-        await _evict_webapp_client(user_id, account_id)
-    storage.append_account_event(
-        user_id,
-        account_id,
-        "Прокси по стране номера",
-        f"{geo_lbl} · {format_proxy_display(chosen)} ({src_lbl})",
-    )
-    status_head = (
-        "Текущий прокси уже соответствует стране и работает"
-        if already_same
-        else "Подключён прокси страны номера"
-    )
-    detail_part = f"\n📡 {html.escape(detail_msg)}" if detail_msg else ""
-    await _render_account_proxy(
-        callback,
-        user_id,
-        account_id,
-        page,
-        notice=(
-            f"✅ <b>{status_head}</b>: {html.escape(geo_lbl)} ({html.escape(src_lbl)})"
-            f"{detail_part}"
-        ),
-    )
 
 
 @router.callback_query(F.data.startswith("acc:proxy_set:"))
@@ -9402,7 +9038,7 @@ async def cb_acc_proxy_del(callback: CallbackQuery) -> None:
     _, _, account_id, page_raw = parts
     page = int(page_raw) if page_raw.isdigit() else 0
     user_id = callback.from_user.id
-    storage.update_account_metadata(user_id, account_id, {"proxy": None, "proxy_geo": None})
+    storage.update_account_metadata(user_id, account_id, {"proxy": None})
     await _evict_webapp_client(user_id, account_id)
     await callback.answer("Прокси отвязан.")
     await _render_account_proxy(
