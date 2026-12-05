@@ -135,6 +135,7 @@ def phone_wait_code_kb(
     next_type_label: Optional[str] = None,
     has_proxy_pool: bool = False,
     using_proxy: bool = False,
+    phone_country_label: Optional[str] = None,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if has_resend:
@@ -143,6 +144,18 @@ def phone_wait_code_kb(
             InlineKeyboardButton(
                 text=f"📲 Запросить код{lbl}",
                 callback_data="add:phone:resend",
+            )
+        )
+    if has_proxy_pool:
+        c_lbl = (
+            f"🌍 Подключить прокси страны ({phone_country_label})"
+            if phone_country_label
+            else "🌍 Подключить прокси страны"
+        )
+        builder.row(
+            InlineKeyboardButton(
+                text=c_lbl,
+                callback_data="add:phone:country_proxy",
             )
         )
     if using_proxy:
@@ -1531,6 +1544,13 @@ def proxy_pool_kb(
                 callback_data="set:proxy:assign_all",
             ),
         )
+    if pool_count > 0 or public_count > 0:
+        builder.row(
+            InlineKeyboardButton(
+                text="🌍 Подключить прокси страны всем",
+                callback_data="set:proxy:assign_country",
+            ),
+        )
     builder.row(
         InlineKeyboardButton(text="🔙 Настройки", callback_data="settings:open"),
         InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
@@ -1544,8 +1564,21 @@ def account_proxy_kb(
     has_proxy: bool,
     has_pool: bool,
     has_public_pool: bool = False,
+    phone_country_label: Optional[str] = None,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
+    if has_pool or has_public_pool:
+        country_btn_text = (
+            f"🌍 Подключить прокси страны ({phone_country_label})"
+            if phone_country_label
+            else "🌍 Подключить прокси страны"
+        )
+        builder.row(
+            InlineKeyboardButton(
+                text=country_btn_text,
+                callback_data=f"acc:proxy_country:{account_id}:{page}",
+            )
+        )
     builder.row(
         InlineKeyboardButton(
             text="✏️ Задать свой прокси (текст / файл)",

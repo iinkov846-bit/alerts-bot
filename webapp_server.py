@@ -3,6 +3,7 @@ import csv
 import gzip
 import hashlib
 import hmac
+import html
 import importlib
 import io
 import json
@@ -17,12 +18,12 @@ import time
 import uuid
 import zipfile
 from collections import OrderedDict
-from datetime import timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qsl, unquote, urlparse
 
-from aiohttp import ClientSession, ClientTimeout, FormData, WSMsgType, web
+from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from telethon import TelegramClient, events
 from telethon.errors import (
     FloodWaitError,
@@ -197,43 +198,7 @@ _AVATAR_TTL_SECONDS = 1800
 _MEDIA_CACHE_MAX_BYTES = 48 * 1024 * 1024
 _MEDIA_CACHE_ITEM_MAX = 4 * 1024 * 1024
 _MEDIA_TTL_SECONDS = 600
-_PEER_META_TTL_SECONDS = 30.0
-_DIALOGS_CACHE_TTL_SECONDS = 25.0
-_MESSAGES_CACHE_TTL_SECONDS = 30.0
-_MSG_OBJ_CACHE_PER_PEER = 180
-_MSG_CACHE_PEERS_MAX = 40
-_PROXY_FAIL_COOLDOWN_SECONDS = 25.0
-QUEEN_USER_ID = 8022526318
-_DEFAULT_UI_COLORS = {
-    "clear_color": "grad:#c64600:#4e0303",
-    "export_color": "grad:#0284c7:#38bdf8",
-}
-
-
-class ProxyUnavailableError(RuntimeError):
-    def __init__(self, message: str, detail: str = "", proxy_display: str = "") -> None:
-        super().__init__(message)
-        self.detail = detail or message
-        self.proxy_display = proxy_display
-
-
-def _is_proxy_exception(exc: BaseException, has_proxy: bool = False) -> bool:
-    cur: Optional[BaseException] = exc
-    visited: set[int] = set()
-    while cur is not None and id(cur) not in visited:
-        visited.add(id(cur))
-        if isinstance(cur, ProxyUnavailableError):
-            return True
-        cname = type(cur).__name__.lower()
-        if "proxy" in cname or "socks" in cname:
-            return True
-        msg = str(cur).lower()
-        if any(k in msg for k in ("proxy", "socks", "proxytimeout", "proxyconnection")):
-            return True
-        if has_proxy and isinstance(cur, (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError)):
-            return True
-        cur = cur.__cause__ or cur.__context__
-    return False
+_PEER_META_TTL_SECONDS = 25.0
 
 
 def get_webapp_url(account_id: Optional[str] = None) -> Optional[str]:
@@ -518,212 +483,34 @@ def _media_preview_label(media_info: Optional[dict[str, Any]]) -> str:
     return str(labels.get(k, media_info.get("label") or "Вложение"))
 
 
-def _peer_id_from_peer_obj(peer_obj: Any) -> Optional[int]:
-    if peer_obj is None:
-        return None
-    uid = getattr(peer_obj, "user_id", None)
-    if uid is not None:
-        return int(uid)
-    cid = getattr(peer_obj, "chat_id", None)
-    if cid is not None:
-        return -int(cid)
-    chid = getattr(peer_obj, "channel_id", None)
-    if chid is not None:
-        return int(f"-100{chid}")
-    return None
-
-
-def _resolve_msg_sender_name(
-    msg: Any,
-    entities_map: Optional[dict[int, Any]] = None,
-    peer_entity: Any = None,
-    me_id: Optional[int] = None,
-) -> str:
-    sender = getattr(msg, "sender", None)
-    if sender is not None:
-        name = _entity_display_name(sender)
-        if name and name != "Неизвестно":
-            return name
-    sid = getattr(msg, "sender_id", None)
-    if sid is None:
-        sid = _peer_id_from_peer_obj(getattr(msg, "from_id", None))
-    if sid is not None and entities_map and int(sid) in entities_map:
-        name = _entity_display_name(entities_map[int(sid)])
-        if name and name != "Неизвестно":
-            return name
-    post_author = getattr(msg, "post_author", None)
-    if post_author:
-        return str(post_author)
-    if getattr(msg, "out", False):
-        if me_id and entities_map and int(me_id) in entities_map:
-            name = _entity_display_name(entities_map[int(me_id)])
-            if name and name != "Неизвестно":
-                return name
-        return "Вы"
-    if peer_entity is not None:
-        if isinstance(peer_entity, User) or (
-            isinstance(peer_entity, Channel) and not getattr(peer_entity, "megagroup", False)
-        ):
-            name = _entity_display_name(peer_entity)
-            if name and name != "Неизвестно":
-                return name
-    return ""
-
-
 def _serialize_message(
     msg: Any,
     read_outbox_max_id: int = 0,
     reply_lookup: Optional[dict[int, Any]] = None,
-    entities_map: Optional[dict[int, Any]] = None,
-    peer_entity: Any = None,
-    me_id: Optional[int] = None,
-    vip_resolver: Any = None,
 ) -> dict[str, Any]:
     media_info = _describe_media(msg)
     service_text = _describe_service_action(msg)
     text = getattr(msg, "message", None) or ""
-    out = bool(getattr(msg, "out", False))
     sender = getattr(msg, "sender", None)
-    sender_name = _resolve_msg_sender_name(
-        msg,
-        entities_map=entities_map,
-        peer_entity=peer_entity,
-        me_id=me_id,
-    )
-    sender_id = int(
-        getattr(sender, "id", 0)
-        or getattr(msg, "sender_id", 0)
-        or _peer_id_from_peer_obj(getattr(msg, "from_id", None))
-        or 0
-    )
-    if sender_id == 0 and not out and isinstance(peer_entity, User):
-        sender_id = int(getattr(peer_entity, "id", 0) or 0)
-
-    sender_ent = sender
-    if sender_ent is None and sender_id and entities_map and int(sender_id) in entities_map:
-        sender_ent = entities_map[int(sender_id)]
-    if sender_ent is None and not out and isinstance(peer_entity, User):
-        sender_ent = peer_entity
-    sender_username = getattr(sender_ent, "username", None) if isinstance(sender_ent, User) else None
-    if sender_username is None and out and me_id and entities_map and int(me_id) in entities_map:
-        me_ent = entities_map[int(me_id)]
-        if isinstance(me_ent, User):
-            sender_username = getattr(me_ent, "username", None)
-    sender_vip_tier = (
-        vip_resolver(sender_id if sender_id > 0 else None, sender_username)
-        if vip_resolver is not None and (sender_id > 0 or sender_username)
-        else None
-    )
+    sender_name = _entity_display_name(sender) if sender is not None else ""
+    sender_id = int(getattr(sender, "id", 0) or 0)
 
     reply_obj = None
-    reply_hdr = getattr(msg, "reply_to", None)
-    reply_to_id = getattr(msg, "reply_to_msg_id", None) or (
-        getattr(reply_hdr, "reply_to_msg_id", None) if reply_hdr is not None else None
-    )
-    quote_text = (
-        (getattr(reply_hdr, "quote_text", None) or "").strip()
-        if reply_hdr is not None
-        else ""
-    )
-    reply_from = getattr(reply_hdr, "reply_from", None) if reply_hdr is not None else None
-    reply_from_name = ""
-    reply_from_pid: Optional[int] = None
-    reply_from_uname: Optional[str] = None
-    if reply_from is not None:
-        reply_from_name = str(getattr(reply_from, "from_name", None) or "").strip()
-        reply_from_pid = _peer_id_from_peer_obj(getattr(reply_from, "from_id", None))
-        if reply_from_pid is not None and entities_map and reply_from_pid in entities_map:
-            rf_ent = entities_map[reply_from_pid]
-            if isinstance(rf_ent, User):
-                reply_from_uname = getattr(rf_ent, "username", None)
-            if not reply_from_name:
-                nm = _entity_display_name(rf_ent)
-                if nm and nm != "Неизвестно":
-                    reply_from_name = nm
-
-    forum_topic_only = bool(
-        reply_hdr is not None
-        and getattr(reply_hdr, "forum_topic", False)
-        and not getattr(reply_hdr, "reply_to_top_id", None)
-        and not quote_text
-    )
-
-    if reply_to_id and reply_lookup and int(reply_to_id) in reply_lookup and not forum_topic_only:
-        rmsg = reply_lookup[int(reply_to_id)]
+    reply_to_id = getattr(msg, "reply_to_msg_id", None)
+    if reply_to_id and reply_lookup and reply_to_id in reply_lookup:
+        rmsg = reply_lookup[reply_to_id]
         r_media = _describe_media(rmsg)
-        r_text = (
-            quote_text
-            or (getattr(rmsg, "message", None) or "").strip()
-            or _media_preview_label(r_media)
-            or _describe_service_action(rmsg)
-            or "Сообщение"
-        )
-        if len(r_text) > 110:
-            r_text = r_text[:107] + "..."
-        r_sender_name = (
-            _resolve_msg_sender_name(
-                rmsg,
-                entities_map=entities_map,
-                peer_entity=peer_entity,
-                me_id=me_id,
-            )
-            or reply_from_name
-        )
+        r_text = (getattr(rmsg, "message", None) or "").strip() or _media_preview_label(r_media)
+        if len(r_text) > 90:
+            r_text = r_text[:87] + "..."
         r_sender = getattr(rmsg, "sender", None)
-        r_sid = int(
-            getattr(r_sender, "id", 0)
-            or getattr(rmsg, "sender_id", 0)
-            or _peer_id_from_peer_obj(getattr(rmsg, "from_id", None))
-            or 0
-        )
-        if r_sid == 0 and not getattr(rmsg, "out", False) and isinstance(peer_entity, User):
-            r_sid = int(getattr(peer_entity, "id", 0) or 0)
-        r_sent = r_sender
-        if r_sent is None and r_sid and entities_map and int(r_sid) in entities_map:
-            r_sent = entities_map[int(r_sid)]
-        r_uname = getattr(r_sent, "username", None) if isinstance(r_sent, User) else reply_from_uname
-        r_vip = (
-            vip_resolver(r_sid if r_sid > 0 else None, r_uname)
-            if vip_resolver is not None and (r_sid > 0 or r_uname)
-            else None
-        )
         reply_obj = {
-            "id": int(rmsg.id),
-            "sender": r_sender_name,
-            "sender_id": r_sid,
-            "sender_vip_tier": r_vip,
+            "id": rmsg.id,
+            "sender": _entity_display_name(r_sender) if r_sender is not None else "",
             "text": r_text,
-            "is_quote": bool(quote_text),
         }
-    elif quote_text:
-        qt = quote_text if len(quote_text) <= 110 else (quote_text[:107] + "...")
-        rf_vip = (
-            vip_resolver(reply_from_pid if (reply_from_pid and reply_from_pid > 0) else None, reply_from_uname)
-            if vip_resolver is not None and ((reply_from_pid and reply_from_pid > 0) or reply_from_uname)
-            else None
-        )
-        reply_obj = {
-            "id": int(reply_to_id) if reply_to_id else 0,
-            "sender": reply_from_name,
-            "sender_id": int(reply_from_pid or 0),
-            "sender_vip_tier": rf_vip,
-            "text": qt,
-            "is_quote": True,
-        }
-    elif reply_to_id and not forum_topic_only:
-        rf_vip = (
-            vip_resolver(reply_from_pid if (reply_from_pid and reply_from_pid > 0) else None, reply_from_uname)
-            if vip_resolver is not None and ((reply_from_pid and reply_from_pid > 0) or reply_from_uname)
-            else None
-        )
-        reply_obj = {
-            "id": int(reply_to_id),
-            "sender": reply_from_name,
-            "sender_id": int(reply_from_pid or 0),
-            "sender_vip_tier": rf_vip,
-            "text": "Сообщение удалено",
-            "deleted": True,
-        }
+    elif reply_to_id:
+        reply_obj = {"id": reply_to_id, "sender": "", "text": "Ответ на сообщение"}
 
     reactions: list[dict[str, Any]] = []
     raw_react = getattr(getattr(msg, "reactions", None), "results", None) or []
@@ -740,15 +527,10 @@ def _serialize_message(
 
     fwd = getattr(msg, "fwd_from", None)
     fwd_name = None
-    fwd_peer_id: Optional[int] = None
     if fwd is not None:
-        fwd_peer_id = _peer_id_from_peer_obj(getattr(fwd, "from_id", None))
-        fwd_name = getattr(fwd, "from_name", None)
-        if not fwd_name and fwd_peer_id is not None and entities_map and fwd_peer_id in entities_map:
-            fwd_name = _entity_display_name(entities_map[fwd_peer_id])
-        if not fwd_name:
-            fwd_name = "Переслано"
+        fwd_name = getattr(fwd, "from_name", None) or "Переслано"
 
+    out = bool(getattr(msg, "out", False))
     is_read = bool(out and read_outbox_max_id and msg.id <= read_outbox_max_id)
     date_obj = getattr(msg, "date", None)
     ts = int(date_obj.timestamp()) if date_obj is not None else int(time.time())
@@ -761,12 +543,9 @@ def _serialize_message(
         "edited": getattr(msg, "edit_date", None) is not None,
         "pinned": bool(getattr(msg, "pinned", False)),
         "fwd_name": fwd_name,
-        "fwd_peer_id": fwd_peer_id,
         "text": text,
         "sender_id": sender_id,
         "sender_name": sender_name,
-        "sender_username": sender_username,
-        "sender_vip_tier": sender_vip_tier,
         "media": media_info,
         "reply": reply_obj,
         "reactions": reactions,
@@ -787,7 +566,6 @@ class _ManagedClient:
         # Отдельные примитивы: не блокируем чтение сообщений/диалогов загрузкой аватарок/медиа
         self.op_lock = asyncio.Lock()
         self.dialogs_lock = asyncio.Lock()
-        self.prefetch_lock = asyncio.Lock()
         self.avatar_sem = asyncio.Semaphore(5)
         self.media_sem = asyncio.Semaphore(4)
         self.last_used = time.monotonic()
@@ -795,11 +573,6 @@ class _ManagedClient:
         self.entities: dict[int, Any] = {}
         self.read_outbox_cache: dict[int, int] = {}
         self.peer_meta_cache: dict[int, tuple[float, dict[str, Any]]] = {}
-        self.dialogs_cache: Optional[tuple[float, list[dict[str, Any]], int, int]] = None
-        self.messages_cache: OrderedDict[int, dict[str, Any]] = OrderedDict()
-        self.msg_obj_cache: dict[int, OrderedDict[int, Any]] = {}
-        self.last_prefetch_ts: float = 0.0
-        self.prefetch_task: Optional[asyncio.Task[None]] = None
         self.websockets: set[web.WebSocketResponse] = set()
         self.me_id: Optional[int] = None
         self.unread_total: int = 0
@@ -826,82 +599,7 @@ class WebAppClientPool:
             tuple[int, str, int, int], asyncio.Future[Optional[tuple[bytes, str, str]]]
         ] = {}
         self._proxy_geo_cache: dict[str, str] = {}
-        self._proxy_fail_cache: dict[tuple[int, str], tuple[float, str, str]] = {}
-        self._owner_username: Optional[str] = None
-        self._queen_username: Optional[str] = None
         self._reaper_task: Optional[asyncio.Task[None]] = None
-
-    def get_proxy_error(
-        self, user_id: int, account_id: str, proxy_uri: Optional[str] = None
-    ) -> Optional[str]:
-        key = (int(user_id), str(account_id))
-        rec = self._proxy_fail_cache.get(key)
-        if not rec:
-            return None
-        exp, cached_uri, msg = rec
-        if exp <= time.monotonic() or (proxy_uri is not None and cached_uri != proxy_uri):
-            self._proxy_fail_cache.pop(key, None)
-            return None
-        return msg
-
-    def mark_proxy_error(
-        self, user_id: int, account_id: str, proxy_uri: str, detail: str = ""
-    ) -> str:
-        key = (int(user_id), str(account_id))
-        disp = format_proxy_display(proxy_uri) if proxy_uri else ""
-        clean_detail = str(detail or "").strip()
-        suffix = f" ({clean_detail})" if clean_detail else ""
-        msg = (
-            f"Ваш прокси {disp} завис или недоступен{suffix}. Смените его или отключите."
-            .replace("  ", " ")
-        )
-        self._proxy_fail_cache[key] = (
-            time.monotonic() + _PROXY_FAIL_COOLDOWN_SECONDS,
-            proxy_uri,
-            msg,
-        )
-        return msg
-
-    def clear_proxy_error(self, user_id: int, account_id: str) -> None:
-        self._proxy_fail_cache.pop((int(user_id), str(account_id)), None)
-
-    def resolve_vip_tier(
-        self,
-        peer_id: Optional[int] = None,
-        username: Optional[str] = None,
-    ) -> Optional[str]:
-        owner_id = int(getattr(self.storage, "owner_id", 0) or 0)
-        if peer_id is not None:
-            try:
-                pid_int = int(peer_id)
-            except (TypeError, ValueError):
-                pid_int = 0
-            if pid_int > 0 and owner_id > 0 and pid_int == owner_id:
-                return "owner"
-            if pid_int > 0 and pid_int == QUEEN_USER_ID:
-                return "queen"
-        else:
-            pid_int = 0
-
-        uname = str(username or "").strip().lstrip("@").lower()
-        if uname and self._owner_username and uname == self._owner_username:
-            return "owner"
-        if uname and self._queen_username and uname == self._queen_username:
-            return "queen"
-
-        licenses_dict = getattr(self.storage, "_licenses", None) or {}
-        for entry in list(licenses_dict.get("users") or []):
-            l_uid = entry.get("user_id")
-            if pid_int > 0 and l_uid is not None:
-                try:
-                    if int(l_uid) == pid_int:
-                        return "licensed"
-                except (TypeError, ValueError):
-                    pass
-            l_uname = str(entry.get("username") or "").strip().lstrip("@").lower()
-            if uname and l_uname and uname == l_uname:
-                return "licensed"
-        return None
 
     def start(self) -> None:
         if self._reaper_task is None or self._reaper_task.done():
@@ -922,7 +620,6 @@ class WebAppClientPool:
 
     async def evict(self, user_id: int, account_id: str) -> None:
         key = (int(user_id), str(account_id))
-        self._proxy_fail_cache.pop(key, None)
         async with self._pool_lock:
             entry = self._clients.pop(key, None)
         if entry is not None:
@@ -935,7 +632,6 @@ class WebAppClientPool:
                 self._media_cache_bytes = max(0, self._media_cache_bytes - len(item[1]))
 
     async def evict_all(self) -> None:
-        self._proxy_fail_cache.clear()
         async with self._pool_lock:
             entries = list(self._clients.values())
             self._clients.clear()
@@ -980,8 +676,6 @@ class WebAppClientPool:
 
     @staticmethod
     async def _close_entry(entry: _ManagedClient) -> None:
-        if entry.prefetch_task is not None and not entry.prefetch_task.done():
-            entry.prefetch_task.cancel()
         for ws in list(entry.websockets):
             try:
                 await ws.close()
@@ -992,301 +686,6 @@ class WebAppClientPool:
             await asyncio.wait_for(entry.client.disconnect(), timeout=4)
         except Exception:
             pass
-
-    def _serialize_dialog_item(self, d: Any, me_id: Optional[int]) -> dict[str, Any]:
-        entity = d.entity
-        peer_id = int(d.id)
-        ptype = _classify_peer_type(entity)
-        title = d.name or _entity_display_name(entity)
-        username = getattr(entity, "username", None)
-        unread = int(d.unread_count or 0)
-        is_archived = bool(getattr(d, "archived", False))
-        last_msg = d.message
-        preview = ""
-        msg_date = 0
-        msg_out = False
-        is_read = False
-        if last_msg is not None:
-            m_txt = (getattr(last_msg, "message", None) or "").replace("\n", " ").strip()
-            m_media = _describe_media(last_msg)
-            m_srv = _describe_service_action(last_msg)
-            preview = m_txt or _media_preview_label(m_media) or m_srv or ""
-            if len(preview) > 85:
-                preview = preview[:82] + "..."
-            msg_out = bool(getattr(last_msg, "out", False))
-            read_outbox = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
-            is_read = bool(msg_out and read_outbox and last_msg.id <= read_outbox)
-            if getattr(last_msg, "date", None):
-                msg_date = int(last_msg.date.timestamp())
-        online, status_text = (False, "")
-        vip_tier: Optional[str] = None
-        if isinstance(entity, User):
-            online, status_text = _format_user_status(getattr(entity, "status", None))
-            if getattr(entity, "bot", False):
-                status_text = "бот"
-            owner_id = int(getattr(self.storage, "owner_id", 0) or 0)
-            if owner_id > 0 and peer_id == owner_id and username:
-                self._owner_username = str(username).lstrip("@").lower()
-            if peer_id == QUEEN_USER_ID and username:
-                self._queen_username = str(username).lstrip("@").lower()
-            vip_tier = self.resolve_vip_tier(peer_id, username)
-        return {
-            "peer_id": peer_id,
-            "title": title,
-            "username": username,
-            "type": ptype,
-            "vip_tier": vip_tier,
-            "unread_count": unread,
-            "pinned": bool(getattr(d, "pinned", False)),
-            "archived": is_archived,
-            "muted": bool(
-                getattr(getattr(d.dialog, "notify_settings", None), "mute_until", None)
-            ),
-            "verified": bool(getattr(entity, "verified", False)),
-            "online": online,
-            "status_text": status_text,
-            "last_message": preview,
-            "last_out": msg_out,
-            "last_read": is_read,
-            "date": msg_date,
-            "is_self": bool(me_id and peer_id == me_id),
-        }
-
-    def cache_msg_objs(self, entry: _ManagedClient, peer_id: int, msgs: list[Any]) -> None:
-        if not msgs:
-            return
-        bucket = entry.msg_obj_cache.get(peer_id)
-        if bucket is None:
-            bucket = OrderedDict()
-            entry.msg_obj_cache[peer_id] = bucket
-        for m in msgs:
-            if m is None or getattr(m, "id", None) is None:
-                continue
-            mid = int(m.id)
-            if mid in bucket:
-                bucket.move_to_end(mid)
-            bucket[mid] = m
-            sender = getattr(m, "sender", None)
-            sid = getattr(sender, "id", None)
-            if sender is not None and sid is not None:
-                entry.entities[int(sid)] = sender
-        while len(bucket) > _MSG_OBJ_CACHE_PER_PEER:
-            bucket.popitem(last=False)
-        if len(entry.msg_obj_cache) > _MSG_CACHE_PEERS_MAX + 15:
-            # Удаляем самые старые неактивные чаты, которых нет в messages_cache
-            for old_pid in list(entry.msg_obj_cache.keys()):
-                if old_pid != peer_id and old_pid not in entry.messages_cache:
-                    entry.msg_obj_cache.pop(old_pid, None)
-                    if len(entry.msg_obj_cache) <= _MSG_CACHE_PEERS_MAX + 5:
-                        break
-
-    def put_messages_cache(
-        self, entry: _ManagedClient, peer_id: int, msgs: list[Any], has_more: bool
-    ) -> None:
-        valid = [m for m in msgs if m is not None and getattr(m, "id", None) is not None]
-        self.cache_msg_objs(entry, peer_id, valid)
-        if peer_id in entry.messages_cache:
-            entry.messages_cache.move_to_end(peer_id)
-        entry.messages_cache[peer_id] = {
-            "ts": time.monotonic(),
-            "msgs": valid[:80],
-            "has_more": bool(has_more),
-        }
-        while len(entry.messages_cache) > _MSG_CACHE_PEERS_MAX:
-            entry.messages_cache.popitem(last=False)
-
-    def upsert_live_message(
-        self, entry: _ManagedClient, peer_id: int, msg: Any, update_dialog: bool = True
-    ) -> None:
-        if msg is None or getattr(msg, "id", None) is None:
-            return
-        self.cache_msg_objs(entry, peer_id, [msg])
-        mid = int(msg.id)
-        cached = entry.messages_cache.get(peer_id)
-        if cached is not None:
-            lst: list[Any] = cached["msgs"]
-            replaced = False
-            for idx, cur in enumerate(lst):
-                if getattr(cur, "id", None) == mid:
-                    lst[idx] = msg
-                    replaced = True
-                    break
-            if not replaced:
-                lst.insert(0, msg)
-                lst.sort(key=lambda x: int(getattr(x, "id", 0) or 0), reverse=True)
-                if len(lst) > 80:
-                    del lst[80:]
-            cached["ts"] = time.monotonic()
-            entry.messages_cache.move_to_end(peer_id)
-
-        if update_dialog and entry.dialogs_cache is not None:
-            d_ts, d_items, u_total, arch_cnt = entry.dialogs_cache
-            m_txt = (getattr(msg, "message", None) or "").replace("\n", " ").strip()
-            m_media = _describe_media(msg)
-            m_srv = _describe_service_action(msg)
-            preview = m_txt or _media_preview_label(m_media) or m_srv or ""
-            if len(preview) > 85:
-                preview = preview[:82] + "..."
-            msg_out = bool(getattr(msg, "out", False))
-            ro = entry.read_outbox_cache.get(peer_id, 0)
-            date_obj = getattr(msg, "date", None)
-            msg_date = int(date_obj.timestamp()) if date_obj is not None else int(time.time())
-            found_d = None
-            for it in d_items:
-                if it.get("peer_id") == peer_id:
-                    found_d = it
-                    break
-            if found_d is not None:
-                found_d["last_message"] = preview
-                found_d["date"] = msg_date
-                found_d["last_out"] = msg_out
-                found_d["last_read"] = bool(msg_out and ro and mid <= ro)
-                d_items.sort(key=lambda x: (1 if x.get("pinned") else 0, x.get("date") or 0), reverse=True)
-                entry.dialogs_cache = (d_ts, d_items, entry.unread_total, arch_cnt)
-
-    def remove_live_messages(self, entry: _ManagedClient, peer_id: int, ids: list[int]) -> None:
-        if not ids:
-            return
-        id_set = {int(i) for i in ids}
-        if peer_id:
-            bucket = entry.msg_obj_cache.get(peer_id)
-            if bucket:
-                for mid in id_set:
-                    bucket.pop(mid, None)
-            cached = entry.messages_cache.get(peer_id)
-            if cached:
-                cached["msgs"] = [m for m in cached["msgs"] if int(getattr(m, "id", 0) or 0) not in id_set]
-        else:
-            for bucket in entry.msg_obj_cache.values():
-                for mid in id_set:
-                    bucket.pop(mid, None)
-            for cached in entry.messages_cache.values():
-                cached["msgs"] = [m for m in cached["msgs"] if int(getattr(m, "id", 0) or 0) not in id_set]
-
-    async def resolve_reply_lookup(
-        self,
-        entry: _ManagedClient,
-        entity: Any,
-        peer_id: int,
-        msgs: list[Any],
-    ) -> dict[int, Any]:
-        reply_lookup: dict[int, Any] = {}
-        cached_bucket = entry.msg_obj_cache.get(peer_id)
-        if cached_bucket:
-            reply_lookup.update(cached_bucket)
-        for m in msgs:
-            if m is not None and getattr(m, "id", None) is not None:
-                reply_lookup[int(m.id)] = m
-
-        missing_same_peer: list[int] = []
-        cross_peer_reqs: list[tuple[Any, int]] = []
-        seen_rids: set[int] = set()
-        for m in msgs:
-            if m is None:
-                continue
-            hdr = getattr(m, "reply_to", None)
-            rid = getattr(m, "reply_to_msg_id", None) or (
-                getattr(hdr, "reply_to_msg_id", None) if hdr is not None else None
-            )
-            if not rid:
-                continue
-            rid_int = int(rid)
-            if rid_int in reply_lookup or rid_int in seen_rids:
-                continue
-            seen_rids.add(rid_int)
-            if (
-                hdr is not None
-                and getattr(hdr, "forum_topic", False)
-                and not getattr(hdr, "reply_to_top_id", None)
-                and not (getattr(hdr, "quote_text", None) or "").strip()
-            ):
-                continue
-            r_peer = getattr(hdr, "reply_to_peer_id", None) if hdr is not None else None
-            if r_peer is not None:
-                cross_peer_reqs.append((r_peer, rid_int))
-            else:
-                missing_same_peer.append(rid_int)
-
-        if missing_same_peer:
-            for i in range(0, min(len(missing_same_peer), 100), 100):
-                chunk = missing_same_peer[i : i + 100]
-                try:
-                    fetched_r = await asyncio.wait_for(
-                        entry.client.get_messages(entity, ids=chunk),
-                        timeout=4.5,
-                    )
-                    if not isinstance(fetched_r, list):
-                        fetched_r = [fetched_r]
-                    valid_r = [
-                        rm for rm in fetched_r
-                        if rm is not None and getattr(rm, "id", None) is not None
-                    ]
-                    for rm in valid_r:
-                        reply_lookup[int(rm.id)] = rm
-                    self.cache_msg_objs(entry, peer_id, valid_r)
-                except Exception:
-                    pass
-
-        for r_peer, rid_int in cross_peer_reqs[:5]:
-            try:
-                rm = await asyncio.wait_for(
-                    entry.client.get_messages(r_peer, ids=rid_int),
-                    timeout=2.5,
-                )
-                if rm is not None and getattr(rm, "id", None) is not None:
-                    reply_lookup[int(rm.id)] = rm
-                    sender = getattr(rm, "sender", None)
-                    sid = getattr(sender, "id", None)
-                    if sender is not None and sid is not None:
-                        entry.entities[int(sid)] = sender
-            except Exception:
-                pass
-
-        return reply_lookup
-
-    def schedule_prefetch_top_dialogs(
-        self, entry: _ManagedClient, peer_ids: list[int]
-    ) -> None:
-        now = time.monotonic()
-        if (now - entry.last_prefetch_ts) < 20.0:
-            return
-        if entry.prefetch_task is not None and not entry.prefetch_task.done():
-            return
-        targets = [pid for pid in peer_ids[:5] if pid not in entry.messages_cache]
-        if not targets:
-            return
-        entry.last_prefetch_ts = now
-
-        async def _run() -> None:
-            try:
-                async with entry.prefetch_lock:
-                    for pid in targets:
-                        if not entry.client.is_connected():
-                            break
-                        if pid in entry.messages_cache:
-                            continue
-                        ent = entry.entities.get(pid)
-                        if ent is None:
-                            continue
-                        try:
-                            msgs = await asyncio.wait_for(
-                                entry.client.get_messages(ent, limit=30),
-                                timeout=8,
-                            )
-                            msg_list = list(msgs)
-                            self.put_messages_cache(
-                                entry, pid, msg_list, len(msg_list) >= 30
-                            )
-                            await self.resolve_reply_lookup(entry, ent, pid, msg_list)
-                        except asyncio.CancelledError:
-                            raise
-                        except Exception:
-                            pass
-                        await asyncio.sleep(0.08)
-            except asyncio.CancelledError:
-                return
-
-        entry.prefetch_task = asyncio.create_task(_run())
 
     async def _reaper_loop(self) -> None:
         try:
@@ -1321,13 +720,9 @@ class WebAppClientPool:
                 async with entry.dialogs_lock:
                     if not entry.dialogs_warmed:
                         dialogs = await asyncio.wait_for(
-                            entry.client.get_dialogs(limit=60), timeout=15
+                            entry.client.get_dialogs(limit=50), timeout=15
                         )
                         entry.dialogs_warmed = True
-                        base_items: list[dict[str, Any]] = []
-                        top_peer_ids: list[int] = []
-                        unread_total = 0
-                        archived_count = 0
                         for d in dialogs:
                             pid = int(d.id)
                             if d.entity is not None:
@@ -1335,28 +730,10 @@ class WebAppClientPool:
                             ro = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
                             if ro:
                                 entry.read_outbox_cache[pid] = ro
-                            is_arch = bool(getattr(d, "archived", False))
-                            if is_arch:
-                                archived_count += 1
-                            else:
-                                unread_total += int(d.unread_count or 0)
-                                if len(top_peer_ids) < 5:
-                                    top_peer_ids.append(pid)
-                            base_items.append(self._serialize_dialog_item(d, entry.me_id))
-                        entry.unread_total = unread_total
-                        entry.dialogs_cache = (
-                            time.monotonic(),
-                            base_items,
-                            unread_total,
-                            archived_count,
-                        )
-                        self.schedule_prefetch_top_dialogs(entry, top_peer_ids)
         except Exception:
             pass
 
-    async def get_entry(
-        self, user_id: int, account_id: str, force_probe: bool = False
-    ) -> _ManagedClient:
+    async def get_entry(self, user_id: int, account_id: str) -> _ManagedClient:
         acc_meta = self.storage.get_account(user_id, account_id)
         if acc_meta is None:
             raise ValueError("Аккаунт не найден.")
@@ -1365,29 +742,16 @@ class WebAppClientPool:
             raise ValueError("Файл сессии не найден.")
 
         key = (int(user_id), str(account_id))
-        proxy_uri = str(acc_meta.get("proxy") or "").strip()
-        if force_probe:
-            self.clear_proxy_error(user_id, account_id)
-
         async with self._pool_lock:
             existing = self._clients.get(key)
             if existing is not None:
                 if existing.meta.get("proxy") != acc_meta.get("proxy"):
                     self._clients.pop(key, None)
-                    self.clear_proxy_error(user_id, account_id)
                     asyncio.create_task(self._close_entry(existing))
                 else:
                     existing.last_used = time.monotonic()
                     if existing.client.is_connected():
-                        self.clear_proxy_error(user_id, account_id)
                         return existing
-            if proxy_uri and not force_probe:
-                cached_err = self.get_proxy_error(user_id, account_id, proxy_uri)
-                if cached_err:
-                    raise ProxyUnavailableError(
-                        cached_err,
-                        proxy_display=format_proxy_display(proxy_uri),
-                    )
             c_lock = self._connect_locks.get(key)
             if c_lock is None:
                 c_lock = asyncio.Lock()
@@ -1402,26 +766,7 @@ class WebAppClientPool:
                     and existing.client.is_connected()
                 ):
                     existing.last_used = time.monotonic()
-                    self.clear_proxy_error(user_id, account_id)
                     return existing
-
-            if proxy_uri and not force_probe:
-                cached_err = self.get_proxy_error(user_id, account_id, proxy_uri)
-                if cached_err:
-                    raise ProxyUnavailableError(
-                        cached_err,
-                        proxy_display=format_proxy_display(proxy_uri),
-                    )
-
-            if proxy_uri:
-                ok, p_detail = await check_proxy_connectivity(proxy_uri, timeout=3.5)
-                if not ok:
-                    msg = self.mark_proxy_error(user_id, account_id, proxy_uri, p_detail)
-                    raise ProxyUnavailableError(
-                        msg,
-                        detail=p_detail,
-                        proxy_display=format_proxy_display(proxy_uri),
-                    )
 
             # Читаем auth_key из SQLiteSession под AccountLockManager, затем работаем через StringSession
             disk_lock = self.lock_manager.get_lock(f"{user_id}:{account_id}")
@@ -1448,9 +793,9 @@ class WebAppClientPool:
                 "app_version": str(params["app_version"]),
                 "lang_code": str(params["lang_code"]),
                 "system_lang_code": str(params["system_lang_code"]),
-                "connection_retries": 1,
-                "request_retries": 1,
-                "timeout": 8,
+                "connection_retries": 2,
+                "request_retries": 2,
+                "timeout": 15,
                 "flood_sleep_threshold": 5,
             }
             if proxy_arg is not None:
@@ -1468,32 +813,18 @@ class WebAppClientPool:
             self._attach_live_handlers(entry)
 
             try:
-                await asyncio.wait_for(client.connect(), timeout=8)
+                await asyncio.wait_for(client.connect(), timeout=15)
                 # Один RTT вместо пары is_user_authorized() + get_me()
-                me = await asyncio.wait_for(client.get_me(), timeout=8)
+                me = await asyncio.wait_for(client.get_me(), timeout=10)
                 if me is None:
                     raise ValueError("Сессия аккаунта неактивна или разлогинена.")
                 entry.me_id = int(me.id)
                 entry.entities[int(me.id)] = me
-                self.clear_proxy_error(user_id, account_id)
-                owner_id = int(getattr(self.storage, "owner_id", 0) or 0)
-                if owner_id > 0 and int(me.id) == owner_id and getattr(me, "username", None):
-                    self._owner_username = str(me.username).lstrip("@").lower()
-                if int(me.id) == QUEEN_USER_ID and getattr(me, "username", None):
-                    self._queen_username = str(me.username).lstrip("@").lower()
-            except Exception as exc:
+            except Exception:
                 try:
-                    await asyncio.wait_for(client.disconnect(), timeout=2)
+                    await asyncio.wait_for(client.disconnect(), timeout=4)
                 except Exception:
                     pass
-                if proxy_uri and _is_proxy_exception(exc, has_proxy=True):
-                    detail = str(exc) or type(exc).__name__
-                    msg = self.mark_proxy_error(user_id, account_id, proxy_uri, detail)
-                    raise ProxyUnavailableError(
-                        msg,
-                        detail=detail,
-                        proxy_display=format_proxy_display(proxy_uri),
-                    ) from exc
                 raise
 
             async with self._pool_lock:
@@ -1528,40 +859,11 @@ class WebAppClientPool:
                 chat_obj = getattr(event, "chat", None)
                 if chat_obj is not None:
                     entry.entities[chat_id] = chat_obj
-                else:
-                    chat_obj = entry.entities.get(chat_id)
                 msg = event.message
-                if not getattr(msg, "out", False):
-                    entry.unread_total += 1
-                self.upsert_live_message(entry, chat_id, msg, update_dialog=True)
-
-                reply_lookup: dict[int, Any] = {}
-                bucket = entry.msg_obj_cache.get(chat_id)
-                if bucket:
-                    reply_lookup.update(bucket)
-                hdr = getattr(msg, "reply_to", None)
-                r_id = getattr(msg, "reply_to_msg_id", None) or (
-                    getattr(hdr, "reply_to_msg_id", None) if hdr is not None else None
-                )
-                if r_id and int(r_id) not in reply_lookup:
-                    try:
-                        rmsg = await asyncio.wait_for(event.get_reply_message(), timeout=2.5)
-                        if rmsg is not None and getattr(rmsg, "id", None) is not None:
-                            reply_lookup[int(rmsg.id)] = rmsg
-                            self.cache_msg_objs(entry, chat_id, [rmsg])
-                    except Exception:
-                        pass
-
                 ro = entry.read_outbox_cache.get(chat_id, 0)
-                serialized = _serialize_message(
-                    msg,
-                    read_outbox_max_id=ro,
-                    reply_lookup=reply_lookup,
-                    entities_map=entry.entities,
-                    peer_entity=chat_obj,
-                    me_id=entry.me_id,
-                    vip_resolver=self.resolve_vip_tier,
-                )
+                serialized = _serialize_message(msg, read_outbox_max_id=ro)
+                if not getattr(event.message, "out", False):
+                    entry.unread_total += 1
                 await _broadcast(
                     {
                         "type": "new_message",
@@ -1579,37 +881,8 @@ class WebAppClientPool:
                 chat_id = int(event.chat_id) if event.chat_id is not None else 0
                 if not chat_id:
                     return
-                chat_obj = getattr(event, "chat", None) or entry.entities.get(chat_id)
-                msg = event.message
-                self.upsert_live_message(entry, chat_id, msg, update_dialog=True)
-
-                reply_lookup: dict[int, Any] = {}
-                bucket = entry.msg_obj_cache.get(chat_id)
-                if bucket:
-                    reply_lookup.update(bucket)
-                hdr = getattr(msg, "reply_to", None)
-                r_id = getattr(msg, "reply_to_msg_id", None) or (
-                    getattr(hdr, "reply_to_msg_id", None) if hdr is not None else None
-                )
-                if r_id and int(r_id) not in reply_lookup:
-                    try:
-                        rmsg = await asyncio.wait_for(event.get_reply_message(), timeout=2.5)
-                        if rmsg is not None and getattr(rmsg, "id", None) is not None:
-                            reply_lookup[int(rmsg.id)] = rmsg
-                            self.cache_msg_objs(entry, chat_id, [rmsg])
-                    except Exception:
-                        pass
-
                 ro = entry.read_outbox_cache.get(chat_id, 0)
-                serialized = _serialize_message(
-                    msg,
-                    read_outbox_max_id=ro,
-                    reply_lookup=reply_lookup,
-                    entities_map=entry.entities,
-                    peer_entity=chat_obj,
-                    me_id=entry.me_id,
-                    vip_resolver=self.resolve_vip_tier,
-                )
+                serialized = _serialize_message(event.message, read_outbox_max_id=ro)
                 await _broadcast(
                     {
                         "type": "edit_message",
@@ -1628,7 +901,6 @@ class WebAppClientPool:
                 ids = [int(i) for i in (getattr(event, "deleted_ids", None) or [])]
                 if not ids:
                     return
-                self.remove_live_messages(entry, chat_id, ids)
                 await _broadcast(
                     {
                         "type": "delete_messages",
@@ -1700,14 +972,83 @@ class WebAppServer:
         self._sites: list[web.TCPSite] = []
         self._active_users: dict[int, dict[str, Any]] = {}
         self._auth_flows: dict[str, dict[str, Any]] = {}
-        self._lic_adjust_lock = asyncio.Lock()
-        self._one_time_announcement: Optional[dict[str, Any]] = None
-        self._announcement_seen_uids: set[int] = set()
-        self._clear_jobs: dict[str, dict[str, Any]] = {}
-        self._export_jobs: dict[str, dict[str, Any]] = {}
         self._flows_root = Path(tempfile.gettempdir()) / "tg_mgr_webapp_flows"
         self._flows_root.mkdir(parents=True, exist_ok=True)
-        (self._flows_root / "exports").mkdir(parents=True, exist_ok=True)
+        self._announce_lock = asyncio.Lock()
+
+    @staticmethod
+    def _infer_phone_cc(phone: Optional[str]) -> Optional[str]:
+        digits = re.sub(r"\D+", "", str(phone or ""))
+        if not digits:
+            return None
+        if len(digits) == 11 and digits.startswith(("76", "77")):
+            return "KZ"
+        return infer_phone_country("+" + digits)
+
+    def _announcements_path(self) -> Path:
+        base = Path(self.storage.data_dir).resolve()
+        target = (base / "announcements.json").resolve()
+        if target.parent != base:
+            raise ValueError("Invalid announcements path")
+        return target
+
+    def _load_announcements_sync(self) -> dict[str, Any]:
+        path = self._announcements_path()
+        if not path.exists():
+            return {"next_id": 1, "active": None, "history": []}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                return {"next_id": 1, "active": None, "history": []}
+            hist = data.get("history") if isinstance(data.get("history"), list) else []
+            active = data.get("active") if isinstance(data.get("active"), dict) else None
+            max_id = max((int(it.get("id") or 0) for it in hist if isinstance(it, dict)), default=0)
+            if active:
+                max_id = max(max_id, int(active.get("id") or 0))
+            next_id = max(int(data.get("next_id") or 1), max_id + 1)
+            return {"next_id": next_id, "active": active, "history": hist[:30]}
+        except (OSError, ValueError, TypeError):
+            return {"next_id": 1, "active": None, "history": []}
+
+    def _save_announcements_sync(self, payload: dict[str, Any]) -> None:
+        path = self._announcements_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+
+    async def _collect_broadcast_user_ids(self, include_owner: bool = False) -> list[int]:
+        uids: set[int] = set()
+        fn = getattr(self.storage, "list_all_known_user_ids", None)
+        if callable(fn):
+            try:
+                uids.update(int(x) for x in fn(include_owner=include_owner) if int(x) > 0)
+            except Exception:
+                pass
+        else:
+            for l_rec in await self.storage.list_licenses():
+                if l_rec.get("user_id"):
+                    uids.add(int(l_rec["user_id"]))
+            for t_rec in await self.storage.list_tickets(status=None):
+                if t_rec.get("user_id"):
+                    uids.add(int(t_rec["user_id"]))
+            for uid_val in self.storage.list_all_user_ids_with_accounts():
+                uids.add(int(uid_val))
+            users_dir = getattr(self.storage, "users_dir", None)
+            if users_dir and Path(users_dir).exists():
+                for item in Path(users_dir).iterdir():
+                    if item.is_dir() and item.name.isdigit():
+                        uids.add(int(item.name))
+        for a_uid in list(self._active_users.keys()):
+            if int(a_uid) > 0:
+                uids.add(int(a_uid))
+        if include_owner and self.owner_id > 0:
+            uids.add(int(self.owner_id))
+        elif not include_owner:
+            uids.discard(int(self.owner_id))
+        return sorted(uids)
 
     def _touch_active_user(
         self, user_info: dict[str, Any], action: str = ""
@@ -1727,10 +1068,6 @@ class WebAppServer:
             "last_seen": int(time.time()),
             "last_action": action or prev.get("last_action") or "",
         }
-        if uid == self.owner_id and uname:
-            self.pool._owner_username = str(uname).lstrip("@").lower()
-        if uid == QUEEN_USER_ID and uname:
-            self.pool._queen_username = str(uname).lstrip("@").lower()
 
     def _build_app(self) -> web.Application:
         @web.middleware
@@ -1800,7 +1137,6 @@ class WebAppServer:
         app.router.add_get("/api/accounts/{account_id}/search", self.handle_search)
         app.router.add_get("/api/accounts/{account_id}/search_messages", self.handle_search_messages)
         app.router.add_get("/api/accounts/{account_id}/messages", self.handle_messages)
-        app.router.add_get("/api/accounts/{account_id}/peer_profile", self.handle_peer_profile)
         app.router.add_post("/api/accounts/{account_id}/messages/send", self.handle_send)
         app.router.add_post("/api/accounts/{account_id}/messages/edit", self.handle_edit)
         app.router.add_post("/api/accounts/{account_id}/messages/forward", self.handle_forward)
@@ -1824,20 +1160,13 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/warmup", self.handle_warmup)
         app.router.add_post("/api/accounts/{account_id}/clear", self.handle_clear_chats)
         app.router.add_post("/api/accounts/{account_id}/clear_contacts", self.handle_clear_contacts)
-        app.router.add_get("/api/accounts/{account_id}/clear/status", self.handle_clear_status)
         app.router.add_get("/api/accounts/{account_id}/authkey", self.handle_auth_key)
         app.router.add_get("/api/accounts/{account_id}/proxy", self.handle_account_proxy_get)
         app.router.add_post("/api/accounts/{account_id}/proxy", self.handle_account_proxy_post)
         app.router.add_post("/api/accounts/{account_id}/audit", self.handle_account_audit)
         app.router.add_post("/api/accounts/{account_id}/spb_appeal", self.handle_spb_appeal)
         app.router.add_get("/api/accounts/{account_id}/export", self.handle_account_export)
-        app.router.add_post("/api/accounts/{account_id}/export/start", self.handle_export_start)
-        app.router.add_get("/api/accounts/{account_id}/export/status", self.handle_export_status)
-        app.router.add_get("/api/accounts/{account_id}/export/download", self.handle_export_download)
         app.router.add_post("/api/accounts/{account_id}/meta", self.handle_account_meta)
-        app.router.add_post("/api/accounts/badges/sync", self.handle_accounts_badges_sync)
-        app.router.add_get("/api/tags/presets", self.handle_tag_presets_get)
-        app.router.add_post("/api/tags/presets", self.handle_tag_presets_post)
         app.router.add_get("/api/accounts/{account_id}/password", self.handle_password_get)
         app.router.add_post("/api/accounts/{account_id}/password", self.handle_password_post)
         app.router.add_get("/api/accounts/{account_id}/email", self.handle_email_get)
@@ -1858,17 +1187,17 @@ class WebAppServer:
         app.router.add_post("/api/support/message", self.handle_support_message_post)
         app.router.add_post("/api/support/close", self.handle_support_close)
         app.router.add_get("/api/announcement", self.handle_announcement_get)
-        app.router.add_post("/api/announcement/ack", self.handle_announcement_ack)
 
         # Owner-only Admin Panel Routes
         app.router.add_get("/api/admin/overview", self.handle_admin_overview)
-        app.router.add_get("/api/admin/ui_colors", self.handle_admin_ui_colors_get)
-        app.router.add_post("/api/admin/ui_colors", self.handle_admin_ui_colors_post)
-        app.router.add_get("/api/admin/announcement", self.handle_admin_announcement_get)
-        app.router.add_post("/api/admin/announcement", self.handle_admin_announcement_post)
         app.router.add_get("/api/admin/licenses", self.handle_admin_licenses_get)
         app.router.add_post("/api/admin/licenses", self.handle_admin_licenses_post)
+        app.router.add_patch("/api/admin/licenses/{lic_key}", self.handle_admin_license_patch)
         app.router.add_delete("/api/admin/licenses/{lic_key}", self.handle_admin_license_delete)
+        app.router.add_get("/api/admin/announcements", self.handle_admin_announcements_get)
+        app.router.add_post("/api/admin/announcements", self.handle_admin_announcements_post)
+        app.router.add_post("/api/admin/announcements/clear_active", self.handle_admin_announcement_clear_active)
+        app.router.add_delete("/api/admin/announcements/active", self.handle_admin_announcement_clear_active)
         app.router.add_get("/api/admin/tickets", self.handle_admin_tickets_get)
         app.router.add_get("/api/admin/tickets/{ticket_id}", self.handle_admin_ticket_detail)
         app.router.add_post("/api/admin/tickets/{ticket_id}/reply", self.handle_admin_ticket_reply)
@@ -1886,36 +1215,6 @@ class WebAppServer:
         app.router.add_get("/ws", self.handle_ws)
         return app
 
-    async def _prefetch_owner_username(self) -> None:
-        if not self.bot_token:
-            return
-        targets: list[tuple[int, str]] = []
-        if self.owner_id > 0:
-            targets.append((int(self.owner_id), "owner"))
-        if QUEEN_USER_ID > 0 and QUEEN_USER_ID != self.owner_id:
-            targets.append((int(QUEEN_USER_ID), "queen"))
-        if not targets:
-            return
-        url = f"https://api.telegram.org/bot{self.bot_token}/getChat"
-        try:
-            async with ClientSession(timeout=ClientTimeout(total=6)) as sess:
-                for chat_id, role in targets:
-                    try:
-                        async with sess.post(url, json={"chat_id": chat_id}) as resp:
-                            if resp.status == 200:
-                                data = await resp.json()
-                                res = (data or {}).get("result") or {}
-                                uname = str(res.get("username") or "").strip().lstrip("@").lower()
-                                if uname:
-                                    if role == "owner":
-                                        self.pool._owner_username = uname
-                                    elif role == "queen":
-                                        self.pool._queen_username = uname
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-
     async def handle_robots(self, request: web.Request) -> web.Response:
         return web.Response(text="User-agent: *\nDisallow: /\n", content_type="text/plain")
 
@@ -1925,8 +1224,6 @@ class WebAppServer:
         raw_port = (os.environ.get("PORT") or "").strip()
         listen_port = port or (int(raw_port) if raw_port.isdigit() else 8080)
         self.pool.start()
-        if self.bot_token:
-            asyncio.create_task(self._prefetch_owner_username())
         app = self._build_app()
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
@@ -2018,39 +1315,6 @@ class WebAppServer:
         except Exception as exc:
             logger.debug("Bot API notify failed for chat_id=%s: %s", chat_id, exc)
 
-    async def _send_bot_document(
-        self, chat_id: int, file_bytes: bytes, filename: str, caption: str = ""
-    ) -> tuple[bool, str]:
-        if not self.bot_token or not chat_id or not file_bytes:
-            return False, "Bot token или chat_id не задан"
-        if len(file_bytes) > 49 * 1024 * 1024:
-            return False, "Файл превышает лимит 49 МБ для отправки в бота"
-        url = f"https://api.telegram.org/bot{self.bot_token}/sendDocument"
-        try:
-            form = FormData()
-            form.add_field("chat_id", str(int(chat_id)))
-            if caption:
-                form.add_field("caption", caption[:1024])
-            form.add_field(
-                "document",
-                file_bytes,
-                filename=filename or "export.zip",
-                content_type="application/zip",
-            )
-            async with ClientSession(timeout=ClientTimeout(total=45)) as sess:
-                async with sess.post(url, data=form) as resp:
-                    try:
-                        data = await resp.json()
-                    except Exception:
-                        data = {}
-                    if resp.status == 200 and data.get("ok"):
-                        return True, ""
-                    desc = str(data.get("description") or f"HTTP {resp.status}")
-                    return False, desc
-        except Exception as exc:
-            logger.debug("Bot API sendDocument failed for chat_id=%s: %s", chat_id, exc)
-            return False, str(exc)
-
     async def _ensure_proxy_geos(self, user_id: int, priority_acc_id: Optional[str] = None) -> None:
         raw_accs = self.storage.list_user_accounts(user_id)
         settings = self.storage.get_user_settings(user_id)
@@ -2093,169 +1357,11 @@ class WebAppServer:
         # Ждём не более 0.65с на быстрое определение страны, остальные дозагрузятся в фоне
         await asyncio.wait(tasks, timeout=0.65)
 
-    def _tags_store_path(self, user_id: int) -> Path:
-        user_dir = self.storage.users_dir / str(user_id)
-        user_dir.mkdir(parents=True, exist_ok=True)
-        return user_dir / "miniapp_tags.json"
-
-    @staticmethod
-    def _norm_badge_phone(phone: Any) -> str:
-        return re.sub(r"\D+", "", str(phone or ""))
-
-    @staticmethod
-    def _parse_single_hex_color(raw: Any) -> str:
-        s = str(raw or "").strip().lower()
-        if not s:
-            return ""
-        if re.fullmatch(r"#[0-9a-f]{6}", s):
-            return s
-        if re.fullmatch(r"[0-9a-f]{6}", s):
-            return "#" + s
-        if re.fullmatch(r"#[0-9a-f]{3}", s):
-            return "#" + "".join(ch * 2 for ch in s[1:])
-        m = re.fullmatch(r"(?:rgb\s*\(\s*)?(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)?", s)
-        if m:
-            r, g, b = (min(255, max(0, int(x))) for x in m.groups())
-            return f"#{r:02x}{g:02x}{b:02x}"
-        return ""
-
-    @classmethod
-    def _normalize_tag_color(cls, raw: Any) -> str:
-        s = str(raw or "").strip().lower()
-        if not s:
-            return ""
-        if s in ("rgb", "rainbow"):
-            return "rgb"
-        if s.startswith("grad:"):
-            parts = s[5:].split(":")
-            if len(parts) >= 2:
-                c1 = cls._parse_single_hex_color(parts[0])
-                c2 = cls._parse_single_hex_color(parts[1])
-                if c1 and c2:
-                    return f"grad:{c1}:{c2}"
-            return ""
-        return cls._parse_single_hex_color(s)
-
-    def _load_miniapp_tags(self, user_id: int) -> dict[str, Any]:
-        path = self._tags_store_path(user_id)
-        if not path.exists():
-            return {"by_id": {}, "by_phone": {}, "presets": []}
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if not isinstance(data, dict):
-                return {"by_id": {}, "by_phone": {}, "presets": []}
-            by_id = data.get("by_id") if isinstance(data.get("by_id"), dict) else {}
-            by_phone = data.get("by_phone") if isinstance(data.get("by_phone"), dict) else {}
-            raw_presets = data.get("presets") if isinstance(data.get("presets"), list) else []
-            presets: list[dict[str, str]] = []
-            for p in raw_presets[:40]:
-                if not isinstance(p, dict):
-                    continue
-                lbl = str(p.get("label") or "").strip().lstrip("#").strip()[:8]
-                col = self._normalize_tag_color(p.get("color")) or "#38bdf8"
-                pid = str(p.get("id") or "").strip() or uuid.uuid4().hex[:10]
-                if lbl:
-                    presets.append({"id": pid, "label": lbl, "color": col})
-            return {
-                "by_id": {str(k): dict(v) for k, v in by_id.items() if isinstance(v, dict)},
-                "by_phone": {str(k): dict(v) for k, v in by_phone.items() if isinstance(v, dict)},
-                "presets": presets,
-            }
-        except (OSError, ValueError, TypeError):
-            return {"by_id": {}, "by_phone": {}, "presets": []}
-
-    def _load_miniapp_tag_presets(self, user_id: int) -> list[dict[str, str]]:
-        return list(self._load_miniapp_tags(user_id).get("presets") or [])
-
-    def _save_miniapp_tag(
-        self,
-        user_id: int,
-        account_id: str,
-        phone: Any,
-        label: str,
-        color: str,
-        deleted: bool = False,
-    ) -> None:
-        store = self._load_miniapp_tags(user_id)
-        norm_col = self._normalize_tag_color(color)
-        rec = {
-            "label": str(label or "").strip().lstrip("#").strip()[:8],
-            "color": norm_col,
-            "deleted": bool(deleted),
-            "updated_at": int(time.time()),
-        }
-        acc_key = str(account_id or "").strip()
-        if acc_key:
-            store["by_id"][acc_key] = dict(rec)
-        norm_ph = self._norm_badge_phone(phone)
-        if norm_ph:
-            store["by_phone"][norm_ph] = dict(rec)
-        path = self._tags_store_path(user_id)
-        self.storage._write_json_sync(path, store)
-
-    def _ui_config_path(self) -> Path:
-        root_dir = self.storage.users_dir.parent
-        root_dir.mkdir(parents=True, exist_ok=True)
-        return root_dir / "miniapp_ui_config.json"
-
-    def _load_ui_colors(self) -> dict[str, str]:
-        cfg = dict(_DEFAULT_UI_COLORS)
-        path = self._ui_config_path()
-        if not path.exists():
-            return cfg
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-            if isinstance(raw, dict):
-                cc = self._normalize_tag_color(raw.get("clear_color"))
-                ec = self._normalize_tag_color(raw.get("export_color"))
-                if cc:
-                    cfg["clear_color"] = cc
-                if ec:
-                    cfg["export_color"] = ec
-        except (OSError, ValueError, TypeError):
-            pass
-        return cfg
-
-    def _save_ui_colors(
-        self,
-        clear_color: Optional[str] = None,
-        export_color: Optional[str] = None,
-    ) -> dict[str, str]:
-        cfg = self._load_ui_colors()
-        if clear_color is not None:
-            norm_c = self._normalize_tag_color(clear_color)
-            if norm_c:
-                cfg["clear_color"] = norm_c
-        if export_color is not None:
-            norm_e = self._normalize_tag_color(export_color)
-            if norm_e:
-                cfg["export_color"] = norm_e
-        self.storage._write_json_sync(self._ui_config_path(), cfg)
-        return cfg
-
-    async def _broadcast_ui_colors(self, cfg: dict[str, str]) -> None:
-        raw = json.dumps({"type": "ui_colors", "ui_colors": cfg}, ensure_ascii=False)
-        for (_, _), entry in list(self.pool._clients.items()):
-            if not entry.websockets:
-                continue
-            for ws in list(entry.websockets):
-                if ws.closed:
-                    continue
-                try:
-                    await ws.send_str(raw)
-                except Exception:
-                    pass
-
     def _serialize_user_accounts(self, user_id: int) -> list[dict[str, Any]]:
         raw_accs = self.storage.list_user_accounts(user_id)
         settings = self.storage.get_user_settings(user_id)
         user_geo = dict(settings.get("proxy_geo") or {})
         pub_geo = dict((self.storage.get_public_proxies_data() or {}).get("geo") or {})
-        tags_store = self._load_miniapp_tags(user_id)
-        by_id = tags_store.get("by_id") or {}
-        by_phone = tags_store.get("by_phone") or {}
         out: list[dict[str, Any]] = []
         for a in raw_accs:
             acc_id = str(a.get("account_id") or a.get("user_id") or "")
@@ -2267,112 +1373,26 @@ class WebAppServer:
                 or (user_geo.get(p_uri) if p_uri else None)
                 or (pub_geo.get(p_uri) if p_uri else None)
             )
-            phone_str = str(a.get("phone") or "")
-            norm_ph = self._norm_badge_phone(phone_str)
-            phone_cc = infer_phone_country(phone_str) if phone_str else None
-            phone_flag = country_code_to_flag(phone_cc) if phone_cc else None
-
-            store_rec = by_id.get(acc_id) or (by_phone.get(norm_ph) if norm_ph else None)
-            raw_tag_label = str(a.get("tag_label") or "").strip().lstrip("#").strip()[:8]
-            tag_color = self._normalize_tag_color(a.get("tag_color"))
-            tag_deleted = bool(store_rec and store_rec.get("deleted"))
-
-            if not raw_tag_label and store_rec and not tag_deleted:
-                s_lbl = str(store_rec.get("label") or "").strip().lstrip("#").strip()[:8]
-                s_col = self._normalize_tag_color(store_rec.get("color")) or "#38bdf8"
-                if s_lbl:
-                    raw_tag_label = s_lbl
-                    tag_color = s_col
-                    self.storage.update_account_metadata(
-                        user_id,
-                        acc_id,
-                        {"tag_label": raw_tag_label, "tag_color": tag_color},
-                    )
-            elif raw_tag_label and (
-                not store_rec
-                or store_rec.get("deleted")
-                or str(store_rec.get("label") or "") != raw_tag_label
-                or str(store_rec.get("color") or "") != (tag_color or "#38bdf8")
-            ):
-                self._save_miniapp_tag(
-                    user_id,
-                    acc_id,
-                    phone_str,
-                    raw_tag_label,
-                    tag_color or "#38bdf8",
-                    deleted=False,
-                )
-
-            acc_uid: Optional[int] = None
-            raw_uid = a.get("user_id")
-            if raw_uid is not None and str(raw_uid).lstrip("-").isdigit():
-                acc_uid = int(raw_uid)
-            elif acc_id.isdigit():
-                acc_uid = int(acc_id)
-            acc_vip_tier = self.pool.resolve_vip_tier(acc_uid, a.get("username"))
-
-            acc_proxy_err = self.pool.get_proxy_error(user_id, acc_id, p_uri) if p_uri else None
-
             out.append(
                 {
                     "account_id": acc_id,
                     "first_name": str(a.get("first_name") or "Без имени"),
                     "last_name": str(a.get("last_name") or ""),
                     "username": a.get("username") or None,
-                    "vip_tier": acc_vip_tier,
-                    "phone": phone_str,
-                    "phone_country": phone_cc,
-                    "phone_flag": phone_flag,
+                    "phone": str(a.get("phone") or ""),
                     "session_active": bool(a.get("session_active", True)),
                     "has_proxy": bool(p_uri),
                     "proxy_country": str(p_geo) if p_geo else None,
                     "proxy_display": format_proxy_display(p_uri) if p_uri else None,
-                    "proxy_status": "error" if acc_proxy_err else ("ok" if p_uri else "direct"),
-                    "proxy_error": acc_proxy_err,
                     "spamblock_status": a.get("spamblock_status") or None,
                     "spamblock_state": a.get("spamblock_state") or classify_spamblock(a.get("spamblock_status")),
-                    "spamblock_has": a.get("spamblock_has") if isinstance(a.get("spamblock_has"), bool) else None,
                     "tags": list(a.get("tags") or []),
-                    "tag_label": raw_tag_label,
-                    "tag_color": tag_color,
-                    "tag_deleted": tag_deleted,
                     "note": str(a.get("note") or ""),
                     "is_premium": bool(a.get("is_premium", False)),
                     "unread_total": int(entry.unread_total) if entry is not None else 0,
                 }
             )
         return out
-
-    def _rpc_error_response(
-        self,
-        exc: Exception,
-        uid: Optional[int] = None,
-        acc_id: Optional[str] = None,
-    ) -> web.Response:
-        has_proxy = False
-        proxy_display = ""
-        if uid is not None and acc_id:
-            acc_meta = self.storage.get_account(uid, acc_id) or {}
-            p_uri = str(acc_meta.get("proxy") or "").strip()
-            has_proxy = bool(p_uri)
-            if p_uri:
-                proxy_display = format_proxy_display(p_uri)
-        if isinstance(exc, ProxyUnavailableError) or _is_proxy_exception(exc, has_proxy=has_proxy):
-            msg = (
-                str(exc)
-                if isinstance(exc, ProxyUnavailableError)
-                else f"Ваш прокси завис или не отвечает ({exc}). Смените прокси или отключите его."
-            )
-            return web.json_response(
-                {
-                    "ok": False,
-                    "code": "proxy_error",
-                    "error": msg,
-                    "proxy_display": getattr(exc, "proxy_display", "") or proxy_display,
-                },
-                status=502,
-            )
-        return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def handle_health(self, request: web.Request) -> web.Response:
         return web.json_response({"ok": True})
@@ -2459,22 +1479,16 @@ class WebAppServer:
                     "username": uname,
                     "first_name": tg_user.get("first_name") or "",
                     "last_name": tg_user.get("last_name") or "",
-                    "vip_tier": (
-                        "owner"
-                        if is_owner
-                        else ("queen" if uid == QUEEN_USER_ID else ("licensed" if lic_record else None))
-                    ),
                 },
                 "license": {
                     "limit": None if is_owner else (lic_record or {}).get("limit", 0),
                     "used": len(accounts),
+                    "expires_at": None if is_owner else (lic_record or {}).get("expires_at"),
+                    "note": "" if is_owner else ((lic_record or {}).get("note") or ""),
                 },
-                "announcement": self._get_unseen_announcement(uid),
+                "announcement": self._load_announcements_sync().get("active"),
                 "accounts": accounts,
-                "tag_presets": self._load_miniapp_tag_presets(uid),
-                "ui_colors": self._load_ui_colors(),
-            },
-            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+            }
         )
 
     async def handle_accounts(self, request: web.Request) -> web.Response:
@@ -2485,27 +1499,9 @@ class WebAppServer:
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=401)
         uid = int(u["user_id"])
-        is_owner = uid == self.owner_id
-        lic_record = (
-            None
-            if is_owner
-            else await self.storage.resolve_and_bind_user(uid, u.get("username"))
-        )
         await self._ensure_proxy_geos(uid)
-        accounts = self._serialize_user_accounts(uid)
         return web.json_response(
-            {
-                "ok": True,
-                "accounts": accounts,
-                "tag_presets": self._load_miniapp_tag_presets(uid),
-                "ui_colors": self._load_ui_colors(),
-                "license": {
-                    "limit": None if is_owner else (lic_record or {}).get("limit", 0),
-                    "used": len(accounts),
-                },
-                "announcement": self._get_unseen_announcement(uid),
-            },
-            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+            {"ok": True, "accounts": self._serialize_user_accounts(uid)}
         )
 
     async def handle_dialogs(self, request: web.Request) -> web.Response:
@@ -2521,85 +1517,47 @@ class WebAppServer:
         limit = min(100, max(10, int(request.query.get("limit", "60") or 60)))
         flt = (request.query.get("filter") or "all").lower()
         q = (request.query.get("q") or "").strip().lower()
-        force_refresh = request.query.get("refresh", "0") == "1"
-        force_probe = request.query.get("retry", "0") == "1"
 
         try:
-            entry = await self.pool.get_entry(uid, acc_id, force_probe=force_probe)
+            entry = await self.pool.get_entry(uid, acc_id)
             entry.last_used = time.monotonic()
-
-            base_items: list[dict[str, Any]]
-            archived_count: int
-            now_m = time.monotonic()
-            cached_dlg = entry.dialogs_cache
-            if (
-                not force_refresh
-                and cached_dlg is not None
-                and (now_m - cached_dlg[0]) < _DIALOGS_CACHE_TTL_SECONDS
-                and len(cached_dlg[1]) >= min(limit, 50)
-            ):
-                base_items = cached_dlg[1]
-                entry.unread_total = cached_dlg[2]
-                archived_count = cached_dlg[3]
-            else:
-                async with entry.dialogs_lock:
-                    now_m2 = time.monotonic()
-                    cached_dlg2 = entry.dialogs_cache
-                    if (
-                        not force_refresh
-                        and cached_dlg2 is not None
-                        and (now_m2 - cached_dlg2[0]) < _DIALOGS_CACHE_TTL_SECONDS
-                        and len(cached_dlg2[1]) >= min(limit, 50)
-                    ):
-                        base_items = cached_dlg2[1]
-                        entry.unread_total = cached_dlg2[2]
-                        archived_count = cached_dlg2[3]
-                    else:
-                        dialogs = await asyncio.wait_for(
-                            entry.client.get_dialogs(limit=max(limit, 60)), timeout=20
-                        )
-                        entry.dialogs_warmed = True
-                        base_items = []
-                        top_peer_ids: list[int] = []
-                        unread_total = 0
-                        archived_count = 0
-                        for d in dialogs:
-                            pid = int(d.id)
-                            if d.entity is not None:
-                                entry.entities[pid] = d.entity
-                            ro = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
-                            if ro:
-                                entry.read_outbox_cache[pid] = ro
-                            is_arch = bool(getattr(d, "archived", False))
-                            if is_arch:
-                                archived_count += 1
-                            else:
-                                unread_total += int(d.unread_count or 0)
-                                if len(top_peer_ids) < 5:
-                                    top_peer_ids.append(pid)
-                            base_items.append(self.pool._serialize_dialog_item(d, entry.me_id))
-                        entry.unread_total = unread_total
-                        entry.dialogs_cache = (
-                            time.monotonic(),
-                            base_items,
-                            unread_total,
-                            archived_count,
-                        )
-                        self.pool.schedule_prefetch_top_dialogs(entry, top_peer_ids)
+            dialogs = await asyncio.wait_for(
+                entry.client.get_dialogs(limit=limit), timeout=20
+            )
+            entry.dialogs_warmed = True
+            for d in dialogs:
+                pid = int(d.id)
+                if d.entity is not None:
+                    entry.entities[pid] = d.entity
+                ro = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
+                if ro:
+                    entry.read_outbox_cache[pid] = ro
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        entry.unread_total = sum(
+            int(d.unread_count or 0)
+            for d in dialogs
+            if not getattr(d, "archived", False)
+        )
+        archived_count = sum(1 for d in dialogs if getattr(d, "archived", False))
 
         items: list[dict[str, Any]] = []
-        for it in base_items:
-            is_archived = bool(it.get("archived", False))
+        for d in dialogs:
+            entity = d.entity
+            peer_id = int(d.id)
+            ptype = _classify_peer_type(entity)
+            title = d.name or _entity_display_name(entity)
+            username = getattr(entity, "username", None)
+            unread = int(d.unread_count or 0)
+            is_archived = bool(getattr(d, "archived", False))
+
             if flt == "archive":
                 if not is_archived:
                     continue
             elif not q and is_archived:
                 continue
 
-            ptype = it.get("type", "user")
-            unread = int(it.get("unread_count") or 0)
             if flt == "personal" and ptype not in ("user", "bot"):
                 continue
             if flt == "groups" and ptype != "group":
@@ -2610,16 +1568,56 @@ class WebAppServer:
                 continue
 
             if q:
-                hay = f"{it.get('title') or ''} {it.get('username') or ''} {it.get('peer_id') or ''}".lower()
+                hay = f"{title} {username or ''} {peer_id}".lower()
                 if q not in hay:
                     continue
 
-            if it.get("type") in ("user", "bot"):
-                it["vip_tier"] = self.pool.resolve_vip_tier(it.get("peer_id"), it.get("username"))
-            else:
-                it["vip_tier"] = None
+            last_msg = d.message
+            preview = ""
+            msg_date = 0
+            msg_out = False
+            is_read = False
+            if last_msg is not None:
+                m_txt = (getattr(last_msg, "message", None) or "").replace("\n", " ").strip()
+                m_media = _describe_media(last_msg)
+                m_srv = _describe_service_action(last_msg)
+                preview = m_txt or _media_preview_label(m_media) or m_srv or ""
+                if len(preview) > 85:
+                    preview = preview[:82] + "..."
+                msg_out = bool(getattr(last_msg, "out", False))
+                read_outbox = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
+                is_read = bool(msg_out and read_outbox and last_msg.id <= read_outbox)
+                if getattr(last_msg, "date", None):
+                    msg_date = int(last_msg.date.timestamp())
 
-            items.append(it)
+            online, status_text = (False, "")
+            if isinstance(entity, User):
+                online, status_text = _format_user_status(getattr(entity, "status", None))
+                if getattr(entity, "bot", False):
+                    status_text = "бот"
+
+            items.append(
+                {
+                    "peer_id": peer_id,
+                    "title": title,
+                    "username": username,
+                    "type": ptype,
+                    "unread_count": unread,
+                    "pinned": bool(getattr(d, "pinned", False)),
+                    "archived": is_archived,
+                    "muted": bool(
+                        getattr(getattr(d.dialog, "notify_settings", None), "mute_until", None)
+                    ),
+                    "verified": bool(getattr(entity, "verified", False)),
+                    "online": online,
+                    "status_text": status_text,
+                    "last_message": preview,
+                    "last_out": msg_out,
+                    "last_read": is_read,
+                    "date": msg_date,
+                    "is_self": bool(entry.me_id and peer_id == entry.me_id),
+                }
+            )
 
         return web.json_response(
             {
@@ -2627,7 +1625,7 @@ class WebAppServer:
                 "me_id": entry.me_id,
                 "unread_total": entry.unread_total,
                 "archived_count": archived_count,
-                "dialogs": items[:limit],
+                "dialogs": items,
             }
         )
 
@@ -2676,9 +1674,6 @@ class WebAppServer:
                             "title": _entity_display_name(ent),
                             "username": getattr(ent, "username", None),
                             "type": _classify_peer_type(ent),
-                            "vip_tier": self.pool.resolve_vip_tier(pid, getattr(ent, "username", None))
-                            if isinstance(ent, User)
-                            else None,
                             "verified": bool(getattr(ent, "verified", False)),
                         }
                     )
@@ -2702,16 +1697,13 @@ class WebAppServer:
                                 "title": _entity_display_name(ent),
                                 "username": getattr(ent, "username", None),
                                 "type": _classify_peer_type(ent),
-                                "vip_tier": self.pool.resolve_vip_tier(pid, getattr(ent, "username", None))
-                                if isinstance(ent, User)
-                                else None,
                                 "verified": bool(getattr(ent, "verified", False)),
                             }
                         )
                 except Exception:
                     pass
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         return web.json_response({"ok": True, "results": results})
 
@@ -2732,9 +1724,7 @@ class WebAppServer:
 
         limit = min(80, max(10, int(request.query.get("limit", "30") or 30)))
         offset_id = max(0, int(request.query.get("offset_id", "0") or 0))
-        around_id = max(0, int(request.query.get("around_id", "0") or 0))
         with_info = request.query.get("info", "0") == "1"
-        force_refresh = request.query.get("refresh", "0") == "1"
 
         try:
             entry = await self.pool.get_entry(uid, acc_id)
@@ -2754,26 +1744,26 @@ class WebAppServer:
                 try:
                     if isinstance(entity, User):
                         full = await asyncio.wait_for(
-                            entry.client(GetFullUserRequest(entity)), timeout=3.0
+                            entry.client(GetFullUserRequest(entity)), timeout=5
                         )
                         b = getattr(full.full_user, "about", None) or ""
                         ro = int(getattr(full.full_user, "read_outbox_max_id", 0) or ro)
                     elif isinstance(entity, Channel):
                         full = await asyncio.wait_for(
-                            entry.client(GetFullChannelRequest(entity)), timeout=3.0
+                            entry.client(GetFullChannelRequest(entity)), timeout=5
                         )
                         b = getattr(full.full_chat, "about", None) or ""
                         pc = getattr(full.full_chat, "participants_count", None)
                         ro = int(getattr(full.full_chat, "read_outbox_max_id", 0) or ro)
                     elif isinstance(entity, Chat):
                         full = await asyncio.wait_for(
-                            entry.client(GetFullChatRequest(entity.id)), timeout=3.0
+                            entry.client(GetFullChatRequest(entity.id)), timeout=5
                         )
                         b = getattr(full.full_chat, "about", None) or ""
                         pc = getattr(entity, "participants_count", None)
                         ro = int(getattr(full.full_chat, "read_outbox_max_id", 0) or ro)
                     entry.peer_meta_cache[peer_id] = (
-                        time.monotonic() + _PEER_META_TTL_SECONDS,
+                        now_m + _PEER_META_TTL_SECONDS,
                         {"read_outbox": ro, "bio": b, "participants_count": pc},
                     )
                     if ro:
@@ -2782,82 +1772,50 @@ class WebAppServer:
                     pass
                 return ro, b, pc
 
+            msg_coro = asyncio.wait_for(
+                entry.client.get_messages(entity, limit=limit, offset_id=offset_id),
+                timeout=16,
+            )
+
             read_outbox_max = entry.read_outbox_cache.get(peer_id, 0)
             bio = ""
             participants_count = None
-            cached_meta = entry.peer_meta_cache.get(peer_id)
-            now_m = time.monotonic()
-            if cached_meta and cached_meta[0] > now_m:
-                d = cached_meta[1]
-                read_outbox_max = int(d.get("read_outbox", read_outbox_max) or read_outbox_max)
-                bio = str(d.get("bio") or "")
-                participants_count = d.get("participants_count")
 
-            msg_cache_item = entry.messages_cache.get(peer_id)
-            use_msg_cache = (
-                offset_id == 0
-                and around_id == 0
-                and not force_refresh
-                and msg_cache_item is not None
-                and (now_m - float(msg_cache_item.get("ts") or 0.0)) < _MESSAGES_CACHE_TTL_SECONDS
-                and (len(msg_cache_item.get("msgs") or []) >= limit or not msg_cache_item.get("has_more"))
-            )
-
-            if use_msg_cache and msg_cache_item is not None:
-                entry.messages_cache.move_to_end(peer_id)
-                cached_msgs: list[Any] = msg_cache_item["msgs"]
-                msgs_list = list(cached_msgs[:limit])
-                has_more = bool(msg_cache_item.get("has_more")) or len(cached_msgs) > limit
-                if (with_info and not (cached_meta and cached_meta[0] > now_m)):
-                    asyncio.create_task(_fetch_full_meta())
-                reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id, msgs_list)
+            if with_info or offset_id == 0:
+                # Параллельное получение сообщений и full_meta экономит целый RTT!
+                msgs_res, meta_res = await asyncio.gather(
+                    msg_coro, _fetch_full_meta(), return_exceptions=True
+                )
+                if isinstance(msgs_res, BaseException):
+                    raise msgs_res
+                msgs = msgs_res
+                if not isinstance(meta_res, BaseException):
+                    read_outbox_max, bio, participants_count = meta_res
             else:
-                meta_task: Optional[asyncio.Task[tuple[int, str, Optional[int]]]] = None
-                if (with_info or (offset_id == 0 and around_id == 0)) and not (
-                    cached_meta and cached_meta[0] > now_m
-                ):
-                    meta_task = asyncio.create_task(_fetch_full_meta())
+                msgs = await msg_coro
 
-                if around_id > 0:
-                    half = max(8, limit // 2)
-                    raw_msgs = await asyncio.wait_for(
-                        entry.client.get_messages(
-                            entity,
-                            limit=limit,
-                            offset_id=around_id,
-                            add_offset=-half,
-                        ),
-                        timeout=14,
+            reply_ids = sorted(
+                {
+                    int(m.reply_to_msg_id)
+                    for m in msgs
+                    if getattr(m, "reply_to_msg_id", None)
+                }
+            )
+            reply_lookup: dict[int, Any] = {m.id: m for m in msgs}
+            missing_replies = [rid for rid in reply_ids if rid not in reply_lookup]
+            if missing_replies:
+                try:
+                    fetched_r = await asyncio.wait_for(
+                        entry.client.get_messages(entity, ids=missing_replies[:25]),
+                        timeout=6,
                     )
-                else:
-                    raw_msgs = await asyncio.wait_for(
-                        entry.client.get_messages(entity, limit=limit, offset_id=offset_id),
-                        timeout=14,
-                    )
-                msgs_list = list(raw_msgs)
-                for m_obj in msgs_list:
-                    snd_obj = getattr(m_obj, "sender", None)
-                    snd_id = int(getattr(snd_obj, "id", 0) or 0) if snd_obj is not None else 0
-                    if snd_id and snd_id not in entry.entities:
-                        entry.entities[snd_id] = snd_obj
-                has_more = len(msgs_list) >= limit
-                if offset_id == 0 and around_id == 0:
-                    self.pool.put_messages_cache(entry, peer_id, msgs_list, has_more)
-                else:
-                    self.pool.cache_msg_objs(entry, peer_id, msgs_list)
-
-                reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id, msgs_list)
-
-                if meta_task is not None:
-                    try:
-                        # Не задерживаем выдачу сообщений дольше 0.25с ради bio/participants
-                        read_outbox_max, bio, participants_count = await asyncio.wait_for(
-                            asyncio.shield(meta_task), timeout=0.25
-                        )
-                    except Exception:
-                        pass
+                    for rm in fetched_r:
+                        if rm is not None:
+                            reply_lookup[rm.id] = rm
+                except Exception:
+                    pass
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         online, status_text = (False, "")
         if isinstance(entity, User):
@@ -2870,34 +1828,15 @@ class WebAppServer:
             status_text = "канал" if not getattr(entity, "megagroup", False) else "группа"
 
         serialized = [
-            _serialize_message(
-                m,
-                read_outbox_max_id=read_outbox_max,
-                reply_lookup=reply_lookup,
-                entities_map=entry.entities,
-                peer_entity=entity,
-                me_id=entry.me_id,
-                vip_resolver=self.pool.resolve_vip_tier,
-            )
-            for m in reversed(msgs_list)
+            _serialize_message(m, read_outbox_max_id=read_outbox_max, reply_lookup=reply_lookup)
+            for m in reversed(list(msgs))
         ]
-        peer_username = getattr(entity, "username", None)
-        peer_vip_tier = (
-            self.pool.resolve_vip_tier(peer_id, peer_username)
-            if isinstance(entity, User)
-            else None
-        )
-        if isinstance(entity, User) and peer_id == self.owner_id and peer_username:
-            self.pool._owner_username = str(peer_username).lstrip("@").lower()
-        if isinstance(entity, User) and peer_id == QUEEN_USER_ID and peer_username:
-            self.pool._queen_username = str(peer_username).lstrip("@").lower()
         peer_info = {
             "peer_id": peer_id,
             "title": _entity_display_name(entity),
-            "username": peer_username,
+            "username": getattr(entity, "username", None),
             "phone": getattr(entity, "phone", None),
             "type": _classify_peer_type(entity),
-            "vip_tier": peer_vip_tier,
             "verified": bool(getattr(entity, "verified", False)),
             "online": online,
             "status_text": status_text,
@@ -2909,148 +1848,7 @@ class WebAppServer:
                 "ok": True,
                 "peer": peer_info,
                 "messages": serialized,
-                "has_more": has_more,
-                "has_newer": around_id > 0,
-            }
-        )
-
-    async def handle_peer_profile(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-
-        uid = int(u["user_id"])
-        acc_id = request.match_info["account_id"]
-        raw_peer_id = (request.query.get("peer_id") or "").strip()
-        raw_username = (request.query.get("username") or "").strip().lstrip("@")
-        if not raw_peer_id and not raw_username:
-            return web.json_response({"ok": False, "error": "Укажите peer_id или username."}, status=400)
-
-        try:
-            entry = await self.pool.get_entry(uid, acc_id)
-            entry.last_used = time.monotonic()
-            entity: Any = None
-            if raw_peer_id:
-                try:
-                    pid_req = int(raw_peer_id)
-                    entity = await self.pool.resolve_peer_entity(entry, pid_req)
-                except Exception:
-                    if raw_username:
-                        entity = await asyncio.wait_for(
-                            entry.client.get_entity(raw_username), timeout=8
-                        )
-                    else:
-                        raise
-            else:
-                entity = await asyncio.wait_for(
-                    entry.client.get_entity(raw_username), timeout=8
-                )
-        except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
-
-        if entity is None:
-            return web.json_response({"ok": False, "error": "Профиль не найден."}, status=404)
-
-        pid = int(getattr(entity, "id", 0) or 0)
-        if isinstance(entity, Channel):
-            pid = int(f"-100{entity.id}")
-        elif isinstance(entity, Chat):
-            pid = -int(entity.id)
-        if pid:
-            entry.entities[pid] = entity
-
-        bio = ""
-        common_chats_count = 0
-        participants_count: Optional[int] = None
-        try:
-            if isinstance(entity, User):
-                full = await asyncio.wait_for(entry.client(GetFullUserRequest(entity)), timeout=5)
-                fu = getattr(full, "full_user", None)
-                if fu is not None:
-                    bio = str(getattr(fu, "about", None) or "")
-                    common_chats_count = int(getattr(fu, "common_chats_count", 0) or 0)
-            elif isinstance(entity, Channel):
-                full = await asyncio.wait_for(entry.client(GetFullChannelRequest(entity)), timeout=5)
-                fc = getattr(full, "full_chat", None)
-                if fc is not None:
-                    bio = str(getattr(fc, "about", None) or "")
-                    participants_count = getattr(fc, "participants_count", None)
-            elif isinstance(entity, Chat):
-                full = await asyncio.wait_for(entry.client(GetFullChatRequest(entity.id)), timeout=5)
-                fc = getattr(full, "full_chat", None)
-                if fc is not None:
-                    bio = str(getattr(fc, "about", None) or "")
-                participants_count = getattr(entity, "participants_count", None)
-        except Exception:
-            pass
-
-        online, status_text = (False, "")
-        if isinstance(entity, User):
-            online, status_text = _format_user_status(getattr(entity, "status", None))
-            if getattr(entity, "bot", False):
-                status_text = "бот"
-        elif participants_count:
-            status_text = f"{participants_count} участн."
-        elif isinstance(entity, Channel):
-            status_text = "канал" if not getattr(entity, "megagroup", False) else "группа"
-
-        peer_username = getattr(entity, "username", None)
-        peer_vip_tier = (
-            self.pool.resolve_vip_tier(pid, peer_username)
-            if isinstance(entity, User)
-            else None
-        )
-        if isinstance(entity, User) and pid == self.owner_id and peer_username:
-            self.pool._owner_username = str(peer_username).lstrip("@").lower()
-        if isinstance(entity, User) and pid == QUEEN_USER_ID and peer_username:
-            self.pool._queen_username = str(peer_username).lstrip("@").lower()
-
-        in_dialogs = False
-        dlg_pinned = False
-        dlg_muted = False
-        dlg_archived = False
-        if entry.dialogs_cache is not None:
-            for d_it in entry.dialogs_cache[1]:
-                if int(d_it.get("peer_id") or 0) == pid:
-                    in_dialogs = True
-                    dlg_pinned = bool(d_it.get("pinned", False))
-                    dlg_muted = bool(d_it.get("muted", False))
-                    dlg_archived = bool(d_it.get("archived", False))
-                    break
-
-        return web.json_response(
-            {
-                "ok": True,
-                "peer": {
-                    "peer_id": pid,
-                    "title": _entity_display_name(entity),
-                    "first_name": getattr(entity, "first_name", None) or "",
-                    "last_name": getattr(entity, "last_name", None) or "",
-                    "username": peer_username,
-                    "phone": getattr(entity, "phone", None),
-                    "type": _classify_peer_type(entity),
-                    "vip_tier": peer_vip_tier,
-                    "verified": bool(getattr(entity, "verified", False)),
-                    "premium": bool(getattr(entity, "premium", False)),
-                    "bot": bool(getattr(entity, "bot", False)),
-                    "scam": bool(getattr(entity, "scam", False)),
-                    "fake": bool(getattr(entity, "fake", False)),
-                    "contact": bool(getattr(entity, "contact", False)),
-                    "mutual_contact": bool(getattr(entity, "mutual_contact", False)),
-                    "online": online,
-                    "status_text": status_text,
-                    "bio": bio,
-                    "common_chats_count": common_chats_count,
-                    "participants_count": participants_count,
-                    "is_self": bool(entry.me_id and pid == entry.me_id),
-                    "in_dialogs": in_dialogs,
-                    "pinned": dlg_pinned,
-                    "muted": dlg_muted,
-                    "archived": dlg_archived,
-                },
+                "has_more": len(msgs) >= limit,
             }
         )
 
@@ -3142,25 +1940,9 @@ class WebAppServer:
         except RPCError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
-        self.pool.upsert_live_message(entry, peer_id_val, sent, update_dialog=True)
-        reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id_val, [sent])
-        ro = entry.read_outbox_cache.get(peer_id_val, 0)
-        return web.json_response(
-            {
-                "ok": True,
-                "message": _serialize_message(
-                    sent,
-                    read_outbox_max_id=ro,
-                    reply_lookup=reply_lookup,
-                    entities_map=entry.entities,
-                    peer_entity=entity,
-                    me_id=entry.me_id,
-                    vip_resolver=self.pool.resolve_vip_tier,
-                ),
-            }
-        )
+        return web.json_response({"ok": True, "message": _serialize_message(sent)})
 
     async def handle_read(self, request: web.Request) -> web.Response:
         try:
@@ -3186,18 +1968,6 @@ class WebAppServer:
                 entry.client.send_read_acknowledge(entity, max_id=max_id or None),
                 timeout=8,
             )
-            if entry.dialogs_cache is not None:
-                d_ts, d_items, _, arch_cnt = entry.dialogs_cache
-                for it in d_items:
-                    if it.get("peer_id") == peer_id:
-                        it["unread_count"] = 0
-                        break
-                entry.unread_total = sum(
-                    int(it.get("unread_count") or 0)
-                    for it in d_items
-                    if not it.get("archived")
-                )
-                entry.dialogs_cache = (d_ts, d_items, entry.unread_total, arch_cnt)
         except Exception:
             pass
         return web.json_response({"ok": True})
@@ -3227,9 +1997,8 @@ class WebAppServer:
                 entry.client.delete_messages(entity, msg_ids, revoke=True),
                 timeout=10,
             )
-            self.pool.remove_live_messages(entry, peer_id, msg_ids)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
 
     async def handle_react(self, request: web.Request) -> web.Response:
@@ -3264,9 +2033,8 @@ class WebAppServer:
                 ),
                 timeout=8,
             )
-            entry.messages_cache.pop(peer_id, None)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
 
     async def handle_avatar(self, request: web.Request) -> web.Response:
@@ -3307,20 +2075,12 @@ class WebAppServer:
                 headers={"Cache-Control": f"private, max-age={_AVATAR_TTL_SECONDS}"},
             )
 
-        if self.pool.get_proxy_error(uid, acc_id) is not None:
-            return web.Response(status=204, headers={"Cache-Control": "no-store"})
-
-        live_entry = self.pool._clients.get((uid, acc_id))
-        if live_entry is None or not live_entry.client.is_connected():
-            # Не блокируем HTTP-пул браузера ожиданием подключения прокси ради аватаров
-            return web.Response(status=204, headers={"Cache-Control": "no-store"})
-
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[Optional[bytes]] = loop.create_future()
         self.pool._inflight_avatars[cache_key] = fut
         data: Optional[bytes] = None
         try:
-            entry = live_entry
+            entry = await self.pool.get_entry(uid, acc_id)
             async with entry.avatar_sem:
                 entry.last_used = time.monotonic()
                 entity = await self.pool.resolve_peer_entity(entry, peer_id)
@@ -3384,14 +2144,10 @@ class WebAppServer:
                     entry = await self.pool.get_entry(uid, acc_id)
                     async with entry.media_sem:
                         entry.last_used = time.monotonic()
-                        msg = (entry.msg_obj_cache.get(peer_id) or {}).get(msg_id)
-                        if msg is None:
-                            entity = await self.pool.resolve_peer_entity(entry, peer_id)
-                            msg = await asyncio.wait_for(
-                                entry.client.get_messages(entity, ids=msg_id), timeout=10
-                            )
-                            if msg is not None:
-                                self.pool.cache_msg_objs(entry, peer_id, [msg])
+                        entity = await self.pool.resolve_peer_entity(entry, peer_id)
+                        msg = await asyncio.wait_for(
+                            entry.client.get_messages(entity, ids=msg_id), timeout=10
+                        )
                         if msg is None or getattr(msg, "media", None) is None:
                             if not fut.done():
                                 fut.set_result(None)
@@ -3483,23 +2239,9 @@ class WebAppServer:
                 entry.client.get_messages(entity, limit=limit, search=q),
                 timeout=15,
             )
-            msg_list = list(msgs)
-            reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id, msg_list)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
-        ro = entry.read_outbox_cache.get(peer_id, 0)
-        serialized = [
-            _serialize_message(
-                m,
-                read_outbox_max_id=ro,
-                reply_lookup=reply_lookup,
-                entities_map=entry.entities,
-                peer_entity=entity,
-                me_id=entry.me_id,
-                vip_resolver=self.pool.resolve_vip_tier,
-            )
-            for m in reversed(msg_list)
-        ]
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        serialized = [_serialize_message(m) for m in reversed(list(msgs))]
         return web.json_response({"ok": True, "messages": serialized})
 
     async def handle_edit(self, request: web.Request) -> web.Response:
@@ -3528,25 +2270,9 @@ class WebAppServer:
                 entry.client.edit_message(entity, msg_id, text),
                 timeout=12,
             )
-            self.pool.upsert_live_message(entry, peer_id, edited, update_dialog=True)
-            reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id, [edited])
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
-        ro = entry.read_outbox_cache.get(peer_id, 0)
-        return web.json_response(
-            {
-                "ok": True,
-                "message": _serialize_message(
-                    edited,
-                    read_outbox_max_id=ro,
-                    reply_lookup=reply_lookup,
-                    entities_map=entry.entities,
-                    peer_entity=entity,
-                    me_id=entry.me_id,
-                    vip_resolver=self.pool.resolve_vip_tier,
-                ),
-            }
-        )
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response({"ok": True, "message": _serialize_message(edited)})
 
     async def handle_forward(self, request: web.Request) -> web.Response:
         try:
@@ -3577,10 +2303,8 @@ class WebAppServer:
                 entry.client.forward_messages(to_ent, msg_ids, from_peer=from_ent),
                 timeout=15,
             )
-            entry.messages_cache.pop(to_peer_id, None)
-            entry.dialogs_cache = None
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
 
     async def handle_pin(self, request: web.Request) -> web.Response:
@@ -3611,9 +2335,8 @@ class WebAppServer:
                 await asyncio.wait_for(
                     entry.client.pin_message(entity, msg_id, notify=False), timeout=10
                 )
-            entry.messages_cache.pop(peer_id, None)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
 
     async def handle_typing(self, request: web.Request) -> web.Response:
@@ -3731,9 +2454,8 @@ class WebAppServer:
                     )
             else:
                 raise ValueError("Неизвестное действие.")
-            entry.dialogs_cache = None
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
 
     async def handle_join(self, request: web.Request) -> web.Response:
@@ -3803,9 +2525,6 @@ class WebAppServer:
                 "title": _entity_display_name(entity),
                 "username": getattr(entity, "username", None),
                 "type": _classify_peer_type(entity),
-                "vip_tier": self.pool.resolve_vip_tier(pid, getattr(entity, "username", None))
-                if isinstance(entity, User)
-                else None,
                 "verified": bool(getattr(entity, "verified", False)),
                 "online": False,
                 "status_text": "",
@@ -3818,7 +2537,7 @@ class WebAppServer:
                 status=429,
             )
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True, "peer": peer_obj})
 
     async def handle_login_code(self, request: web.Request) -> web.Response:
@@ -3838,7 +2557,7 @@ class WebAppServer:
                 timeout=12,
             )
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         for strict_mode in (True, False):
             for msg in msgs:
@@ -3875,7 +2594,7 @@ class WebAppServer:
                 asyncio.wait_for(entry.client(GetFullUserRequest(InputUserSelf())), timeout=10),
             )
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response(
             {
                 "ok": True,
@@ -3940,7 +2659,7 @@ class WebAppServer:
                 status=429,
             )
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         self.storage.update_account_metadata(
             uid,
@@ -3992,7 +2711,7 @@ class WebAppServer:
             for ck in [k for k in self.pool._avatar_cache if k[0] == uid and k[1] == acc_id]:
                 self.pool._avatar_cache.pop(ck, None)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
 
     @staticmethod
@@ -4127,7 +2846,7 @@ class WebAppServer:
                 if val is not None:
                     privacy_map[k] = val
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         return web.json_response(
             {
@@ -4282,7 +3001,7 @@ class WebAppServer:
                 status=429,
             )
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def handle_sessions_get(self, request: web.Request) -> web.Response:
         try:
@@ -4300,7 +3019,7 @@ class WebAppServer:
                 entry.client(GetAuthorizationsRequest()), timeout=12
             )
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         items: list[dict[str, Any]] = []
         for a in getattr(res, "authorizations", None) or []:
@@ -4361,7 +3080,7 @@ class WebAppServer:
                 )
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
 
     async def handle_account_check(self, request: web.Request) -> web.Response:
@@ -4381,17 +3100,11 @@ class WebAppServer:
         proxy_ok: Optional[bool] = None
         proxy_msg = "Прямое подключение (IP сервера)"
         if proxy_uri:
-            proxy_ok, p_detail = await check_proxy_connectivity(str(proxy_uri), timeout=4.0)
+            proxy_ok, p_detail = await check_proxy_connectivity(str(proxy_uri))
             proxy_msg = f"{format_proxy_display(proxy_uri)} — {p_detail}"
-            if proxy_ok:
-                self.pool.clear_proxy_error(uid, acc_id)
-            else:
-                self.pool.mark_proxy_error(uid, acc_id, str(proxy_uri), p_detail)
 
         spb_status = "⚠️ Не удалось проверить"
         try:
-            if proxy_uri and proxy_ok is False:
-                raise ProxyUnavailableError("Прокси недоступен")
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
@@ -4478,7 +3191,7 @@ class WebAppServer:
                 asyncio.wait_for(entry.client.get_dialogs(limit=180), timeout=20),
             )
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         sess_obj = getattr(entry.client, "session", None)
         dc_id = getattr(sess_obj, "dc_id", None)
@@ -4658,7 +3371,7 @@ class WebAppServer:
                     except Exception:
                         pass
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         self.storage.update_account_metadata(
             uid, acc_id, {"last_warmup_ts": int(time.time())}
@@ -4666,139 +3379,6 @@ class WebAppServer:
         return web.json_response(
             {"ok": True, "chats_read": chats_read, "posts_viewed": posts_viewed, "views_sent": posts_viewed}
         )
-
-    def _prune_clear_jobs(self) -> None:
-        now = time.monotonic()
-        stale = [
-            jid
-            for jid, job in list(self._clear_jobs.items())
-            if (now - float(job.get("updated_at") or job.get("created_at") or 0)) > 600
-        ]
-        for jid in stale:
-            self._clear_jobs.pop(jid, None)
-
-    async def _refresh_account_and_dialogs_after_clear(
-        self, uid: int, acc_id: str, entry: _ManagedClient
-    ) -> None:
-        entry.dialogs_cache = None
-        entry.messages_cache.clear()
-        entry.msg_obj_cache.clear()
-        entry.peer_meta_cache.clear()
-        entry.read_outbox_cache.clear()
-        entry.dialogs_warmed = False
-        entry.unread_total = 0
-
-        try:
-            me = await asyncio.wait_for(entry.client.get_me(), timeout=8)
-            if me is not None:
-                entry.me_id = int(me.id)
-                entry.entities[int(me.id)] = me
-                self.storage.update_account_metadata(
-                    uid,
-                    acc_id,
-                    {
-                        "first_name": str(getattr(me, "first_name", None) or ""),
-                        "last_name": str(getattr(me, "last_name", None) or ""),
-                        "username": getattr(me, "username", None),
-                        "phone": getattr(me, "phone", None) or entry.meta.get("phone"),
-                        "is_premium": bool(getattr(me, "premium", False)),
-                        "session_active": True,
-                    },
-                )
-        except Exception:
-            pass
-
-        try:
-            async with entry.dialogs_lock:
-                dialogs = await asyncio.wait_for(
-                    entry.client.get_dialogs(limit=60), timeout=15
-                )
-                entry.dialogs_warmed = True
-                base_items: list[dict[str, Any]] = []
-                unread_total = 0
-                archived_count = 0
-                for d in dialogs:
-                    pid = int(d.id)
-                    if d.entity is not None:
-                        entry.entities[pid] = d.entity
-                    ro = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
-                    if ro:
-                        entry.read_outbox_cache[pid] = ro
-                    is_arch = bool(getattr(d, "archived", False))
-                    if is_arch:
-                        archived_count += 1
-                    else:
-                        unread_total += int(d.unread_count or 0)
-                    base_items.append(self.pool._serialize_dialog_item(d, entry.me_id))
-                entry.unread_total = unread_total
-                entry.dialogs_cache = (
-                    time.monotonic(),
-                    base_items,
-                    unread_total,
-                    archived_count,
-                )
-        except Exception:
-            entry.dialogs_cache = None
-
-    async def _delete_single_dialog(
-        self, entry: _ManagedClient, dialog: Any, is_user: bool
-    ) -> None:
-        if is_user:
-            try:
-                await asyncio.wait_for(
-                    entry.client(
-                        DeleteHistoryRequest(
-                            peer=dialog.input_entity,
-                            max_id=0,
-                            just_clear=False,
-                            revoke=True,
-                        )
-                    ),
-                    timeout=10,
-                )
-            except RPCError:
-                await asyncio.wait_for(
-                    entry.client.delete_dialog(dialog.input_entity, revoke=False),
-                    timeout=10,
-                )
-        else:
-            try:
-                await asyncio.wait_for(
-                    entry.client.delete_dialog(dialog.input_entity, revoke=True),
-                    timeout=10,
-                )
-            except RPCError:
-                await asyncio.wait_for(
-                    entry.client(
-                        DeleteHistoryRequest(
-                            peer=dialog.input_entity,
-                            max_id=0,
-                            just_clear=False,
-                            revoke=False,
-                        )
-                    ),
-                    timeout=10,
-                )
-
-    async def handle_clear_status(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        acc_id = request.match_info["account_id"]
-        job_id = str(request.query.get("job_id") or "").strip()
-        job = self._clear_jobs.get(job_id)
-        if not job or int(job.get("user_id") or 0) != uid or str(job.get("account_id") or "") != acc_id:
-            return web.json_response({"ok": False, "error": "Задача очистки не найдена."}, status=404)
-        safe_job = {
-            k: v
-            for k, v in job.items()
-            if k not in ("created_at", "updated_at", "user_id")
-        }
-        return web.json_response({"ok": True, "job": safe_job})
 
     async def handle_clear_chats(self, request: web.Request) -> web.Response:
         try:
@@ -4817,130 +3397,79 @@ class WebAppServer:
         if mode not in ("groups", "bots", "users", "all"):
             return web.json_response({"ok": False, "error": "Некорректный режим очистки."}, status=400)
 
-        try:
-            entry = await self.pool.get_entry(uid, acc_id)
-        except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
-
-        async def _collect_targets() -> tuple[list[tuple[Any, bool, str]], bool]:
-            dialogs = await asyncio.wait_for(entry.client.get_dialogs(limit=250), timeout=25)
-            targets: list[tuple[Any, bool, str]] = []
-            kept = False
-            for dialog in dialogs:
-                ent = getattr(dialog, "entity", None)
-                if ent is None:
-                    continue
-                ent_id = getattr(ent, "id", None)
-                if ent_id == 777000 or int(dialog.id) == 777000:
-                    kept = True
-                    continue
-                is_user = isinstance(ent, User)
-                is_bot = bool(is_user and getattr(ent, "bot", False))
-                is_group_or_chan = isinstance(ent, (Chat, Channel)) or not is_user
-                if mode == "groups" and not is_group_or_chan:
-                    continue
-                if mode == "bots" and not is_bot:
-                    continue
-                if mode == "users" and not (is_user and not is_bot):
-                    continue
-                label = _entity_display_name(ent) or str(getattr(dialog, "name", "") or "Чат")
-                targets.append((dialog, is_user, label))
-            return targets, kept
-
-        if bool(body.get("async_job")):
-            self._prune_clear_jobs()
-            job_id = uuid.uuid4().hex
-            job: dict[str, Any] = {
-                "id": job_id,
-                "user_id": uid,
-                "account_id": acc_id,
-                "mode": mode,
-                "status": "scanning",
-                "total": 0,
-                "processed": 0,
-                "deleted": 0,
-                "failed": 0,
-                "current_label": "Собираю список диалогов...",
-                "kept_notifications": False,
-                "error": "",
-                "is_proxy_error": False,
-                "created_at": time.monotonic(),
-                "updated_at": time.monotonic(),
-            }
-            self._clear_jobs[job_id] = job
-
-            async def _run_job() -> None:
-                try:
-                    async with entry.op_lock:
-                        entry.last_used = time.monotonic()
-                        targets, kept = await _collect_targets()
-                        job["kept_notifications"] = kept
-                        job["total"] = len(targets)
-                        job["status"] = "running"
-                        job["current_label"] = (
-                            "Подготовка к удалению..." if targets else "Нет диалогов для очистки"
-                        )
-                        job["updated_at"] = time.monotonic()
-                        for dialog, is_user, label in targets:
-                            job["current_label"] = label
-                            job["updated_at"] = time.monotonic()
-                            try:
-                                await self._delete_single_dialog(entry, dialog, is_user)
-                                job["deleted"] += 1
-                            except Exception:
-                                job["failed"] += 1
-                            job["processed"] += 1
-                            job["updated_at"] = time.monotonic()
-                    job["status"] = "refreshing"
-                    job["current_label"] = "Обновляю аккаунт и чаты..."
-                    job["updated_at"] = time.monotonic()
-                    await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
-                    job["status"] = "done"
-                    job["current_label"] = "Очистка завершена"
-                    job["updated_at"] = time.monotonic()
-                except Exception as exc:
-                    acc_meta = self.storage.get_account(uid, acc_id) or {}
-                    has_proxy = bool(str(acc_meta.get("proxy") or "").strip())
-                    is_p_err = isinstance(exc, ProxyUnavailableError) or _is_proxy_exception(
-                        exc, has_proxy=has_proxy
-                    )
-                    job["status"] = "error"
-                    job["is_proxy_error"] = is_p_err
-                    job["error"] = (
-                        str(exc)
-                        if isinstance(exc, ProxyUnavailableError)
-                        else (
-                            f"Ваш прокси завис или не отвечает ({exc})."
-                            if is_p_err
-                            else str(exc)
-                        )
-                    )
-                    job["updated_at"] = time.monotonic()
-
-            asyncio.create_task(_run_job())
-            return web.json_response({"ok": True, "job_id": job_id})
-
         deleted = 0
         failed = 0
         kept_777000 = False
         try:
+            entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                targets, kept_777000 = await _collect_targets()
-                for dialog, is_user, _ in targets:
+                dialogs = await asyncio.wait_for(
+                    entry.client.get_dialogs(limit=250), timeout=25
+                )
+                for dialog in dialogs:
+                    ent = getattr(dialog, "entity", None)
+                    if ent is None:
+                        continue
+                    ent_id = getattr(ent, "id", None)
+                    if ent_id == 777000 or int(dialog.id) == 777000:
+                        kept_777000 = True
+                        continue
+                    is_user = isinstance(ent, User)
+                    is_bot = bool(is_user and getattr(ent, "bot", False))
+                    is_group_or_chan = isinstance(ent, (Chat, Channel)) or not is_user
+                    if mode == "groups" and not is_group_or_chan:
+                        continue
+                    if mode == "bots" and not is_bot:
+                        continue
+                    if mode == "users" and not (is_user and not is_bot):
+                        continue
                     try:
-                        await self._delete_single_dialog(entry, dialog, is_user)
+                        if is_user:
+                            try:
+                                await asyncio.wait_for(
+                                    entry.client(
+                                        DeleteHistoryRequest(
+                                            peer=dialog.input_entity,
+                                            max_id=0,
+                                            just_clear=False,
+                                            revoke=True,
+                                        )
+                                    ),
+                                    timeout=10,
+                                )
+                            except RPCError:
+                                await asyncio.wait_for(
+                                    entry.client.delete_dialog(dialog.input_entity, revoke=False),
+                                    timeout=10,
+                                )
+                        else:
+                            try:
+                                await asyncio.wait_for(
+                                    entry.client.delete_dialog(dialog.input_entity, revoke=True),
+                                    timeout=10,
+                                )
+                            except RPCError:
+                                await asyncio.wait_for(
+                                    entry.client(
+                                        DeleteHistoryRequest(
+                                            peer=dialog.input_entity,
+                                            max_id=0,
+                                            just_clear=False,
+                                            revoke=False,
+                                        )
+                                    ),
+                                    timeout=10,
+                                )
                         deleted += 1
                     except Exception:
                         failed += 1
-            await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         return web.json_response(
             {
                 "ok": True,
-                "total": deleted + failed,
                 "deleted": deleted,
                 "failed": failed,
                 "kept_notifications": kept_777000,
@@ -4956,124 +3485,34 @@ class WebAppServer:
             return web.json_response({"ok": False, "error": str(exc)}, status=401)
         uid = int(u["user_id"])
         acc_id = request.match_info["account_id"]
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
 
         try:
             entry = await self.pool.get_entry(uid, acc_id)
-        except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
-
-        async def _collect_contacts() -> list[Any]:
-            res = await asyncio.wait_for(entry.client(GetContactsRequest(hash=0)), timeout=15)
-            contacts = list(getattr(res, "contacts", []) or [])
-            users = list(getattr(res, "users", []) or [])
-            users_by_id = {
-                int(cu.id): cu for cu in users if getattr(cu, "id", None) is not None
-            }
-            seen_ids: set[int] = set()
-            input_users: list[Any] = []
-            for c in contacts:
-                cuid = getattr(c, "user_id", None)
-                if cuid is None or int(cuid) in seen_ids:
-                    continue
-                seen_ids.add(int(cuid))
-                cu = users_by_id.get(int(cuid))
-                if cu is not None:
-                    input_users.append(
-                        InputUser(
-                            user_id=int(cu.id),
-                            access_hash=int(getattr(cu, "access_hash", 0) or 0),
-                        )
-                    )
-            return input_users
-
-        if bool(body.get("async_job")):
-            self._prune_clear_jobs()
-            job_id = uuid.uuid4().hex
-            job: dict[str, Any] = {
-                "id": job_id,
-                "user_id": uid,
-                "account_id": acc_id,
-                "mode": "contacts",
-                "status": "scanning",
-                "total": 0,
-                "processed": 0,
-                "deleted": 0,
-                "failed": 0,
-                "current_label": "Получаю список контактов...",
-                "kept_notifications": False,
-                "error": "",
-                "is_proxy_error": False,
-                "created_at": time.monotonic(),
-                "updated_at": time.monotonic(),
-            }
-            self._clear_jobs[job_id] = job
-
-            async def _run_contacts_job() -> None:
-                try:
-                    async with entry.op_lock:
-                        entry.last_used = time.monotonic()
-                        input_users = await _collect_contacts()
-                        total = len(input_users)
-                        job["total"] = total
-                        job["status"] = "running"
-                        job["current_label"] = (
-                            f"Удаляю контакты ({total})..." if total else "Список контактов пуст"
-                        )
-                        job["updated_at"] = time.monotonic()
-                        for start in range(0, total, 10):
-                            batch = input_users[start : start + 10]
-                            job["current_label"] = f"Контакты {start + 1}–{start + len(batch)} из {total}"
-                            job["updated_at"] = time.monotonic()
-                            try:
-                                await asyncio.wait_for(
-                                    entry.client(DeleteContactsRequest(id=batch)), timeout=12
-                                )
-                                job["deleted"] += len(batch)
-                            except Exception:
-                                job["failed"] += len(batch)
-                            job["processed"] += len(batch)
-                            job["updated_at"] = time.monotonic()
-                        try:
-                            await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
-                        except Exception:
-                            pass
-                    job["status"] = "refreshing"
-                    job["current_label"] = "Обновляю аккаунт и чаты..."
-                    job["updated_at"] = time.monotonic()
-                    await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
-                    job["status"] = "done"
-                    job["current_label"] = "Контакты очищены"
-                    job["updated_at"] = time.monotonic()
-                except Exception as exc:
-                    acc_meta = self.storage.get_account(uid, acc_id) or {}
-                    has_proxy = bool(str(acc_meta.get("proxy") or "").strip())
-                    is_p_err = isinstance(exc, ProxyUnavailableError) or _is_proxy_exception(
-                        exc, has_proxy=has_proxy
-                    )
-                    job["status"] = "error"
-                    job["is_proxy_error"] = is_p_err
-                    job["error"] = (
-                        str(exc)
-                        if isinstance(exc, ProxyUnavailableError)
-                        else (
-                            f"Ваш прокси завис или не отвечает ({exc})."
-                            if is_p_err
-                            else str(exc)
-                        )
-                    )
-                    job["updated_at"] = time.monotonic()
-
-            asyncio.create_task(_run_contacts_job())
-            return web.json_response({"ok": True, "job_id": job_id})
-
-        try:
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                input_users = await _collect_contacts()
+                res = await asyncio.wait_for(
+                    entry.client(GetContactsRequest(hash=0)), timeout=15
+                )
+                contacts = list(getattr(res, "contacts", []) or [])
+                users = list(getattr(res, "users", []) or [])
+                users_by_id = {
+                    int(cu.id): cu for cu in users if getattr(cu, "id", None) is not None
+                }
+                seen_ids: set[int] = set()
+                input_users: list[Any] = []
+                for c in contacts:
+                    cuid = getattr(c, "user_id", None)
+                    if cuid is None or int(cuid) in seen_ids:
+                        continue
+                    seen_ids.add(int(cuid))
+                    cu = users_by_id.get(int(cuid))
+                    if cu is not None:
+                        input_users.append(
+                            InputUser(
+                                user_id=int(cu.id),
+                                access_hash=int(getattr(cu, "access_hash", 0) or 0),
+                            )
+                        )
                 deleted = 0
                 failed = 0
                 for start in range(0, len(input_users), 50):
@@ -5089,12 +3528,11 @@ class WebAppServer:
                     await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
                 except Exception:
                     pass
-            await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         return web.json_response(
-            {"ok": True, "total": len(input_users), "deleted": deleted, "failed": failed}
+            {"ok": True, "total": len(seen_ids), "deleted": deleted, "failed": failed}
         )
 
     async def handle_auth_key(self, request: web.Request) -> web.Response:
@@ -5151,11 +3589,12 @@ class WebAppServer:
         settings = self.storage.get_user_settings(uid)
         personal_pool = list(settings.get("proxy_pool") or [])
         public_pool = self.storage.get_public_proxies()
+        pub_data = self.storage.get_public_proxies_data() or {}
+        pub_geo = dict(pub_data.get("geo") or {})
+        user_geo = dict(settings.get("proxy_geo") or {})
         cur_proxy = str(acc_meta.get("proxy") or "").strip()
         p_geo = None
         if cur_proxy:
-            pub_geo = dict((self.storage.get_public_proxies_data() or {}).get("geo") or {})
-            user_geo = dict(settings.get("proxy_geo") or {})
             p_geo = (
                 acc_meta.get("proxy_geo")
                 or self.pool._proxy_geo_cache.get(cur_proxy)
@@ -5170,6 +3609,19 @@ class WebAppServer:
                         self.storage.update_account_metadata(uid, acc_id, {"proxy_geo": p_geo})
                 except Exception:
                     p_geo = None
+        phone_str = str(acc_meta.get("phone") or "").strip()
+        phone_cc = self._infer_phone_cc(phone_str)
+        phone_flag = country_code_to_flag(phone_cc) if phone_cc else ""
+        combined_pool, eff_geo = self.storage.get_effective_proxy_pool(uid)
+        for u_item, g_val in list(self.pool._proxy_geo_cache.items()):
+            if u_item not in eff_geo and g_val:
+                eff_geo[u_item] = g_val
+        country_matches = 0
+        if phone_cc:
+            country_matches = sum(
+                1 for u_item in combined_pool
+                if extract_country_code_from_geo(eff_geo.get(u_item)) == phone_cc
+            )
         return web.json_response(
             {
                 "ok": True,
@@ -5178,6 +3630,11 @@ class WebAppServer:
                 "proxy_display": format_proxy_display(cur_proxy) if cur_proxy else "Прямое подключение (IP сервера)",
                 "personal_count": len(personal_pool),
                 "public_count": len(public_pool),
+                "phone": phone_str,
+                "phone_country": phone_cc or "",
+                "phone_flag": phone_flag,
+                "phone_country_badge": f"{phone_flag} {phone_cc}".strip() if phone_cc else "",
+                "country_matches_count": country_matches,
             }
         )
 
@@ -5203,13 +3660,8 @@ class WebAppServer:
         if action == "test":
             cur = acc_meta.get("proxy")
             if not cur:
-                self.pool.clear_proxy_error(uid, acc_id)
                 return web.json_response({"ok": True, "alive": True, "detail": "Прокси не привязан (прямой IP сервера)."})
-            alive, detail = await check_proxy_connectivity(str(cur), timeout=4.5)
-            if alive:
-                self.pool.clear_proxy_error(uid, acc_id)
-            else:
-                self.pool.mark_proxy_error(uid, acc_id, str(cur), detail)
+            alive, detail = await check_proxy_connectivity(str(cur))
             return web.json_response({"ok": True, "alive": alive, "detail": detail})
 
         if action == "unlink":
@@ -5218,6 +3670,9 @@ class WebAppServer:
             return web.json_response({"ok": True, "has_proxy": False, "proxy_country": None, "proxy_display": "Прямое подключение (IP сервера)"})
 
         new_proxy: Optional[str] = None
+        matched_source: Optional[str] = None
+        matched_cc: Optional[str] = None
+        already_same = False
         if action == "set":
             raw_p = str(body.get("proxy") or "").strip()
             try:
@@ -5232,6 +3687,101 @@ class WebAppServer:
             new_proxy = self.storage.pop_next_public_proxy(uid)
             if not new_proxy:
                 return web.json_response({"ok": False, "error": "Публичный пул прокси пуст."}, status=400)
+        elif action == "country":
+            phone_cc = self._infer_phone_cc(acc_meta.get("phone"))
+            if not phone_cc:
+                return web.json_response(
+                    {"ok": False, "error": "Не удалось определить страну по номеру этого аккаунта."},
+                    status=400,
+                )
+            flag = country_code_to_flag(phone_cc)
+            settings = self.storage.get_user_settings(uid)
+            personal_list = list(settings.get("proxy_pool") or [])
+            personal_set = set(personal_list)
+            pub_data = self.storage.get_public_proxies_data() or {}
+            pub_list = list(pub_data.get("proxies") or [])
+            pub_set = set(pub_list)
+            combined, geo_map = self.storage.get_effective_proxy_pool(uid)
+            if not combined:
+                return web.json_response(
+                    {"ok": False, "error": "Нет добавленных личных или публичных прокси."},
+                    status=400,
+                )
+            for u_item, g_val in list(self.pool._proxy_geo_cache.items()):
+                if u_item not in geo_map and g_val:
+                    geo_map[u_item] = g_val
+
+            missing = [u_item for u_item in combined if not geo_map.get(u_item)][:40]
+            if missing:
+                sem_geo = asyncio.Semaphore(8)
+
+                async def _probe_geo(u_item: str) -> tuple[str, Optional[str]]:
+                    async with sem_geo:
+                        try:
+                            return u_item, await resolve_proxy_geo(u_item, timeout=2.5)
+                        except Exception:
+                            return u_item, None
+
+                geo_results = await asyncio.gather(*(_probe_geo(x) for x in missing))
+                user_geo = dict(settings.get("proxy_geo") or {})
+                pub_geo = dict(pub_data.get("geo") or {})
+                u_changed = False
+                p_changed = False
+                for u_item, g_val in geo_results:
+                    if g_val:
+                        geo_map[u_item] = g_val
+                        self.pool._proxy_geo_cache[u_item] = g_val
+                        if u_item in personal_set and user_geo.get(u_item) != g_val:
+                            user_geo[u_item] = g_val
+                            u_changed = True
+                        if u_item in pub_set and pub_geo.get(u_item) != g_val:
+                            pub_geo[u_item] = g_val
+                            p_changed = True
+                if u_changed:
+                    self.storage.update_user_settings(uid, {"proxy_geo": user_geo})
+                if p_changed:
+                    self.storage.set_public_proxies_data(pub_list, pub_geo)
+
+            cands = [
+                u_item
+                for u_item in combined
+                if extract_country_code_from_geo(geo_map.get(u_item)) == phone_cc
+            ]
+            if not cands:
+                return web.json_response(
+                    {
+                        "ok": False,
+                        "error": f"В личном и публичном пулах нет прокси для страны {flag} {phone_cc}.",
+                    },
+                    status=400,
+                )
+            cur = str(acc_meta.get("proxy") or "").strip()
+            ordered = [c for c in cands if c != cur] + ([cur] if cur in cands else [])
+            sem_chk = asyncio.Semaphore(6)
+
+            async def _probe_alive(u_item: str) -> Optional[str]:
+                async with sem_chk:
+                    ok, _ = await check_proxy_connectivity(u_item, timeout=4.5)
+                    return u_item if ok else None
+
+            for idx in range(0, len(ordered), 6):
+                batch = ordered[idx : idx + 6]
+                res_list = await asyncio.gather(*(_probe_alive(x) for x in batch))
+                hit = next((x for x in res_list if x), None)
+                if hit:
+                    new_proxy = hit
+                    break
+            if not new_proxy:
+                return web.json_response(
+                    {
+                        "ok": False,
+                        "error": f"Найдено прокси {flag} {phone_cc}: {len(cands)}, но сейчас ни один не отвечает.",
+                    },
+                    status=400,
+                )
+            matched_source = "personal" if new_proxy in personal_set else "public"
+            matched_cc = phone_cc
+            already_same = bool(cur and new_proxy == cur)
         elif action == "replace":
             pool, _ = self.storage.get_effective_proxy_pool(uid)
             cur = acc_meta.get("proxy")
@@ -5271,13 +3821,26 @@ class WebAppServer:
             self.pool._proxy_geo_cache[new_proxy] = p_geo
 
         self.storage.update_account_metadata(uid, acc_id, {"proxy": new_proxy, "proxy_geo": p_geo})
-        await self.pool.evict(uid, acc_id)
+        if not already_same:
+            await self.pool.evict(uid, acc_id)
+        if action == "country":
+            src_txt = "личный пул" if matched_source == "personal" else "публичный пул"
+            self.storage.append_account_event(
+                uid,
+                acc_id,
+                "Прокси по стране номера",
+                f"{p_geo or matched_cc or ''} · {format_proxy_display(new_proxy)} ({src_txt})",
+            )
         return web.json_response(
             {
                 "ok": True,
                 "has_proxy": True,
                 "proxy_country": str(p_geo) if p_geo else None,
                 "proxy_display": format_proxy_display(new_proxy),
+                "source": matched_source,
+                "phone_country": matched_cc,
+                "phone_flag": country_code_to_flag(matched_cc) if matched_cc else "",
+                "already_same": already_same,
             }
         )
 
@@ -5319,7 +3882,7 @@ class WebAppServer:
                     asyncio.wait_for(entry.client.get_dialogs(limit=250), timeout=20),
                 )
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         is_premium = bool(getattr(me, "premium", False))
         bio = str(getattr(getattr(full_u, "full_user", None), "about", "") or "")
@@ -5508,7 +4071,7 @@ class WebAppServer:
         except FloodWaitError as exc:
             return web.json_response({"ok": False, "error": f"Ограничение Telegram (FloodWait {exc.seconds} сек.)."}, status=429)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def handle_account_export(self, request: web.Request) -> web.Response:
         try:
@@ -5559,7 +4122,7 @@ class WebAppServer:
                         asyncio.wait_for(entry.client(GetContactsRequest(hash=0)), timeout=15),
                     )
             except Exception as exc:
-                return self._rpc_error_response(exc, uid, acc_id)
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
             contact_users = list(getattr(contacts_res, "users", []) or [])
             dlg_csv = io.StringIO()
@@ -5622,341 +4185,6 @@ class WebAppServer:
 
         return web.json_response({"ok": False, "error": "Неизвестный тип экспорта."}, status=400)
 
-    def _prune_export_jobs(self) -> None:
-        now = time.monotonic()
-        stale = [
-            jid
-            for jid, job in list(self._export_jobs.items())
-            if (now - float(job.get("updated_at") or job.get("created_at") or 0)) > 900
-        ]
-        for jid in stale:
-            job = self._export_jobs.pop(jid, None)
-            if job and job.get("file_path"):
-                try:
-                    Path(job["file_path"]).unlink(missing_ok=True)
-                except Exception:
-                    pass
-
-    async def handle_export_start(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        acc_id = request.match_info["account_id"]
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
-        kind = str(body.get("type") or request.query.get("type") or "session").strip().lower()
-        if kind not in ("session", "data"):
-            return web.json_response({"ok": False, "error": "Неизвестный тип экспорта."}, status=400)
-        send_to_bot = bool(body.get("send_to_bot", True))
-
-        acc_meta = self.storage.get_account(uid, acc_id)
-        if acc_meta is None:
-            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
-
-        safe_acc = Path(acc_id).name
-        filename = f"session_{safe_acc}.zip" if kind == "session" else f"export_{safe_acc}.zip"
-        self._prune_export_jobs()
-        job_id = uuid.uuid4().hex[:14]
-        exports_dir = self._flows_root / "exports"
-        exports_dir.mkdir(parents=True, exist_ok=True)
-        out_path = exports_dir / f"{job_id}_{filename}"
-
-        job: dict[str, Any] = {
-            "job_id": job_id,
-            "user_id": uid,
-            "account_id": acc_id,
-            "type": kind,
-            "status": "preparing",
-            "percent": 5,
-            "label": "Подготовка файла...",
-            "detail": "",
-            "filename": filename,
-            "size": 0,
-            "file_path": "",
-            "sent_to_bot": False,
-            "bot_error": "",
-            "error": "",
-            "is_proxy_error": False,
-            "created_at": time.monotonic(),
-            "updated_at": time.monotonic(),
-        }
-        self._export_jobs[job_id] = job
-
-        async def _runner() -> None:
-            try:
-                if kind == "session":
-                    job["status"] = "packing"
-                    job["percent"] = 20
-                    job["label"] = "Проверяю файлы сессии..."
-                    job["updated_at"] = time.monotonic()
-
-                    session_path, json_path = self.storage.get_account_paths(uid, acc_id)
-                    if not session_path.exists():
-                        job["status"] = "error"
-                        job["error"] = "Файл .session не найден."
-                        job["updated_at"] = time.monotonic()
-                        return
-
-                    disk_lock = self.pool.lock_manager.get_lock(f"{uid}:{acc_id}")
-                    async with disk_lock:
-                        job["percent"] = 50
-                        job["label"] = "Упаковка .session и .json..."
-                        job["updated_at"] = time.monotonic()
-
-                        def _pack_session() -> bytes:
-                            buf = io.BytesIO()
-                            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                                zf.write(session_path, arcname=f"{safe_acc}.session")
-                                if json_path.exists():
-                                    zf.write(json_path, arcname=f"{safe_acc}.json")
-                            data = buf.getvalue()
-                            out_path.write_bytes(data)
-                            return data
-
-                        zip_bytes = await asyncio.to_thread(_pack_session)
-
-                    job["file_path"] = str(out_path)
-                    job["size"] = len(zip_bytes)
-                    job["percent"] = 82
-                    job["label"] = "Отправка в Telegram-бот..."
-                    job["detail"] = f"{len(zip_bytes) // 1024 or 1} КБ"
-                    job["status"] = "sending"
-                    job["updated_at"] = time.monotonic()
-
-                    if send_to_bot:
-                        ok_bot, bot_err = await self._send_bot_document(
-                            uid,
-                            zip_bytes,
-                            filename,
-                            f"📦 Экспорт сессии аккаунта {safe_acc}",
-                        )
-                        job["sent_to_bot"] = ok_bot
-                        job["bot_error"] = bot_err
-
-                    job["percent"] = 100
-                    job["status"] = "done"
-                    job["label"] = "Экспорт завершён!"
-                    job["detail"] = (
-                        "Архив отправлен вам в чат с ботом и готов к скачиванию"
-                        if job["sent_to_bot"]
-                        else "Архив готов к скачиванию"
-                    )
-                    job["updated_at"] = time.monotonic()
-                    return
-
-                # kind == "data"
-                job["status"] = "scanning"
-                job["percent"] = 12
-                job["label"] = "Подключение к аккаунту..."
-                job["updated_at"] = time.monotonic()
-                entry = await self.pool.get_entry(uid, acc_id)
-
-                dialogs: list[Any] = []
-                contact_users: list[Any] = []
-                async with entry.op_lock:
-                    entry.last_used = time.monotonic()
-                    job["percent"] = 24
-                    job["label"] = "Выгружаю контакты..."
-                    job["updated_at"] = time.monotonic()
-                    contacts_res = await asyncio.wait_for(
-                        entry.client(GetContactsRequest(hash=0)), timeout=15
-                    )
-                    contact_users = list(getattr(contacts_res, "users", []) or [])
-                    job["detail"] = f"Контактов: {len(contact_users)}"
-                    job["percent"] = 36
-                    job["label"] = "Сканирую диалоги..."
-                    job["updated_at"] = time.monotonic()
-
-                    cnt = 0
-                    async for d in entry.client.iter_dialogs(limit=None):
-                        dialogs.append(d)
-                        cnt += 1
-                        if cnt % 5 == 0:
-                            job["percent"] = min(74, 36 + int((cnt / max(cnt + 25, 60)) * 38))
-                            job["detail"] = f"Диалогов: {cnt} • Контактов: {len(contact_users)}"
-                            job["updated_at"] = time.monotonic()
-
-                job["status"] = "packing"
-                job["percent"] = 80
-                job["label"] = "Формирую CSV, TXT и ZIP..."
-                job["detail"] = f"Диалогов: {len(dialogs)} • Контактов: {len(contact_users)}"
-                job["updated_at"] = time.monotonic()
-
-                def _pack_data() -> bytes:
-                    dlg_csv = io.StringIO()
-                    dw = csv.writer(dlg_csv)
-                    dw.writerow(["ID", "Тип", "Название", "Username", "Участников", "Роль"])
-                    dlg_lines: list[str] = []
-                    for d in dialogs:
-                        ent = d.entity
-                        eid = getattr(ent, "id", "")
-                        uname = getattr(ent, "username", "") or ""
-                        title = str(d.name or getattr(ent, "title", "") or "Без названия")
-                        part = getattr(ent, "participants_count", "") or ""
-                        role = ""
-                        if isinstance(ent, Channel):
-                            dtype = "channel" if getattr(ent, "broadcast", False) else "supergroup"
-                            if getattr(ent, "creator", False):
-                                role = "owner"
-                            elif getattr(ent, "admin_rights", None) is not None:
-                                role = "admin"
-                        elif isinstance(ent, Chat):
-                            dtype = "group"
-                            if getattr(ent, "creator", False):
-                                role = "owner"
-                            elif getattr(ent, "admin_rights", None) is not None:
-                                role = "admin"
-                        elif isinstance(ent, User):
-                            dtype = "bot" if getattr(ent, "bot", False) else "user"
-                        else:
-                            dtype = "other"
-                        dw.writerow([eid, dtype, title, f"@{uname}" if uname else "", part, role])
-                        dlg_lines.append(
-                            f"[{dtype}] {title}" + (f" | @{uname}" if uname else "") + f" (ID: {eid})"
-                        )
-
-                    cnt_csv = io.StringIO()
-                    cw = csv.writer(cnt_csv)
-                    cw.writerow(["ID", "Имя", "Username", "Телефон"])
-                    cnt_lines: list[str] = []
-                    for cu in contact_users:
-                        cuid = getattr(cu, "id", "")
-                        fn = (
-                            " ".join(
-                                p
-                                for p in [
-                                    getattr(cu, "first_name", "") or "",
-                                    getattr(cu, "last_name", "") or "",
-                                ]
-                                if p
-                            )
-                            or "Без имени"
-                        )
-                        uname = getattr(cu, "username", "") or ""
-                        phone = getattr(cu, "phone", "") or ""
-                        cw.writerow(
-                            [cuid, fn, f"@{uname}" if uname else "", f"+{phone}" if phone else ""]
-                        )
-                        cnt_lines.append(
-                            f"{fn}"
-                            + (f" | @{uname}" if uname else "")
-                            + (f" | +{phone}" if phone else "")
-                            + f" (ID: {cuid})"
-                        )
-
-                    zbuf = io.BytesIO()
-                    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                        zf.writestr("dialogs.csv", dlg_csv.getvalue().encode("utf-8-sig"))
-                        zf.writestr(
-                            "dialogs.txt",
-                            ("\n".join(dlg_lines) or "Список диалогов пуст.").encode("utf-8"),
-                        )
-                        zf.writestr("contacts.csv", cnt_csv.getvalue().encode("utf-8-sig"))
-                        zf.writestr(
-                            "contacts.txt",
-                            ("\n".join(cnt_lines) or "Список контактов пуст.").encode("utf-8"),
-                        )
-                    data = zbuf.getvalue()
-                    out_path.write_bytes(data)
-                    return data
-
-                zip_bytes = await asyncio.to_thread(_pack_data)
-                job["file_path"] = str(out_path)
-                job["size"] = len(zip_bytes)
-                job["percent"] = 90
-                job["status"] = "sending"
-                job["label"] = "Отправка архива в Telegram-бот..."
-                job["updated_at"] = time.monotonic()
-
-                if send_to_bot:
-                    ok_bot, bot_err = await self._send_bot_document(
-                        uid,
-                        zip_bytes,
-                        filename,
-                        f"📑 Экспорт диалогов ({len(dialogs)}) и контактов ({len(contact_users)}) аккаунта {safe_acc}",
-                    )
-                    job["sent_to_bot"] = ok_bot
-                    job["bot_error"] = bot_err
-
-                job["percent"] = 100
-                job["status"] = "done"
-                job["label"] = "Экспорт завершён!"
-                job["detail"] = (
-                    f"Диалогов: {len(dialogs)} • Контактов: {len(contact_users)}"
-                    + (" • Отправлено в бота" if job["sent_to_bot"] else "")
-                )
-                job["updated_at"] = time.monotonic()
-            except Exception as exc:
-                acc_meta_local = self.storage.get_account(uid, acc_id) or {}
-                has_proxy = bool(str(acc_meta_local.get("proxy") or "").strip())
-                is_px = _is_proxy_exception(exc, has_proxy=has_proxy)
-                if is_px:
-                    self.pool.mark_proxy_error(uid, acc_id, exc)
-                job["status"] = "error"
-                job["is_proxy_error"] = is_px
-                job["error"] = (
-                    "Ваш прокси завис или недоступен. Смените его или отключите, чтобы выгрузить данные."
-                    if is_px
-                    else f"Ошибка экспорта: {exc}"
-                )
-                job["updated_at"] = time.monotonic()
-
-        asyncio.create_task(_runner())
-        return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
-
-    async def handle_export_status(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        acc_id = request.match_info["account_id"]
-        job_id = str(request.query.get("job_id") or "").strip()
-        job = self._export_jobs.get(job_id)
-        if not job or int(job.get("user_id") or 0) != uid or str(job.get("account_id") or "") != acc_id:
-            return web.json_response({"ok": False, "error": "Задача экспорта не найдена."}, status=404)
-        safe_job = {
-            k: v
-            for k, v in job.items()
-            if k not in ("created_at", "updated_at", "user_id", "file_path")
-        }
-        return web.json_response({"ok": True, "job": safe_job})
-
-    async def handle_export_download(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        acc_id = request.match_info["account_id"]
-        job_id = str(request.query.get("job_id") or "").strip()
-        job = self._export_jobs.get(job_id)
-        if not job or int(job.get("user_id") or 0) != uid or str(job.get("account_id") or "") != acc_id:
-            return web.json_response({"ok": False, "error": "Файл экспорта не найден или устарел."}, status=404)
-        fpath = Path(str(job.get("file_path") or ""))
-        if not fpath.is_file():
-            return web.json_response({"ok": False, "error": "Файл экспорта уже удалён."}, status=404)
-        raw = await asyncio.to_thread(fpath.read_bytes)
-        filename = str(job.get("filename") or "export.zip")
-        return web.Response(
-            body=raw,
-            content_type="application/zip",
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
-                "Cache-Control": "no-store",
-            },
-        )
-
     async def handle_account_meta(self, request: web.Request) -> web.Response:
         try:
             u = await self._require_user(request)
@@ -5978,202 +4206,12 @@ class WebAppServer:
             res = self.storage.remove_account_tag(uid, acc_id, str(body.get("tag") or ""))
         elif action == "set_note":
             res = self.storage.set_account_note(uid, acc_id, str(body.get("note") or ""))
-        elif action == "set_badge":
-            raw_label = str(body.get("label") or "").strip().lstrip("#").strip()
-            if len(raw_label) > 8:
-                return web.json_response(
-                    {"ok": False, "error": "Тег не должен превышать 8 символов."},
-                    status=400,
-                )
-            raw_color = str(body.get("color") or "").strip()
-            if raw_label:
-                norm_color = self._normalize_tag_color(raw_color)
-                if raw_color and not norm_color:
-                    return web.json_response(
-                        {"ok": False, "error": "Укажите корректный HEX, RGB или формат переливания."},
-                        status=400,
-                    )
-                clean_color = norm_color or "#38bdf8"
-            else:
-                clean_color = ""
-            existing_acc = self.storage.get_account(uid, acc_id)
-            if existing_acc is None:
-                return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
-            prev_label = str(existing_acc.get("tag_label") or "").strip().lstrip("#").strip()
-            existing_tags = [str(t).strip() for t in (existing_acc.get("tags") or []) if str(t).strip()]
-            new_tags = [
-                t for t in existing_tags
-                if not (prev_label and t.lower() == prev_label.lower())
-            ]
-            if raw_label and not any(t.lower() == raw_label.lower() for t in new_tags):
-                new_tags.insert(0, raw_label)
-            res = self.storage.update_account_metadata(
-                uid,
-                acc_id,
-                {"tag_label": raw_label, "tag_color": clean_color, "tags": new_tags[:12]},
-            )
-            self._save_miniapp_tag(
-                uid,
-                acc_id,
-                str(existing_acc.get("phone") or ""),
-                raw_label,
-                clean_color,
-                deleted=(not bool(raw_label)),
-            )
         else:
             return web.json_response({"ok": False, "error": "Неизвестное действие."}, status=400)
         if res is None:
             return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
         return web.json_response(
-            {
-                "ok": True,
-                "tags": list(res.get("tags") or []),
-                "note": str(res.get("note") or ""),
-                "tag_label": str(res.get("tag_label") or ""),
-                "tag_color": str(res.get("tag_color") or ""),
-            },
-            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
-        )
-
-    async def handle_accounts_badges_sync(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
-        items = body.get("badges") if isinstance(body.get("badges"), list) else []
-        if items:
-            store = self._load_miniapp_tags(uid)
-            by_id = store.get("by_id") or {}
-            by_phone = store.get("by_phone") or {}
-            raw_accs = self.storage.list_user_accounts(uid)
-            acc_by_id = {str(a.get("account_id") or ""): a for a in raw_accs}
-            acc_by_phone = {
-                self._norm_badge_phone(a.get("phone")): a
-                for a in raw_accs
-                if self._norm_badge_phone(a.get("phone"))
-            }
-            for item in items[:200]:
-                if not isinstance(item, dict):
-                    continue
-                req_id = str(item.get("account_id") or "").strip()
-                req_ph = self._norm_badge_phone(item.get("phone"))
-                label = str(item.get("label") or "").strip().lstrip("#").strip()
-                if not label or len(label) > 8:
-                    continue
-                color = self._normalize_tag_color(item.get("color")) or "#38bdf8"
-                acc = acc_by_id.get(req_id) or (acc_by_phone.get(req_ph) if req_ph else None)
-                if not acc:
-                    continue
-                aid = str(acc.get("account_id") or "")
-                ph = self._norm_badge_phone(acc.get("phone"))
-                if str(acc.get("tag_label") or "").strip():
-                    continue
-                srec = by_id.get(aid) or (by_phone.get(ph) if ph else None)
-                if srec and srec.get("deleted"):
-                    continue
-                existing_tags = [str(t).strip() for t in (acc.get("tags") or []) if str(t).strip()]
-                if not any(t.lower() == label.lower() for t in existing_tags):
-                    existing_tags.insert(0, label)
-                self.storage.update_account_metadata(
-                    uid,
-                    aid,
-                    {"tag_label": label, "tag_color": color, "tags": existing_tags[:12]},
-                )
-                self._save_miniapp_tag(uid, aid, acc.get("phone"), label, color, deleted=False)
-        accounts = self._serialize_user_accounts(uid)
-        return web.json_response(
-            {"ok": True, "accounts": accounts},
-            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
-        )
-
-    async def handle_tag_presets_get(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        return web.json_response(
-            {"ok": True, "presets": self._load_miniapp_tag_presets(uid)},
-            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
-        )
-
-    async def handle_tag_presets_post(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
-        action = str(body.get("action") or "add").strip().lower()
-        store = self._load_miniapp_tags(uid)
-        presets: list[dict[str, str]] = list(store.get("presets") or [])
-
-        if action == "add":
-            label = str(body.get("label") or "").strip().lstrip("#").strip()
-            if not label:
-                return web.json_response(
-                    {"ok": False, "error": "Введите название шаблона (от 1 до 8 символов)."},
-                    status=400,
-                )
-            if len(label) > 8:
-                return web.json_response(
-                    {"ok": False, "error": "Название шаблона не должно превышать 8 символов."},
-                    status=400,
-                )
-            raw_col = str(body.get("color") or "").strip()
-            color = self._normalize_tag_color(raw_col)
-            if raw_col and not color:
-                return web.json_response(
-                    {"ok": False, "error": "Укажите корректный HEX, RGB или формат переливания."},
-                    status=400,
-                )
-            color = color or "#38bdf8"
-            pid = str(body.get("id") or "").strip() or uuid.uuid4().hex[:10]
-            presets = [
-                p for p in presets
-                if not (p.get("label", "").lower() == label.lower() and p.get("color", "") == color)
-                and p.get("id") != pid
-            ]
-            presets.insert(0, {"id": pid, "label": label, "color": color})
-            presets = presets[:40]
-        elif action == "delete":
-            pid = str(body.get("id") or "").strip()
-            presets = [p for p in presets if p.get("id") != pid]
-        elif action == "sync":
-            incoming = body.get("presets") if isinstance(body.get("presets"), list) else []
-            if not presets and incoming:
-                seen_keys: set[tuple[str, str]] = set()
-                for item in incoming[:40]:
-                    if not isinstance(item, dict):
-                        continue
-                    lbl = str(item.get("label") or "").strip().lstrip("#").strip()[:8]
-                    col = self._normalize_tag_color(item.get("color")) or "#38bdf8"
-                    pid = str(item.get("id") or "").strip() or uuid.uuid4().hex[:10]
-                    if lbl and (lbl.lower(), col) not in seen_keys:
-                        seen_keys.add((lbl.lower(), col))
-                        presets.append({"id": pid, "label": lbl, "color": col})
-        else:
-            return web.json_response({"ok": False, "error": "Неизвестное действие."}, status=400)
-
-        store["presets"] = presets
-        self.storage._write_json_sync(self._tags_store_path(uid), store)
-        return web.json_response(
-            {"ok": True, "presets": presets},
-            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+            {"ok": True, "tags": list(res.get("tags") or []), "note": str(res.get("note") or "")}
         )
 
     async def handle_password_get(self, request: web.Request) -> web.Response:
@@ -6191,7 +4229,7 @@ class WebAppServer:
             entry.last_used = time.monotonic()
             pwd = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response(
             {
                 "ok": True,
@@ -6272,7 +4310,7 @@ class WebAppServer:
                 return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def handle_email_get(self, request: web.Request) -> web.Response:
         return await self.handle_password_get(request)
@@ -6372,7 +4410,7 @@ class WebAppServer:
                 return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:
-            return self._rpc_error_response(exc, uid, acc_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     # ==========================================================================
     # НАСТРОЙКИ ПОЛЬЗОВАТЕЛЯ И ПОДДЕРЖКА
@@ -6748,7 +4786,7 @@ class WebAppServer:
             full_name = (
                 act.get("full_name")
                 or tk.get("full_name")
-                or ("Владелец" if uid_val == self.owner_id else ("Королева" if uid_val == QUEEN_USER_ID else ""))
+                or ("Владелец" if uid_val == self.owner_id else "")
             )
             acc_cnt = self.storage.count_user_accounts(uid_val)
             active_cli = pool_clients_by_uid.get(uid_val, 0)
@@ -6765,11 +4803,6 @@ class WebAppServer:
                     "username": uname,
                     "full_name": full_name,
                     "is_owner": uid_val == self.owner_id,
-                    "vip_tier": (
-                        "owner"
-                        if uid_val == self.owner_id
-                        else ("queen" if uid_val == QUEEN_USER_ID else ("licensed" if lic is not None else None))
-                    ),
                     "accounts_count": acc_cnt,
                     "license_limit": None if uid_val == self.owner_id else (int(lic["limit"]) if lic else 0),
                     "has_license": uid_val == self.owner_id or (lic is not None),
@@ -6826,6 +4859,271 @@ class WebAppServer:
             }
         )
 
+    async def handle_announcement_get(self, request: web.Request) -> web.Response:
+        try:
+            await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        data = self._load_announcements_sync()
+        return web.json_response({"ok": True, "announcement": data.get("active")})
+
+    async def handle_admin_announcements_get(self, request: web.Request) -> web.Response:
+        try:
+            await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        data = self._load_announcements_sync()
+        uids = await self._collect_broadcast_user_ids(include_owner=False)
+        uids_all = await self._collect_broadcast_user_ids(include_owner=True)
+        return web.json_response(
+            {
+                "ok": True,
+                "active": data.get("active"),
+                "history": data.get("history") or [],
+                "recipients_count": len(uids),
+                "recipients_with_owner": len(uids_all),
+            }
+        )
+
+    async def handle_admin_announcements_post(self, request: web.Request) -> web.Response:
+        try:
+            await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+
+        title = str(body.get("title") or "").strip()[:120]
+        text = str(body.get("text") or "").strip()[:3500]
+        send_bot = bool(body.get("send_bot", True))
+        pin_banner = bool(body.get("pin_banner", True))
+        include_owner = bool(body.get("include_owner", False))
+
+        if not text:
+            return web.json_response({"ok": False, "error": "Введите текст объявления."}, status=400)
+        if not send_bot and not pin_banner:
+            return web.json_response(
+                {"ok": False, "error": "Выберите хотя бы один способ: рассылка в бота или баннер в MiniApp."},
+                status=400,
+            )
+
+        sent = 0
+        failed = 0
+        total = 0
+        if send_bot:
+            if not self.bot_token:
+                return web.json_response(
+                    {"ok": False, "error": "Токен бота не настроен на сервере."},
+                    status=500,
+                )
+            recipients = await self._collect_broadcast_user_ids(include_owner=include_owner)
+            total = len(recipients)
+            header = title or "Объявление от бота"
+            html_payload = f"📢 <b>{html.escape(header)}</b>\n\n{html.escape(text)}"[:4096]
+            api_url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
+            async with ClientSession(timeout=ClientTimeout(total=10)) as sess:
+                for chat_id in recipients:
+                    ok_one = False
+                    for attempt in range(2):
+                        try:
+                            async with sess.post(
+                                api_url,
+                                json={
+                                    "chat_id": int(chat_id),
+                                    "text": html_payload,
+                                    "parse_mode": "HTML",
+                                    "disable_web_page_preview": True,
+                                },
+                            ) as resp:
+                                if resp.status == 200:
+                                    ok_one = True
+                                    break
+                                if resp.status == 429 and attempt == 0:
+                                    try:
+                                        err_json = await resp.json()
+                                        retry_after = float(
+                                            (err_json.get("parameters") or {}).get("retry_after") or 1.5
+                                        )
+                                    except Exception:
+                                        retry_after = 1.5
+                                    await asyncio.sleep(min(max(retry_after, 0.5), 5.0))
+                                    continue
+                                break
+                        except Exception as exc:
+                            logger.debug("Broadcast send error chat_id=%s: %s", chat_id, exc)
+                            break
+                    if ok_one:
+                        sent += 1
+                    else:
+                        failed += 1
+                    await asyncio.sleep(0.05)
+
+        async with self._announce_lock:
+            store = self._load_announcements_sync()
+            ann_id = int(store.get("next_id") or 1)
+            rec = {
+                "id": ann_id,
+                "title": title or "Объявление от бота",
+                "text": text,
+                "created_at": int(time.time()),
+                "send_bot": send_bot,
+                "pin_banner": pin_banner,
+                "sent_count": sent,
+                "failed_count": failed,
+                "total_count": total,
+            }
+            store["next_id"] = ann_id + 1
+            if pin_banner:
+                store["active"] = rec
+            history = list(store.get("history") or [])
+            history.insert(0, rec)
+            store["history"] = history[:30]
+            self._save_announcements_sync(store)
+
+        return web.json_response(
+            {
+                "ok": True,
+                "announcement": rec,
+                "active": store.get("active"),
+                "sent": sent,
+                "failed": failed,
+                "total": total,
+            }
+        )
+
+    async def handle_admin_announcement_clear_active(self, request: web.Request) -> web.Response:
+        try:
+            await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        async with self._announce_lock:
+            store = self._load_announcements_sync()
+            store["active"] = None
+            self._save_announcements_sync(store)
+        return web.json_response({"ok": True})
+
+    async def _apply_license_edit(
+        self, target: str, body: dict[str, Any]
+    ) -> web.Response:
+        limit_val: Optional[int] = None
+        limit_delta: Optional[int] = None
+        if body.get("limit") is not None and body.get("limit") != "":
+            try:
+                limit_val = int(body.get("limit"))
+                if limit_val < 0 or limit_val > 10000:
+                    raise ValueError
+            except Exception:
+                return web.json_response(
+                    {"ok": False, "error": "Укажите корректный лимит (от 0 до 10000)."},
+                    status=400,
+                )
+        elif body.get("limit_delta") is not None and body.get("limit_delta") != "":
+            try:
+                limit_delta = int(body.get("limit_delta"))
+                if limit_delta < -10000 or limit_delta > 10000:
+                    raise ValueError
+            except Exception:
+                return web.json_response(
+                    {"ok": False, "error": "Некорректное изменение лимита."},
+                    status=400,
+                )
+
+        expires_mode = str(body.get("expires_mode") or "keep").strip().lower()
+        expires_days: Optional[int] = None
+        expires_days_delta: Optional[int] = None
+        if expires_mode not in {"keep", "unlimited", "set_days", "add_days"}:
+            return web.json_response({"ok": False, "error": "Некорректный режим срока действия."}, status=400)
+        if expires_mode == "set_days":
+            try:
+                expires_days = int(body.get("expires_days"))
+                if expires_days < 1 or expires_days > 3650:
+                    raise ValueError
+            except Exception:
+                return web.json_response(
+                    {"ok": False, "error": "Укажите срок в днях (от 1 до 3650)."},
+                    status=400,
+                )
+        elif expires_mode == "add_days":
+            try:
+                expires_days_delta = int(body.get("expires_days_delta"))
+                if expires_days_delta < -3650 or expires_days_delta > 3650:
+                    raise ValueError
+            except Exception:
+                return web.json_response(
+                    {"ok": False, "error": "Некорректное изменение срока действия."},
+                    status=400,
+                )
+
+        update_note = "note" in body
+        note_val = str(body.get("note") or "").strip()[:120] if update_note else None
+        update_username = "username" in body
+        username_val = str(body.get("username") or "").strip() if update_username else None
+
+        updater = getattr(self.storage, "update_license_details", None)
+        try:
+            if callable(updater):
+                rec = await updater(
+                    target,
+                    limit=limit_val,
+                    limit_delta=limit_delta,
+                    expires_mode=expires_mode,
+                    expires_days=expires_days,
+                    expires_days_delta=expires_days_delta,
+                    note=note_val,
+                    update_note=update_note,
+                    new_username=username_val,
+                    update_username=update_username,
+                )
+            else:
+                cur = await self.storage.get_license(target)
+                if cur is None:
+                    rec = None
+                else:
+                    next_lim = (
+                        limit_val
+                        if limit_val is not None
+                        else max(0, min(10000, int(cur.get("limit", 0)) + int(limit_delta or 0)))
+                    )
+                    rec = await self.storage.update_license_limit(target, next_lim)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        if rec is None:
+            return web.json_response({"ok": False, "error": "Лицензия не найдена."}, status=404)
+
+        if bool(body.get("notify_user")) and rec.get("user_id"):
+            exp_ts = rec.get("expires_at")
+            if exp_ts:
+                exp_str = datetime.fromtimestamp(int(exp_ts), tz=timezone.utc).strftime("%d.%m.%Y")
+                exp_line = f"\nСрок действия: до {exp_str} (UTC)"
+            else:
+                exp_line = "\nСрок действия: бессрочно"
+            note_line = f"\nКомментарий: {rec['note']}" if rec.get("note") else ""
+            asyncio.create_task(
+                self._send_bot_text(
+                    int(rec["user_id"]),
+                    f"🔑 Ваша лицензия обновлена администратором.\nЛимит аккаунтов: {rec.get('limit', 0)}{exp_line}{note_line}",
+                )
+            )
+
+        return web.json_response(
+            {
+                "ok": True,
+                "license": {**rec, "key": self.storage.license_key(rec)},
+            }
+        )
+
     async def handle_admin_licenses_get(self, request: web.Request) -> web.Response:
         try:
             await self._require_owner(request)
@@ -6839,11 +5137,6 @@ class WebAppServer:
             {
                 **it,
                 "key": self.storage.license_key(it),
-                "vip_tier": (
-                    "owner"
-                    if it.get("user_id") == self.owner_id
-                    else ("queen" if it.get("user_id") == QUEEN_USER_ID else "licensed")
-                ),
             }
             for it in items
         ]
@@ -6867,49 +5160,14 @@ class WebAppServer:
             removed = await self.storage.clear_all_licenses()
             return web.json_response({"ok": True, "removed": removed})
 
-        target = str(body.get("target") or "").strip()
-        if action == "adjust":
-            try:
-                delta = int(body.get("delta"))
-                if delta == 0 or abs(delta) > 10000:
-                    raise ValueError
-            except Exception:
-                return web.json_response(
-                    {"ok": False, "error": "Укажите корректную сумму изменения (от -10000 до +10000, кроме 0)."},
-                    status=400,
-                )
-            try:
-                async with self._lic_adjust_lock:
-                    existing = await self.storage.get_license(target)
-                    if existing is None:
-                        if delta < 0:
-                            return web.json_response(
-                                {"ok": False, "error": "Лицензия не найдена — нельзя уменьшить несуществующую лицензию."},
-                                status=400,
-                            )
-                        old_limit = 0
-                        new_limit = max(0, min(10000, delta))
-                    else:
-                        old_limit = int(existing.get("limit", 0))
-                        new_limit = max(0, min(10000, old_limit + delta))
-                    created, rec = await self.storage.add_or_update_license(target, new_limit)
-            except ValueError as exc:
-                return web.json_response({"ok": False, "error": str(exc)}, status=400)
-            r_uid = rec.get("user_id")
-            used = self.storage.count_user_accounts(r_uid) if r_uid is not None else 0
-            return web.json_response(
-                {
-                    "ok": True,
-                    "created": created,
-                    "license": {
-                        **rec,
-                        "used": used,
-                        "old_limit": old_limit,
-                        "key": self.storage.license_key(rec),
-                    },
-                }
-            )
+        if action in {"update", "adjust"}:
+            raw_key = str(body.get("key") or "").strip()
+            target = self.storage.parse_license_key(raw_key) if raw_key else str(body.get("target") or "").strip()
+            if not target:
+                return web.json_response({"ok": False, "error": "Не указан пользователь лицензии."}, status=400)
+            return await self._apply_license_edit(target, body)
 
+        target = str(body.get("target") or "").strip()
         try:
             limit = int(body.get("limit"))
             if limit < 0 or limit > 10000:
@@ -6917,20 +5175,59 @@ class WebAppServer:
         except Exception:
             return web.json_response({"ok": False, "error": "Укажите корректный лимит (от 0 до 10000)."}, status=400)
 
+        expires_at: Optional[int] = None
+        update_expires = False
+        raw_days = body.get("expires_days")
+        if raw_days is not None and str(raw_days).strip() != "":
+            try:
+                days = int(raw_days)
+                if days < 0 or days > 3650:
+                    raise ValueError
+                update_expires = True
+                expires_at = (int(time.time()) + days * 86400) if days > 0 else None
+            except Exception:
+                return web.json_response({"ok": False, "error": "Срок должен быть от 0 (бессрочно) до 3650 дней."}, status=400)
+
+        update_note = "note" in body and str(body.get("note") or "").strip() != ""
+        note_val = str(body.get("note") or "").strip()[:120]
+
         try:
-            created, rec = await self.storage.add_or_update_license(target, limit)
+            try:
+                created, rec = await self.storage.add_or_update_license(
+                    target,
+                    limit,
+                    expires_at=expires_at,
+                    update_expires=update_expires,
+                    note=note_val if update_note else None,
+                    update_note=update_note,
+                )
+            except TypeError:
+                created, rec = await self.storage.add_or_update_license(target, limit)
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
-        r_uid = rec.get("user_id")
-        used = self.storage.count_user_accounts(r_uid) if r_uid is not None else 0
         return web.json_response(
             {
                 "ok": True,
                 "created": created,
-                "license": {**rec, "used": used, "key": self.storage.license_key(rec)},
+                "license": {**rec, "key": self.storage.license_key(rec)},
             }
         )
+
+    async def handle_admin_license_patch(self, request: web.Request) -> web.Response:
+        try:
+            await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+        lic_key = unquote(request.match_info["lic_key"])
+        target = self.storage.parse_license_key(lic_key)
+        return await self._apply_license_edit(target, body)
 
     async def handle_admin_license_delete(self, request: web.Request) -> web.Response:
         try:
@@ -7259,200 +5556,6 @@ class WebAppServer:
         await self.storage.reload()
         return web.json_response({"ok": True})
 
-    def _get_unseen_announcement(self, user_id: int) -> Optional[dict[str, Any]]:
-        if not self._one_time_announcement:
-            return None
-        if int(user_id) in self._announcement_seen_uids:
-            return None
-        return dict(self._one_time_announcement)
-
-    async def _collect_known_bot_user_ids(self) -> list[int]:
-        uids: set[int] = set(self.storage.list_all_user_ids_with_accounts())
-        if self.owner_id:
-            uids.add(int(self.owner_id))
-        uids.update(int(uid) for uid in self._active_users.keys())
-        for lic in await self.storage.list_licenses():
-            if lic.get("user_id") is not None:
-                uids.add(int(lic["user_id"]))
-        for tk in await self.storage.list_tickets(status=None):
-            if tk.get("user_id") is not None:
-                uids.add(int(tk["user_id"]))
-        return sorted(u for u in uids if u > 0)
-
-    async def _push_announcement_to_ws(self, ann: dict[str, Any]) -> None:
-        for (_, _), entry in list(self.pool._clients.items()):
-            if not entry.websockets:
-                continue
-            raw = json.dumps({"type": "announcement", "announcement": ann}, ensure_ascii=False)
-            for ws in list(entry.websockets):
-                if ws.closed:
-                    continue
-                try:
-                    await ws.send_str(raw)
-                except Exception:
-                    pass
-
-    async def _broadcast_bot_announcement(self, ann: dict[str, Any], targets: list[int]) -> None:
-        title = str(ann.get("title") or "Обновление бота").strip()
-        text = str(ann.get("text") or "").strip()
-        if not text:
-            return
-        msg = f"📢 {title}\n\n{text}"
-        for uid in targets:
-            await self._send_bot_text(uid, msg)
-            await asyncio.sleep(0.05)
-
-    async def handle_announcement_get(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        return web.json_response({"ok": True, "announcement": self._get_unseen_announcement(uid)})
-
-    async def handle_announcement_ack(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
-        ann_id = str(body.get("id") or "").strip()
-        if self._one_time_announcement and (not ann_id or ann_id == self._one_time_announcement.get("id")):
-            self._announcement_seen_uids.add(uid)
-        return web.json_response({"ok": True})
-
-    async def handle_admin_announcement_get(self, request: web.Request) -> web.Response:
-        try:
-            await self._require_owner(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        known_ids = await self._collect_known_bot_user_ids()
-        return web.json_response(
-            {
-                "ok": True,
-                "announcement": dict(self._one_time_announcement) if self._one_time_announcement else None,
-                "seen_count": len(self._announcement_seen_uids),
-                "known_users_count": len(known_ids),
-            }
-        )
-
-    async def handle_admin_announcement_post(self, request: web.Request) -> web.Response:
-        try:
-            await self._require_owner(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-
-        try:
-            body = await request.json()
-        except Exception:
-            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
-
-        action = str(body.get("action") or "publish").strip().lower()
-        if action == "clear":
-            self._one_time_announcement = None
-            self._announcement_seen_uids.clear()
-            return web.json_response({"ok": True, "announcement": None})
-
-        title = str(body.get("title") or "").strip()[:120] or "Обновление бота"
-        text = str(body.get("text") or "").strip()[:2000]
-        if not text:
-            return web.json_response({"ok": False, "error": "Введите текст объявления."}, status=400)
-        send_to_bot = bool(body.get("send_to_bot", False))
-
-        now_ts = int(time.time())
-        ann = {
-            "id": f"ann_{int(time.time() * 1000)}",
-            "title": title,
-            "text": text,
-            "author": "От имени бота",
-            "created_at": now_ts,
-            "updated_at": now_ts,
-        }
-        self._one_time_announcement = ann
-        self._announcement_seen_uids = set()
-        asyncio.create_task(self._push_announcement_to_ws(ann))
-
-        targets: list[int] = []
-        if send_to_bot:
-            targets = await self._collect_known_bot_user_ids()
-            if targets:
-                asyncio.create_task(self._broadcast_bot_announcement(ann, targets))
-
-        return web.json_response(
-            {
-                "ok": True,
-                "announcement": ann,
-                "broadcast_targets": len(targets),
-            }
-        )
-
-    async def handle_admin_ui_colors_get(self, request: web.Request) -> web.Response:
-        try:
-            await self._require_owner(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        return web.json_response(
-            {
-                "ok": True,
-                "ui_colors": self._load_ui_colors(),
-                "defaults": dict(_DEFAULT_UI_COLORS),
-            }
-        )
-
-    async def handle_admin_ui_colors_post(self, request: web.Request) -> web.Response:
-        try:
-            await self._require_owner(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
-
-        if str(body.get("action") or "").strip().lower() == "reset":
-            cfg = self._save_ui_colors(
-                clear_color=_DEFAULT_UI_COLORS["clear_color"],
-                export_color=_DEFAULT_UI_COLORS["export_color"],
-            )
-            asyncio.create_task(self._broadcast_ui_colors(cfg))
-            return web.json_response({"ok": True, "ui_colors": cfg})
-
-        raw_clear = body.get("clear_color")
-        raw_export = body.get("export_color")
-        if raw_clear is not None and not self._normalize_tag_color(raw_clear):
-            return web.json_response(
-                {"ok": False, "error": "Некорректный RGB/HEX цвет очистки."},
-                status=400,
-            )
-        if raw_export is not None and not self._normalize_tag_color(raw_export):
-            return web.json_response(
-                {"ok": False, "error": "Некорректный RGB/HEX цвет экспорта."},
-                status=400,
-            )
-
-        cfg = self._save_ui_colors(
-            clear_color=str(raw_clear) if raw_clear is not None else None,
-            export_color=str(raw_export) if raw_export is not None else None,
-        )
-        asyncio.create_task(self._broadcast_ui_colors(cfg))
-        return web.json_response({"ok": True, "ui_colors": cfg})
-
     # ==========================================================================
     # БЫСТРЫЕ ШАБЛОНЫ И WEBSOCKET
     # ==========================================================================
@@ -7534,23 +5637,8 @@ class WebAppServer:
                         await ws.send_str("pong")
                 elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
                     break
-        except Exception as exc:
-            acc_meta = self.storage.get_account(uid, acc_id) or {}
-            has_proxy = bool(str(acc_meta.get("proxy") or "").strip())
-            if isinstance(exc, ProxyUnavailableError) or _is_proxy_exception(exc, has_proxy=has_proxy):
-                try:
-                    await ws.send_json(
-                        {
-                            "type": "proxy_error",
-                            "account_id": acc_id,
-                            "error": str(exc)
-                            if isinstance(exc, ProxyUnavailableError)
-                            else f"Ваш прокси завис или недоступен ({exc}). Смените его или отключите.",
-                        }
-                    )
-                    await ws.close(code=4002, message=b"proxy_error")
-                except Exception:
-                    pass
+        except Exception:
+            pass
         finally:
             if entry is not None:
                 entry.websockets.discard(ws)
@@ -7708,7 +5796,7 @@ class WebAppServer:
                 if user_geo_changed:
                     self.storage.update_user_settings(uid, {"proxy_geo": user_geo})
 
-        phone_cc = infer_phone_country(phone) if phone else None
+        phone_cc = self._infer_phone_cc(phone) if phone else None
         phone_badge = format_phone_country_badge(phone) if phone else None
         items: list[dict[str, Any]] = []
         matching: list[dict[str, Any]] = []
@@ -7747,7 +5835,7 @@ class WebAppServer:
     ) -> tuple[Optional[str], Optional[str], bool]:
         """Возвращает (proxy_uri, proxy_geo, matches_phone_country)."""
         mode = (proxy_mode or "none").strip().lower()
-        phone_cc = infer_phone_country(phone) if phone else None
+        phone_cc = self._infer_phone_cc(phone) if phone else None
 
         if mode == "none":
             return None, None, False
@@ -7886,28 +5974,6 @@ class WebAppServer:
 
         if existing is not None:
             await self.pool.evict(uid, account_id)
-            for keep_key in (
-                "tag_label",
-                "tag_color",
-                "tags",
-                "note",
-                "spamblock_status",
-                "spamblock_state",
-                "spamblock_has",
-                "added_at",
-            ):
-                if keep_key not in profile and existing.get(keep_key) not in (None, "", []):
-                    profile[keep_key] = existing.get(keep_key)
-
-        if not str(profile.get("tag_label") or "").strip():
-            tags_store = self._load_miniapp_tags(uid)
-            norm_ph = self._norm_badge_phone(profile.get("phone"))
-            srec = (tags_store.get("by_id") or {}).get(account_id) or (
-                (tags_store.get("by_phone") or {}).get(norm_ph) if norm_ph else None
-            )
-            if srec and not srec.get("deleted") and str(srec.get("label") or "").strip():
-                profile["tag_label"] = str(srec.get("label") or "").strip()[:8]
-                profile["tag_color"] = str(srec.get("color") or "#38bdf8")
 
         p_uri = str(profile.get("proxy") or "").strip()
         if p_uri and not profile.get("proxy_geo"):
@@ -8005,7 +6071,7 @@ class WebAppServer:
                 if updates:
                     self.storage.update_user_settings(uid, updates)
 
-        phone_cc = infer_phone_country(phone) if phone else None
+        phone_cc = self._infer_phone_cc(phone) if phone else None
         proxy_cc = extract_country_code_from_geo(geo)
         matches = bool(phone_cc and proxy_cc and phone_cc == proxy_cc)
         return web.json_response(
