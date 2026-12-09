@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import hmac
 import importlib
+import inspect
 import io
 import json
 import logging
@@ -21,7 +22,7 @@ from collections import OrderedDict
 from datetime import timezone
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import parse_qsl, unquote, urlparse
+from urllib.parse import parse_qsl, quote, unquote, urlparse
 
 from aiohttp import ClientSession, ClientTimeout, FormData, WSMsgType, web
 from telethon import TelegramClient, events
@@ -65,6 +66,7 @@ from telethon.tl.types import (
     DocumentAttributeFilename,
     DocumentAttributeSticker,
     DocumentAttributeVideo,
+    InputPeerSelf,
     InputUser,
     InputUserSelf,
     MessageActionChatAddUser,
@@ -136,6 +138,8 @@ PhotoSize = _opt_tl("telethon.tl.types", "PhotoSize")
 PhotoSizeProgressive = _opt_tl("telethon.tl.types", "PhotoSizeProgressive")
 GetPremiumPromoRequest = _opt_tl("telethon.tl.functions.help", "GetPremiumPromoRequest")
 GetWebAuthorizationsRequest = _opt_tl("telethon.tl.functions.account", "GetWebAuthorizationsRequest")
+GetSavedStarGiftsRequest = _opt_tl("telethon.tl.functions.payments", "GetSavedStarGiftsRequest")
+GetUserStarGiftsRequest = _opt_tl("telethon.tl.functions.payments", "GetUserStarGiftsRequest")
 stripped_photo_to_jpg = _opt_tl("telethon.utils", "stripped_photo_to_jpg")
 
 _PRIVACY_KEYS = {
@@ -1966,10 +1970,11 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/email", self.handle_email_post)
         app.router.add_get("/api/accounts/{account_id}/avatar", self.handle_avatar)
         app.router.add_get("/api/accounts/{account_id}/media", self.handle_media)
-        # Новые маршруты: Stars, Premium, TON/Gram и Fragment
+        # Новые маршруты: Stars, Premium, TON/Gram, Подарки и Fragment
         app.router.add_get("/api/accounts/{account_id}/wallet_metrics", self.handle_wallet_metrics)
         app.router.add_post("/api/accounts/wallet_metrics/batch", self.handle_wallet_metrics_batch)
         app.router.add_post("/api/accounts/{account_id}/ton_address", self.handle_ton_address_post)
+        app.router.add_get("/api/fragment/lookup", self.handle_fragment_lookup)
 
         # User Settings & Support
         app.router.add_get("/api/settings", self.handle_settings_get)
@@ -2467,6 +2472,9 @@ class WebAppServer:
                     "premium_until": a.get("premium_until") or None,
                     "premium_status_text": str(a.get("premium_status_text") or ""),
                     "stars_balance": a.get("stars_balance") if a.get("stars_balance") is not None else None,
+                    "tg_ton_balance": a.get("tg_ton_balance") if a.get("tg_ton_balance") is not None else None,
+                    "gifts_count": a.get("gifts_count") if a.get("gifts_count") is not None else None,
+                    "nft_gifts_count": int(a.get("nft_gifts_count") or 0),
                     "ton_address": str(a.get("ton_address") or ""),
                     "ton_source": str(a.get("ton_source") or ""),
                     "ton_balance": a.get("ton_balance") if a.get("ton_balance") is not None else None,
@@ -2475,10 +2483,12 @@ class WebAppServer:
                         "linked": bool(re.sub(r"\D+", "", phone_str).startswith("888")),
                         "is_anon_888": bool(re.sub(r"\D+", "", phone_str).startswith("888")),
                         "collectible_usernames": [],
+                        "nfts": [],
                         "web_auth_active": False,
                         "label": "Номер +888" if re.sub(r"\D+", "", phone_str).startswith("888") else "Обычный",
                     },
                     "metrics_updated_at": int(a.get("metrics_updated_at") or 0),
+                    "metrics_schema_v": int(a.get("metrics_schema_v") or 0),
                     "unread_total": int(entry.unread_total) if entry is not None else 0,
                 }
             )
@@ -6143,7 +6153,7 @@ class WebAppServer:
                         req_cls = getattr(tl_payments, "GetStarsStatusRequest", None)
                         if req_cls is not None:
                             st_res = await asyncio.wait_for(
-                                entry.client(req_cls(peer=InputUserSelf())), timeout=6
+                                entry.client(req_cls(peer=InputPeerSelf())), timeout=6
                             )
                             bal = getattr(st_res, "balance", None)
                             if bal is not None:
@@ -6265,27 +6275,104 @@ class WebAppServer:
                 return m.group(1).strip().rstrip(".")
         return None
 
-    async def _fetch_account_stars_mtproto(self, entry: _ManagedClient) -> Optional[float]:
-        """Получение актуального баланса Telegram Stars через MTProto (payments.GetStarsStatus)."""
+    async def _fetch_account_stars_mtproto(
+        self, entry: _ManagedClient
+    ) -> tuple[Optional[float], Optional[float]]:
+        """
+        Получение актуального баланса Telegram Stars (и внутреннего баланса TON в Telegram,
+        если поддерживается текущей версией Telethon) через payments.GetStarsStatus(peer=InputPeerSelf()).
+        """
+        stars_bal: Optional[float] = None
+        tg_ton_bal: Optional[float] = None
         try:
             from telethon.tl.functions import payments as tl_payments  # type: ignore
 
             req_cls = getattr(tl_payments, "GetStarsStatusRequest", None)
             if req_cls is None:
-                return None
+                logger.warning("GetStarsStatusRequest is missing in installed Telethon version")
+                return None, None
+
             st_res = await asyncio.wait_for(
-                entry.client(req_cls(peer=InputUserSelf())), timeout=6
+                entry.client(req_cls(peer=InputPeerSelf())), timeout=8
             )
             bal = getattr(st_res, "balance", None)
-            if bal is None:
-                return None
-            amount = int(getattr(bal, "amount", 0) or 0)
-            nanos = int(getattr(bal, "nanos", 0) or 0)
-            if nanos:
-                return round(amount + nanos / 1_000_000_000.0, 2)
-            return float(amount)
-        except Exception:
-            return None
+            if bal is not None:
+                amount = int(getattr(bal, "amount", 0) or 0)
+                nanos = int(getattr(bal, "nanos", 0) or 0)
+                stars_bal = round(amount + nanos / 1_000_000_000.0, 2) if nanos else float(amount)
+
+            # Пробуем также получить внутренний баланс TON в Telegram (параметр ton=True в новых слоях)
+            try:
+                sig_params = inspect.signature(req_cls.__init__).parameters
+            except Exception:
+                sig_params = {}
+            if "ton" in sig_params:
+                try:
+                    ton_res = await asyncio.wait_for(
+                        entry.client(req_cls(peer=InputPeerSelf(), ton=True)), timeout=6
+                    )
+                    t_bal = getattr(ton_res, "balance", None)
+                    if t_bal is not None:
+                        t_nanos = getattr(t_bal, "nanos", None)
+                        t_amount = float(getattr(t_bal, "amount", 0) or 0)
+                        if t_nanos is not None:
+                            tg_ton_bal = round(t_amount + float(t_nanos) / 1_000_000_000.0, 4)
+                        else:
+                            # StarsTonAmount хранит amount в нанотонах
+                            tg_ton_bal = round(t_amount / 1_000_000_000.0, 4)
+                except Exception as exc_ton:
+                    logger.debug("Stars TON balance fetch skipped: %s", exc_ton)
+        except Exception as exc:
+            logger.warning("Stars MTProto fetch failed for %s: %s", entry.account_id, exc)
+        return stars_bal, tg_ton_bal
+
+    async def _fetch_account_gifts_mtproto(
+        self, entry: _ManagedClient, full_u: Any
+    ) -> tuple[Optional[int], int]:
+        """Получение количества подарков на аккаунте и числа коллекционных NFT-подарков."""
+        full_obj = getattr(full_u, "full_user", None)
+        base_cnt = getattr(full_obj, "stargifts_count", None)
+        total_cnt: Optional[int] = int(base_cnt) if base_cnt is not None else None
+        nft_cnt = 0
+
+        res = None
+        if GetSavedStarGiftsRequest is not None:
+            try:
+                res = await asyncio.wait_for(
+                    entry.client(GetSavedStarGiftsRequest(peer=InputPeerSelf(), offset="", limit=100)),
+                    timeout=7,
+                )
+            except Exception:
+                res = None
+        if res is None and GetUserStarGiftsRequest is not None:
+            try:
+                res = await asyncio.wait_for(
+                    entry.client(GetUserStarGiftsRequest(user_id=InputUserSelf(), offset="", limit=100)),
+                    timeout=7,
+                )
+            except Exception:
+                res = None
+
+        if res is not None:
+            api_cnt = getattr(res, "count", None)
+            gifts_list = getattr(res, "gifts", None) or []
+            if api_cnt is not None:
+                total_cnt = int(api_cnt)
+            elif total_cnt is None:
+                total_cnt = len(gifts_list)
+            for item in gifts_list:
+                gift_obj = getattr(item, "gift", item)
+                g_name = type(gift_obj).__name__
+                if (
+                    "Unique" in g_name
+                    or getattr(gift_obj, "num", None) is not None
+                    or getattr(gift_obj, "slug", None) is not None
+                ):
+                    nft_cnt += 1
+        elif total_cnt is None:
+            total_cnt = 0
+
+        return total_cnt, nft_cnt
 
     async def _fetch_premium_details_mtproto(
         self, entry: _ManagedClient, me: Any
@@ -6306,7 +6393,6 @@ class WebAppServer:
             except Exception:
                 pass
         if is_premium and not premium_until:
-            # Резервный поиск даты подписки в системном диалоге @PremiumBot
             try:
                 p_ent = await asyncio.wait_for(entry.client.get_entity("PremiumBot"), timeout=4)
                 msgs = await asyncio.wait_for(entry.client.get_messages(p_ent, limit=6), timeout=4)
@@ -6320,66 +6406,156 @@ class WebAppServer:
                 pass
         return is_premium, premium_until, status_text
 
+    @staticmethod
+    def _extract_ton_address_from_text(text: str) -> Optional[str]:
+        raw = unquote(str(text or ""))
+        m_b64 = _TON_ADDR_RE.search(raw)
+        if m_b64:
+            return m_b64.group(1)
+        m_raw = re.search(r"(?<![0-9a-fA-F:])(-?\d+:[0-9a-fA-F]{64})(?![0-9a-fA-F])", raw)
+        if m_raw:
+            return m_raw.group(1)
+        return None
+
+    @classmethod
+    def _extract_ton_address_from_msg(cls, msg: Any) -> Optional[str]:
+        parts: list[str] = [str(getattr(msg, "message", "") or "")]
+        for ent in getattr(msg, "entities", None) or []:
+            u = getattr(ent, "url", None)
+            if u:
+                parts.append(str(u))
+        rm = getattr(msg, "reply_markup", None)
+        for row in getattr(rm, "rows", None) or []:
+            for btn in getattr(row, "buttons", None) or []:
+                u = getattr(btn, "url", None)
+                if u:
+                    parts.append(str(u))
+        for p in parts:
+            found = cls._extract_ton_address_from_text(p)
+            if found:
+                return found
+        return None
+
     async def _discover_ton_address(
         self, entry: _ManagedClient, acc_meta: dict[str, Any], bio: str = ""
     ) -> tuple[str, str]:
         """
         Определение TON-кошелька:
         1) Привязанный вручную адрес (acc_meta["ton_address"])
-        2) Автопоиск адреса EQ.../UQ... в @wallet / @tonrocket / Saved Messages / Bio профиля
+        2) Автопоиск адреса EQ.../UQ... или name.ton в Bio профиля
+        3) Автопоиск в текстах, ссылках и кнопках Избранного ("me"), @wallet, @CryptoBot, @xrocket, @tonrocketbot
         """
         saved_addr = str(acc_meta.get("ton_address") or "").strip()
         if saved_addr:
             return saved_addr, str(acc_meta.get("ton_source") or "manual")
 
         if bio:
-            m_bio = _TON_ADDR_RE.search(bio)
-            if m_bio:
-                return m_bio.group(1), "bio"
+            found_bio = self._extract_ton_address_from_text(bio)
+            if found_bio:
+                return found_bio, "bio"
+            m_dom = re.search(r"\b([a-zA-Z0-9-]{4,32}\.ton)\b", bio)
+            if m_dom:
+                return m_dom.group(1).lower(), "bio"
 
-        # Проверяем недавние сообщения от встроенного кошелька (@wallet) и Избранное
-        for target_peer, src_name in (("wallet", "wallet_bot"), ("me", "saved_messages")):
+        checked_ids: set[int] = set()
+        peer_targets = (
+            ("me", "saved_messages"),
+            ("wallet", "wallet_bot"),
+            ("CryptoBot", "cryptobot"),
+            ("xrocket", "xrocket"),
+            ("tonrocketbot", "tonrocket"),
+        )
+        for target_peer, src_name in peer_targets:
             try:
                 ent = await asyncio.wait_for(entry.client.get_entity(target_peer), timeout=4)
-                msgs = await asyncio.wait_for(entry.client.get_messages(ent, limit=8), timeout=4)
+                eid = int(getattr(ent, "id", 0) or 0)
+                if eid:
+                    checked_ids.add(eid)
+                msgs = await asyncio.wait_for(entry.client.get_messages(ent, limit=15), timeout=5)
                 for m in msgs:
-                    txt = str(getattr(m, "message", "") or "")
-                    m_addr = _TON_ADDR_RE.search(txt)
-                    if m_addr:
-                        return m_addr.group(1), src_name
+                    found = self._extract_ton_address_from_msg(m)
+                    if found:
+                        return found, src_name
             except Exception:
                 continue
+
+        # Дополнительно проверяем открытые бот-диалоги кошельков (Tonkeeper / Fragment / Wallet)
+        try:
+            dlgs = await asyncio.wait_for(entry.client.get_dialogs(limit=40), timeout=6)
+            for dlg in dlgs:
+                ent = getattr(dlg, "entity", None)
+                eid = int(getattr(ent, "id", 0) or 0)
+                if not ent or eid in checked_ids:
+                    continue
+                uname = str(getattr(ent, "username", "") or "").lower()
+                title = str(getattr(dlg, "name", "") or "").lower()
+                if any(kw in uname or kw in title for kw in ("wallet", "tonkeeper", "fragment", "mytonwallet")):
+                    try:
+                        msgs = await asyncio.wait_for(entry.client.get_messages(ent, limit=10), timeout=4)
+                        for m in msgs:
+                            found = self._extract_ton_address_from_msg(m)
+                            if found:
+                                return found, f"bot:{uname or eid}"
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
         return "", ""
 
     async def _fetch_ton_and_gram_balances(self, ton_address: str) -> dict[str, Any]:
         """
-        Запрос балансов TON и GRAM по TON-адресу через TonAPI v2 (с fallback на Toncenter v2).
-        Если заданы TONAPI_KEY / TONCENTER_API_KEY вверху файла — они автоматически передаются в заголовках.
+        Запрос балансов TON, GRAM и Fragment NFT через TonAPI v2 (с fallback на Toncenter v2 и v3).
+        Поддерживает также домены .ton (резолвинг через TonAPI DNS).
         """
         addr = str(ton_address or "").strip()
         if not addr:
-            return {"ton_balance": None, "gram_balance": None, "wallet_status": "not_linked"}
+            return {"ton_balance": None, "gram_balance": None, "wallet_status": "not_linked", "nfts": [], "error": ""}
 
         ton_bal: Optional[float] = None
         gram_bal: Optional[float] = None
         wallet_status = "unknown"
+        nfts_list: list[dict[str, str]] = []
+        last_err = ""
 
-        headers_tonapi: dict[str, str] = {"Accept": "application/json"}
+        headers_tonapi: dict[str, str] = {
+            "Accept": "application/json",
+            "User-Agent": "TgAccountManager/1.0",
+        }
         if TONAPI_KEY:
             headers_tonapi["Authorization"] = f"Bearer {TONAPI_KEY}"
 
+        lookup_addr = addr
         try:
-            async with ClientSession(timeout=ClientTimeout(total=8)) as sess:
-                async with sess.get(f"{TONAPI_BASE}/accounts/{addr}", headers=headers_tonapi) as r1:
+            async with ClientSession(timeout=ClientTimeout(total=9)) as sess:
+                # Резолвинг .ton домена (например, user.ton)
+                if addr.lower().endswith(".ton"):
+                    try:
+                        async with sess.get(
+                            f"{TONAPI_BASE}/dns/{quote(addr.lower(), safe='')}/resolve",
+                            headers=headers_tonapi,
+                        ) as r_dns:
+                            if r_dns.status == 200:
+                                dns_data = await r_dns.json()
+                                w_addr = str(((dns_data or {}).get("wallet") or {}).get("address") or "").strip()
+                                if w_addr:
+                                    lookup_addr = w_addr
+                    except Exception:
+                        pass
+
+                q_addr = quote(lookup_addr, safe=":")
+                async with sess.get(f"{TONAPI_BASE}/accounts/{q_addr}", headers=headers_tonapi) as r1:
                     if r1.status == 200:
                         d1 = await r1.json()
                         raw_nano = d1.get("balance")
                         if raw_nano is not None:
                             ton_bal = round(float(raw_nano) / 1_000_000_000.0, 4)
                         wallet_status = str(d1.get("status") or "active")
+                    elif r1.status >= 400:
+                        last_err = f"TonAPI HTTP {r1.status}"
 
                 async with sess.get(
-                    f"{TONAPI_BASE}/accounts/{addr}/jettons", headers=headers_tonapi
+                    f"{TONAPI_BASE}/accounts/{q_addr}/jettons", headers=headers_tonapi
                 ) as r2:
                     if r2.status == 200:
                         d2 = await r2.json()
@@ -6392,19 +6568,49 @@ class WebAppServer:
                                 raw_j = float(jb.get("balance") or 0)
                                 gram_bal = round(raw_j / (10 ** dec), 2)
                                 break
+
+                # Получаем коллекционные NFT Fragment на кошельке (Telegram Usernames / Anonymous Numbers)
+                try:
+                    async with sess.get(
+                        f"{TONAPI_BASE}/accounts/{q_addr}/nfts?limit=60",
+                        headers=headers_tonapi,
+                    ) as r3:
+                        if r3.status == 200:
+                            d3 = await r3.json()
+                            for item in d3.get("nft_items") or []:
+                                col_name = str(((item.get("collection") or {}).get("name")) or "")
+                                meta = item.get("metadata") or {}
+                                n_name = str(meta.get("name") or "")
+                                col_low = col_name.lower()
+                                if (
+                                    "telegram" in col_low
+                                    or "fragment" in col_low
+                                    or n_name.startswith("@")
+                                    or n_name.startswith("+888")
+                                ):
+                                    nfts_list.append(
+                                        {
+                                            "name": n_name or col_name or "NFT",
+                                            "collection": col_name or "Fragment",
+                                            "address": str(item.get("address") or ""),
+                                        }
+                                    )
+                except Exception:
+                    pass
         except Exception as exc:
+            last_err = str(exc)
             logger.debug("TonAPI fetch error for %s: %s", addr, exc)
 
-        # Fallback через Toncenter v2 (если TonAPI недоступен или сработал rate limit)
+        # Fallback 1: Toncenter v2
         if ton_bal is None:
-            headers_tc: dict[str, str] = {"Accept": "application/json"}
+            headers_tc: dict[str, str] = {"Accept": "application/json", "User-Agent": "TgAccountManager/1.0"}
             if TONCENTER_API_KEY:
                 headers_tc["X-API-Key"] = TONCENTER_API_KEY
             try:
                 async with ClientSession(timeout=ClientTimeout(total=8)) as sess:
                     async with sess.get(
                         f"{TONCENTER_BASE}/getAddressBalance",
-                        params={"address": addr},
+                        params={"address": lookup_addr},
                         headers=headers_tc,
                     ) as rc:
                         if rc.status == 200:
@@ -6412,22 +6618,54 @@ class WebAppServer:
                             if dc.get("ok") and dc.get("result") is not None:
                                 ton_bal = round(float(dc["result"]) / 1_000_000_000.0, 4)
                                 wallet_status = "active"
+                                last_err = ""
             except Exception as exc:
-                logger.debug("Toncenter fallback error for %s: %s", addr, exc)
+                last_err = last_err or str(exc)
+                logger.debug("Toncenter v2 fallback error for %s: %s", addr, exc)
+
+        # Fallback 2: Toncenter v3
+        if ton_bal is None:
+            headers_tc3: dict[str, str] = {"Accept": "application/json", "User-Agent": "TgAccountManager/1.0"}
+            if TONCENTER_API_KEY:
+                headers_tc3["X-API-Key"] = TONCENTER_API_KEY
+            try:
+                async with ClientSession(timeout=ClientTimeout(total=8)) as sess:
+                    async with sess.get(
+                        "https://toncenter.com/api/v3/accountStates",
+                        params={"address": lookup_addr},
+                        headers=headers_tc3,
+                    ) as rc3:
+                        if rc3.status == 200:
+                            dc3 = await rc3.json()
+                            accs = (dc3 or {}).get("accounts") or []
+                            if accs and accs[0].get("balance") is not None:
+                                ton_bal = round(float(accs[0]["balance"]) / 1_000_000_000.0, 4)
+                                wallet_status = str(accs[0].get("status") or "active")
+                                last_err = ""
+            except Exception as exc:
+                last_err = last_err or str(exc)
 
         return {
             "ton_balance": ton_bal,
             "gram_balance": gram_bal,
             "wallet_status": wallet_status,
+            "nfts": nfts_list,
+            "error": last_err if ton_bal is None else "",
         }
 
     async def _fetch_fragment_status(
-        self, entry: _ManagedClient, me: Any, acc_meta: dict[str, Any]
+        self,
+        entry: _ManagedClient,
+        me: Any,
+        acc_meta: dict[str, Any],
+        wallet_nfts: Optional[list[dict[str, str]]] = None,
+        web_auth_active: Optional[bool] = None,
     ) -> dict[str, Any]:
         """
         Проверка привязки к Fragment:
         - анонимный номер +888
         - коллекционные юзернеймы (me.usernames с editable=False)
+        - Fragment NFT на привязанном TON-кошельке
         - активная веб-авторизация fragment.com через account.GetWebAuthorizations
         """
         phone_digits = re.sub(r"\D+", "", str(getattr(me, "phone", None) or acc_meta.get("phone") or ""))
@@ -6441,26 +6679,37 @@ class WebAppServer:
             if uname and is_active_u and not is_editable:
                 collectible_usernames.append("@" + uname)
 
-        web_auth_active = False
-        if GetWebAuthorizationsRequest is not None:
-            try:
-                wa_res = await asyncio.wait_for(
-                    entry.client(GetWebAuthorizationsRequest()), timeout=5
-                )
-                for auth in getattr(wa_res, "authorizations", None) or []:
-                    dom = str(getattr(auth, "domain", "") or "").lower()
-                    if "fragment.com" in dom:
-                        web_auth_active = True
-                        break
-            except Exception:
-                pass
+        nfts = list(wallet_nfts or [])
+        for nf in nfts:
+            nm = str(nf.get("name") or "").strip()
+            if nm.startswith("@") and nm not in collectible_usernames:
+                collectible_usernames.append(nm)
+            if nm.startswith("+888"):
+                is_anon_888 = True
 
-        linked = bool(is_anon_888 or collectible_usernames or web_auth_active)
+        if web_auth_active is None:
+            web_auth_active = False
+            if GetWebAuthorizationsRequest is not None:
+                try:
+                    wa_res = await asyncio.wait_for(
+                        entry.client(GetWebAuthorizationsRequest()), timeout=5
+                    )
+                    for auth in getattr(wa_res, "authorizations", None) or []:
+                        dom = str(getattr(auth, "domain", "") or "").lower()
+                        if "fragment.com" in dom:
+                            web_auth_active = True
+                            break
+                except Exception:
+                    pass
+
+        linked = bool(is_anon_888 or collectible_usernames or web_auth_active or nfts)
         parts: list[str] = []
         if is_anon_888:
             parts.append("+888 NFT")
         if collectible_usernames:
             parts.append(f"Ники: {len(collectible_usernames)}")
+        elif nfts:
+            parts.append(f"NFT: {len(nfts)}")
         if web_auth_active:
             parts.append("Сессия Fragment")
         label = " • ".join(parts) if parts else "Не привязан"
@@ -6469,13 +6718,14 @@ class WebAppServer:
             "linked": linked,
             "is_anon_888": is_anon_888,
             "collectible_usernames": collectible_usernames,
-            "web_auth_active": web_auth_active,
+            "nfts": nfts[:20],
+            "web_auth_active": bool(web_auth_active),
             "label": label,
         }
 
     async def handle_wallet_metrics(self, request: web.Request) -> web.Response:
         """
-        Возвращает Stars, Premium (с датой окончания), TON/GRAM и статус Fragment.
+        Возвращает Stars, Premium (с датой окончания), подарки, TON/GRAM (вкл. TG TON) и статус Fragment.
         Поддерживает ?refresh=1 для принудительного живого опроса MTProto + TonAPI.
         """
         try:
@@ -6493,12 +6743,20 @@ class WebAppServer:
 
         now_ts = int(time.time())
         last_ts = int(acc_meta.get("metrics_updated_at") or 0)
-        if not force and last_ts > 0 and (now_ts - last_ts) < _WALLET_METRICS_TTL_SECONDS:
+        schema_ok = (
+            int(acc_meta.get("metrics_schema_v") or 0) >= 2
+            and acc_meta.get("stars_balance") is not None
+            and acc_meta.get("gifts_count") is not None
+        )
+        if not force and schema_ok and last_ts > 0 and (now_ts - last_ts) < _WALLET_METRICS_TTL_SECONDS:
             return web.json_response(
                 {
                     "ok": True,
                     "cached": True,
                     "stars_balance": acc_meta.get("stars_balance"),
+                    "tg_ton_balance": acc_meta.get("tg_ton_balance"),
+                    "gifts_count": acc_meta.get("gifts_count"),
+                    "nft_gifts_count": int(acc_meta.get("nft_gifts_count") or 0),
                     "is_premium": bool(acc_meta.get("is_premium", False)),
                     "premium_until": acc_meta.get("premium_until"),
                     "premium_status_text": str(acc_meta.get("premium_status_text") or ""),
@@ -6508,6 +6766,7 @@ class WebAppServer:
                     "gram_balance": acc_meta.get("gram_balance"),
                     "fragment_status": acc_meta.get("fragment_status") or {},
                     "metrics_updated_at": last_ts,
+                    "metrics_schema_v": 2,
                 }
             )
 
@@ -6515,29 +6774,60 @@ class WebAppServer:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                me, full_u, stars_bal = await asyncio.gather(
+                me, full_u, stars_tuple = await asyncio.gather(
                     asyncio.wait_for(entry.client.get_me(), timeout=10),
                     asyncio.wait_for(entry.client(GetFullUserRequest(InputUserSelf())), timeout=10),
                     self._fetch_account_stars_mtproto(entry),
                 )
+                stars_bal, tg_ton_bal = stars_tuple
                 bio = str(getattr(getattr(full_u, "full_user", None), "about", "") or "")
-                is_prem, prem_until, prem_status_txt = await self._fetch_premium_details_mtproto(entry, me)
-                frag_info = await self._fetch_fragment_status(entry, me, acc_meta)
-                ton_addr, ton_src = await self._discover_ton_address(entry, acc_meta, bio=bio)
+                (
+                    (gifts_cnt, nft_gifts_cnt),
+                    (is_prem, prem_until, prem_status_txt),
+                    (ton_addr, ton_src),
+                ) = await asyncio.gather(
+                    self._fetch_account_gifts_mtproto(entry, full_u),
+                    self._fetch_premium_details_mtproto(entry, me),
+                    self._discover_ton_address(entry, acc_meta, bio=bio),
+                )
+                web_auth_active = False
+                if GetWebAuthorizationsRequest is not None:
+                    try:
+                        wa_res = await asyncio.wait_for(
+                            entry.client(GetWebAuthorizationsRequest()), timeout=5
+                        )
+                        for auth in getattr(wa_res, "authorizations", None) or []:
+                            if "fragment.com" in str(getattr(auth, "domain", "") or "").lower():
+                                web_auth_active = True
+                                break
+                    except Exception:
+                        pass
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
         ton_res = await self._fetch_ton_and_gram_balances(ton_addr)
+        frag_info = await self._fetch_fragment_status(
+            entry,
+            me,
+            acc_meta,
+            wallet_nfts=ton_res.get("nfts"),
+            web_auth_active=web_auth_active,
+        )
+
         updates: dict[str, Any] = {
             "is_premium": is_prem,
             "premium_until": prem_until,
             "premium_status_text": prem_status_txt,
+            "gifts_count": gifts_cnt if gifts_cnt is not None else 0,
+            "nft_gifts_count": nft_gifts_cnt,
             "ton_address": ton_addr,
             "ton_source": ton_src,
             "ton_balance": ton_res.get("ton_balance"),
             "gram_balance": ton_res.get("gram_balance"),
+            "tg_ton_balance": tg_ton_bal,
             "fragment_status": frag_info,
             "metrics_updated_at": now_ts,
+            "metrics_schema_v": 2,
         }
         if stars_bal is not None:
             updates["stars_balance"] = stars_bal
@@ -6548,6 +6838,9 @@ class WebAppServer:
                 "ok": True,
                 "cached": False,
                 "stars_balance": updates.get("stars_balance", acc_meta.get("stars_balance")),
+                "tg_ton_balance": tg_ton_bal,
+                "gifts_count": updates["gifts_count"],
+                "nft_gifts_count": nft_gifts_cnt,
                 "is_premium": is_prem,
                 "premium_until": prem_until,
                 "premium_status_text": prem_status_txt,
@@ -6555,8 +6848,83 @@ class WebAppServer:
                 "ton_source": ton_src,
                 "ton_balance": ton_res.get("ton_balance"),
                 "gram_balance": ton_res.get("gram_balance"),
+                "ton_error": ton_res.get("error") or "",
                 "fragment_status": frag_info,
                 "metrics_updated_at": now_ts,
+                "metrics_schema_v": 2,
+            }
+        )
+
+    async def handle_fragment_lookup(self, request: web.Request) -> web.Response:
+        """Серверная проверка юзернейма или номера +888 на Fragment (обход X-Frame-Options)."""
+        try:
+            await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        raw_q = str(request.query.get("q") or "").strip()
+        if not raw_q:
+            return web.json_response({"ok": False, "error": "Введите @username или номер +888..."}, status=400)
+
+        digits = re.sub(r"\D+", "", raw_q)
+        if digits.startswith("888") and len(digits) >= 7:
+            kind = "number"
+            slug = digits
+            target_url = f"https://fragment.com/number/{slug}"
+            display_q = "+" + slug
+        else:
+            kind = "username"
+            slug = re.sub(r"[^A-Za-z0-9_]", "", raw_q.lstrip("@")).lower()
+            if len(slug) < 4:
+                return web.json_response({"ok": False, "error": "Минимум 4 символа для username."}, status=400)
+            target_url = f"https://fragment.com/username/{slug}"
+            display_q = "@" + slug
+
+        status_text = "Проверено на Fragment"
+        price_ton = ""
+        title_text = display_q
+        desc_text = ""
+
+        try:
+            headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36",
+                "Accept-Language": "en-US,en;q=0.9,ru;q=0.8",
+            }
+            async with ClientSession(timeout=ClientTimeout(total=8)) as sess:
+                async with sess.get(target_url, headers=headers, allow_redirects=True) as resp:
+                    if resp.status >= 400:
+                        return web.json_response(
+                            {"ok": False, "error": f"Fragment ответил статусом HTTP {resp.status}"},
+                            status=502,
+                        )
+                    html_txt = await resp.text(errors="replace")
+            m_st = re.search(r'class="[^"]*tm-section-header-status[^"]*"[^>]*>([^<]+)<', html_txt)
+            if m_st:
+                status_text = re.sub(r"\s+", " ", m_st.group(1)).strip()
+            m_pr = re.search(r'class="[^"]*icon-ton[^"]*"[^>]*>([0-9][0-9,\s.]*)<', html_txt)
+            if m_pr:
+                price_ton = re.sub(r"\s+", "", m_pr.group(1)).strip() + " TON"
+            m_og_t = re.search(r'<meta\s+property="og:title"\s+content="([^"]*)"', html_txt)
+            if m_og_t:
+                title_text = re.sub(r"\s+", " ", m_og_t.group(1)).strip() or display_q
+            m_og_d = re.search(r'<meta\s+property="og:description"\s+content="([^"]*)"', html_txt)
+            if m_og_d:
+                desc_text = re.sub(r"\s+", " ", m_og_d.group(1)).strip()
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": f"Не удалось опросить Fragment: {exc}"}, status=502)
+
+        return web.json_response(
+            {
+                "ok": True,
+                "kind": kind,
+                "query": display_q,
+                "url": target_url,
+                "title": title_text,
+                "status": status_text,
+                "price_ton": price_ton,
+                "description": desc_text,
             }
         )
 

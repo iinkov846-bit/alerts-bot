@@ -586,6 +586,11 @@
     }
     .metric-s.ok { color: #6ee7b7; }
     .metric-s.warn { color: #fcd34d; }
+    .metric-s.danger { color: #fca5a5; }
+    .metric-tile.is-danger {
+      border-color: rgba(248, 113, 113, 0.45);
+      background: linear-gradient(155deg, rgba(153, 27, 27, 0.24), rgba(14, 2, 4, 0.90));
+    }
 
     /* Skeleton shimmer при обновлении балансов */
     .skeleton-shimmer {
@@ -741,22 +746,37 @@
       color: #fecaca;
     }
 
-    /* Fragment WebView Iframe Modal */
-    .fragment-frame-wrap {
-      width: 100%;
-      height: 52vh;
-      min-height: 300px;
-      border-radius: 16px;
-      overflow: hidden;
-      border: 1px solid rgba(220, 38, 38, 0.34);
-      background: #080102;
-      position: relative;
+    /* Native Fragment Hub + Live Lookup (без заблокированного iframe) */
+    .fragment-assets-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
     }
-    .fragment-frame {
-      width: 100%;
-      height: 100%;
-      border: 0;
-      background: #080102;
+    .fragment-asset-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 650;
+      background: rgba(185, 28, 28, 0.16);
+      border: 1px solid rgba(239, 68, 68, 0.40);
+      color: #fee2e2;
+      cursor: pointer;
+    }
+    .fragment-asset-chip:hover {
+      border-color: rgba(248, 113, 113, 0.78);
+      background: rgba(185, 28, 28, 0.28);
+    }
+    .fragment-lookup-card {
+      padding: 12px;
+      border-radius: 15px;
+      background: linear-gradient(155deg, rgba(127, 29, 29, 0.22), rgba(12, 2, 4, 0.92));
+      border: 1px solid rgba(220, 38, 38, 0.34);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
     }
 
     /* Bottom Blood-Obsidian Dock */
@@ -1806,6 +1826,7 @@
       overflow: hidden;
       border: 1px solid rgba(255, 255, 255, 0.16);
     }
+    .avatar.xs { width: 30px; height: 30px; border-radius: 50%; font-size: 11px; }
     .avatar.sm { width: 28px; height: 28px; border-radius: 10px; font-size: 11px; }
     .avatar.md { width: 38px; height: 38px; border-radius: 13px; font-size: 13px; }
     .avatar.lg { width: 54px; height: 54px; border-radius: 18px; font-size: 18px; }
@@ -1980,8 +2001,20 @@
       font-size: 11.5px;
       color: var(--text-sec);
     }
-    .msg-row { display: flex; justify-content: flex-start; }
-    .msg-row.out { justify-content: flex-end; }
+    .msg-row { display: flex; align-items: flex-end; gap: 7px; justify-content: flex-start; }
+    .msg-row.out { justify-content: flex-end; gap: 0; }
+    .msg-avatar-col {
+      width: 30px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+    }
+    .msg-avatar-col .avatar.xs {
+      cursor: pointer;
+      transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+    .msg-avatar-col .avatar.xs:active { transform: scale(0.92); }
     .msg-row.flash .bubble {
       box-shadow: 0 0 0 2px var(--accent), 0 0 22px rgba(185, 28, 28, 0.48);
       transition: box-shadow 0.25s ease;
@@ -1994,6 +2027,9 @@
       border: 1px solid rgba(220, 38, 38, 0.16);
       box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.08);
       cursor: pointer;
+    }
+    .msg-row.has-avatar .bubble {
+      max-width: min(calc(86% - 37px), 500px);
     }
     .msg-row.out .bubble {
       background: var(--bubble-out);
@@ -3070,6 +3106,8 @@
         carouselIndex: 0,
         metricsLoading: new Set(),
         metricsFetchedOnce: new Set(),
+        spbChecking: new Set(),
+        carouselMetricTimer: 0,
         accountSub: "hub", // hub | add | support | profile | privacy | password | email | sessions | ids | warmup | clear | export | proxy
         addMethod: "phone", // phone | qr | files
         addPhoneFlow: null,
@@ -4531,12 +4569,78 @@
       }
 
       // =========================================================================
-      // МОДУЛЬ МЕТРИК (STARS, PREMIUM, TON/GRAM, FRAGMENT) И КАРУСЕЛЬ ГЛАВНОГО ЭКРАНА
+      // МОДУЛЬ МЕТРИК (STARS, PREMIUM, TON/GRAM, ПОДАРКИ, СПАМБЛОК, FRAGMENT)
       // =========================================================================
       function formatNumCompact(n, maxDec) {
         if (n === null || n === undefined || Number.isNaN(Number(n))) return "—";
         const num = Number(n);
         return num.toLocaleString("ru-RU", { maximumFractionDigits: maxDec !== undefined ? maxDec : 2 });
+      }
+
+      function getSpamblockBadgeMeta(acc) {
+        if (!acc) return { icon: "⚪", label: "Не проверен", sub: "Нажмите для теста", tone: "" };
+        const st = String(acc.spamblock_state || "").toLowerCase();
+        const raw = String(acc.spamblock_status || "").trim();
+        const rawLow = raw.toLowerCase();
+        if (rawLow.includes("заморож") || rawLow.includes("frozen")) {
+          return { icon: "❄️", label: "Заморожен", sub: raw || "Ограничен", tone: "danger" };
+        }
+        if (st === "clean" || acc.spamblock_has === false || rawLow.includes("чист") || rawLow.includes("🟡")) {
+          return { icon: "🟢", label: "Чистый", sub: "Без ограничений", tone: "ok" };
+        }
+        if (st === "temp" || rawLow.includes("времен")) {
+          return { icon: "🟡", label: "Временный", sub: raw || "Временный спамблок", tone: "warn" };
+        }
+        if (st === "perm" || acc.spamblock_has === true || rawLow.includes("вечн") || rawLow.includes("спамблок") || rawLow.includes("заблок") || rawLow.includes("🔴")) {
+          return { icon: "🔴", label: "Вечный / Бан", sub: raw || "Есть ограничения", tone: "danger" };
+        }
+        return {
+          icon: "⚪",
+          label: raw && !raw.includes("Не провер") ? raw : "Не проверен",
+          sub: "Нажмите для проверки",
+          tone: "",
+        };
+      }
+
+      async function quickCheckAccountSpamblock(accId) {
+        if (!accId || state.spbChecking.has(accId)) return;
+        state.spbChecking.add(accId);
+        if (state.mainTab === "home") renderHomeTab();
+        if (el("accDetailsModal").classList.contains("visible") && el("accDetailsModal").dataset.accId === accId) {
+          renderAccountDetailsModalBody(accId);
+        }
+        try {
+          const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/check", {
+            method: "POST",
+            timeoutMs: 28000,
+          });
+          const target = state.accounts.find((a) => a.account_id === accId);
+          if (target && res) {
+            target.spamblock_status = res.spamblock || "";
+            target.spamblock_state = res.spamblock_state || "unknown";
+            target.spamblock_has = res.spamblock_state === "clean"
+              ? false
+              : ((res.spamblock_state === "temp" || res.spamblock_state === "perm") ? true : null);
+          }
+          state.connectedAccounts.add(accId);
+          showToast("СпамБлок: " + (res.spamblock || "проверено"));
+        } catch (err) {
+          showToast(err && err.message ? err.message : "Ошибка проверки @SpamBot");
+        } finally {
+          state.spbChecking.delete(accId);
+          renderHeaderAndCapsules();
+          if (state.mainTab === "home") renderHomeTab();
+          if (el("accDetailsModal").classList.contains("visible") && el("accDetailsModal").dataset.accId === accId) {
+            renderAccountDetailsModalBody(accId);
+          }
+        }
+      }
+
+      function computeDisplayTonTotal(acc) {
+        const w = acc && acc.ton_balance !== null && acc.ton_balance !== undefined ? Number(acc.ton_balance) : null;
+        const t = acc && acc.tg_ton_balance !== null && acc.tg_ton_balance !== undefined ? Number(acc.tg_ton_balance) : null;
+        if (w === null && t === null) return null;
+        return Number(((w || 0) + (t || 0)).toFixed(4));
       }
 
       async function loadAccountMetrics(accId, forceRefresh) {
@@ -4546,11 +4650,14 @@
         try {
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(accId) + "/wallet_metrics" + (forceRefresh ? "?refresh=1" : ""),
-            { timeoutMs: 26000 }
+            { timeoutMs: 28000 }
           );
           const target = state.accounts.find((a) => a.account_id === accId);
           if (target && res) {
             if ("stars_balance" in res) target.stars_balance = res.stars_balance;
+            if ("tg_ton_balance" in res) target.tg_ton_balance = res.tg_ton_balance;
+            if ("gifts_count" in res) target.gifts_count = res.gifts_count;
+            if ("nft_gifts_count" in res) target.nft_gifts_count = res.nft_gifts_count || 0;
             if ("is_premium" in res) target.is_premium = !!res.is_premium;
             if ("premium_until" in res) target.premium_until = res.premium_until;
             if ("premium_status_text" in res) target.premium_status_text = res.premium_status_text || "";
@@ -4558,11 +4665,15 @@
             if ("ton_source" in res) target.ton_source = res.ton_source || "";
             if ("ton_balance" in res) target.ton_balance = res.ton_balance;
             if ("gram_balance" in res) target.gram_balance = res.gram_balance;
+            if ("ton_error" in res) target.ton_error = res.ton_error || "";
             if ("fragment_status" in res) target.fragment_status = res.fragment_status || {};
             if ("metrics_updated_at" in res) target.metrics_updated_at = res.metrics_updated_at || 0;
+            if ("metrics_schema_v" in res) target.metrics_schema_v = res.metrics_schema_v || 2;
           }
           state.metricsFetchedOnce.add(accId);
+          state.connectedAccounts.add(accId);
         } catch (err) {
+          state.metricsFetchedOnce.add(accId);
           if (forceRefresh && err && err.message && !err.isAbort) {
             showToast(err.message);
           }
@@ -4587,13 +4698,13 @@
 
       function buildAccountMetricTiles(acc) {
         const isLoading = state.metricsLoading.has(acc.account_id);
+        const isSpbLoading = state.spbChecking.has(acc.account_id);
         const grid = document.createElement("div");
         grid.className = "acc-metrics-grid";
 
         // 1. Telegram Stars
         const tStars = document.createElement("div");
         tStars.className = "metric-tile";
-        tStars.innerHTML = "";
         const k1 = document.createElement("div"); k1.className = "metric-k"; k1.textContent = "⭐ Звёзды";
         tStars.appendChild(k1);
         if (isLoading) {
@@ -4602,9 +4713,10 @@
           tStars.appendChild(sk1); tStars.appendChild(sk2);
         } else {
           const v1 = document.createElement("div"); v1.className = "metric-v";
-          v1.textContent = acc.stars_balance !== null && acc.stars_balance !== undefined ? (formatNumCompact(acc.stars_balance, 2) + " ★") : "—";
+          const hasStars = acc.stars_balance !== null && acc.stars_balance !== undefined;
+          v1.textContent = hasStars ? (formatNumCompact(acc.stars_balance, 2) + " ★") : "—";
           const s1 = document.createElement("div"); s1.className = "metric-s";
-          s1.textContent = acc.metrics_updated_at ? "Баланс Stars" : "Нажмите ↻ для проверки";
+          s1.textContent = hasStars ? "Баланс Telegram Stars" : (acc.metrics_updated_at ? "Недоступно" : "Загрузка...");
           tStars.appendChild(v1); tStars.appendChild(s1);
         }
 
@@ -4623,12 +4735,13 @@
           const s2 = document.createElement("div");
           s2.className = "metric-s" + (acc.is_premium ? " ok" : "");
           s2.textContent = acc.is_premium
-            ? (acc.premium_until ? ("до " + acc.premium_until) : "Дата не указана")
+            ? (acc.premium_until ? ("до " + acc.premium_until) : "Активная подписка")
             : "Без подписки";
           tPrem.appendChild(v2); tPrem.appendChild(s2);
         }
 
-        // 3. TON / GRAM баланс
+        // 3. TON / GRAM (внешний кошелёк + внутренний Telegram TON)
+        const totalTon = computeDisplayTonTotal(acc);
         const tTon = document.createElement("div");
         tTon.className = "metric-tile is-clickable";
         tTon.title = "Нажмите, чтобы привязать или изменить TON-кошелёк";
@@ -4644,22 +4757,28 @@
           tTon.appendChild(sk1); tTon.appendChild(sk2);
         } else {
           const v3 = document.createElement("div"); v3.className = "metric-v";
-          if (acc.ton_address) {
-            v3.textContent = (acc.ton_balance !== null && acc.ton_balance !== undefined ? formatNumCompact(acc.ton_balance, 3) : "—") + " TON";
+          if (totalTon !== null) {
+            v3.textContent = formatNumCompact(totalTon, 3) + " TON";
+          } else if (acc.ton_address) {
+            v3.textContent = "— TON";
           } else {
-            v3.textContent = "Не привязан";
+            v3.textContent = "Привязать";
           }
           const s3 = document.createElement("div"); s3.className = "metric-s";
           if (acc.ton_address) {
-            const gTxt = acc.gram_balance !== null && acc.gram_balance !== undefined ? (formatNumCompact(acc.gram_balance, 1) + " GRAM") : "0 GRAM";
+            const gTxt = acc.gram_balance !== null && acc.gram_balance !== undefined
+              ? (formatNumCompact(acc.gram_balance, 1) + " GRAM")
+              : "0 GRAM";
             s3.textContent = gTxt + " • " + acc.ton_address.slice(0, 6) + "…" + acc.ton_address.slice(-4);
+          } else if (acc.tg_ton_balance !== null && acc.tg_ton_balance !== undefined && Number(acc.tg_ton_balance) > 0) {
+            s3.textContent = "TG TON: " + formatNumCompact(acc.tg_ton_balance, 3) + " • + кошелёк";
           } else {
-            s3.textContent = "Нажмите для привязки";
+            s3.textContent = "Укажите адрес EQ/UQ или .ton";
           }
           tTon.appendChild(v3); tTon.appendChild(s3);
         }
 
-        // 4. Fragment (привязка + быстрый вход)
+        // 4. Fragment (привязка + нативный хаб и проверка)
         const frag = acc.fragment_status || {};
         const tFrag = document.createElement("div");
         tFrag.className = "metric-tile is-clickable" + (frag.linked ? " is-accent" : "");
@@ -4686,14 +4805,70 @@
           tFrag.appendChild(v4); tFrag.appendChild(s4);
         }
 
+        // 5. Подарки (кол-во подарков и NFT)
+        const giftsCnt = acc.gifts_count !== null && acc.gifts_count !== undefined ? Number(acc.gifts_count) : null;
+        const nftGiftsCnt = Number(acc.nft_gifts_count || 0);
+        const tGifts = document.createElement("div");
+        tGifts.className = "metric-tile is-clickable" + (nftGiftsCnt > 0 ? " is-accent" : "");
+        tGifts.title = "Подарки профиля (обычные и коллекционные NFT)";
+        tGifts.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          openAccountDetailsModal(acc.account_id);
+        });
+        const k5 = document.createElement("div"); k5.className = "metric-k"; k5.textContent = "🎁 Подарки";
+        tGifts.appendChild(k5);
+        if (isLoading) {
+          const sk1 = document.createElement("div"); sk1.className = "skeleton-shimmer";
+          const sk2 = document.createElement("div"); sk2.className = "skeleton-shimmer sm";
+          tGifts.appendChild(sk1); tGifts.appendChild(sk2);
+        } else {
+          const v5 = document.createElement("div"); v5.className = "metric-v";
+          v5.textContent = giftsCnt !== null ? (formatNumCompact(giftsCnt, 0) + " шт.") : "—";
+          const s5 = document.createElement("div");
+          s5.className = "metric-s" + (nftGiftsCnt > 0 ? " ok" : "");
+          s5.textContent = nftGiftsCnt > 0
+            ? ("Из них NFT: " + nftGiftsCnt)
+            : (giftsCnt === 0 ? "Подарков нет" : "Подарки профиля");
+          tGifts.appendChild(v5); tGifts.appendChild(s5);
+        }
+
+        // 6. Статус СпамБлока (с быстрой проверкой по тапу)
+        const sb = getSpamblockBadgeMeta(acc);
+        const tSpb = document.createElement("div");
+        tSpb.className = "metric-tile is-clickable" + (sb.tone === "danger" ? " is-danger" : "");
+        tSpb.title = "Нажмите для живой проверки через @SpamBot";
+        tSpb.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          quickCheckAccountSpamblock(acc.account_id);
+        });
+        const k6 = document.createElement("div"); k6.className = "metric-k";
+        const k6L = document.createElement("span"); k6L.textContent = "🛡 СпамБлок";
+        const k6R = document.createElement("span"); k6R.textContent = "↻"; k6R.style.color = "var(--text-sec)";
+        k6.appendChild(k6L); k6.appendChild(k6R);
+        tSpb.appendChild(k6);
+        if (isSpbLoading) {
+          const sk1 = document.createElement("div"); sk1.className = "skeleton-shimmer";
+          const sk2 = document.createElement("div"); sk2.className = "skeleton-shimmer sm";
+          tSpb.appendChild(sk1); tSpb.appendChild(sk2);
+        } else {
+          const v6 = document.createElement("div"); v6.className = "metric-v";
+          v6.textContent = sb.icon + " " + sb.label;
+          const s6 = document.createElement("div");
+          s6.className = "metric-s" + (sb.tone ? (" " + sb.tone) : "");
+          s6.textContent = sb.sub;
+          tSpb.appendChild(v6); tSpb.appendChild(s6);
+        }
+
         grid.appendChild(tStars);
         grid.appendChild(tPrem);
         grid.appendChild(tTon);
         grid.appendChild(tFrag);
+        grid.appendChild(tGifts);
+        grid.appendChild(tSpb);
         return grid;
       }
 
-      // Анимация масштабирования и индикатора активного слайда карусели
+      // Анимация масштабирования, индикатора активного слайда и автоподгрузка стат
       function updateCarouselVisualState(trackEl, slides, dotsWrap, counterEl) {
         if (!trackEl || !slides.length) return;
         const tRect = trackEl.getBoundingClientRect();
@@ -4722,6 +4897,19 @@
         if (counterEl) {
           counterEl.textContent = (bestIdx + 1) + " / " + slides.length;
         }
+        clearTimeout(state.carouselMetricTimer);
+        state.carouselMetricTimer = setTimeout(() => {
+          const curAcc = state.accounts[bestIdx];
+          if (
+            curAcc &&
+            !state.proxyErrors.has(curAcc.account_id) &&
+            !state.metricsLoading.has(curAcc.account_id) &&
+            !state.metricsFetchedOnce.has(curAcc.account_id) &&
+            ((curAcc.metrics_schema_v || 0) < 2 || !curAcc.metrics_updated_at)
+          ) {
+            loadAccountMetrics(curAcc.account_id, false);
+          }
+        }, 280);
       }
 
       function renderHomeTab() {
@@ -5126,16 +5314,25 @@
 
             const chips = document.createElement("div");
             chips.className = "acc-mini-badges";
+            const sb = getSpamblockBadgeMeta(acc);
+            const cSpb = document.createElement("span"); cSpb.className = "mini-stat-chip";
+            cSpb.textContent = "🛡 " + sb.icon + " " + sb.label;
             const cStars = document.createElement("span"); cStars.className = "mini-stat-chip";
             cStars.textContent = "⭐ " + (acc.stars_balance !== null && acc.stars_balance !== undefined ? formatNumCompact(acc.stars_balance, 0) : "—");
+            const cGifts = document.createElement("span"); cGifts.className = "mini-stat-chip";
+            const gCnt = acc.gifts_count !== null && acc.gifts_count !== undefined ? Number(acc.gifts_count) : null;
+            cGifts.textContent = "🎁 " + (gCnt !== null ? (formatNumCompact(gCnt, 0) + (acc.nft_gifts_count ? (" (" + acc.nft_gifts_count + " NFT)") : "")) : "—");
             const cPrem = document.createElement("span"); cPrem.className = "mini-stat-chip";
             cPrem.textContent = acc.is_premium ? ("💎 Premium" + (acc.premium_until ? " до " + acc.premium_until : "")) : "Без Premium";
+            const totalTonList = computeDisplayTonTotal(acc);
             const cTon = document.createElement("span"); cTon.className = "mini-stat-chip";
-            cTon.textContent = acc.ton_address ? ("💠 " + (acc.ton_balance !== null && acc.ton_balance !== undefined ? formatNumCompact(acc.ton_balance, 2) : "—") + " TON") : "💠 Кошелёк: нет";
+            cTon.textContent = totalTonList !== null ? ("💠 " + formatNumCompact(totalTonList, 2) + " TON") : (acc.ton_address ? "💠 — TON" : "💠 Кошелёк: нет");
             const frag = acc.fragment_status || {};
             const cFrag = document.createElement("span"); cFrag.className = "mini-stat-chip" + (frag.linked ? " frag" : "");
             cFrag.textContent = "🌐 " + (frag.linked ? (frag.label || "Fragment") : "Fragment");
+            chips.appendChild(cSpb);
             chips.appendChild(cStars);
+            chips.appendChild(cGifts);
             chips.appendChild(cPrem);
             chips.appendChild(cTon);
             chips.appendChild(cFrag);
@@ -5178,11 +5375,29 @@
         const srcMap = {
           manual: "указан вручную",
           wallet_bot: "найден в @wallet",
+          cryptobot: "найден в @CryptoBot",
+          xrocket: "найден в @xrocket",
+          tonrocket: "найден в @tonrocketbot",
           saved_messages: "найден в Избранном",
           bio: "найден в Bio профиля",
         };
         const srcTxt = acc.ton_source ? (" (" + (srcMap[acc.ton_source] || acc.ton_source) + ")") : "";
         tonLbl.textContent = "💠 Привязанный TON-кошелёк" + srcTxt;
+
+        if (acc.tg_ton_balance !== null && acc.tg_ton_balance !== undefined && Number(acc.tg_ton_balance) > 0) {
+          const tgTonLine = document.createElement("div");
+          tgTonLine.style.fontSize = "12px";
+          tgTonLine.style.color = "#6ee7b7";
+          tgTonLine.textContent = "Внутренний баланс Telegram TON: " + formatNumCompact(acc.tg_ton_balance, 4) + " TON";
+          tonBox.appendChild(tgTonLine);
+        }
+        if (acc.ton_error) {
+          const errLine = document.createElement("div");
+          errLine.style.fontSize = "12px";
+          errLine.style.color = "#fca5a5";
+          errLine.textContent = "Предупреждение API TON: " + acc.ton_error;
+          tonBox.appendChild(errLine);
+        }
 
         const tonInp = document.createElement("input");
         tonInp.className = "field-inp";
@@ -5224,25 +5439,28 @@
         tonBox.appendChild(tonRow);
         body.appendChild(tonBox);
 
-        // Детали Fragment
+        // Детали Fragment и Подарки
         const frag = acc.fragment_status || {};
         const fragBox = document.createElement("div");
         fragBox.className = "info-row";
-        fragBox.innerHTML = "";
         const fTitle = document.createElement("div");
         fTitle.style.fontWeight = "700";
         fTitle.style.marginBottom = "4px";
-        fTitle.textContent = "🌐 Статус Fragment";
+        fTitle.textContent = "🌐 Статус Fragment и подарки";
         const fText = document.createElement("div");
         fText.style.fontSize = "12.5px";
         fText.style.color = "var(--text-sec)";
         const coll = Array.isArray(frag.collectible_usernames) && frag.collectible_usernames.length
           ? frag.collectible_usernames.join(", ")
           : "нет";
+        const giftsTxt = acc.gifts_count !== null && acc.gifts_count !== undefined
+          ? (formatNumCompact(acc.gifts_count, 0) + (acc.nft_gifts_count ? (" (NFT: " + acc.nft_gifts_count + ")") : ""))
+          : "не проверено";
         fText.textContent =
           "Анонимный +888: " + (frag.is_anon_888 ? "Да" : "Нет") +
           " • Коллекционные ники: " + coll +
-          " • Веб-сессия Fragment: " + (frag.web_auth_active ? "Активна" : "Нет");
+          " • Сессия Fragment: " + (frag.web_auth_active ? "Активна" : "Нет") +
+          " • Подарков: " + giftsTxt;
         fragBox.appendChild(fTitle);
         fragBox.appendChild(fText);
         body.appendChild(fragBox);
@@ -5255,6 +5473,12 @@
         bRef.className = "btn-glass sm";
         bRef.textContent = state.metricsLoading.has(accId) ? "⏳ Загрузка..." : "↻ Обновить с Telegram/TON";
         bRef.addEventListener("click", () => loadAccountMetrics(accId, true));
+
+        const bSpb = document.createElement("button");
+        bSpb.type = "button";
+        bSpb.className = "btn-glass sm";
+        bSpb.textContent = state.spbChecking.has(accId) ? "⏳ SpamBot..." : "🛡 Проверить СпамБлок";
+        bSpb.addEventListener("click", () => quickCheckAccountSpamblock(accId));
 
         const bFrag = document.createElement("button");
         bFrag.type = "button";
@@ -5287,6 +5511,7 @@
         });
 
         btns.appendChild(bRef);
+        btns.appendChild(bSpb);
         btns.appendChild(bFrag);
         btns.appendChild(bChats);
         btns.appendChild(bHub);
@@ -5301,8 +5526,8 @@
         modal.classList.add("visible");
         updateBackButton();
         const acc = state.accounts.find((a) => a.account_id === accId);
-        if (acc && !acc.metrics_updated_at && !state.metricsLoading.has(accId)) {
-          loadAccountMetrics(accId, true);
+        if (acc && ((acc.metrics_schema_v || 0) < 2 || !acc.metrics_updated_at) && !state.metricsLoading.has(accId)) {
+          loadAccountMetrics(accId, false);
         }
       }
 
@@ -5317,60 +5542,170 @@
         if (ttl) ttl.textContent = "🌐 Fragment — " + full;
         body.textContent = "";
 
+        // 1. Карточка привязки аккаунта к Fragment
         const info = document.createElement("div");
-        info.className = "info-row";
-        info.textContent = "Привязка: " + (frag.linked ? (frag.label || "Активна") : "Не обнаружена") +
+        info.className = "fragment-lookup-card";
+        const iTitle = document.createElement("div");
+        iTitle.style.fontWeight = "700";
+        iTitle.style.fontSize = "13.5px";
+        iTitle.textContent = frag.linked ? ("✅ Fragment привязан (" + (frag.label || "Активно") + ")") : "🌐 Статус привязки Fragment";
+        const iSub = document.createElement("div");
+        iSub.style.fontSize = "12px";
+        iSub.style.color = "var(--text-sec)";
+        iSub.textContent =
+          "Анонимный +888: " + (frag.is_anon_888 ? "Да" : "Нет") +
+          " • Веб-сессия Fragment: " + (frag.web_auth_active ? "Активна" : "Нет") +
           (acc && acc.username ? (" • Текущий @" + acc.username) : "");
+        info.appendChild(iTitle);
+        info.appendChild(iSub);
+
+        const assetsList = [];
+        if (Array.isArray(frag.collectible_usernames)) {
+          frag.collectible_usernames.forEach((u) => assetsList.push(String(u)));
+        }
+        if (Array.isArray(frag.nfts)) {
+          frag.nfts.forEach((n) => {
+            if (n && n.name && !assetsList.includes(n.name)) assetsList.push(n.name);
+          });
+        }
+        if (assetsList.length) {
+          const aWrap = document.createElement("div");
+          aWrap.className = "fragment-assets-wrap";
+          assetsList.forEach((assetName) => {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "fragment-asset-chip";
+            chip.textContent = assetName;
+            chip.addEventListener("click", () => runLookup(assetName));
+            aWrap.appendChild(chip);
+          });
+          info.appendChild(aWrap);
+        }
         body.appendChild(info);
 
+        // 2. Живая проверка @username или +888 на Fragment без заблокированного iframe
+        const checkPanel = document.createElement("div");
+        checkPanel.className = "lg-panel";
+        checkPanel.style.display = "flex";
+        checkPanel.style.flexDirection = "column";
+        checkPanel.style.gap = "8px";
+        const cLbl = document.createElement("div");
+        cLbl.style.fontWeight = "700";
+        cLbl.style.fontSize = "13px";
+        cLbl.textContent = "🔍 Проверка @username или номера +888 на Fragment";
+
+        const cRow = document.createElement("div");
+        cRow.style.display = "flex";
+        cRow.style.gap = "6px";
+        const cInp = document.createElement("input");
+        cInp.className = "field-inp";
+        cInp.placeholder = "@username или +888...";
+        cInp.value = acc && acc.username ? ("@" + acc.username) : (frag.is_anon_888 && acc && acc.phone ? acc.phone : "");
+        const cBtn = document.createElement("button");
+        cBtn.type = "button";
+        cBtn.className = "btn-glass primary sm";
+        cBtn.textContent = "Проверить";
+        cRow.appendChild(cInp);
+        cRow.appendChild(cBtn);
+
+        const resBox = document.createElement("div");
+        resBox.className = "info-row";
+        resBox.style.display = "none";
+
+        async function runLookup(overrideQuery) {
+          const qVal = (overrideQuery !== undefined ? String(overrideQuery) : cInp.value).trim();
+          if (overrideQuery !== undefined) cInp.value = qVal;
+          if (!qVal) {
+            showToast("Введите @username или +888...");
+            return;
+          }
+          cBtn.disabled = true;
+          resBox.style.display = "flex";
+          resBox.textContent = "Запрос данных с Fragment...";
+          try {
+            const data = await apiFetch("/api/fragment/lookup?q=" + encodeURIComponent(qVal), { timeoutMs: 12000 });
+            resBox.textContent = "";
+            const rTop = document.createElement("div");
+            rTop.style.display = "flex";
+            rTop.style.justifyContent = "space-between";
+            rTop.style.gap = "8px";
+            rTop.style.fontWeight = "700";
+            rTop.textContent = (data.query || qVal) + (data.price_ton ? (" • 💎 " + data.price_ton) : "");
+            const rSt = document.createElement("div");
+            rSt.style.fontSize = "12.5px";
+            rSt.style.color = "#6ee7b7";
+            rSt.textContent = "Статус Fragment: " + (data.status || "Проверено");
+            resBox.appendChild(rTop);
+            resBox.appendChild(rSt);
+            if (data.description) {
+              const rDesc = document.createElement("div");
+              rDesc.style.fontSize = "12px";
+              rDesc.style.color = "var(--text-sec)";
+              rDesc.textContent = data.description;
+              resBox.appendChild(rDesc);
+            }
+            if (data.url) {
+              const rOpen = document.createElement("button");
+              rOpen.type = "button";
+              rOpen.className = "btn-glass sm";
+              rOpen.style.marginTop = "4px";
+              rOpen.textContent = "↗ Открыть страницу на Fragment";
+              rOpen.addEventListener("click", () => {
+                if (tg && typeof tg.openLink === "function") tg.openLink(data.url);
+                else showToast(data.url);
+              });
+              resBox.appendChild(rOpen);
+            }
+          } catch (err) {
+            resBox.textContent = err && err.message ? err.message : "Ошибка запроса к Fragment";
+          } finally {
+            cBtn.disabled = false;
+          }
+        }
+        cBtn.addEventListener("click", () => runLookup());
+        cInp.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") { ev.preventDefault(); runLookup(); }
+        });
+
+        checkPanel.appendChild(cLbl);
+        checkPanel.appendChild(cRow);
+        checkPanel.appendChild(resBox);
+        body.appendChild(checkPanel);
+
+        // 3. Кнопки нативного перехода в Telegram Mini App / браузер
         const quickLinks = document.createElement("div");
         quickLinks.style.display = "flex";
         quickLinks.style.flexWrap = "wrap";
         quickLinks.style.gap = "6px";
         [
-          { label: "🏠 Fragment.com", url: "https://fragment.com" },
-          { label: "🏷 Юзернеймы", url: "https://fragment.com/my/assets" },
-          { label: "📱 Номера +888", url: "https://fragment.com/numbers" },
+          { label: "✈️ Бот @fragment", tgUrl: "https://t.me/fragment" },
+          { label: "🏷 Мои активы", extUrl: "https://fragment.com/my/assets" },
+          { label: "📱 Номера +888", extUrl: "https://fragment.com/numbers" },
+          { label: "↗ Fragment.com", extUrl: "https://fragment.com", primary: true },
         ].forEach((lnk) => {
           const b = document.createElement("button");
           b.type = "button";
-          b.className = "btn-glass sm";
+          b.className = "btn-glass sm" + (lnk.primary ? " primary" : "");
           b.style.flex = "1";
           b.textContent = lnk.label;
           b.addEventListener("click", () => {
-            const ifr = body.querySelector("iframe.fragment-frame");
-            if (ifr) ifr.src = lnk.url;
+            if (lnk.tgUrl) {
+              if (tg && typeof tg.openTelegramLink === "function") tg.openTelegramLink(lnk.tgUrl);
+              else if (tg && typeof tg.openLink === "function") tg.openLink(lnk.tgUrl);
+            } else if (lnk.extUrl) {
+              if (tg && typeof tg.openLink === "function") tg.openLink(lnk.extUrl);
+              else showToast(lnk.extUrl);
+            }
           });
           quickLinks.appendChild(b);
         });
         body.appendChild(quickLinks);
 
-        const wrap = document.createElement("div");
-        wrap.className = "fragment-frame-wrap";
-        const ifr = document.createElement("iframe");
-        ifr.className = "fragment-frame";
-        ifr.src = "https://fragment.com";
-        ifr.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups");
-        wrap.appendChild(ifr);
-        body.appendChild(wrap);
-
-        const extLink = document.createElement("a");
-        extLink.href = "https://fragment.com";
-        extLink.target = "_blank";
-        extLink.rel = "noopener noreferrer";
-        extLink.className = "btn-glass primary";
-        extLink.style.textDecoration = "none";
-        extLink.textContent = "↗ Открыть Fragment во внешнем браузере";
-        extLink.addEventListener("click", (ev) => {
-          if (tg && typeof tg.openLink === "function") {
-            ev.preventDefault();
-            tg.openLink("https://fragment.com");
-          }
-        });
-        body.appendChild(extLink);
-
         modal.classList.add("visible");
         updateBackButton();
+        if (cInp.value.trim()) {
+          runLookup(cInp.value.trim());
+        }
       }
 
       function renderAccountModal() {
@@ -5715,6 +6050,7 @@
           }
           renderHeaderAndCapsules();
           renderBottomDock();
+          if (state.mainTab === "home") renderHomeTab();
           renderDialogs();
           prefetchTopChats(accSnap);
         } catch (err) {
@@ -5966,8 +6302,10 @@
         const isGroupOrChannel =
           state.activePeerInfo &&
           (state.activePeerInfo.type === "group" || state.activePeerInfo.type === "channel");
+        const isSavedSelfChat = !!(state.activePeerInfo && state.activePeerInfo.is_self);
 
-        for (const m of state.messages) {
+        for (let i = 0; i < state.messages.length; i++) {
+          const m = state.messages[i];
           const dk = dayKey(m.date || 0);
           if (dk !== lastDay) {
             lastDay = dk;
@@ -5985,13 +6323,58 @@
           }
 
           const row = document.createElement("div");
-          row.className = "msg-row" + (m.out ? " out" : "");
+          const showIncomingAvatar = !m.out && !isSavedSelfChat;
+          row.className = "msg-row" + (m.out ? " out" : "") + (showIncomingAvatar ? " has-avatar" : "");
           row.dataset.msgId = String(m.id);
 
           const peerVip = !isGroupOrChannel && state.activePeerInfo && !state.activePeerInfo.is_self
             ? getVipTierFromObj(state.activePeerInfo)
             : "";
           const senderVip = m.sender_vip_tier || (m.out ? "" : peerVip) || "";
+
+          const resolvedSenderName = m.sender_name || (!m.out && state.activePeerInfo ? state.activePeerInfo.title : "");
+          const resolvedSenderUsername = m.sender_username || (!m.out && !isGroupOrChannel && state.activePeerInfo ? state.activePeerInfo.username : "");
+          const curSenderId = m.sender_id || (!m.out && state.activePeerInfo ? state.activePeerInfo.peer_id : 0) || 0;
+
+          if (showIncomingAvatar) {
+            let nextM = null;
+            for (let j = i + 1; j < state.messages.length; j++) {
+              const cand = state.messages[j];
+              if (cand.service_text && !cand.text && !cand.media) continue;
+              nextM = cand;
+              break;
+            }
+            const nextSenderId = nextM ? (nextM.sender_id || (!nextM.out && state.activePeerInfo ? state.activePeerInfo.peer_id : 0) || 0) : 0;
+            const isLastInGroup =
+              !nextM ||
+              !!nextM.out ||
+              dayKey(nextM.date || 0) !== dk ||
+              nextSenderId !== curSenderId;
+
+            const avCol = document.createElement("div");
+            avCol.className = "msg-avatar-col";
+            if (isLastInGroup) {
+              const avEl = document.createElement("div");
+              avEl.className = "avatar xs";
+              const avTitle = resolvedSenderName || (state.activePeerInfo ? state.activePeerInfo.title : "?");
+              renderAvatar(avEl, curSenderId, avTitle, false, false);
+              applyVipAvatarRing(avEl, senderVip);
+              if (curSenderId || resolvedSenderUsername) {
+                avEl.title = "Открыть профиль " + avTitle;
+                avEl.addEventListener("click", (ev) => {
+                  ev.stopPropagation();
+                  openPeerProfile({
+                    peer_id: curSenderId || undefined,
+                    title: avTitle,
+                    username: resolvedSenderUsername || undefined,
+                    vip_tier: senderVip || undefined,
+                  });
+                });
+              }
+              avCol.appendChild(avEl);
+            }
+            row.appendChild(avCol);
+          }
 
           const bubble = document.createElement("div");
           bubble.className = "bubble";
@@ -6017,8 +6400,6 @@
             }
             bubble.appendChild(fl);
           }
-          const resolvedSenderName = m.sender_name || (!m.out && state.activePeerInfo ? state.activePeerInfo.title : "");
-          const resolvedSenderUsername = m.sender_username || (!m.out && !isGroupOrChannel && state.activePeerInfo ? state.activePeerInfo.username : "");
           const canOpenSenderProfile = !!(m.sender_id || resolvedSenderUsername);
           if ((!m.out && (isGroupOrChannel || senderVip) && resolvedSenderName) || (m.out && senderVip && resolvedSenderName)) {
             const sn = document.createElement("div");
@@ -7508,8 +7889,12 @@
         if (!state.proxyErrors.has(accountId)) {
           connectWs();
           const accObj = state.accounts.find((a) => a.account_id === accountId);
-          if (accObj && !accObj.metrics_updated_at && !state.metricsFetchedOnce.has(accountId)) {
-            loadAccountMetrics(accountId, true);
+          if (
+            accObj &&
+            !state.metricsFetchedOnce.has(accountId) &&
+            ((accObj.metrics_schema_v || 0) < 2 || !accObj.metrics_updated_at)
+          ) {
+            loadAccountMetrics(accountId, false);
           }
         }
       }
