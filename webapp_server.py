@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import csv
 import gzip
 import hashlib
@@ -129,6 +130,13 @@ InputPeerNotifySettings = _opt_tl("telethon.tl.types", "InputPeerNotifySettings"
 ReactionEmoji = _opt_tl("telethon.tl.types", "ReactionEmoji")
 SendMessageRecordAudioAction = _opt_tl("telethon.tl.types", "SendMessageRecordAudioAction")
 SendMessageTypingAction = _opt_tl("telethon.tl.types", "SendMessageTypingAction")
+PhotoStrippedSize = _opt_tl("telethon.tl.types", "PhotoStrippedSize")
+PhotoCachedSize = _opt_tl("telethon.tl.types", "PhotoCachedSize")
+PhotoSize = _opt_tl("telethon.tl.types", "PhotoSize")
+PhotoSizeProgressive = _opt_tl("telethon.tl.types", "PhotoSizeProgressive")
+GetPremiumPromoRequest = _opt_tl("telethon.tl.functions.help", "GetPremiumPromoRequest")
+GetWebAuthorizationsRequest = _opt_tl("telethon.tl.functions.account", "GetWebAuthorizationsRequest")
+stripped_photo_to_jpg = _opt_tl("telethon.utils", "stripped_photo_to_jpg")
 
 _PRIVACY_KEYS = {
     "phone": _opt_tl("telethon.tl.types", "InputPrivacyKeyPhoneNumber"),
@@ -209,6 +217,21 @@ _DEFAULT_UI_COLORS = {
     "clear_color": "grad:#c64600:#4e0303",
     "export_color": "grad:#0284c7:#38bdf8",
 }
+
+# ==============================================================================
+# ВНЕШНИЕ API-КЛЮЧИ ДЛЯ TON / GRAM И FRAGMENT
+# ВСТАВЬТЕ СВОИ API-КЛЮЧИ В ПЕРЕМЕННЫЕ ОКРУЖЕНИЯ (TONAPI_KEY / TONCENTER_API_KEY)
+# ИЛИ ПРЯМО В КОНСТАНТЫ НИЖЕ (без ключей используются публичные лимиты API).
+# Получить ключ TonAPI: https://tonconsole.com | Toncenter: https://toncenter.com
+# ==============================================================================
+TONAPI_BASE = "https://tonapi.io/v2"
+TONAPI_KEY = os.environ.get("TONAPI_KEY", "").strip()  # <-- ВСТАВЬТЕ TONAPI_KEY СЮДА
+TONCENTER_BASE = "https://toncenter.com/api/v2"
+TONCENTER_API_KEY = os.environ.get("TONCENTER_API_KEY", "").strip()  # <-- ВСТАВЬТЕ TONCENTER_API_KEY СЮДА
+GRAM_JETTON_MASTER = "EQC47093oX5Xhb0xuk2lCr2RhS8rj-vul61u4W2UH5ORmG_O"
+_TON_ADDR_RE = re.compile(r"(?<![A-Za-z0-9_-])([EU]Q[A-Za-z0-9_-]{46})(?![A-Za-z0-9_-])")
+_TON_RAW_RE = re.compile(r"^-?\d+:[0-9a-fA-F]{64}$")
+_WALLET_METRICS_TTL_SECONDS = 300
 
 
 class ProxyUnavailableError(RuntimeError):
@@ -391,17 +414,97 @@ def _classify_peer_type(entity: Any) -> str:
     return "user"
 
 
+# ===== ОПТИМИЗАЦИЯ МЕДИА: ИЗВЛЕЧЕНИЕ ЛЁГКИХ ПРЕВЬЮ (STRIPPED THUMB / CACHED SIZE) БЕЗ ЗАПРОСА ОРИГИНАЛА =====
+def _extract_thumb_bytes_and_dims(msg: Any) -> tuple[Optional[bytes], Optional[int], Optional[int], int]:
+    """
+    Извлекает встроенную миниатюру (stripped_thumb / PhotoCachedSize) из уже загруженного
+    объекта сообщения без дополнительных запросов к MTProto.
+    """
+    media = getattr(msg, "media", None)
+    thumb_bytes: Optional[bytes] = None
+    best_w: Optional[int] = None
+    best_h: Optional[int] = None
+    best_size = 0
+
+    sizes = None
+    if isinstance(media, MessageMediaPhoto) and getattr(media, "photo", None):
+        sizes = getattr(media.photo, "sizes", None) or []
+    elif isinstance(media, MessageMediaDocument) and getattr(media, "document", None):
+        doc = media.document
+        best_size = int(getattr(doc, "size", 0) or 0)
+        for attr in getattr(doc, "attributes", None) or []:
+            aw = getattr(attr, "w", None)
+            ah = getattr(attr, "h", None)
+            if isinstance(aw, int) and isinstance(ah, int) and aw > 0 and ah > 0:
+                best_w, best_h = aw, ah
+        sizes = getattr(doc, "thumbs", None) or []
+
+    if sizes:
+        for sz in sizes:
+            sw = getattr(sz, "w", None)
+            sh = getattr(sz, "h", None)
+            if isinstance(sw, int) and isinstance(sh, int) and sw > 0 and sh > 0:
+                if best_w is None or sw > best_w:
+                    best_w, best_h = sw, sh
+            if PhotoSize is not None and isinstance(sz, PhotoSize):
+                f_sz = int(getattr(sz, "size", 0) or 0)
+                if f_sz > best_size:
+                    best_size = f_sz
+            elif PhotoSizeProgressive is not None and isinstance(sz, PhotoSizeProgressive):
+                prog_sizes = getattr(sz, "sizes", None) or []
+                if prog_sizes:
+                    f_sz = int(prog_sizes[-1] or 0)
+                    if f_sz > best_size:
+                        best_size = f_sz
+
+        # 1. Предпочитаем готовый PhotoCachedSize (обычно 1–4 KB)
+        for sz in sizes:
+            raw_b = getattr(sz, "bytes", None)
+            if PhotoCachedSize is not None and isinstance(sz, PhotoCachedSize) and isinstance(raw_b, (bytes, bytearray)):
+                thumb_bytes = bytes(raw_b)
+                break
+        # 2. Иначе декодируем PhotoStrippedSize в валидный JPEG (~1–2 KB)
+        if thumb_bytes is None:
+            for sz in sizes:
+                raw_b = getattr(sz, "bytes", None)
+                if (PhotoStrippedSize is not None and isinstance(sz, PhotoStrippedSize)) or (
+                    type(sz).__name__ == "PhotoStrippedSize"
+                ):
+                    if isinstance(raw_b, (bytes, bytearray)) and len(raw_b) >= 3:
+                        if callable(stripped_photo_to_jpg):
+                            try:
+                                jpg = stripped_photo_to_jpg(bytes(raw_b))
+                                if jpg:
+                                    thumb_bytes = bytes(jpg)
+                                    break
+                            except Exception:
+                                pass
+    return thumb_bytes, best_w, best_h, best_size
+
+
 def _describe_media(msg: Any) -> Optional[dict[str, Any]]:
     media = getattr(msg, "media", None)
     if media is None or isinstance(media, MessageMediaWebPage):
         return None
+    thumb_bytes, w, h, photo_bytes_size = _extract_thumb_bytes_and_dims(msg)
+    thumb_b64: Optional[str] = None
+    if thumb_bytes and len(thumb_bytes) <= 24 * 1024:
+        thumb_b64 = "data:image/jpeg;base64," + base64.b64encode(thumb_bytes).decode("ascii")
+
     if isinstance(media, MessageMediaPhoto):
-        return {
+        info: dict[str, Any] = {
             "kind": "photo",
             "file_name": f"photo_{msg.id}.jpg",
             "mime_type": "image/jpeg",
+            "size": photo_bytes_size,
             "is_image": True,
         }
+        if w and h:
+            info["w"] = w
+            info["h"] = h
+        if thumb_b64:
+            info["thumb_b64"] = thumb_b64
+        return info
     if isinstance(media, MessageMediaGeo):
         return {"kind": "geo", "label": "Геопозиция", "is_image": False}
     if isinstance(media, MessageMediaPoll):
@@ -435,7 +538,7 @@ def _describe_media(msg: Any) -> Optional[dict[str, Any]]:
                 duration = int(getattr(attr, "duration", 0) or 0)
         if is_sticker:
             is_animated = mime in ("application/x-tgsticker", "video/webm")
-            return {
+            info = {
                 "kind": "sticker",
                 "file_name": file_name or f"sticker_{msg.id}.webp",
                 "mime_type": mime or "image/webp",
@@ -443,6 +546,9 @@ def _describe_media(msg: Any) -> Optional[dict[str, Any]]:
                 "is_image": not is_animated,
                 "is_animated": is_animated,
             }
+            if thumb_b64:
+                info["thumb_b64"] = thumb_b64
+            return info
         if is_voice:
             return {
                 "kind": "voice",
@@ -453,7 +559,7 @@ def _describe_media(msg: Any) -> Optional[dict[str, Any]]:
                 "is_image": False,
             }
         if is_video:
-            return {
+            info = {
                 "kind": "video_note"
                 if is_round
                 else (
@@ -467,14 +573,26 @@ def _describe_media(msg: Any) -> Optional[dict[str, Any]]:
                 "duration": duration,
                 "is_image": False,
             }
+            if w and h:
+                info["w"] = w
+                info["h"] = h
+            if thumb_b64:
+                info["thumb_b64"] = thumb_b64
+            return info
         if mime.startswith("image/"):
-            return {
+            info = {
                 "kind": "image_doc",
                 "file_name": file_name or f"image_{msg.id}",
                 "mime_type": mime,
                 "size": size,
                 "is_image": True,
             }
+            if w and h:
+                info["w"] = w
+                info["h"] = h
+            if thumb_b64:
+                info["thumb_b64"] = thumb_b64
+            return info
         return {
             "kind": "document",
             "file_name": file_name or f"file_{msg.id}",
@@ -1848,6 +1966,10 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/email", self.handle_email_post)
         app.router.add_get("/api/accounts/{account_id}/avatar", self.handle_avatar)
         app.router.add_get("/api/accounts/{account_id}/media", self.handle_media)
+        # Новые маршруты: Stars, Premium, TON/Gram и Fragment
+        app.router.add_get("/api/accounts/{account_id}/wallet_metrics", self.handle_wallet_metrics)
+        app.router.add_post("/api/accounts/wallet_metrics/batch", self.handle_wallet_metrics_batch)
+        app.router.add_post("/api/accounts/{account_id}/ton_address", self.handle_ton_address_post)
 
         # User Settings & Support
         app.router.add_get("/api/settings", self.handle_settings_get)
@@ -2342,6 +2464,21 @@ class WebAppServer:
                     "tag_deleted": tag_deleted,
                     "note": str(a.get("note") or ""),
                     "is_premium": bool(a.get("is_premium", False)),
+                    "premium_until": a.get("premium_until") or None,
+                    "premium_status_text": str(a.get("premium_status_text") or ""),
+                    "stars_balance": a.get("stars_balance") if a.get("stars_balance") is not None else None,
+                    "ton_address": str(a.get("ton_address") or ""),
+                    "ton_source": str(a.get("ton_source") or ""),
+                    "ton_balance": a.get("ton_balance") if a.get("ton_balance") is not None else None,
+                    "gram_balance": a.get("gram_balance") if a.get("gram_balance") is not None else None,
+                    "fragment_status": dict(a.get("fragment_status") or {}) if isinstance(a.get("fragment_status"), dict) else {
+                        "linked": bool(re.sub(r"\D+", "", phone_str).startswith("888")),
+                        "is_anon_888": bool(re.sub(r"\D+", "", phone_str).startswith("888")),
+                        "collectible_usernames": [],
+                        "web_auth_active": False,
+                        "label": "Номер +888" if re.sub(r"\D+", "", phone_str).startswith("888") else "Обычный",
+                    },
+                    "metrics_updated_at": int(a.get("metrics_updated_at") or 0),
                     "unread_total": int(entry.unread_total) if entry is not None else 0,
                 }
             )
@@ -3350,7 +3487,8 @@ class WebAppServer:
             headers={"Cache-Control": f"private, max-age={_AVATAR_TTL_SECONDS}"},
         )
 
-    async def handle_media(self, request: web.Request) -> web.Response:
+    # ===== ОПТИМИЗАЦИЯ ВЫДАЧИ МЕДИА: ЛЁГКИЕ ПРЕВЬЮ (?thumb=1) И ПОТОКОВАЯ ОТДАЧА ОРИГИНАЛА (STREAMING) =====
+    async def handle_media(self, request: web.Request) -> web.StreamResponse:
         try:
             u = await self._require_user(request)
         except web.HTTPException:
@@ -3365,102 +3503,168 @@ class WebAppServer:
         except Exception:
             return web.Response(status=400)
 
-        cache_key = (uid, acc_id, peer_id, msg_id)
-        cached = self.pool._get_media_cache(cache_key)
-        raw: Optional[bytes] = None
-        fname = f"media_{msg_id}"
-        mime = "application/octet-stream"
-
-        if cached is not None:
-            raw, fname, mime = cached
-        else:
-            inflight = self.pool._inflight_media.get(cache_key)
-            if inflight is not None:
-                res_tuple = await inflight
-                if not res_tuple:
-                    return web.Response(status=404)
-                raw, fname, mime = res_tuple
-            else:
-                loop = asyncio.get_running_loop()
-                fut: asyncio.Future[Optional[tuple[bytes, str, str]]] = loop.create_future()
-                self.pool._inflight_media[cache_key] = fut
-                try:
-                    entry = await self.pool.get_entry(uid, acc_id)
-                    async with entry.media_sem:
-                        entry.last_used = time.monotonic()
-                        msg = (entry.msg_obj_cache.get(peer_id) or {}).get(msg_id)
-                        if msg is None:
-                            entity = await self.pool.resolve_peer_entity(entry, peer_id)
-                            msg = await asyncio.wait_for(
-                                entry.client.get_messages(entity, ids=msg_id), timeout=10
-                            )
-                            if msg is not None:
-                                self.pool.cache_msg_objs(entry, peer_id, [msg])
-                        if msg is None or getattr(msg, "media", None) is None:
-                            if not fut.done():
-                                fut.set_result(None)
-                            return web.Response(status=404)
-                        media_info = _describe_media(msg) or {}
-                        size = int(media_info.get("size") or 0)
-                        if size > 20 * 1024 * 1024:
-                            if not fut.done():
-                                fut.set_result(None)
-                            return web.Response(text="Файл превышает 20 МБ", status=413)
-                        dl_bytes = await asyncio.wait_for(
-                            entry.client.download_media(msg, file=bytes), timeout=25
-                        )
-                        if not dl_bytes:
-                            if not fut.done():
-                                fut.set_result(None)
-                            return web.Response(status=404)
-                        raw = bytes(dl_bytes)
-                        fname = str(media_info.get("file_name") or f"media_{msg_id}")
-                        mime = str(
-                            media_info.get("mime_type")
-                            or mimetypes.guess_type(fname)[0]
-                            or "application/octet-stream"
-                        )
-                        self.pool._put_media_cache(cache_key, raw, fname, mime)
-                        if not fut.done():
-                            fut.set_result((raw, fname, mime))
-                except Exception:
-                    if not fut.done():
-                        fut.set_result(None)
-                    return web.Response(status=404)
-                finally:
-                    self.pool._inflight_media.pop(cache_key, None)
-
-        if not raw:
-            return web.Response(status=404)
-
-        headers = {
-            "Cache-Control": f"private, max-age={_MEDIA_TTL_SECONDS}",
-            "Accept-Ranges": "bytes",
-        }
-        if request.query.get("dl") == "1":
-            safe_fname = Path(unquote(fname)).name.replace('"', "")
-            headers["Content-Disposition"] = f'attachment; filename="{safe_fname}"'
-        total = len(raw)
+        want_thumb = request.query.get("thumb") == "1"
+        want_dl = request.query.get("dl") == "1"
         range_hdr = request.headers.get("Range", "").strip()
-        if range_hdr.startswith("bytes="):
-            try:
-                spec = range_hdr[6:].split(",", 1)[0].strip()
-                start_s, end_s = spec.split("-", 1)
-                start = int(start_s) if start_s else 0
-                end = int(end_s) if end_s else total - 1
-                start = max(0, min(start, total - 1))
-                end = max(start, min(end, total - 1))
-                chunk = raw[start : end + 1]
-                headers["Content-Range"] = f"bytes {start}-{end}/{total}"
-                return web.Response(
-                    body=chunk,
-                    status=206,
-                    content_type=mime,
-                    headers=headers,
+
+        # 1. Быстрая проверка клиентского кэша (ETag / 304 Not Modified)
+        etag_base = f'"tgm-{uid}-{acc_id}-{peer_id}-{msg_id}-{"t" if want_thumb else "f"}"'
+        if_none_match = (request.headers.get("If-None-Match") or "").strip()
+        if if_none_match == etag_base and not range_hdr:
+            return web.Response(
+                status=304,
+                headers={
+                    "ETag": etag_base,
+                    "Cache-Control": "private, max-age=86400",
+                },
+            )
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.media_sem:
+                entry.last_used = time.monotonic()
+                msg = (entry.msg_obj_cache.get(peer_id) or {}).get(msg_id)
+                if msg is None:
+                    entity = await self.pool.resolve_peer_entity(entry, peer_id)
+                    msg = await asyncio.wait_for(
+                        entry.client.get_messages(entity, ids=msg_id), timeout=10
+                    )
+                    if msg is not None:
+                        self.pool.cache_msg_objs(entry, peer_id, [msg])
+                if msg is None or getattr(msg, "media", None) is None:
+                    return web.Response(status=404)
+
+                media_info = _describe_media(msg) or {}
+                fname = str(media_info.get("file_name") or f"media_{msg_id}")
+                mime = str(
+                    media_info.get("mime_type")
+                    or mimetypes.guess_type(fname)[0]
+                    or "application/octet-stream"
                 )
-            except Exception:
-                pass
-        return web.Response(body=raw, content_type=mime, headers=headers)
+                size = int(media_info.get("size") or 0)
+
+                # 2. Режим миниатюры (?thumb=1): скачиваем только самую маленькую версию (2–10 КБ),
+                # не нагружая CPU/RAM сервера и не скачивая оригинал.
+                if want_thumb:
+                    t_bytes, _, _, _ = _extract_thumb_bytes_and_dims(msg)
+                    if not t_bytes:
+                        try:
+                            t_dl = await asyncio.wait_for(
+                                entry.client.download_media(msg, file=bytes, thumb=0),
+                                timeout=8,
+                            )
+                            if t_dl:
+                                t_bytes = bytes(t_dl)
+                        except Exception:
+                            t_bytes = None
+                    if not t_bytes:
+                        return web.Response(status=204)
+                    return web.Response(
+                        body=t_bytes,
+                        content_type="image/jpeg",
+                        headers={
+                            "ETag": etag_base,
+                            "Cache-Control": "private, max-age=86400",
+                        },
+                    )
+
+                if size > 25 * 1024 * 1024:
+                    return web.Response(text="Файл превышает 25 МБ", status=413)
+
+                base_headers: dict[str, str] = {
+                    "ETag": etag_base,
+                    "Cache-Control": "private, max-age=86400",
+                    "Accept-Ranges": "bytes",
+                    "Content-Type": mime,
+                }
+                if want_dl:
+                    safe_fname = Path(unquote(fname)).name.replace('"', "")
+                    base_headers["Content-Disposition"] = f'attachment; filename="{safe_fname}"'
+
+                media_obj = getattr(msg.media, "photo", None) or getattr(msg.media, "document", None) or msg.media
+
+                # 3. Частичный Range-запрос (для перемотки видео/аудио) через потоковое чтение по offset
+                if range_hdr.startswith("bytes=") and size > 0:
+                    try:
+                        spec = range_hdr[6:].split(",", 1)[0].strip()
+                        start_s, end_s = spec.split("-", 1)
+                        start = int(start_s) if start_s else 0
+                        end = int(end_s) if end_s else min(size - 1, start + 1024 * 1024 - 1)
+                        start = max(0, min(start, size - 1))
+                        end = max(start, min(end, size - 1))
+                        length = end - start + 1
+                        base_headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+                        base_headers["Content-Length"] = str(length)
+                        sresp = web.StreamResponse(status=206, headers=base_headers)
+                        await sresp.prepare(request)
+                        sent_bytes = 0
+                        async for chunk in entry.client.iter_download(
+                            media_obj,
+                            offset=start,
+                            limit=length,
+                            chunk_size=131072,
+                        ):
+                            if not chunk:
+                                continue
+                            rem = length - sent_bytes
+                            if rem <= 0:
+                                break
+                            piece = chunk[:rem] if len(chunk) > rem else chunk
+                            await sresp.write(piece)
+                            sent_bytes += len(piece)
+                        await sresp.write_eof()
+                        return sresp
+                    except Exception:
+                        pass
+
+                # 4. Потоковая передача оригинала напрямую из памяти MTProto (Chunked Streaming),
+                # без сохранения на диск сервера и без раздувания RAM-кэша.
+                if size > 0 and not media_info.get("is_image"):
+                    base_headers["Content-Length"] = str(size)
+                sresp = web.StreamResponse(status=200, headers=base_headers)
+                await sresp.prepare(request)
+                wrote_any = False
+                try:
+                    async for chunk in entry.client.iter_download(media_obj, chunk_size=131072):
+                        if chunk:
+                            wrote_any = True
+                            await sresp.write(chunk)
+                    await sresp.write_eof()
+                    return sresp
+                except Exception:
+                    if wrote_any:
+                        try:
+                            await sresp.write_eof()
+                        except Exception:
+                            pass
+                        return sresp
+                    # Резервный поток через временный файл в /tmp с мгновенным автоудалением
+                    tmp_path: Optional[Path] = None
+                    try:
+                        with tempfile.NamedTemporaryFile(prefix="tgm_stream_", delete=False) as tf:
+                            tmp_path = Path(tf.name)
+                        dl_res = await asyncio.wait_for(
+                            entry.client.download_media(msg, file=str(tmp_path)),
+                            timeout=25,
+                        )
+                        if not dl_res or not tmp_path.is_file():
+                            return web.Response(status=404)
+                        with open(tmp_path, "rb") as fp:
+                            while True:
+                                buf = fp.read(131072)
+                                if not buf:
+                                    break
+                                await sresp.write(buf)
+                        await sresp.write_eof()
+                        return sresp
+                    finally:
+                        if tmp_path is not None:
+                            try:
+                                tmp_path.unlink(missing_ok=True)
+                            except Exception:
+                                pass
+        except Exception:
+            return web.Response(status=404)
 
     async def handle_search_messages(self, request: web.Request) -> web.Response:
         try:
@@ -6039,6 +6243,380 @@ class WebAppServer:
                 "managed": managed,
             }
         )
+
+    # ==========================================================================
+    # НОВЫЕ МЕТОДЫ: ПОЛУЧЕНИЕ STARS, PREMIUM (С ДАТОЙ ОКОНЧАНИЯ), TON/GRAM И FRAGMENT
+    # ==========================================================================
+    @staticmethod
+    def _parse_premium_expiry_text(status_text: str) -> Optional[str]:
+        """Извлекает дату окончания Telegram Premium из строки статуса GetPremiumPromo."""
+        raw = re.sub(r"\s+", " ", str(status_text or "")).strip()
+        if not raw:
+            return None
+        patterns = (
+            r"(?:до|until|expires?(?:\s+on)?)\s+([0-9]{1,2}[./-][0-9]{1,2}[./-][0-9]{2,4})",
+            r"(?:до|until|expires?(?:\s+on)?)\s+([0-9]{1,2}\s+[а-яА-ЯёЁa-zA-Z]+\s+[0-9]{4}(?:\s*г\.?)?)",
+            r"(?:до|until|expires?(?:\s+on)?)\s+([A-Za-z]+\s+[0-9]{1,2},?\s+[0-9]{4})",
+            r"([0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4})",
+        )
+        for pat in patterns:
+            m = re.search(pat, raw, flags=re.IGNORECASE)
+            if m:
+                return m.group(1).strip().rstrip(".")
+        return None
+
+    async def _fetch_account_stars_mtproto(self, entry: _ManagedClient) -> Optional[float]:
+        """Получение актуального баланса Telegram Stars через MTProto (payments.GetStarsStatus)."""
+        try:
+            from telethon.tl.functions import payments as tl_payments  # type: ignore
+
+            req_cls = getattr(tl_payments, "GetStarsStatusRequest", None)
+            if req_cls is None:
+                return None
+            st_res = await asyncio.wait_for(
+                entry.client(req_cls(peer=InputUserSelf())), timeout=6
+            )
+            bal = getattr(st_res, "balance", None)
+            if bal is None:
+                return None
+            amount = int(getattr(bal, "amount", 0) or 0)
+            nanos = int(getattr(bal, "nanos", 0) or 0)
+            if nanos:
+                return round(amount + nanos / 1_000_000_000.0, 2)
+            return float(amount)
+        except Exception:
+            return None
+
+    async def _fetch_premium_details_mtproto(
+        self, entry: _ManagedClient, me: Any
+    ) -> tuple[bool, Optional[str], str]:
+        """Получение статуса Telegram Premium и даты окончания через help.GetPremiumPromo."""
+        is_premium = bool(getattr(me, "premium", False))
+        premium_until: Optional[str] = None
+        status_text = ""
+        if is_premium and GetPremiumPromoRequest is not None:
+            try:
+                promo = await asyncio.wait_for(
+                    entry.client(GetPremiumPromoRequest()), timeout=6
+                )
+                st_ent = getattr(promo, "status_text", None)
+                if st_ent is not None:
+                    status_text = str(st_ent or "").strip()
+                    premium_until = self._parse_premium_expiry_text(status_text)
+            except Exception:
+                pass
+        if is_premium and not premium_until:
+            # Резервный поиск даты подписки в системном диалоге @PremiumBot
+            try:
+                p_ent = await asyncio.wait_for(entry.client.get_entity("PremiumBot"), timeout=4)
+                msgs = await asyncio.wait_for(entry.client.get_messages(p_ent, limit=6), timeout=4)
+                for m in msgs:
+                    txt = str(getattr(m, "message", "") or "")
+                    parsed = self._parse_premium_expiry_text(txt)
+                    if parsed:
+                        premium_until = parsed
+                        break
+            except Exception:
+                pass
+        return is_premium, premium_until, status_text
+
+    async def _discover_ton_address(
+        self, entry: _ManagedClient, acc_meta: dict[str, Any], bio: str = ""
+    ) -> tuple[str, str]:
+        """
+        Определение TON-кошелька:
+        1) Привязанный вручную адрес (acc_meta["ton_address"])
+        2) Автопоиск адреса EQ.../UQ... в @wallet / @tonrocket / Saved Messages / Bio профиля
+        """
+        saved_addr = str(acc_meta.get("ton_address") or "").strip()
+        if saved_addr:
+            return saved_addr, str(acc_meta.get("ton_source") or "manual")
+
+        if bio:
+            m_bio = _TON_ADDR_RE.search(bio)
+            if m_bio:
+                return m_bio.group(1), "bio"
+
+        # Проверяем недавние сообщения от встроенного кошелька (@wallet) и Избранное
+        for target_peer, src_name in (("wallet", "wallet_bot"), ("me", "saved_messages")):
+            try:
+                ent = await asyncio.wait_for(entry.client.get_entity(target_peer), timeout=4)
+                msgs = await asyncio.wait_for(entry.client.get_messages(ent, limit=8), timeout=4)
+                for m in msgs:
+                    txt = str(getattr(m, "message", "") or "")
+                    m_addr = _TON_ADDR_RE.search(txt)
+                    if m_addr:
+                        return m_addr.group(1), src_name
+            except Exception:
+                continue
+        return "", ""
+
+    async def _fetch_ton_and_gram_balances(self, ton_address: str) -> dict[str, Any]:
+        """
+        Запрос балансов TON и GRAM по TON-адресу через TonAPI v2 (с fallback на Toncenter v2).
+        Если заданы TONAPI_KEY / TONCENTER_API_KEY вверху файла — они автоматически передаются в заголовках.
+        """
+        addr = str(ton_address or "").strip()
+        if not addr:
+            return {"ton_balance": None, "gram_balance": None, "wallet_status": "not_linked"}
+
+        ton_bal: Optional[float] = None
+        gram_bal: Optional[float] = None
+        wallet_status = "unknown"
+
+        headers_tonapi: dict[str, str] = {"Accept": "application/json"}
+        if TONAPI_KEY:
+            headers_tonapi["Authorization"] = f"Bearer {TONAPI_KEY}"
+
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=8)) as sess:
+                async with sess.get(f"{TONAPI_BASE}/accounts/{addr}", headers=headers_tonapi) as r1:
+                    if r1.status == 200:
+                        d1 = await r1.json()
+                        raw_nano = d1.get("balance")
+                        if raw_nano is not None:
+                            ton_bal = round(float(raw_nano) / 1_000_000_000.0, 4)
+                        wallet_status = str(d1.get("status") or "active")
+
+                async with sess.get(
+                    f"{TONAPI_BASE}/accounts/{addr}/jettons", headers=headers_tonapi
+                ) as r2:
+                    if r2.status == 200:
+                        d2 = await r2.json()
+                        for jb in d2.get("balances") or []:
+                            jet = jb.get("jetton") or {}
+                            sym = str(jet.get("symbol") or "").upper()
+                            j_addr = str(jet.get("address") or "")
+                            if sym == "GRAM" or j_addr == GRAM_JETTON_MASTER:
+                                dec = int(jet.get("decimals") or 9)
+                                raw_j = float(jb.get("balance") or 0)
+                                gram_bal = round(raw_j / (10 ** dec), 2)
+                                break
+        except Exception as exc:
+            logger.debug("TonAPI fetch error for %s: %s", addr, exc)
+
+        # Fallback через Toncenter v2 (если TonAPI недоступен или сработал rate limit)
+        if ton_bal is None:
+            headers_tc: dict[str, str] = {"Accept": "application/json"}
+            if TONCENTER_API_KEY:
+                headers_tc["X-API-Key"] = TONCENTER_API_KEY
+            try:
+                async with ClientSession(timeout=ClientTimeout(total=8)) as sess:
+                    async with sess.get(
+                        f"{TONCENTER_BASE}/getAddressBalance",
+                        params={"address": addr},
+                        headers=headers_tc,
+                    ) as rc:
+                        if rc.status == 200:
+                            dc = await rc.json()
+                            if dc.get("ok") and dc.get("result") is not None:
+                                ton_bal = round(float(dc["result"]) / 1_000_000_000.0, 4)
+                                wallet_status = "active"
+            except Exception as exc:
+                logger.debug("Toncenter fallback error for %s: %s", addr, exc)
+
+        return {
+            "ton_balance": ton_bal,
+            "gram_balance": gram_bal,
+            "wallet_status": wallet_status,
+        }
+
+    async def _fetch_fragment_status(
+        self, entry: _ManagedClient, me: Any, acc_meta: dict[str, Any]
+    ) -> dict[str, Any]:
+        """
+        Проверка привязки к Fragment:
+        - анонимный номер +888
+        - коллекционные юзернеймы (me.usernames с editable=False)
+        - активная веб-авторизация fragment.com через account.GetWebAuthorizations
+        """
+        phone_digits = re.sub(r"\D+", "", str(getattr(me, "phone", None) or acc_meta.get("phone") or ""))
+        is_anon_888 = phone_digits.startswith("888")
+
+        collectible_usernames: list[str] = []
+        for u_obj in getattr(me, "usernames", None) or []:
+            uname = str(getattr(u_obj, "username", "") or "").strip()
+            is_active_u = bool(getattr(u_obj, "active", True))
+            is_editable = bool(getattr(u_obj, "editable", False))
+            if uname and is_active_u and not is_editable:
+                collectible_usernames.append("@" + uname)
+
+        web_auth_active = False
+        if GetWebAuthorizationsRequest is not None:
+            try:
+                wa_res = await asyncio.wait_for(
+                    entry.client(GetWebAuthorizationsRequest()), timeout=5
+                )
+                for auth in getattr(wa_res, "authorizations", None) or []:
+                    dom = str(getattr(auth, "domain", "") or "").lower()
+                    if "fragment.com" in dom:
+                        web_auth_active = True
+                        break
+            except Exception:
+                pass
+
+        linked = bool(is_anon_888 or collectible_usernames or web_auth_active)
+        parts: list[str] = []
+        if is_anon_888:
+            parts.append("+888 NFT")
+        if collectible_usernames:
+            parts.append(f"Ники: {len(collectible_usernames)}")
+        if web_auth_active:
+            parts.append("Сессия Fragment")
+        label = " • ".join(parts) if parts else "Не привязан"
+
+        return {
+            "linked": linked,
+            "is_anon_888": is_anon_888,
+            "collectible_usernames": collectible_usernames,
+            "web_auth_active": web_auth_active,
+            "label": label,
+        }
+
+    async def handle_wallet_metrics(self, request: web.Request) -> web.Response:
+        """
+        Возвращает Stars, Premium (с датой окончания), TON/GRAM и статус Fragment.
+        Поддерживает ?refresh=1 для принудительного живого опроса MTProto + TonAPI.
+        """
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        force = request.query.get("refresh") == "1"
+        acc_meta = self.storage.get_account(uid, acc_id)
+        if acc_meta is None:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+
+        now_ts = int(time.time())
+        last_ts = int(acc_meta.get("metrics_updated_at") or 0)
+        if not force and last_ts > 0 and (now_ts - last_ts) < _WALLET_METRICS_TTL_SECONDS:
+            return web.json_response(
+                {
+                    "ok": True,
+                    "cached": True,
+                    "stars_balance": acc_meta.get("stars_balance"),
+                    "is_premium": bool(acc_meta.get("is_premium", False)),
+                    "premium_until": acc_meta.get("premium_until"),
+                    "premium_status_text": str(acc_meta.get("premium_status_text") or ""),
+                    "ton_address": str(acc_meta.get("ton_address") or ""),
+                    "ton_source": str(acc_meta.get("ton_source") or ""),
+                    "ton_balance": acc_meta.get("ton_balance"),
+                    "gram_balance": acc_meta.get("gram_balance"),
+                    "fragment_status": acc_meta.get("fragment_status") or {},
+                    "metrics_updated_at": last_ts,
+                }
+            )
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.op_lock:
+                entry.last_used = time.monotonic()
+                me, full_u, stars_bal = await asyncio.gather(
+                    asyncio.wait_for(entry.client.get_me(), timeout=10),
+                    asyncio.wait_for(entry.client(GetFullUserRequest(InputUserSelf())), timeout=10),
+                    self._fetch_account_stars_mtproto(entry),
+                )
+                bio = str(getattr(getattr(full_u, "full_user", None), "about", "") or "")
+                is_prem, prem_until, prem_status_txt = await self._fetch_premium_details_mtproto(entry, me)
+                frag_info = await self._fetch_fragment_status(entry, me, acc_meta)
+                ton_addr, ton_src = await self._discover_ton_address(entry, acc_meta, bio=bio)
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+
+        ton_res = await self._fetch_ton_and_gram_balances(ton_addr)
+        updates: dict[str, Any] = {
+            "is_premium": is_prem,
+            "premium_until": prem_until,
+            "premium_status_text": prem_status_txt,
+            "ton_address": ton_addr,
+            "ton_source": ton_src,
+            "ton_balance": ton_res.get("ton_balance"),
+            "gram_balance": ton_res.get("gram_balance"),
+            "fragment_status": frag_info,
+            "metrics_updated_at": now_ts,
+        }
+        if stars_bal is not None:
+            updates["stars_balance"] = stars_bal
+        self.storage.update_account_metadata(uid, acc_id, updates)
+
+        return web.json_response(
+            {
+                "ok": True,
+                "cached": False,
+                "stars_balance": updates.get("stars_balance", acc_meta.get("stars_balance")),
+                "is_premium": is_prem,
+                "premium_until": prem_until,
+                "premium_status_text": prem_status_txt,
+                "ton_address": ton_addr,
+                "ton_source": ton_src,
+                "ton_balance": ton_res.get("ton_balance"),
+                "gram_balance": ton_res.get("gram_balance"),
+                "fragment_status": frag_info,
+                "metrics_updated_at": now_ts,
+            }
+        )
+
+    async def handle_wallet_metrics_batch(self, request: web.Request) -> web.Response:
+        """Пакетное возвращение кэшированных/актуальных метрик для карточек карусели."""
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        return web.json_response({"ok": True, "accounts": self._serialize_user_accounts(uid)})
+
+    async def handle_ton_address_post(self, request: web.Request) -> web.Response:
+        """Ручная привязка/отвязка TON-кошелька или .ton домена для аккаунта."""
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        acc_meta = self.storage.get_account(uid, acc_id)
+        if acc_meta is None:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        addr = str(body.get("address") or "").strip()
+        if addr:
+            is_valid = bool(
+                _TON_ADDR_RE.fullmatch(addr)
+                or _TON_RAW_RE.fullmatch(addr)
+                or (addr.lower().endswith(".ton") and len(addr) >= 5)
+            )
+            if not is_valid:
+                return web.json_response(
+                    {"ok": False, "error": "Неверный формат TON-адреса (EQ.../UQ... или name.ton)."},
+                    status=400,
+                )
+            ton_res = await self._fetch_ton_and_gram_balances(addr)
+            updates = {
+                "ton_address": addr,
+                "ton_source": "manual",
+                "ton_balance": ton_res.get("ton_balance"),
+                "gram_balance": ton_res.get("gram_balance"),
+                "metrics_updated_at": int(time.time()),
+            }
+        else:
+            updates = {
+                "ton_address": "",
+                "ton_source": "",
+                "ton_balance": None,
+                "gram_balance": None,
+            }
+        self.storage.update_account_metadata(uid, acc_id, updates)
+        return web.json_response({"ok": True, **updates})
 
     async def handle_spb_appeal(self, request: web.Request) -> web.Response:
         try:
