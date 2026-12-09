@@ -94,6 +94,7 @@ def _opt_tl(module_path: str, symbol: str) -> Any:
 
 
 ResetAuthorizationRequest = _opt_tl("telethon.tl.functions.account", "ResetAuthorizationRequest")
+LogOutRequest = _opt_tl("telethon.tl.functions.auth", "LogOutRequest")
 UpdateNotifySettingsRequest = (
     _opt_tl("telethon.tl.functions.account", "UpdateNotifySettingsRequest")
     or _opt_tl("telethon.tl.functions.messages", "UpdateNotifySettingsRequest")
@@ -1819,6 +1820,9 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/privacy", self.handle_privacy_update)
         app.router.add_get("/api/accounts/{account_id}/sessions", self.handle_sessions_get)
         app.router.add_post("/api/accounts/{account_id}/sessions/reset", self.handle_sessions_reset)
+        app.router.add_post("/api/accounts/{account_id}/reauthorize", self.handle_account_reauthorize)
+        app.router.add_post("/api/accounts/{account_id}/reauthorize/confirm", self.handle_account_reauthorize_confirm)
+        app.router.add_post("/api/accounts/{account_id}/reauthorize/cancel", self.handle_account_reauthorize_cancel)
         app.router.add_post("/api/accounts/{account_id}/check", self.handle_account_check)
         app.router.add_get("/api/accounts/{account_id}/ids", self.handle_view_ids)
         app.router.add_post("/api/accounts/{account_id}/warmup", self.handle_warmup)
@@ -4362,6 +4366,528 @@ class WebAppServer:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
+        return web.json_response({"ok": True})
+
+    async def _finalize_reauthorize(
+        self,
+        uid: int,
+        acc_id: str,
+        flow: dict[str, Any],
+        profile: dict[str, Any],
+        password_used: Optional[str] = None,
+    ) -> dict[str, Any]:
+        new_uid = str(profile.get("user_id") or "")
+        if str(acc_id).isdigit() and new_uid and new_uid != str(acc_id):
+            raise ValueError(
+                f"Код авторизации относится к другому аккаунту (ID {new_uid} вместо {acc_id})."
+            )
+
+        existing_meta = self.storage.get_account(uid, acc_id) or {}
+        merged = dict(profile)
+        for keep_key in (
+            "tag_label",
+            "tag_color",
+            "tags",
+            "note",
+            "spamblock_status",
+            "spamblock_state",
+            "spamblock_has",
+            "added_at",
+            "proxy",
+            "proxy_geo",
+            "history",
+            "has_2fa",
+            "password_2fa",
+            "twoFA",
+        ):
+            if existing_meta.get(keep_key) not in (None, "", []):
+                merged.setdefault(keep_key, existing_meta.get(keep_key))
+        if password_used:
+            merged["has_2fa"] = True
+            merged["password_2fa"] = password_used
+            merged["twoFA"] = password_used
+        merged["platform"] = str(flow.get("platform") or existing_meta.get("platform") or "ios")
+        merged["session_active"] = True
+        merged["reauthorized_at"] = int(time.time())
+
+        temp_session: Path = flow["temp_session"]
+        api_meta: dict[str, Any] = dict(flow["api_meta"])
+        pre_other_hashes: list[int] = list(flow.get("pre_other_hashes") or [])
+        terminated_other = 0
+        old_logged_out = False
+
+        # 1) Завершаем старые сторонние сессии (созданные ДО переавторизации) через старую сессию
+        old_entry: Optional[_ManagedClient] = None
+        try:
+            old_entry = await asyncio.wait_for(self.pool.get_entry(uid, acc_id), timeout=10.0)
+        except Exception:
+            old_entry = None
+
+        if old_entry is not None and old_entry.client.is_connected():
+            if ResetAuthorizationRequest is not None and pre_other_hashes:
+                for h in pre_other_hashes:
+                    try:
+                        await asyncio.wait_for(
+                            old_entry.client(ResetAuthorizationRequest(hash=int(h))),
+                            timeout=6.0,
+                        )
+                        terminated_other += 1
+                    except Exception:
+                        pass
+            # 2) Разлогиниваем старую серверную сессию бота на серверах Telegram
+            if LogOutRequest is not None:
+                try:
+                    await asyncio.wait_for(old_entry.client(LogOutRequest()), timeout=8.0)
+                    old_logged_out = True
+                except Exception:
+                    old_logged_out = False
+
+        # Выгружаем старый клиент и очищаем кэш пула
+        await self.pool.evict(uid, acc_id)
+
+        # 3) Атомарно заменяем .session на новую свежую сессию
+        disk_lock = self.tg_manager.lock_manager.get_lock(f"{uid}:{acc_id}")
+        async with disk_lock:
+            old_sess_path, _ = self.storage.get_account_paths(uid, acc_id)
+            for sidecar in (
+                old_sess_path,
+                Path(f"{old_sess_path}-journal"),
+                Path(f"{old_sess_path}-wal"),
+                Path(f"{old_sess_path}-shm"),
+            ):
+                if sidecar.exists():
+                    try:
+                        sidecar.unlink()
+                    except OSError:
+                        pass
+            saved = self.storage.save_account(uid, acc_id, temp_session, merged)
+            self.storage.append_account_event(
+                uid,
+                acc_id,
+                "Переавторизация",
+                f"Создана новая сессия ({merged['platform']}), старые удалены",
+            )
+
+        # 4) Пробуем подключить новую сессию и при необходимости добить оставшиеся старые сессии
+        remaining_other = 0
+        new_entry: Optional[_ManagedClient] = None
+        try:
+            new_entry = await asyncio.wait_for(
+                self.pool.get_entry(uid, acc_id, force_probe=True), timeout=14.0
+            )
+            if not old_logged_out or terminated_other < len(pre_other_hashes):
+                try:
+                    await asyncio.wait_for(
+                        new_entry.client(ResetAuthorizationsRequest()), timeout=8.0
+                    )
+                    old_logged_out = True
+                    terminated_other = len(pre_other_hashes)
+                except Exception:
+                    pass
+            try:
+                auths = await asyncio.wait_for(
+                    new_entry.client(GetAuthorizationsRequest()), timeout=8.0
+                )
+                remaining_other = sum(
+                    1
+                    for a in (getattr(auths, "authorizations", None) or [])
+                    if not getattr(a, "current", False)
+                )
+            except Exception:
+                remaining_other = 0
+        except Exception:
+            pass
+
+        accs = self._serialize_user_accounts(uid)
+        acc_item = next((a for a in accs if a["account_id"] == str(acc_id)), None)
+
+        if remaining_other == 0:
+            msg = (
+                "Создана новая свежая сессия! Все старые сессии успешно удалены — "
+                "в аккаунте активна только текущая новая сессия."
+            )
+        else:
+            msg = (
+                f"Создана новая свежая сессия"
+                f"{' и завершена предыдущая сессия бота' if old_logged_out else ''}. "
+                f"Осталось {remaining_other} сторонних сессий (ограничение Telegram 24ч после нового входа — "
+                f"их можно сбросить позже во вкладке «Сессии»)."
+            )
+
+        return {
+            "account": acc_item or {"account_id": str(acc_id), "first_name": saved.get("first_name") or "Аккаунт"},
+            "accounts": accs,
+            "old_logged_out": old_logged_out,
+            "terminated_other": terminated_other,
+            "remaining_other": remaining_other,
+            "message": msg,
+        }
+
+    async def handle_account_reauthorize(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        self._cleanup_expired_flows()
+
+        acc_meta = self.storage.get_account(uid, acc_id)
+        if acc_meta is None:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        req_platform = str(body.get("platform") or acc_meta.get("platform") or "ios").strip().lower()
+        platform = "desktop" if req_platform == "desktop" else "ios"
+        explicit_pwd = str(body.get("password") or "").strip()
+
+        try:
+            old_entry = await asyncio.wait_for(
+                self.pool.get_entry(uid, acc_id, force_probe=True), timeout=14.0
+            )
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+
+        baseline_max_id = 0
+        pre_other_hashes: list[int] = []
+        phone = ""
+        try:
+            async with old_entry.op_lock:
+                old_entry.last_used = time.monotonic()
+                me = await asyncio.wait_for(old_entry.client.get_me(), timeout=10.0)
+                if me is None:
+                    raise ValueError("Текущая сессия неактивна.")
+                raw_phone = str(getattr(me, "phone", None) or acc_meta.get("phone") or "").strip()
+                if not raw_phone:
+                    raise ValueError("У аккаунта не указан номер телефона для переавторизации.")
+                phone = normalize_phone(raw_phone)
+                try:
+                    pre_msgs = await asyncio.wait_for(
+                        old_entry.client.get_messages(777000, limit=5), timeout=8.0
+                    )
+                    for m in pre_msgs or []:
+                        mid = int(getattr(m, "id", 0) or 0)
+                        if mid > baseline_max_id:
+                            baseline_max_id = mid
+                except Exception:
+                    baseline_max_id = 0
+                try:
+                    auths = await asyncio.wait_for(
+                        old_entry.client(GetAuthorizationsRequest()), timeout=8.0
+                    )
+                    for a in getattr(auths, "authorizations", None) or []:
+                        if not getattr(a, "current", False) and getattr(a, "hash", None) is not None:
+                            pre_other_hashes.append(int(a.hash))
+                except Exception:
+                    pre_other_hashes = []
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+
+        api_meta = (
+            self._generate_ios_api_dict()
+            if platform == "ios"
+            else {**generate_desktop_api_dict(), "platform": "desktop"}
+        )
+        proxy_uri = str(acc_meta.get("proxy") or "").strip() or None
+        if proxy_uri:
+            api_meta["proxy"] = proxy_uri
+
+        flow_id = uuid.uuid4().hex[:16]
+        temp_dir = self._flows_root / flow_id
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_session = temp_dir / "reauth.session"
+
+        client = build_client(temp_session, api_meta)
+        try:
+            await asyncio.wait_for(client.connect(), timeout=12.0)
+            sent = await self.tg_manager._send_phone_code_req(client, phone, api_meta)
+            sent_info = self.tg_manager._describe_phone_sent_code(
+                sent, api_meta=api_meta, proxy_uri=proxy_uri
+            )
+            try:
+                client.session.save()
+            except Exception:
+                pass
+        except Exception as exc:
+            await self.tg_manager._safe_disconnect(client)
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            if isinstance(exc, FloodWaitError):
+                return web.json_response(
+                    {"ok": False, "error": f"Слишком много попыток входа. Повторите через {exc.seconds} сек."},
+                    status=429,
+                )
+            return web.json_response({"ok": False, "error": f"Не удалось запросить код переавторизации: {exc}"}, status=400)
+        finally:
+            await self.tg_manager._safe_disconnect(client)
+
+        flow: dict[str, Any] = {
+            "flow_id": flow_id,
+            "kind": "reauth",
+            "user_id": uid,
+            "account_id": str(acc_id),
+            "phone": phone,
+            "platform": platform,
+            "phone_code_hash": str(sent.phone_code_hash),
+            "api_meta": api_meta,
+            "proxy_uri": proxy_uri,
+            "temp_dir": temp_dir,
+            "temp_session": temp_session,
+            "pre_other_hashes": pre_other_hashes,
+            "needs_code": True,
+            "needs_2fa": False,
+            "created_at": int(time.time()),
+        }
+        self._auth_flows[flow_id] = flow
+
+        # Если код отправлен в активное приложение Telegram (777000) — пробуем перехватить автоматически
+        captured_code: Optional[str] = None
+        if sent_info.get("is_app_code"):
+            deadline = time.monotonic() + 16.0
+            while time.monotonic() < deadline:
+                await asyncio.sleep(0.9)
+                try:
+                    msgs = await asyncio.wait_for(
+                        old_entry.client.get_messages(777000, limit=8), timeout=6.0
+                    )
+                    for m in msgs or []:
+                        mid = int(getattr(m, "id", 0) or 0)
+                        if mid <= baseline_max_id:
+                            continue
+                        txt = getattr(m, "message", None) or ""
+                        code_hit = _extract_code_from_text(txt, strict=True) or _extract_code_from_text(txt, strict=False)
+                        if code_hit:
+                            captured_code = code_hit
+                            break
+                    if captured_code:
+                        break
+                except Exception:
+                    break
+
+        if not captured_code:
+            return web.json_response(
+                {
+                    "ok": True,
+                    "status": "code_required",
+                    "flow_id": flow_id,
+                    "phone": phone,
+                    "device_label": f"{api_meta['device']} ({api_meta['sdk']})",
+                    **sent_info,
+                }
+            )
+
+        try:
+            res = await self.tg_manager.sign_in_with_code(
+                temp_session, api_meta, phone, captured_code, flow["phone_code_hash"]
+            )
+        except Exception as exc:
+            # Оставляем flow открытым чтобы пользователь мог ввести код вручную
+            return web.json_response(
+                {
+                    "ok": True,
+                    "status": "code_required",
+                    "flow_id": flow_id,
+                    "phone": phone,
+                    "warning": str(exc),
+                    **sent_info,
+                }
+            )
+
+        password_used: Optional[str] = None
+        if res.get("status") == "2fa_required":
+            saved_2fa = (
+                explicit_pwd
+                or str(
+                    acc_meta.get("password_2fa")
+                    or acc_meta.get("twoFA")
+                    or acc_meta.get("twofa")
+                    or acc_meta.get("two_fa")
+                    or acc_meta.get("2fa")
+                    or acc_meta.get("password")
+                    or ""
+                ).strip()
+            )
+            if saved_2fa:
+                try:
+                    res = await self.tg_manager.sign_in_with_2fa(
+                        temp_session, api_meta, saved_2fa
+                    )
+                    password_used = saved_2fa
+                except ValueError as exc:
+                    flow["needs_code"] = False
+                    flow["needs_2fa"] = True
+                    return web.json_response(
+                        {
+                            "ok": True,
+                            "status": "2fa_required",
+                            "flow_id": flow_id,
+                            "phone": phone,
+                            "warning": str(exc),
+                        }
+                    )
+            else:
+                flow["needs_code"] = False
+                flow["needs_2fa"] = True
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "status": "2fa_required",
+                        "flow_id": flow_id,
+                        "phone": phone,
+                    }
+                )
+
+        try:
+            result = await self._finalize_reauthorize(
+                uid, acc_id, flow, dict(res["profile"]), password_used=password_used
+            )
+        except Exception as exc:
+            self._discard_flow(flow_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        self._discard_flow(flow_id)
+        return web.json_response({"ok": True, "status": "ok", **result})
+
+    async def handle_account_reauthorize_confirm(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+
+        flow_id = str(body.get("flow_id") or "").strip()
+        action = str(body.get("action") or "").strip().lower()
+        try:
+            flow = self._get_user_flow(uid, flow_id, expected_kind="reauth")
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        if str(flow.get("account_id")) != str(acc_id):
+            return web.json_response({"ok": False, "error": "Несоответствие аккаунта."}, status=400)
+
+        if action == "resend":
+            try:
+                res = await self.tg_manager.resend_phone_code(
+                    flow["temp_session"],
+                    flow["api_meta"],
+                    flow["phone"],
+                    flow["phone_code_hash"],
+                )
+                flow["phone_code_hash"] = str(res["phone_code_hash"])
+                return web.json_response({"ok": True, "status": "code_required", "flow_id": flow_id, **res})
+            except Exception as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        acc_meta = self.storage.get_account(uid, acc_id) or {}
+        password_used: Optional[str] = None
+
+        if flow.get("needs_2fa"):
+            password = str(body.get("password") or "").strip()
+            if not password:
+                return web.json_response({"ok": False, "error": "Введите облачный пароль (2FA)."}, status=400)
+            try:
+                res = await self.tg_manager.sign_in_with_2fa(
+                    flow["temp_session"], flow["api_meta"], password
+                )
+                password_used = password
+            except ValueError as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            except Exception as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        else:
+            raw_code = str(body.get("code") or "").strip()
+            try:
+                code = parse_login_code(raw_code)
+                res = await self.tg_manager.sign_in_with_code(
+                    flow["temp_session"],
+                    flow["api_meta"],
+                    flow["phone"],
+                    code,
+                    flow["phone_code_hash"],
+                )
+            except ValueError as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            except Exception as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+            if res.get("status") == "2fa_required":
+                saved_2fa = str(
+                    body.get("password")
+                    or acc_meta.get("password_2fa")
+                    or acc_meta.get("twoFA")
+                    or acc_meta.get("twofa")
+                    or acc_meta.get("two_fa")
+                    or acc_meta.get("2fa")
+                    or acc_meta.get("password")
+                    or ""
+                ).strip()
+                if saved_2fa:
+                    try:
+                        res = await self.tg_manager.sign_in_with_2fa(
+                            flow["temp_session"], flow["api_meta"], saved_2fa
+                        )
+                        password_used = saved_2fa
+                    except ValueError as exc:
+                        flow["needs_code"] = False
+                        flow["needs_2fa"] = True
+                        return web.json_response(
+                            {
+                                "ok": True,
+                                "status": "2fa_required",
+                                "flow_id": flow_id,
+                                "warning": str(exc),
+                            }
+                        )
+                else:
+                    flow["needs_code"] = False
+                    flow["needs_2fa"] = True
+                    return web.json_response(
+                        {"ok": True, "status": "2fa_required", "flow_id": flow_id}
+                    )
+
+        try:
+            result = await self._finalize_reauthorize(
+                uid, acc_id, flow, dict(res["profile"]), password_used=password_used
+            )
+        except Exception as exc:
+            self._discard_flow(flow_id)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        self._discard_flow(flow_id)
+        return web.json_response({"ok": True, "status": "ok", **result})
+
+    async def handle_account_reauthorize_cancel(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        fid = str(body.get("flow_id") or "").strip()
+        if fid:
+            flow = self._auth_flows.get(fid)
+            if flow and int(flow.get("user_id") or 0) == uid:
+                self._discard_flow(fid)
         return web.json_response({"ok": True})
 
     async def handle_account_check(self, request: web.Request) -> web.Response:
