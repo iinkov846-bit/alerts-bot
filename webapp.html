@@ -124,51 +124,119 @@
       background: transparent;
     }
 
-    /* Top Role Header + Country VPN Capsule (Rosewood & Ruby) */
+    /* Top Dynamic Island Pill + Unclipped Role Header (Rosewood & Ruby OLED) */
     .top-shell {
       flex-shrink: 0;
-      padding: max(10px, env(safe-area-inset-top)) 14px 9px;
+      padding: max(8px, env(safe-area-inset-top)) 14px 10px;
       display: flex;
       flex-direction: column;
-      gap: 9px;
-      background: linear-gradient(180deg, rgba(17, 5, 10, 0.96) 0%, rgba(24, 8, 16, 0.90) 100%);
-      border-bottom: 1px solid rgba(253, 164, 175, 0.18);
-      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.48);
-      backdrop-filter: blur(20px);
+      gap: 8px;
+      background: linear-gradient(180deg, rgba(14, 4, 9, 0.98) 0%, rgba(17, 5, 10, 0.92) 100%);
+      border-bottom: 1px solid rgba(253, 164, 175, 0.16);
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.56);
+      backdrop-filter: blur(22px);
       z-index: 20;
     }
+    .dynamic-island-wrap {
+      display: flex;
+      justify-content: center;
+      width: 100%;
+    }
+    .dynamic-island-pill {
+      width: 100%;
+      max-width: 440px;
+      min-height: 42px;
+      padding: 4px 5px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, rgba(24, 8, 16, 0.96) 0%, rgba(9, 3, 6, 0.99) 100%);
+      border: 1px solid rgba(253, 164, 175, 0.28);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.14), 0 8px 24px rgba(0, 0, 0, 0.72);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: border-color 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
+    }
+    .dynamic-island-pill.is-trolling {
+      border-color: rgba(251, 113, 133, 0.62);
+      background: linear-gradient(135deg, rgba(159, 18, 57, 0.34) 0%, rgba(24, 8, 16, 0.98) 58%, rgba(9, 3, 6, 0.99) 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.20), 0 8px 26px rgba(225, 29, 72, 0.30);
+    }
+    .dynamic-island-pill.is-troll-armed {
+      border-color: rgba(192, 132, 252, 0.58);
+      background: linear-gradient(135deg, rgba(88, 28, 135, 0.30) 0%, rgba(24, 8, 16, 0.98) 65%);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.18), 0 8px 24px rgba(168, 85, 247, 0.22);
+    }
+    .island-troll-btn {
+      flex: 1;
+      min-width: 0;
+      height: 32px;
+      padding: 0 8px 0 10px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-align: left;
+      color: #FFF1F4;
+    }
+    .island-troll-txt {
+      flex: 1;
+      min-width: 0;
+      font-size: 12px;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .island-troll-stop {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      flex-shrink: 0;
+      background: rgba(225, 29, 72, 0.36);
+      border: 1px solid rgba(253, 164, 175, 0.52);
+      color: #FFF1F4;
+      font-size: 11px;
+      font-weight: 700;
+      transition: transform 0.14s ease, background 0.18s ease;
+    }
+    .island-troll-stop:active { transform: scale(0.94); }
     .top-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 8px;
     }
     .brand-left {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      flex: 1;
       min-width: 0;
     }
     .brand-squircle {
-      width: 38px;
-      height: 38px;
-      border-radius: 13px;
+      width: 32px;
+      height: 32px;
+      border-radius: 11px;
       flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: center;
       background: linear-gradient(145deg, rgba(225, 29, 72, 0.28), rgba(253, 164, 175, 0.16));
       border: 1px solid rgba(253, 164, 175, 0.42);
-      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.20), 0 0 18px rgba(225, 29, 72, 0.26);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.20), 0 0 16px rgba(225, 29, 72, 0.24);
       color: var(--accent);
     }
-    .brand-meta { min-width: 0; }
+    .brand-squircle svg { width: 17px; height: 17px; }
+    .brand-meta { min-width: 0; flex: 1; }
     .brand-title-row {
       display: flex;
       align-items: center;
-      gap: 6px;
-      font-size: 13px;
-      font-weight: 650;
+      flex-wrap: nowrap;
+      gap: 4px;
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
       color: var(--text);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
@@ -176,7 +244,7 @@
       text-overflow: ellipsis;
     }
     .brand-sub-row {
-      font-size: 11.5px;
+      font-size: 11px;
       color: var(--text-sec);
       white-space: nowrap;
       overflow: hidden;
@@ -185,37 +253,42 @@
     .top-actions {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex-shrink: 0;
     }
     .top-mode-btn {
-      height: 40px;
-      padding: 0 12px;
-      border-radius: 13px;
+      height: 34px;
+      padding: 0 11px;
+      border-radius: 999px;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      background: var(--glass-card);
+      gap: 5px;
+      background: rgba(255, 241, 244, 0.05);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 var(--glass-specular), 0 6px 18px rgba(0, 0, 0, 0.48);
+      box-shadow: inset 0 1px 0 var(--glass-specular);
       backdrop-filter: blur(18px);
       color: var(--text);
-      font-size: 12px;
-      font-weight: 600;
+      font-size: 11.5px;
+      font-weight: 650;
       white-space: nowrap;
       transition: transform 0.15s ease, border-color 0.2s ease, background 0.2s ease;
     }
     .top-mode-btn:active { transform: scale(0.95); }
     .top-mode-btn.active {
       border-color: var(--glass-active-border);
-      background: linear-gradient(145deg, rgba(225, 29, 72, 0.34), rgba(159, 18, 57, 0.26));
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.36), rgba(159, 18, 57, 0.26));
       color: #FFF1F4;
       box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.22), 0 0 16px rgba(225, 29, 72, 0.28);
+    }
+    .top-shell .glass-icon-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
     }
     .glass-icon-btn {
       width: 40px;
       height: 40px;
-      border-radius: 13px;
+      border-radius: 14px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -240,30 +313,33 @@
     .capsule-row {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
+      flex: 1;
+      min-width: 0;
     }
     .proxy-capsule {
       flex: 1;
       min-width: 0;
-      height: 38px;
-      padding: 0 13px;
-      border-radius: 13px;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 999px;
       display: flex;
       align-items: center;
-      gap: 8px;
-      background: linear-gradient(180deg, rgba(38, 12, 24, 0.84) 0%, rgba(18, 6, 12, 0.96) 100%);
-      border: 1px solid rgba(253, 164, 175, 0.22);
-      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.10);
-      backdrop-filter: blur(18px);
+      gap: 7px;
+      background: rgba(255, 241, 244, 0.04);
+      border: 1px solid rgba(253, 164, 175, 0.14);
       text-align: left;
-      transition: border-color 0.2s ease, transform 0.15s ease;
+      transition: border-color 0.2s ease, transform 0.15s ease, background 0.2s ease;
     }
     .proxy-capsule:active { transform: scale(0.99); }
-    .proxy-capsule.has-proxy { border-color: rgba(253, 164, 175, 0.46); }
+    .proxy-capsule.has-proxy {
+      border-color: rgba(253, 164, 175, 0.36);
+      background: rgba(225, 29, 72, 0.10);
+    }
     .proxy-capsule.proxy-broken {
       border-color: rgba(251, 113, 133, 0.82);
-      background: linear-gradient(180deg, rgba(225, 29, 72, 0.28), rgba(24, 8, 16, 0.96));
-      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.2), 0 0 16px rgba(225, 29, 72, 0.34);
+      background: linear-gradient(180deg, rgba(225, 29, 72, 0.30), rgba(24, 8, 16, 0.96));
+      box-shadow: 0 0 14px rgba(225, 29, 72, 0.32);
     }
     .proxy-capsule.proxy-broken .proxy-globe { color: #FB7185; }
     .proxy-capsule.proxy-broken .proxy-capsule-txt { color: #FFE4E6; font-weight: 600; }
@@ -271,8 +347,8 @@
     .proxy-capsule-txt {
       flex: 1;
       min-width: 0;
-      font-size: 12.5px;
-      font-weight: 500;
+      font-size: 11.5px;
+      font-weight: 600;
       color: #FCE7EC;
       white-space: nowrap;
       overflow: hidden;
@@ -348,28 +424,28 @@
       flex-shrink: 0;
     }
     .acc-pill-btn {
-      height: 38px;
-      max-width: 52%;
-      padding: 0 11px 0 6px;
-      border-radius: 13px;
+      height: 32px;
+      max-width: 48%;
+      padding: 0 10px 0 4px;
+      border-radius: 999px;
       display: flex;
       align-items: center;
-      gap: 7px;
-      background: var(--glass-card);
+      gap: 6px;
+      background: rgba(255, 241, 244, 0.06);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.14);
-      backdrop-filter: blur(18px);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.12);
       flex-shrink: 0;
       transition: border-color 0.2s ease, transform 0.15s ease;
     }
+    .acc-pill-btn .avatar.sm { width: 24px; height: 24px; border-radius: 999px; font-size: 10px; }
     .acc-pill-btn:active { transform: scale(0.97); }
     .acc-pill-name {
-      font-size: 12.5px;
-      font-weight: 600;
+      font-size: 11.5px;
+      font-weight: 650;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 124px;
+      max-width: 112px;
     }
 
     /* Main Workspace Viewport */
@@ -428,7 +504,7 @@
     .home-seg-wrap {
       display: inline-flex;
       padding: 3px;
-      border-radius: 13px;
+      border-radius: 999px;
       background: rgba(24, 8, 16, 0.92);
       border: 1px solid var(--glass-border);
       gap: 3px;
@@ -436,7 +512,7 @@
     .home-seg-btn {
       height: 34px;
       padding: 0 12px;
-      border-radius: 10px;
+      border-radius: 999px;
       display: inline-flex;
       align-items: center;
       gap: 6px;
@@ -447,8 +523,8 @@
     }
     .home-seg-btn.active {
       color: #FFF1F4;
-      background: linear-gradient(155deg, rgba(225, 29, 72, 0.42), rgba(159, 18, 57, 0.28));
-      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.22), 0 0 14px rgba(225, 29, 72, 0.26);
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.44), rgba(159, 18, 57, 0.30));
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.22), 0 0 14px rgba(225, 29, 72, 0.28);
     }
     .home-toolbar-actions {
       display: flex;
@@ -484,11 +560,11 @@
       flex: 0 0 min(calc(100% - 40px), 420px);
       scroll-snap-align: center;
       scroll-snap-stop: always;
-      border-radius: 22px;
-      padding: 15px;
+      border-radius: 26px;
+      padding: 16px;
       background: var(--glass-card);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 var(--glass-specular), 0 14px 36px rgba(0, 0, 0, 0.68);
+      box-shadow: inset 0 1px 0 var(--glass-specular), 0 16px 40px rgba(0, 0, 0, 0.72);
       display: flex;
       flex-direction: column;
       gap: 12px;
@@ -651,11 +727,11 @@
       gap: 6px;
     }
     .acc-card-act-btn {
-      min-height: 38px;
+      min-height: 40px;
       padding: 6px 8px;
-      border-radius: 12px;
-      background: rgba(255, 241, 244, 0.04);
-      border: 1px solid rgba(253, 164, 175, 0.22);
+      border-radius: 999px;
+      background: rgba(255, 241, 244, 0.05);
+      border: 1px solid rgba(253, 164, 175, 0.24);
       color: var(--text);
       font-size: 11.5px;
       font-weight: 600;
@@ -668,9 +744,10 @@
     }
     .acc-card-act-btn:active { transform: scale(0.96); }
     .acc-card-act-btn.primary {
-      background: linear-gradient(150deg, rgba(225, 29, 72, 0.44), rgba(159, 18, 57, 0.34));
-      border-color: rgba(253, 164, 175, 0.56);
+      background: linear-gradient(150deg, rgba(225, 29, 72, 0.48), rgba(159, 18, 57, 0.34));
+      border-color: rgba(253, 164, 175, 0.60);
       color: #FFF1F4;
+      box-shadow: 0 4px 16px rgba(225, 29, 72, 0.28);
     }
 
     .acc-carousel-nav {
@@ -819,7 +896,7 @@
       gap: 6px;
     }
 
-    /* Bottom Rosewood & Ruby Dock */
+    /* Bottom Rosewood & Ruby OLED Dock */
     .bottom-dock {
       position: fixed;
       left: 0;
@@ -831,9 +908,10 @@
       align-items: center;
       justify-content: space-around;
       gap: 6px;
-      background: linear-gradient(180deg, rgba(18, 6, 12, 0.94) 0%, rgba(11, 3, 7, 0.98) 100%);
-      border-top: 1px solid rgba(253, 164, 175, 0.22);
-      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.10), 0 -10px 30px rgba(0, 0, 0, 0.88);
+      background: linear-gradient(180deg, rgba(16, 5, 10, 0.96) 0%, rgba(9, 3, 6, 0.99) 100%);
+      border-top: 1px solid rgba(253, 164, 175, 0.20);
+      border-radius: 24px 24px 0 0;
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.12), 0 -10px 30px rgba(0, 0, 0, 0.88);
       backdrop-filter: blur(28px) saturate(150%);
       z-index: 30;
     }
@@ -841,7 +919,7 @@
       flex: 1;
       max-width: 120px;
       height: 52px;
-      border-radius: 15px;
+      border-radius: 18px;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -894,10 +972,10 @@
     }
     .dock-badge.visible { display: inline-flex; }
 
-    /* Shared Rosewood & Ruby Cards & Controls */
+    /* Shared Rosewood & Ruby OLED Cards & Controls */
     .lg-panel {
-      border-radius: 20px;
-      padding: 14px;
+      border-radius: 24px;
+      padding: 15px;
       background: linear-gradient(165deg, rgba(225, 29, 72, 0.08) 0%, rgba(22, 7, 14, 0.94) 100%);
       border: 1px solid var(--glass-border);
       box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.11), 0 14px 36px rgba(0, 0, 0, 0.74);
@@ -918,7 +996,7 @@
     .lg-card {
       width: 100%;
       padding: 13px 14px;
-      border-radius: 17px;
+      border-radius: 20px;
       background: var(--glass-card);
       border: 1px solid var(--glass-border);
       box-shadow: inset 0 1px 0 var(--glass-specular), 0 10px 24px rgba(0, 0, 0, 0.50);
@@ -936,15 +1014,15 @@
       box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.24), 0 0 24px rgba(225, 29, 72, 0.26);
     }
 
-    /* ===== МЕНЮ В СТИЛЕ MIDNIGHT CORAL + ПАЛИТРА ROSEWOOD & RUBY ===== */
+    /* ===== МЕНЮ В СТИЛЕ DYNAMIC ISLAND OLED + ПАЛИТРА ROSEWOOD & RUBY ===== */
     .menu-top-strip {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 10px 12px;
+      padding: 11px 13px;
       margin-bottom: 10px;
-      border-radius: 18px;
+      border-radius: 22px;
       background: linear-gradient(135deg, rgba(225, 29, 72, 0.22), rgba(24, 8, 16, 0.94));
       border: 1px solid var(--glass-border);
       box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.14);
@@ -1974,8 +2052,8 @@
     .seg-btn {
       flex-shrink: 0;
       white-space: nowrap;
-      padding: 8px 12px;
-      border-radius: 12px;
+      padding: 8px 13px;
+      border-radius: 999px;
       font-size: 12.5px;
       font-weight: 600;
       color: var(--text-sec);
@@ -1984,8 +2062,8 @@
       transition: all 0.18s ease;
     }
     .seg-btn.sm {
-      padding: 6px 10px;
-      border-radius: 10px;
+      padding: 6px 11px;
+      border-radius: 999px;
       font-size: 12px;
     }
     .seg-btn.active {
@@ -2204,20 +2282,58 @@
     }
     .dialog-row {
       width: 100%;
-      padding: 10px;
-      border-radius: 15px;
+      padding: 10px 12px;
+      border-radius: 18px;
       display: flex;
       align-items: center;
       gap: 11px;
       text-align: left;
       border: 1px solid transparent;
-      transition: background 0.16s ease, border-color 0.16s ease;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
     }
+    .dialog-row:active { transform: scale(0.99); }
     .dialog-row:hover { background: rgba(225, 29, 72, 0.10); }
     .dialog-row.active {
       background: linear-gradient(155deg, rgba(225, 29, 72, 0.24), rgba(159, 18, 57, 0.14));
       border-color: rgba(253, 164, 175, 0.48);
       box-shadow: inset 3px 0 0 #FDA4AF;
+    }
+    .dialog-row.archive-pinned-row {
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.14), rgba(24, 8, 16, 0.90));
+      border: 1px solid rgba(253, 164, 175, 0.24);
+      margin-bottom: 4px;
+    }
+    .dialog-row.archive-pinned-row:hover {
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.22), rgba(38, 12, 24, 0.94));
+      border-color: rgba(253, 164, 175, 0.42);
+    }
+    .archive-avatar-box {
+      width: 44px;
+      height: 44px;
+      border-radius: 15px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.34), rgba(159, 18, 57, 0.22));
+      border: 1px solid rgba(253, 164, 175, 0.44);
+      color: #FFF1F4;
+      font-size: 20px;
+    }
+    .archive-back-row {
+      width: 100%;
+      padding: 9px 12px;
+      margin-bottom: 6px;
+      border-radius: 16px;
+      background: rgba(225, 29, 72, 0.14);
+      border: 1px solid rgba(253, 164, 175, 0.28);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 650;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
     }
     .avatar {
       width: 44px;
@@ -2429,12 +2545,15 @@
     }
     .bubble {
       max-width: min(82%, 520px);
-      padding: 8px 11px 6px;
-      border-radius: 17px;
+      padding: 9px 12px 7px;
+      border-radius: 20px;
+      border-bottom-left-radius: 7px;
       background: var(--bubble-in);
       border: 1px solid rgba(253, 164, 175, 0.16);
       box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.08);
       cursor: pointer;
+      touch-action: manipulation;
+      transition: transform 0.14s ease, box-shadow 0.2s ease, border-color 0.2s ease;
     }
     .msg-row.has-avatar .bubble {
       max-width: min(calc(86% - 37px), 500px);
@@ -2442,6 +2561,13 @@
     .msg-row.out .bubble {
       background: var(--bubble-out);
       border-color: rgba(253, 164, 175, 0.36);
+      border-bottom-left-radius: 20px;
+      border-bottom-right-radius: 7px;
+    }
+    .bubble.reply-tap-flash {
+      transform: scale(0.97);
+      border-color: rgba(253, 164, 175, 0.85) !important;
+      box-shadow: 0 0 0 2px rgba(253, 164, 175, 0.45), 0 0 22px rgba(225, 29, 72, 0.38) !important;
     }
     .sender-name { font-size: 12px; font-weight: 650; color: #FDA4AF; margin-bottom: 2px; }
     .fwd-label { font-size: 11.5px; color: #FDA4AF; margin-bottom: 3px; }
@@ -2538,7 +2664,20 @@
       object-fit: contain;
       user-select: none;
     }
-    .react-chip .tg-emoji { width: 16px; height: 16px; vertical-align: middle; }
+    .tg-emoji-native {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.18em;
+      line-height: 1;
+      vertical-align: -0.14em;
+      font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla", sans-serif;
+      font-style: normal;
+      font-weight: 400;
+      user-select: text;
+    }
+    .react-chip .tg-emoji,
+    .react-chip .tg-emoji-native { width: 16px; height: 16px; font-size: 15px; vertical-align: middle; }
     .msg-footer {
       display: flex;
       align-items: center;
@@ -2571,17 +2710,48 @@
     .picker-panel {
       display: none;
       flex-direction: column;
-      max-height: 250px;
-      background: rgba(24, 24, 29, 0.98);
-      border-top: 1px solid rgba(255, 255, 255, 0.10);
-      padding: 8px 10px;
+      max-height: 300px;
+      background: rgba(17, 5, 10, 0.98);
+      border-top: 1px solid rgba(253, 164, 175, 0.20);
+      padding: 8px 10px 10px;
+      gap: 6px;
     }
     .picker-panel.visible { display: flex; }
-    .picker-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+    .picker-tabs { display: flex; gap: 6px; align-items: center; }
+    .emoji-cat-bar {
+      display: flex;
+      gap: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-bottom: 4px;
+      flex-shrink: 0;
+    }
+    .emoji-cat-bar::-webkit-scrollbar { display: none; }
+    .emoji-cat-btn {
+      flex-shrink: 0;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 999px;
+      background: rgba(255, 241, 244, 0.05);
+      border: 1px solid rgba(253, 164, 175, 0.16);
+      color: var(--text-sec);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .emoji-cat-btn.active {
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.38), rgba(159, 18, 57, 0.24));
+      border-color: rgba(253, 164, 175, 0.56);
+      color: #FFF1F4;
+    }
     .emoji-grid {
       display: grid;
-      grid-template-columns: repeat(7, 1fr);
-      gap: 6px;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 4px;
       overflow-y: auto;
       padding: 4px 2px;
     }
@@ -2590,12 +2760,14 @@
       align-items: center;
       justify-content: center;
       font-size: 22px;
-      padding: 6px;
-      border-radius: 10px;
+      min-height: 38px;
+      padding: 5px;
+      border-radius: 12px;
       transition: background 0.14s ease, transform 0.12s ease;
     }
-    .emoji-cell .tg-emoji { width: 28px; height: 28px; vertical-align: middle; }
-    .emoji-cell:hover { background: rgba(255, 255, 255, 0.10); transform: scale(1.06); }
+    .emoji-cell .tg-emoji { width: 26px; height: 26px; vertical-align: middle; }
+    .emoji-cell .tg-emoji-native { font-size: 23px; }
+    .emoji-cell:hover { background: rgba(225, 29, 72, 0.20); transform: scale(1.06); }
     .choice-card-btn {
       display: flex;
       align-items: center;
@@ -3286,6 +3458,30 @@
 
   <div id="app">
     <header class="top-shell">
+      <div class="dynamic-island-wrap">
+        <div class="dynamic-island-pill" id="dynamicIslandPill">
+          <div id="islandTrollRow" style="display:none;align-items:center;gap:6px;width:100%;min-width:0">
+            <button type="button" class="island-troll-btn" id="islandTrollInfoBtn" title="Открыть чат с активным троллингом">
+              <span class="global-troll-dot" id="islandTrollDot"></span>
+              <span class="island-troll-txt" id="islandTrollText">Троллинг работает</span>
+            </button>
+            <button type="button" class="island-troll-stop" id="islandTrollConfigBtn" style="background:rgba(255,241,244,0.08);border-color:rgba(253,164,175,0.28)">Настр.</button>
+            <button type="button" class="island-troll-stop" id="islandTrollStopBtn">Стоп</button>
+          </div>
+          <div class="capsule-row" id="islandIdleRow">
+            <button type="button" class="proxy-capsule" id="proxyCapsuleBtn" title="Настроить VPN/прокси активного аккаунта">
+              <span class="proxy-globe" id="proxyGlobeIcon"></span>
+              <span class="proxy-capsule-txt" id="proxyCapsuleText">Без VPN (IP сервера)</span>
+            </button>
+            <button type="button" class="acc-pill-btn" id="accSwitchBtn" title="Выбрать аккаунт">
+              <div class="avatar sm" id="activeAccAvatar">?</div>
+              <span class="acc-pill-name" id="activeAccName">Аккаунт</span>
+              <span class="unread-badge" id="otherUnreadBadge" style="display:none">0</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div class="top-bar">
         <div class="brand-left">
           <div class="brand-squircle" id="brandSquircle" aria-hidden="true"></div>
@@ -3299,21 +3495,9 @@
           </div>
         </div>
         <div class="top-actions">
-          <button type="button" class="top-mode-btn" id="toggleAllAccountsBtn" title="Переключить: карусель / все аккаунты">☰ Все аккаунты</button>
+          <button type="button" class="top-mode-btn" id="toggleAllAccountsBtn" title="Переключить: карусель / все аккаунты">Все аккаунты</button>
           <button type="button" class="glass-icon-btn" id="globalRefreshBtn" title="Обновить"></button>
         </div>
-      </div>
-
-      <div class="capsule-row">
-        <button type="button" class="proxy-capsule" id="proxyCapsuleBtn" title="Настроить VPN/прокси активного аккаунта">
-          <span class="proxy-globe" id="proxyGlobeIcon"></span>
-          <span class="proxy-capsule-txt" id="proxyCapsuleText">Без VPN (IP сервера)</span>
-        </button>
-        <button type="button" class="acc-pill-btn" id="accSwitchBtn" title="Выбрать аккаунт">
-          <div class="avatar sm" id="activeAccAvatar">?</div>
-          <span class="acc-pill-name" id="activeAccName">Аккаунт</span>
-          <span class="unread-badge" id="otherUnreadBadge" style="display:none">0</span>
-        </button>
       </div>
     </header>
 
@@ -3342,7 +3526,7 @@
               <button type="button" class="seg-btn" data-filter="groups">Группы</button>
               <button type="button" class="seg-btn" data-filter="channels">Каналы</button>
               <button type="button" class="seg-btn" data-filter="unread">Непрочит.</button>
-              <button type="button" class="seg-btn" data-filter="archive" id="archiveTabBtn">Архив</button>
+              <button type="button" class="seg-btn" data-filter="archive" id="archiveTabBtn" style="display:none">Архив</button>
             </div>
             <div class="dialog-list" id="dialogList"></div>
           </div>
@@ -3405,10 +3589,11 @@
 
               <div class="picker-panel" id="pickerPanel">
                 <div class="picker-tabs">
-                  <button type="button" class="seg-btn active" data-ptab="emoji">Эмодзи</button>
-                  <button type="button" class="seg-btn" data-ptab="tpl">Шаблоны</button>
+                  <button type="button" class="seg-btn sm active" data-ptab="emoji">Эмодзи</button>
+                  <button type="button" class="seg-btn sm" data-ptab="tpl">Шаблоны</button>
                 </div>
-                <div id="pickerEmojiBody" style="overflow-y:auto">
+                <div id="pickerEmojiBody" style="display:flex;flex-direction:column;min-height:0;flex:1;overflow:hidden">
+                  <div class="emoji-cat-bar" id="emojiCatBar"></div>
                   <div class="emoji-grid" id="emojiGrid"></div>
                 </div>
                 <div id="pickerTplBody" style="display:none;overflow-y:auto">
@@ -3773,40 +3958,200 @@
         "linear-gradient(135deg,#d97706,#b45309)",
       ];
       const QUICK_REACTIONS = ["👍", "❤️", "🔥", "👏", "😂", "😢", "🥰", "😍"];
-      const EMOJIS = [
-        "😂","🥰","😊","😱","😔","🤗","🤷‍♂️",
-        "🙂","😘","❤️","🤦‍♂️","😎","👤","😁",
-        "☺️","💬","😬","😒","😞","😭","🟡",
-        "👋","❌","✅","😍","❗️","⚪️","🔴",
-        "🤨","📞","⚠️","😮","🏮","🧃","👉",
-        "👌","😅","🍍","🧭","🇺🇸","🥶","🥴",
-        "🤮","👀","👑","🤝","🈸","🔒","➖",
-        "🤯","🇨🇴","🇷🇺","😠","❎","👍","🔥",
-        "👏","😢","🥳","🤩","😏","😤","😡",
-        "🤔","🫡","🤫","🙏","💪","💔","✨",
-        "⚡","💥","🎉","🏆","📌","📎","🛡"
+      const EMOJI_CATEGORIES = [
+        {
+          id: "recent",
+          icon: "🕒",
+          title: "Недавние",
+          items: ["😂", "❤️", "🔥", "👍", "😭", "🥰", "😎", "🤔", "👀", "👏", "🙏", "🎉", "💔", "✨", "🤡", "🫡"],
+        },
+        {
+          id: "smileys",
+          icon: "😀",
+          title: "Эмоции",
+          items: [
+            "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂",
+            "🙂", "🙃", "🫠", "😉", "😊", "😇", "🥰", "😍",
+            "🤩", "😘", "😗", "☺️", "😚", "😙", "🥲", "😋",
+            "😛", "😜", "🤪", "😝", "🤑", "🤗", "🤭", "🫢",
+            "🫣", "🤫", "🤔", "🫡", "🤐", "🤨", "😐", "😑",
+            "😶", "🫥", "😶‍🌫️", "😏", "😒", "🙄", "😬", "😮‍💨",
+            "🤥", "🫨", "🙂‍↔️", "🙂‍↕️", "😌", "😔", "😪", "🤤",
+            "😴", "😷", "🤒", "🤕", "🤢", "🤮", "🤧", "🥵",
+            "🥶", "🥴", "😵", "😵‍💫", "🤯", "🤠", "🥳", "🥸",
+            "😎", "🤓", "🧐", "😕", "🫤", "😟", "🙁", "☹️",
+            "😮", "😯", "😲", "😳", "🥺", "🥹", "😦", "😧",
+            "😨", "😰", "😥", "😢", "😭", "😱", "😖", "😣",
+            "😞", "😓", "😩", "😫", "🥱", "😤", "😡", "😠",
+            "🤬", "😈", "👿", "💀", "☠️", "💩", "🤡", "👹",
+            "👺", "👻", "👽", "👾", "🤖", "😺", "😸", "😹",
+            "😻", "😼", "😽", "🙀", "😿", "😾"
+          ],
+        },
+        {
+          id: "people",
+          icon: "👋",
+          title: "Жесты и люди",
+          items: [
+            "👋", "🤚", "🖐️", "✋", "🖖", "🫱", "🫲", "🫳",
+            "🫴", "🫷", "🫸", "👌", "🤌", "🤏", "✌️", "🤞",
+            "🫰", "🤟", "🤘", "🤙", "👈", "👉", "👆", "🖕",
+            "👇", "☝️", "🫵", "👍", "👎", "✊", "👊", "🤛",
+            "🤜", "👏", "🙌", "🫶", "👐", "🤲", "🤝", "🙏",
+            "✍️", "💅", "🤳", "💪", "🦾", "🧠", "🫀", "🫁",
+            "👀", "👁️", "🫦", "💋", "👤", "👥", "🫂", "🗣️",
+            "🤷‍♂️", "🤷‍♀️", "🤦‍♂️", "🤦‍♀️", "🙅‍♂️", "🙆‍♀️", "💁‍♂️", "🙋‍♀️",
+            "🙇‍♂️", "🥷", "👮‍♂️", "🕵️‍♂️", "🧙‍♂️", "🧛‍♂️", "🧟‍♂️", "💃",
+            "🕺", "👑", "🎩", "🕶️", "👓", "💼", "🧤", "🧣"
+          ],
+        },
+        {
+          id: "hearts",
+          icon: "❤️",
+          title: "Любовь и эффекты",
+          items: [
+            "❤️", "🩷", "🧡", "💛", "💚", "💙", "🩵", "💜",
+            "🤎", "🖤", "🩶", "🤍", "💔", "❤️‍🔥", "❤️‍🩹", "❣️",
+            "💕", "💞", "💓", "💗", "💖", "💘", "💝", "💟",
+            "💋", "💌", "💐", "🌹", "🥀", "🌺", "🌸", "🌼",
+            "✨", "🌟", "💫", "⭐", "🔥", "💥", "⚡", "🌈",
+            "☀️", "🌙", "❄️", "💧", "🌊", "🎉", "🎊", "🎈",
+            "🎁", "🏆", "🥇", "🥈", "🥉", "🎖️", "👑", "💎"
+          ],
+        },
+        {
+          id: "animals",
+          icon: "🐶",
+          title: "Животные",
+          items: [
+            "🐶", "🐱", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼",
+            "🐻‍❄️", "🐨", "🐯", "🦁", "🐮", "🐷", "🐸", "🐵",
+            "🙈", "🙉", "🙊", "🐒", "🐔", "🐧", "🐦", "🐤",
+            "🐣", "🦆", "🦅", "🦉", "🦇", "🐺", "🐗", "🐴",
+            "🦄", "🐝", "🦋", "🐌", "🐞", "🦂", "🐢", "🐍",
+            "🦎", "🦖", "🐙", "🦑", "🦀", "🐡", "🐬", "🐳",
+            "🦈", "🐊", "🐘", "🦒", "🐪", "🦘", "🐕", "🐈",
+            "🐓", "🦢", "🕊️", "🐇", "🦝", "🦫", "🐾", "🌲"
+          ],
+        },
+        {
+          id: "food",
+          icon: "🍕",
+          title: "Еда и напитки",
+          items: [
+            "🍏", "🍎", "🍐", "🍊", "🍋", "🍋‍🟩", "🍌", "🍉",
+            "🍇", "🍓", "🫐", "🍈", "🍒", "🍑", "🥭", "🍍",
+            "🥥", "🥝", "🍅", "🥑", "🥦", "🌶️", "🌽", "🥕",
+            "🧄", "🧅", "🥔", "🥐", "🥯", "🍞", "🥖", "🧀",
+            "🥚", "🍳", "🥞", "🧇", "🥓", "🥩", "🍗", "🍖",
+            "🌭", "🍔", "🍟", "🍕", "🌮", "🌯", "🥙", "🍣",
+            "🍱", "🥟", "🍤", "🍜", "🍝", "🍲", "🥗", "🍿",
+            "🍦", "🍩", "🍪", "🎂", "🍰", "🧁", "🍫", "🍬",
+            "☕", "🍵", "🧃", "🥤", "🧋", "🍺", "🍻", "🥂",
+            "🍷", "🥃", "🍸", "🍹", "🍾", "🧊", "🍽️", "🥄"
+          ],
+        },
+        {
+          id: "activity",
+          icon: "⚽",
+          title: "Спорт и авто",
+          items: [
+            "⚽", "🏀", "🏈", "⚾", "🎾", "🏐", "🏉", "🎱",
+            "🏓", "🏸", "🏒", "🥊", "🥋", "⛳", "🎯", "🎳",
+            "🎮", "🕹️", "🎲", "♟️", "🎭", "🎨", "🎬", "🎤",
+            "🎧", "🎼", "🎹", "🥁", "🎷", "🎸", "🎺", "🎻",
+            "🚗", "🚕", "🚙", "🚌", "🏎️", "🚓", "🚑", "🚒",
+            "🚐", "🚚", "🚜", "🏍️", "🛵", "🚲", "✈️", "🛫",
+            "🚀", "🛸", "🚁", "⛵", "🚤", "🛳️", "🚂", "🧭"
+          ],
+        },
+        {
+          id: "objects",
+          icon: "💎",
+          title: "Предметы и знаки",
+          items: [
+            "📱", "💻", "⌨️", "🖥️", "🖨️", "📷", "📹", "🎥",
+            "📞", "☎️", "📺", "📻", "⏰", "⏱️", "🔋", "🔌",
+            "💡", "🔦", "🕯️", "💸", "💵", "💴", "💶", "💷",
+            "🪙", "💰", "💳", "💎", "⚖️", "🔧", "🔨", "🛠️",
+            "⚙️", "⛓️", "🔫", "💣", "🧨", "🔪", "⚔️", "🛡️",
+            "🔒", "🔓", "🔑", "🗝️", "📌", "📍", "📎", "✂️",
+            "📝", "✏️", "📖", "📚", "📰", "📊", "📈", "📉",
+            "💬", "💭", "🗯️", "🔔", "🔕", "📢", "📣", "🔍",
+            "✅", "❌", "❎", "➕", "➖", "⚠️", "❗️", "❓",
+            "‼️", "⁉️", "💯", "🔴", "🟠", "🟡", "🟢", "🔵",
+            "🟣", "⚫", "⚪", "⬆️", "⬇️", "⬅️", "➡️", "🔄",
+            "0️⃣", "1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣",
+            "8️⃣", "9️⃣", "🔟", "#️⃣", "*️⃣", "♻️", "♾️", "🆗"
+          ],
+        },
+        {
+          id: "flags",
+          icon: "🇷🇺",
+          title: "Флаги",
+          items: [
+            "🇷🇺", "🇺🇦", "🇧🇾", "🇰🇿", "🇺🇿", "🇦🇲", "🇬🇪", "🇦🇿",
+            "🇺🇸", "🇬🇧", "🇨🇦", "🇩🇪", "🇫🇷", "🇮🇹", "🇪🇸", "🇵🇹",
+            "🇵🇱", "🇳🇱", "🇧🇪", "🇨🇭", "🇦🇹", "🇸🇪", "🇳🇴", "🇫🇮",
+            "🇩🇰", "🇬🇷", "🇹🇷", "🇦🇪", "🇮🇱", "🇨🇳", "🇯🇵", "🇰🇷",
+            "🇮🇳", "🇹🇭", "🇻🇳", "🇮🇩", "🇸🇬", "🇦🇺", "🇳🇿", "🇧🇷",
+            "🇦🇷", "🇲🇽", "🇨🇴", "🇨🇱", "🇵🇪", "🇪🇬", "🇿🇦", "🏴󠁧󠁢󠁥󠁮󠁧󠁿",
+            "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "🏴󠁧󠁢󠁷󠁬󠁳󠁿", "🏳️‍🌈", "🏳️‍⚧️", "🏴‍☠️", "🏁", "🚩", "🏳️"
+          ],
+        },
       ];
 
-      const APPLE_EMOJI_CDN = "https://cdn.jsdelivr.net/npm/emoji-datasource-apple@15.0.1/img/apple/64/";
-      function emojiToAppleUrls(emoji) {
+      function getRecentEmojisList() {
+        try {
+          const raw = localStorage.getItem("tgmgr_recent_emojis");
+          if (raw) {
+            const arr = JSON.parse(raw);
+            if (Array.isArray(arr) && arr.length) return arr.slice(0, 32);
+          }
+        } catch (_) {}
+        return EMOJI_CATEGORIES[0].items.slice();
+      }
+
+      function pushRecentEmoji(em) {
+        if (!em) return;
+        const cur = getRecentEmojisList().filter((x) => x !== em);
+        cur.unshift(em);
+        try { localStorage.setItem("tgmgr_recent_emojis", JSON.stringify(cur.slice(0, 32))); } catch (_) {}
+      }
+
+      const APPLE_EMOJI_CDN = "https://cdn.jsdelivr.net/npm/emoji-datasource-apple@15.1.2/img/apple/64/";
+      const TWEMOJI_SVG_CDN = "https://cdn.jsdelivr.net/npm/@twemoji/svg@latest/";
+      function emojiToCandidateUrls(emoji) {
         const cps = Array.from(String(emoji || "")).map((ch) => ch.codePointAt(0).toString(16));
         if (!cps.length) return [];
         const stripped = cps.filter((h) => h !== "fe0f" && h !== "fe0e").join("-");
         const full = cps.join("-");
         const list = [];
+        const add = (u) => { if (u && !list.includes(u)) list.push(u); };
         if (cps.includes("200d")) {
-          if (full) list.push(APPLE_EMOJI_CDN + full + ".png");
-          if (stripped && stripped !== full) list.push(APPLE_EMOJI_CDN + stripped + ".png");
+          if (full) add(APPLE_EMOJI_CDN + full + ".png");
+          if (stripped) add(APPLE_EMOJI_CDN + stripped + ".png");
+          if (full) add(TWEMOJI_SVG_CDN + full + ".svg");
+          if (stripped) add(TWEMOJI_SVG_CDN + stripped + ".svg");
         } else {
-          if (stripped) list.push(APPLE_EMOJI_CDN + stripped + ".png");
-          if (full && full !== stripped) list.push(APPLE_EMOJI_CDN + full + ".png");
+          if (stripped) add(APPLE_EMOJI_CDN + stripped + ".png");
+          if (full) add(APPLE_EMOJI_CDN + full + ".png");
+          if (stripped) add(TWEMOJI_SVG_CDN + stripped + ".svg");
+          if (full) add(TWEMOJI_SVG_CDN + full + ".svg");
         }
         return list;
       }
 
+      function makeNativeEmojiNode(emoji, extraCls) {
+        const sp = document.createElement("span");
+        sp.className = "tg-emoji-native" + (extraCls ? " " + extraCls : "");
+        sp.textContent = String(emoji || "");
+        return sp;
+      }
+
       function makeTgEmojiNode(emoji, extraCls) {
-        const urls = emojiToAppleUrls(emoji);
-        if (!urls.length) return document.createTextNode(emoji);
+        const urls = emojiToCandidateUrls(emoji);
+        if (!urls.length) return makeNativeEmojiNode(emoji, extraCls);
         const img = document.createElement("img");
         img.className = "tg-emoji" + (extraCls ? " " + extraCls : "");
         img.alt = emoji;
@@ -3819,7 +4164,7 @@
           if (idx < urls.length) {
             img.src = urls[idx];
           } else {
-            img.replaceWith(document.createTextNode(emoji));
+            img.replaceWith(makeNativeEmojiNode(emoji, extraCls));
           }
         };
         return img;
@@ -3827,9 +4172,23 @@
 
       const TG_EMOJI_RE = (() => {
         try {
-          return new RegExp("(?:\\p{Regional_Indicator}{2}|[\\u0023-\\u0039]\\ufe0f?\\u20e3|\\p{Extended_Pictographic}(?:\\uFE0F|\\uFE0E|\\u{1F3FB}-\\u{1F3FF})?(?:\\u200D\\p{Extended_Pictographic}(?:\\uFE0F|\\uFE0E|\\u{1F3FB}-\\u{1F3FF})?)*)", "gu");
+          const zwjUnit = "(?:\\p{Extended_Pictographic}|[\\u2640\\u2642\\u2695\\u2696\\u2708\\u2764])(?:\\uFE0F|\\uFE0E|\\u{1F3FB}-\\u{1F3FF})?";
+          return new RegExp(
+            "(?:" +
+              "\\u{1F3F4}[\\u{E0061}-\\u{E007A}]{2,}\\u{E007F}" +
+              "|\\p{Regional_Indicator}{2}" +
+              "|[#*0-9]\\uFE0F?\\u20E3" +
+              "|" + zwjUnit + "(?:\\u200D" + zwjUnit + ")*" +
+              "|(?:\\p{Emoji_Presentation}(?:\\uFE0F|\\uFE0E|\\u{1F3FB}-\\u{1F3FF})?)" +
+            ")",
+            "gu"
+          );
         } catch (_) {
-          return null;
+          try {
+            return new RegExp("(?:\\p{Regional_Indicator}{2}|[#*0-9]\\uFE0F?\\u20E3|\\p{Extended_Pictographic}(?:\\uFE0F|\\uFE0E|\\u{1F3FB}-\\u{1F3FF})?(?:\\u200D\\p{Extended_Pictographic}(?:\\uFE0F|\\uFE0E|\\u{1F3FB}-\\u{1F3FF})?)*)", "gu");
+          } catch (__){
+            return null;
+          }
         }
       })();
 
@@ -3924,6 +4283,8 @@
         globalTrollTimer: null,
         trollTargetDraft: null,
         filter: "all",
+        archivedCount: 0,
+        emojiCategory: "smileys",
         searchQuery: "",
         searchResults: [],
         searchTimer: null,
@@ -5274,7 +5635,7 @@
         if (!btn) return;
         const isList = state.mainTab === "home" && state.homeViewMode === "list";
         btn.classList.toggle("active", isList);
-        btn.textContent = isList ? "🃏 Карусель" : "☰ Все аккаунты";
+        btn.textContent = isList ? "Карусель" : "Все аккаунты";
       }
 
       function switchMainTab(tabId) {
@@ -7700,9 +8061,75 @@
         return btn;
       }
 
+      function updateArchiveTabVisibility() {
+        const btn = el("archiveTabBtn");
+        if (!btn) return;
+        const cnt = Math.max(0, Number(state.archivedCount || 0));
+        const show = cnt > 0 || state.filter === "archive";
+        btn.style.display = show ? "" : "none";
+        btn.textContent = cnt > 0 ? ("Архив (" + cnt + ")") : "Архив";
+      }
+
+      function setDialogsFilter(flt) {
+        const next = flt || "all";
+        if (next === state.filter) return;
+        state.filter = next;
+        const tabs = el("filterTabs");
+        if (tabs) {
+          tabs.querySelectorAll(".seg-btn").forEach((b) => {
+            b.classList.toggle("active", (b.dataset.filter || "all") === next);
+          });
+        }
+        state.dialogs = [];
+        loadDialogs();
+      }
+
+      function buildArchivePinnedRow(archCount) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "dialog-row archive-pinned-row";
+        const av = document.createElement("div");
+        av.className = "archive-avatar-box";
+        av.textContent = "📦";
+        const body = document.createElement("div");
+        body.className = "dialog-body";
+        const top = document.createElement("div");
+        top.className = "d-top";
+        const titleWrap = document.createElement("div");
+        titleWrap.className = "d-title";
+        const titleTxt = document.createElement("span");
+        titleTxt.className = "d-title-txt";
+        titleTxt.textContent = "Архив чатов";
+        titleWrap.appendChild(titleTxt);
+        const timeBox = document.createElement("div");
+        timeBox.className = "d-time";
+        timeBox.textContent = "Открыть ›";
+        top.appendChild(titleWrap);
+        top.appendChild(timeBox);
+
+        const bottom = document.createElement("div");
+        bottom.className = "d-bottom";
+        const preview = document.createElement("div");
+        preview.className = "d-preview";
+        preview.textContent = "Архивные диалоги, группы и каналы";
+        bottom.appendChild(preview);
+        const badge = document.createElement("span");
+        badge.className = "unread-badge muted";
+        badge.textContent = archCount > 99 ? "99+" : String(archCount);
+        bottom.appendChild(badge);
+
+        body.appendChild(top);
+        body.appendChild(bottom);
+        btn.appendChild(av);
+        btn.appendChild(body);
+        btn.addEventListener("click", () => setDialogsFilter("archive"));
+        return btn;
+      }
+
       function renderDialogs() {
         const container = el("dialogList");
         container.textContent = "";
+        updateArchiveTabVisibility();
         if (!state.activeAccountId) {
           const note = document.createElement("div");
           note.className = "status-note";
@@ -7741,6 +8168,23 @@
           jb.textContent = "➕ Открыть / Вступить: " + qRaw;
           jb.addEventListener("click", () => joinLinkAndOpen(qRaw));
           container.appendChild(jb);
+        }
+
+        if (state.filter === "archive" && !q) {
+          const backRow = document.createElement("button");
+          backRow.type = "button";
+          backRow.className = "archive-back-row";
+          const lblL = document.createElement("span");
+          lblL.textContent = "← Назад ко всем чатам";
+          const lblR = document.createElement("span");
+          lblR.style.color = "var(--accent)";
+          lblR.textContent = state.archivedCount > 0 ? ("📦 " + state.archivedCount) : "📦 Архив";
+          backRow.appendChild(lblL);
+          backRow.appendChild(lblR);
+          backRow.addEventListener("click", () => setDialogsFilter("all"));
+          container.appendChild(backRow);
+        } else if (state.filter === "all" && !q && state.archivedCount > 0) {
+          container.appendChild(buildArchivePinnedRow(state.archivedCount));
         }
 
         const filtered = state.dialogs.filter((d) => {
@@ -7787,7 +8231,8 @@
           state.meId = cached.me_id || null;
           state.dialogs = cached.dialogs.slice();
           if (fltSnap === "all") state.allDialogsCache = state.dialogs.slice();
-          el("archiveTabBtn").textContent = cached.archived_count > 0 ? "Архив (" + cached.archived_count + ")" : "Архив";
+          state.archivedCount = Math.max(0, Number(cached.archived_count || 0));
+          updateArchiveTabVisibility();
           renderDialogs();
         } else if (!state.dialogs.length) {
           container.textContent = "";
@@ -7822,7 +8267,8 @@
           state.meId = res.me_id || null;
           state.dialogs = res.dialogs || [];
           if (fltSnap === "all") state.allDialogsCache = state.dialogs.slice();
-          el("archiveTabBtn").textContent = res.archived_count > 0 ? "Архив (" + res.archived_count + ")" : "Архив";
+          state.archivedCount = Math.max(0, Number(res.archived_count || 0));
+          updateArchiveTabVisibility();
           const activeAcc = state.accounts.find((a) => a.account_id === accSnap);
           if (activeAcc && typeof res.unread_total === "number") {
             activeAcc.unread_total = res.unread_total;
@@ -8158,12 +8604,57 @@
           const bubble = document.createElement("div");
           bubble.className = "bubble";
           applyVipBorderClass(bubble, senderVip);
+          let lastTapTs = 0;
+          let singleTapTimer = null;
+          let lastReplyTriggerTs = 0;
+          const triggerQuickReplyFromBubble = () => {
+            const tNow = Date.now();
+            if (tNow - lastReplyTriggerTs < 280) return;
+            lastReplyTriggerTs = tNow;
+            if (singleTapTimer) {
+              clearTimeout(singleTapTimer);
+              singleTapTimer = null;
+            }
+            closeAllModals();
+            bubble.classList.remove("reply-tap-flash");
+            void bubble.offsetWidth;
+            bubble.classList.add("reply-tap-flash");
+            setTimeout(() => bubble.classList.remove("reply-tap-flash"), 300);
+            try {
+              if (tg && tg.HapticFeedback && typeof tg.HapticFeedback.impactOccurred === "function") {
+                tg.HapticFeedback.impactOccurred("light");
+              }
+            } catch (_) {}
+            setReply(m);
+          };
           bubble.addEventListener("click", (ev) => {
-            if (ev.target.closest("a, img, audio, video, .reply-quote, .react-chip")) return;
-            openMsgActionModal(m);
+            if (ev.target.closest("a, img:not(.tg-emoji), audio, video, .reply-quote, .react-chip, .msg-mention, .sender-name.clickable, .fwd-label.clickable")) return;
+            const now = Date.now();
+            if (ev.detail >= 2 || (now - lastTapTs) < 260) {
+              lastTapTs = 0;
+              triggerQuickReplyFromBubble();
+              return;
+            }
+            lastTapTs = now;
+            if (singleTapTimer) clearTimeout(singleTapTimer);
+            singleTapTimer = setTimeout(() => {
+              singleTapTimer = null;
+              openMsgActionModal(m);
+            }, 230);
+          });
+          bubble.addEventListener("dblclick", (ev) => {
+            if (ev.target.closest("a, img:not(.tg-emoji), audio, video, .reply-quote, .react-chip, .msg-mention, .sender-name.clickable, .fwd-label.clickable")) return;
+            ev.preventDefault();
+            try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (_) {}
+            lastTapTs = 0;
+            triggerQuickReplyFromBubble();
           });
           bubble.addEventListener("contextmenu", (ev) => {
             ev.preventDefault();
+            if (singleTapTimer) {
+              clearTimeout(singleTapTimer);
+              singleTapTimer = null;
+            }
             openMsgActionModal(m);
           });
 
@@ -8511,6 +9002,53 @@
         }
       }
 
+      function formatIslandTrollLine(j) {
+        if (!j) return "";
+        const who = j.target_name || (j.target_user_id ? ("ID " + j.target_user_id) : "Цель");
+        if (j.status === "running") {
+          const rem = getTrollRemainingSec(j);
+          const cntPart = j.waiting_for_message ? "ждём" : ("отпр " + (j.sent_count || 0));
+          return who + " · " + cntPart + " · " + formatDurationMMSS(rem);
+        }
+        return "Готов: " + who;
+      }
+
+      function syncDynamicIslandTroll(jobs) {
+        const pill = el("dynamicIslandPill");
+        const trollRow = el("islandTrollRow");
+        const idleRow = el("islandIdleRow");
+        const txt = el("islandTrollText");
+        if (!pill || !trollRow || !idleRow) return;
+        const list = Array.isArray(jobs) ? jobs : [];
+        if (!list.length) {
+          pill.classList.remove("is-trolling", "is-troll-armed");
+          trollRow.style.display = "none";
+          idleRow.style.display = "flex";
+          return;
+        }
+        const primary = list[0];
+        pill.classList.toggle("is-trolling", primary.status === "running");
+        pill.classList.toggle("is-troll-armed", primary.status === "armed");
+        idleRow.style.display = "none";
+        trollRow.style.display = "flex";
+        if (txt) txt.textContent = formatIslandTrollLine(primary);
+      }
+
+      async function openTrollJobChat(j) {
+        if (!j) return;
+        if (j.account_id && state.activeAccountId !== j.account_id) {
+          await selectAccount(j.account_id);
+        }
+        switchMainTab("chats");
+        const cachedObj = state.dialogsCache.get(j.account_id + ":all");
+        const cachedList = (cachedObj && Array.isArray(cachedObj.dialogs) ? cachedObj.dialogs : null) || state.dialogs || [];
+        const foundPeer = cachedList.find((d) => Number(d.peer_id) === Number(j.peer_id));
+        if (foundPeer) openChat(foundPeer, false);
+        else if (j.peer_id) {
+          openChat({ peer_id: Number(j.peer_id), title: j.target_name || ("Чат " + j.peer_id), type: "chat" }, false);
+        }
+      }
+
       function ensureGlobalTrollTimer() {
         const hasRunning =
           state.activeTrollJobs.some((j) => j.status === "running") ||
@@ -8526,6 +9064,13 @@
           tickCount += 1;
           const bar = el("globalTrollBar");
           let hitZero = false;
+          const runningJobs = (state.activeTrollJobs || []).filter((j) => j && j.enabled && (j.status === "armed" || j.status === "running"));
+          if (runningJobs.length) {
+            const p0 = runningJobs[0];
+            const iTxt = el("islandTrollText");
+            if (iTxt) iTxt.textContent = formatIslandTrollLine(p0);
+            if (p0.status === "running" && getTrollRemainingSec(p0) <= 0) hitZero = true;
+          }
           if (bar) {
             bar.querySelectorAll("[data-troll-key]").forEach((node) => {
               const key = node.dataset.trollKey;
@@ -8561,11 +9106,12 @@
 
       function renderGlobalTrollBar() {
         const bar = el("globalTrollBar");
-        if (!bar) return;
         const jobs = (state.activeTrollJobs || []).filter(
           (j) => j && j.enabled && (j.status === "armed" || j.status === "running")
         );
-        if (!jobs.length) {
+        syncDynamicIslandTroll(jobs);
+        if (!bar) return;
+        if (jobs.length <= 1) {
           bar.style.display = "none";
           bar.textContent = "";
           ensureGlobalTrollTimer();
@@ -8573,22 +9119,14 @@
         }
         bar.textContent = "";
         bar.style.display = "flex";
-        for (const j of jobs) {
+        for (const j of jobs.slice(1)) {
           const pill = document.createElement("div");
           pill.className = "global-troll-pill" + (j.status === "armed" ? " is-armed" : "");
 
           const left = document.createElement("div");
           left.className = "global-troll-left";
           left.title = "Перейти в чат с активным троллингом";
-          left.addEventListener("click", async () => {
-            if (j.account_id && state.activeAccountId !== j.account_id) {
-              await selectAccount(j.account_id);
-            }
-            switchMainTab("chats");
-            const cachedList = state.dialogsCache.get(j.account_id) || state.dialogs || [];
-            const foundPeer = cachedList.find((d) => Number(d.peer_id) === Number(j.peer_id));
-            if (foundPeer) openChat(foundPeer, false);
-          });
+          left.addEventListener("click", () => openTrollJobChat(j));
 
           const dot = document.createElement("span");
           dot.className = "global-troll-dot";
@@ -9418,6 +9956,12 @@
             el("chatEmpty").style.display = "flex";
             el("app").classList.remove("chat-open");
           }
+          if (action === "archive" || action === "unarchive" || action === "leave") {
+            const pfx = String(state.activeAccountId || "") + ":";
+            for (const k of Array.from(state.dialogsCache.keys())) {
+              if (k.startsWith(pfx)) state.dialogsCache.delete(k);
+            }
+          }
           await loadDialogs(true);
         } catch (err) {
           showToast(err.message);
@@ -9677,21 +10221,49 @@
       }
 
       function initEmojiGrid() {
+        const bar = el("emojiCatBar");
         const grid = el("emojiGrid");
+        if (!grid) return;
+        if (bar) {
+          bar.textContent = "";
+          for (const cat of EMOJI_CATEGORIES) {
+            const cBtn = document.createElement("button");
+            cBtn.type = "button";
+            cBtn.className = "emoji-cat-btn" + (state.emojiCategory === cat.id ? " active" : "");
+            cBtn.title = cat.title;
+            const ic = document.createElement("span");
+            ic.textContent = cat.icon;
+            const lb = document.createElement("span");
+            lb.textContent = cat.title;
+            cBtn.appendChild(ic);
+            cBtn.appendChild(lb);
+            cBtn.addEventListener("click", () => {
+              state.emojiCategory = cat.id;
+              initEmojiGrid();
+              grid.scrollTop = 0;
+            });
+            bar.appendChild(cBtn);
+          }
+        }
         grid.textContent = "";
-        for (const em of EMOJIS) {
+        const activeCat = EMOJI_CATEGORIES.find((c) => c.id === state.emojiCategory) || EMOJI_CATEGORIES[1];
+        const items = activeCat.id === "recent" ? getRecentEmojisList() : activeCat.items;
+        for (const em of items) {
           const b = document.createElement("button");
           b.type = "button";
           b.className = "emoji-cell";
           b.title = em;
           b.appendChild(makeTgEmojiNode(em));
           b.addEventListener("click", () => {
+            pushRecentEmoji(em);
             const inp = el("msgInput");
-            const s = inp.selectionStart || inp.value.length;
-            const e = inp.selectionEnd || inp.value.length;
+            const s = inp.selectionStart != null ? inp.selectionStart : inp.value.length;
+            const e = inp.selectionEnd != null ? inp.selectionEnd : inp.value.length;
             inp.value = inp.value.slice(0, s) + em + inp.value.slice(e);
             inp.focus();
             inp.setSelectionRange(s + em.length, s + em.length);
+            inp.style.height = "auto";
+            inp.style.height = Math.min(120, inp.scrollHeight) + "px";
           });
           grid.appendChild(b);
         }
@@ -9936,6 +10508,17 @@
         state.activePeerInfo = null;
         state.dialogs = [];
         state.allDialogsCache = [];
+        state.archivedCount = 0;
+        if (state.filter === "archive") {
+          state.filter = "all";
+          const tabs = el("filterTabs");
+          if (tabs) {
+            tabs.querySelectorAll(".seg-btn").forEach((b) => {
+              b.classList.toggle("active", (b.dataset.filter || "all") === "all");
+            });
+          }
+        }
+        updateArchiveTabVisibility();
         state.messages = [];
         state.searchResults = [];
         state.accountSub = "hub";
@@ -14623,6 +15206,37 @@
         updateBackButton();
         refreshAccountsList({ skipDialogs: true });
       });
+      if (el("islandTrollInfoBtn")) {
+        el("islandTrollInfoBtn").addEventListener("click", () => {
+          const primary = (state.activeTrollJobs || []).find((j) => j && j.enabled && (j.status === "armed" || j.status === "running"));
+          if (!primary) return;
+          if (state.mainTab === "chats" && state.activeAccountId === primary.account_id && Number(state.activePeerId) === Number(primary.peer_id)) {
+            openTrollModal();
+          } else {
+            openTrollJobChat(primary);
+          }
+        });
+      }
+      if (el("islandTrollConfigBtn")) {
+        el("islandTrollConfigBtn").addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          const primary = (state.activeTrollJobs || []).find((j) => j && j.enabled && (j.status === "armed" || j.status === "running"));
+          if (!primary) return;
+          if (state.mainTab !== "chats" || state.activeAccountId !== primary.account_id || Number(state.activePeerId) !== Number(primary.peer_id)) {
+            await openTrollJobChat(primary);
+            setTimeout(() => { if (state.activePeerId) openTrollModal(); }, 220);
+          } else {
+            openTrollModal();
+          }
+        });
+      }
+      if (el("islandTrollStopBtn")) {
+        el("islandTrollStopBtn").addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const primary = (state.activeTrollJobs || []).find((j) => j && j.enabled && (j.status === "armed" || j.status === "running"));
+          if (primary) stopTrollJobGlobal(primary.account_id, primary.peer_id, el("islandTrollStopBtn"));
+        });
+      }
       el("refreshAccsBtn").addEventListener("click", () => refreshAccountsList({ skipDialogs: true }));
 
       ["closeAccModalBtn", "closeAccDetailsBtn", "closeFragmentModalBtn", "closeInfoModalBtn", "closeMsgActionBtn", "closeForwardBtn", "closeConfirmBtn", "confirmCancelBtn", "closeReauthModalBtn", "closeLoginCodeModalBtn", "closeAttachChoiceBtn", "closeTrollModalBtn", "lightbox"].forEach((id) => {
@@ -14772,7 +15386,7 @@
         if (!b) return;
         const tab = b.dataset.ptab;
         el("pickerPanel").querySelectorAll(".seg-btn").forEach((x) => x.classList.toggle("active", x === b));
-        el("pickerEmojiBody").style.display = tab === "emoji" ? "block" : "none";
+        el("pickerEmojiBody").style.display = tab === "emoji" ? "flex" : "none";
         el("pickerTplBody").style.display = tab === "tpl" ? "block" : "none";
         if (tab === "tpl") loadTemplates();
       });

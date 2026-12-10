@@ -1125,14 +1125,21 @@ class WebAppClientPool:
         except Exception as exc:
             logger.debug("Client disconnect err on pool eviction: %s", exc)
 
-    def _serialize_dialog_item(self, d: Any, me_id: Optional[int]) -> dict[str, Any]:
+    def _serialize_dialog_item(
+        self, d: Any, me_id: Optional[int], force_archived: Optional[bool] = None
+    ) -> dict[str, Any]:
         entity = d.entity
         peer_id = int(d.id)
         ptype = _classify_peer_type(entity)
         title = d.name or _entity_display_name(entity)
         username = getattr(entity, "username", None)
         unread = int(d.unread_count or 0)
-        is_archived = bool(getattr(d, "archived", False))
+        dlg_folder = int(getattr(getattr(d, "dialog", None), "folder_id", 0) or 0)
+        is_archived = (
+            bool(force_archived)
+            if force_archived is not None
+            else bool(getattr(d, "archived", False) or dlg_folder == 1)
+        )
         last_msg = d.message
         preview = ""
         msg_date = 0
@@ -1446,35 +1453,65 @@ class WebAppClientPool:
         except asyncio.CancelledError:
             return
 
+    async def fetch_dialogs_with_archive(
+        self, client: TelegramClient, limit: int = 60, timeout: float = 20.0
+    ) -> list[tuple[Any, bool]]:
+        main_coro = asyncio.wait_for(client.get_dialogs(limit=limit, folder=0), timeout=timeout)
+        arch_coro = asyncio.wait_for(
+            client.get_dialogs(limit=min(limit, 60), folder=1), timeout=min(timeout, 15.0)
+        )
+        main_res, arch_res = await asyncio.gather(main_coro, arch_coro, return_exceptions=True)
+        if isinstance(main_res, BaseException):
+            raise main_res
+        seen: set[int] = set()
+        merged: list[tuple[Any, bool]] = []
+        for d in main_res:
+            pid = int(d.id)
+            seen.add(pid)
+            dlg_folder = int(getattr(getattr(d, "dialog", None), "folder_id", 0) or 0)
+            is_arch = bool(getattr(d, "archived", False) or dlg_folder == 1)
+            merged.append((d, is_arch))
+        if not isinstance(arch_res, BaseException):
+            for d in arch_res:
+                pid = int(d.id)
+                if pid in seen:
+                    continue
+                seen.add(pid)
+                merged.append((d, True))
+        return merged
+
     async def prewarm(self, user_id: int, account_id: str) -> None:
         try:
             entry = await self.get_entry(user_id, account_id)
             if not entry.dialogs_warmed:
                 async with entry.dialogs_lock:
                     if not entry.dialogs_warmed:
-                        dialogs = await asyncio.wait_for(
-                            entry.client.get_dialogs(limit=60), timeout=15
+                        dialogs = await self.fetch_dialogs_with_archive(
+                            entry.client, limit=60, timeout=15.0
                         )
                         entry.dialogs_warmed = True
                         base_items: list[dict[str, Any]] = []
                         top_peer_ids: list[int] = []
                         unread_total = 0
                         archived_count = 0
-                        for d in dialogs:
+                        for d, is_arch in dialogs:
                             pid = int(d.id)
                             if d.entity is not None:
                                 entry.entities[pid] = d.entity
                             ro = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
                             if ro:
                                 entry.read_outbox_cache[pid] = ro
-                            is_arch = bool(getattr(d, "archived", False))
                             if is_arch:
                                 archived_count += 1
                             else:
                                 unread_total += int(d.unread_count or 0)
                                 if len(top_peer_ids) < 5:
                                     top_peer_ids.append(pid)
-                            base_items.append(self._serialize_dialog_item(d, entry.me_id))
+                            base_items.append(
+                                self._serialize_dialog_item(
+                                    d, entry.me_id, force_archived=is_arch
+                                )
+                            )
                         entry.unread_total = unread_total
                         entry.dialogs_cache = (
                             time.monotonic(),
@@ -2775,29 +2812,32 @@ class WebAppServer:
                         entry.unread_total = cached_dlg2[2]
                         archived_count = cached_dlg2[3]
                     else:
-                        dialogs = await asyncio.wait_for(
-                            entry.client.get_dialogs(limit=max(limit, 60)), timeout=20
+                        dialogs = await self.pool.fetch_dialogs_with_archive(
+                            entry.client, limit=max(limit, 60), timeout=20.0
                         )
                         entry.dialogs_warmed = True
                         base_items = []
                         top_peer_ids: list[int] = []
                         unread_total = 0
                         archived_count = 0
-                        for d in dialogs:
+                        for d, is_arch in dialogs:
                             pid = int(d.id)
                             if d.entity is not None:
                                 entry.entities[pid] = d.entity
                             ro = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
                             if ro:
                                 entry.read_outbox_cache[pid] = ro
-                            is_arch = bool(getattr(d, "archived", False))
                             if is_arch:
                                 archived_count += 1
                             else:
                                 unread_total += int(d.unread_count or 0)
                                 if len(top_peer_ids) < 5:
                                     top_peer_ids.append(pid)
-                            base_items.append(self.pool._serialize_dialog_item(d, entry.me_id))
+                            base_items.append(
+                                self.pool._serialize_dialog_item(
+                                    d, entry.me_id, force_archived=is_arch
+                                )
+                            )
                         entry.unread_total = unread_total
                         entry.dialogs_cache = (
                             time.monotonic(),
@@ -5545,26 +5585,29 @@ class WebAppServer:
 
         try:
             async with entry.dialogs_lock:
-                dialogs = await asyncio.wait_for(
-                    entry.client.get_dialogs(limit=60), timeout=15
+                dialogs = await self.pool.fetch_dialogs_with_archive(
+                    entry.client, limit=60, timeout=15.0
                 )
                 entry.dialogs_warmed = True
                 base_items: list[dict[str, Any]] = []
                 unread_total = 0
                 archived_count = 0
-                for d in dialogs:
+                for d, is_arch in dialogs:
                     pid = int(d.id)
                     if d.entity is not None:
                         entry.entities[pid] = d.entity
                     ro = int(getattr(d.dialog, "read_outbox_max_id", 0) or 0)
                     if ro:
                         entry.read_outbox_cache[pid] = ro
-                    is_arch = bool(getattr(d, "archived", False))
                     if is_arch:
                         archived_count += 1
                     else:
                         unread_total += int(d.unread_count or 0)
-                    base_items.append(self.pool._serialize_dialog_item(d, entry.me_id))
+                    base_items.append(
+                        self.pool._serialize_dialog_item(
+                            d, entry.me_id, force_archived=is_arch
+                        )
+                    )
                 entry.unread_total = unread_total
                 entry.dialogs_cache = (
                     time.monotonic(),
