@@ -801,6 +801,7 @@ class LocalStorage:
                 "templates_raw": "",
                 "delay_sec": 5.0,
                 "mode": "sequential",
+                "mention_user": False,
             },
         }
 

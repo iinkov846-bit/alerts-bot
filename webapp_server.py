@@ -8523,6 +8523,8 @@ class WebAppServer:
                 tc_upd["delay_sec"] = max(1.0, min(3600.0, dval))
             if "mode" in raw_tc and raw_tc["mode"] in ("sequential", "random"):
                 tc_upd["mode"] = raw_tc["mode"]
+            if "mention_user" in raw_tc:
+                tc_upd["mention_user"] = bool(raw_tc.get("mention_user"))
             updates["troll_config"] = tc_upd
 
         self.storage.update_user_settings(uid, updates)
@@ -8618,17 +8620,33 @@ class WebAppServer:
             s = raw_line.strip()
             if not s:
                 continue
-            s = re.sub(r"^[-—•*]\s*", "", s).strip()
+            s = re.sub(r"^[-—–•*·]+\s*", "", s).strip()
             if len(s) >= 2 and (
                 (s[0] == '"' and s[-1] == '"')
                 or (s[0] == "'" and s[-1] == "'")
                 or (s[0] == "«" and s[-1] == "»")
+                or (s[0] == "“" and s[-1] == "”")
+                or (s[0] == "„" and s[-1] == "“")
             ):
                 s = s[1:-1]
             s = s.replace('\\"', '"').strip()
             if s:
                 out.append(s[:4000])
         return out
+
+    @staticmethod
+    def _format_troll_mention_prefix(entity: Any) -> str:
+        if entity is None:
+            return ""
+        username = str(getattr(entity, "username", None) or "").strip().lstrip("@")
+        if username:
+            return f"@{username}"
+        first_name = str(getattr(entity, "first_name", None) or "").strip()
+        last_name = str(getattr(entity, "last_name", None) or "").strip()
+        parts = [p for p in (first_name, last_name) if p]
+        if parts:
+            return " ".join(parts)
+        return ""
 
     @staticmethod
     def _serialize_troll_job(
@@ -8648,6 +8666,7 @@ class WebAppServer:
                 "latest_target_msg_id": None,
                 "delay_sec": 5.0,
                 "mode": "sequential",
+                "mention_user": False,
                 "templates_count": 0,
                 "sent_count": 0,
                 "started_at": None,
@@ -8674,6 +8693,7 @@ class WebAppServer:
             "latest_target_msg_id": job.get("latest_target_msg_id"),
             "delay_sec": float(job.get("delay_sec") or 5.0),
             "mode": str(job.get("mode") or "sequential"),
+            "mention_user": bool(job.get("mention_user")),
             "templates_count": len(job.get("templates") or []),
             "sent_count": int(job.get("sent_count") or 0),
             "started_at": job.get("started_at"),
@@ -9114,6 +9134,8 @@ class WebAppServer:
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
+                if target_ent is None:
+                    target_ent = entry.entities.get(target_uid)
                 if found_msg_id:
                     job["latest_target_msg_id"] = int(found_msg_id)
                     job["_no_msg_warned"] = False
@@ -9147,11 +9169,18 @@ class WebAppServer:
                     job["next_index"] = (idx + 1) % len(templates)
                 job["last_text"] = tpl_text
 
+                send_text = tpl_text
+                if job.get("mention_user"):
+                    mention_ent = target_ent if target_ent is not None else entry.entities.get(target_uid)
+                    prefix = self._format_troll_mention_prefix(mention_ent)
+                    if prefix:
+                        send_text = f"{prefix} {tpl_text}"[:4096]
+
                 try:
                     sent = await asyncio.wait_for(
                         entry.client.send_message(
                             chat_entity,
-                            tpl_text,
+                            send_text,
                             reply_to=int(reply_target_id),
                         ),
                         timeout=15.0,
@@ -9365,17 +9394,18 @@ class WebAppServer:
         except (TypeError, ValueError):
             delay_sec = 5.0
         mode = "random" if str(body.get("mode") or "") == "random" else "sequential"
+        mention_user = bool(body.get("mention_user", False))
         enabled = bool(body.get("enabled", False))
 
+        troll_cfg = {
+            "templates_raw": templates_raw,
+            "delay_sec": delay_sec,
+            "mode": mode,
+            "mention_user": mention_user,
+        }
         self.storage.update_user_settings(
             uid,
-            {
-                "troll_config": {
-                    "templates_raw": templates_raw,
-                    "delay_sec": delay_sec,
-                    "mode": mode,
-                }
-            },
+            {"troll_config": troll_cfg},
         )
 
         templates = self._parse_troll_templates(templates_raw)
@@ -9391,7 +9421,7 @@ class WebAppServer:
                     "ok": True,
                     "troll": self._serialize_troll_job(old, acc_id=acc_id, peer_id=peer_id),
                     "active_troll_jobs": self._list_active_troll_jobs(uid),
-                    "troll_config": {"templates_raw": templates_raw, "delay_sec": delay_sec, "mode": mode},
+                    "troll_config": troll_cfg,
                 }
             )
 
@@ -9459,6 +9489,7 @@ class WebAppServer:
             existing["templates"] = templates
             existing["delay_sec"] = delay_sec
             existing["mode"] = mode
+            existing["mention_user"] = mention_user
             existing["target_raw"] = clean_target_str
             if target_name:
                 existing["target_name"] = target_name
@@ -9472,7 +9503,7 @@ class WebAppServer:
                     "ok": True,
                     "troll": self._serialize_troll_job(existing, acc_id=acc_id, peer_id=peer_id),
                     "active_troll_jobs": self._list_active_troll_jobs(uid),
-                    "troll_config": {"templates_raw": templates_raw, "delay_sec": delay_sec, "mode": mode},
+                    "troll_config": troll_cfg,
                 }
             )
 
@@ -9494,6 +9525,7 @@ class WebAppServer:
             "latest_target_msg_id": anchor_msg_id,
             "delay_sec": delay_sec,
             "mode": mode,
+            "mention_user": mention_user,
             "templates": templates,
             "sent_count": 0,
             "next_index": 0,
@@ -9514,7 +9546,7 @@ class WebAppServer:
                 "ok": True,
                 "troll": self._serialize_troll_job(job, acc_id=acc_id, peer_id=peer_id),
                 "active_troll_jobs": self._list_active_troll_jobs(uid),
-                "troll_config": {"templates_raw": templates_raw, "delay_sec": delay_sec, "mode": mode},
+                "troll_config": troll_cfg,
             }
         )
 
