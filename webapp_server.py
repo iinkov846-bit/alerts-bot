@@ -209,7 +209,7 @@ WEBAPP_HTML_CANDIDATES = (
     WEBAPP_HTML_PATH,
     _BASE_DIR / "webapp" / "index.html",
 )
-DEFAULT_WEBAPP_URL = "https://alerts-bot-production-5778eb83.up.railway.app"
+DEFAULT_WEBAPP_URL = "https://alerts-bot-production-50dead39.up.railway.app"
 _TOKEN_TTL_SECONDS = 12 * 3600
 _INIT_DATA_TTL_SECONDS = 24 * 3600
 _CLIENT_IDLE_TTL_SECONDS = 600
