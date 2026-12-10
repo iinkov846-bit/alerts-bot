@@ -794,6 +794,13 @@ class LocalStorage:
                 "clear_contacts": False,
                 "hide_privacy": False,
                 "set_2fa_password": "",
+                "bind_login_email": False,
+                "bind_recovery_email": False,
+            },
+            "troll_config": {
+                "templates_raw": "",
+                "delay_sec": 5.0,
+                "mode": "sequential",
             },
         }
 
@@ -852,6 +859,10 @@ class LocalStorage:
             auto = dict(defaults["auto_setup"])
             auto.update(loaded["auto_setup"])
             merged["auto_setup"] = auto
+        if isinstance(loaded.get("troll_config"), dict):
+            tc = dict(defaults["troll_config"])
+            tc.update(loaded["troll_config"])
+            merged["troll_config"] = tc
         return merged
 
     def update_user_settings(
@@ -863,6 +874,10 @@ class LocalStorage:
                 auto = dict(current.get("auto_setup") or {})
                 auto.update(v)
                 current["auto_setup"] = auto
+            elif k == "troll_config" and isinstance(v, dict):
+                tc = dict(current.get("troll_config") or {})
+                tc.update(v)
+                current["troll_config"] = tc
             else:
                 current[k] = v
         path = self.get_user_settings_path(user_id)

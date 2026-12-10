@@ -961,6 +961,7 @@ class WebAppClientPool:
         self._owner_username: Optional[str] = None
         self._queen_username: Optional[str] = None
         self._reaper_task: Optional[asyncio.Task[None]] = None
+        self._on_incoming_msg_cb: Any = None
 
     def get_proxy_error(
         self, user_id: int, account_id: str, proxy_uri: Optional[str] = None
@@ -1701,6 +1702,13 @@ class WebAppClientPool:
                         "message": serialized,
                     }
                 )
+                if self._on_incoming_msg_cb is not None:
+                    try:
+                        res_cb = self._on_incoming_msg_cb(uid, acc_id, chat_id, msg)
+                        if inspect.isawaitable(res_cb):
+                            asyncio.create_task(res_cb)
+                    except Exception:
+                        pass
             except Exception as exc:
                 logger.debug("WS NewMessage broadcast err (%s/%s): %s", uid, acc_id, exc)
 
@@ -1837,6 +1845,8 @@ class WebAppServer:
         self._announcement_seen_uids: set[int] = set()
         self._clear_jobs: dict[str, dict[str, Any]] = {}
         self._export_jobs: dict[str, dict[str, Any]] = {}
+        self._troll_jobs: dict[tuple[int, str, int], dict[str, Any]] = {}
+        self.pool._on_incoming_msg_cb = self._on_troll_incoming_msg
         self._flows_root = Path(tempfile.gettempdir()) / "tg_mgr_webapp_flows"
         self._flows_root.mkdir(parents=True, exist_ok=True)
         (self._flows_root / "exports").mkdir(parents=True, exist_ok=True)
@@ -1954,6 +1964,9 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/reauthorize", self.handle_account_reauthorize)
         app.router.add_post("/api/accounts/{account_id}/reauthorize/confirm", self.handle_account_reauthorize_confirm)
         app.router.add_post("/api/accounts/{account_id}/reauthorize/cancel", self.handle_account_reauthorize_cancel)
+        app.router.add_post("/api/accounts/{account_id}/autosetup", self.handle_account_autosetup)
+        app.router.add_get("/api/accounts/{account_id}/troll", self.handle_troll_get)
+        app.router.add_post("/api/accounts/{account_id}/troll", self.handle_troll_post)
         app.router.add_post("/api/accounts/{account_id}/check", self.handle_account_check)
         app.router.add_get("/api/accounts/{account_id}/ids", self.handle_view_ids)
         app.router.add_post("/api/accounts/{account_id}/warmup", self.handle_warmup)
@@ -2098,6 +2111,14 @@ class WebAppServer:
         )
 
     async def stop(self) -> None:
+        for tkey in list(self._troll_jobs.keys()):
+            job = self._troll_jobs.pop(tkey, None)
+            if job:
+                job["enabled"] = False
+                job["status"] = "stopped"
+                task = job.get("task")
+                if task is not None and not task.done():
+                    task.cancel()
         for fid in list(self._auth_flows.keys()):
             self._discard_flow(fid)
         await self.pool.stop()
@@ -2478,6 +2499,9 @@ class WebAppServer:
                     "tag_deleted": tag_deleted,
                     "note": str(a.get("note") or ""),
                     "login_email": str(a.get("login_email") or ""),
+                    "recovery_email": str(a.get("recovery_email") or a.get("email") or ""),
+                    "has_2fa": bool(a.get("has_2fa")) or bool(self._extract_saved_2fa(a)),
+                    "has_saved_password": bool(self._extract_saved_2fa(a)),
                     "is_premium": bool(a.get("is_premium", False)),
                     "premium_until": a.get("premium_until") or None,
                     "premium_status_text": str(a.get("premium_status_text") or ""),
@@ -2609,6 +2633,7 @@ class WebAppServer:
         if warm_target:
             asyncio.create_task(self.pool.prewarm(uid, warm_target["account_id"]))
 
+        user_settings = self.storage.get_user_settings(uid)
         return web.json_response(
             {
                 "ok": True,
@@ -2634,6 +2659,10 @@ class WebAppServer:
                 "accounts": accounts,
                 "tag_presets": self._load_miniapp_tag_presets(uid),
                 "ui_colors": self._load_ui_colors(),
+                "settings": {
+                    "auto_setup": dict(user_settings.get("auto_setup") or {}),
+                    "troll_config": dict(user_settings.get("troll_config") or {}),
+                },
             },
             headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
@@ -3306,6 +3335,7 @@ class WebAppServer:
             return self._rpc_error_response(exc, uid, acc_id)
 
         self.pool.upsert_live_message(entry, peer_id_val, sent, update_dialog=True)
+        troll_res = await self._maybe_trigger_troll_on_send(uid, str(acc_id), peer_id_val, reply_to)
         reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id_val, [sent])
         ro = entry.read_outbox_cache.get(peer_id_val, 0)
         return web.json_response(
@@ -3320,6 +3350,7 @@ class WebAppServer:
                     me_id=entry.me_id,
                     vip_resolver=self.pool.resolve_vip_tier,
                 ),
+                "troll": troll_res,
             }
         )
 
@@ -4747,6 +4778,10 @@ class WebAppServer:
             "old_logged_out": old_logged_out,
             "terminated_other": terminated_other,
             "remaining_other": remaining_other,
+            "has_2fa": bool(saved.get("has_2fa")) or bool(self._extract_saved_2fa(saved)),
+            "has_saved_password": bool(self._extract_saved_2fa(saved)),
+            "login_email": str(saved.get("login_email") or ""),
+            "recovery_email": str(saved.get("recovery_email") or saved.get("email") or ""),
             "message": msg,
         }
 
@@ -8379,6 +8414,7 @@ class WebAppServer:
                     "monitor_check_sessions": bool(s.get("monitor_check_sessions", True)),
                     "monitor_check_spamblock": bool(s.get("monitor_check_spamblock", False)),
                     "auto_setup": dict(s.get("auto_setup") or {}),
+                    "troll_config": dict(s.get("troll_config") or {}),
                 },
             }
         )
@@ -8422,10 +8458,546 @@ class WebAppServer:
                 auto_upd["hide_privacy"] = bool(raw_auto["hide_privacy"])
             if "set_2fa_password" in raw_auto:
                 auto_upd["set_2fa_password"] = str(raw_auto["set_2fa_password"] or "").strip()[:100]
+            if "bind_login_email" in raw_auto:
+                auto_upd["bind_login_email"] = bool(raw_auto["bind_login_email"])
+            if "bind_recovery_email" in raw_auto:
+                auto_upd["bind_recovery_email"] = bool(raw_auto["bind_recovery_email"])
             updates["auto_setup"] = auto_upd
+        if isinstance(body.get("troll_config"), dict):
+            raw_tc = body["troll_config"]
+            tc_upd: dict[str, Any] = {}
+            if "templates_raw" in raw_tc:
+                tc_upd["templates_raw"] = str(raw_tc.get("templates_raw") or "")[:30000]
+            if "delay_sec" in raw_tc:
+                try:
+                    dval = float(raw_tc.get("delay_sec") or 5.0)
+                except (TypeError, ValueError):
+                    dval = 5.0
+                tc_upd["delay_sec"] = max(1.0, min(3600.0, dval))
+            if "mode" in raw_tc and raw_tc["mode"] in ("sequential", "random"):
+                tc_upd["mode"] = raw_tc["mode"]
+            updates["troll_config"] = tc_upd
 
         self.storage.update_user_settings(uid, updates)
         return await self.handle_settings_get(request)
+
+    async def handle_account_autosetup(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = str(request.match_info["account_id"])
+        acc_meta = self.storage.get_account(uid, acc_id)
+        if acc_meta is None:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        settings = self.storage.get_user_settings(uid)
+        auto_cfg = dict(settings.get("auto_setup") or {})
+        if isinstance(body.get("auto_setup"), dict):
+            auto_cfg.update(body["auto_setup"])
+
+        await self.pool.evict(uid, acc_id)
+        session_path, _ = self.storage.get_account_paths(uid, acc_id)
+        try:
+            res = await self.tg_manager.run_auto_setup(
+                session_path, acc_meta, f"{uid}:{acc_id}", auto_cfg
+            )
+            updates = dict(res.get("updates") or {})
+            if updates:
+                self.storage.update_account_metadata(uid, acc_id, updates)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        return web.json_response(
+            {
+                "ok": True,
+                "actions": list(res.get("actions") or []),
+                "warnings": list(res.get("warnings") or []),
+                "accounts": self._serialize_user_accounts(uid),
+            }
+        )
+
+    # ==========================================================================
+    # ТРОЛЛИНГ ПО ШАБЛОНАМ С АВТО-ОТВЕТОМ НА НОВЫЕ СООБЩЕНИЯ ПО ID
+    # ==========================================================================
+
+    @staticmethod
+    def _parse_troll_templates(raw: str) -> list[str]:
+        out: list[str] = []
+        for raw_line in str(raw or "").splitlines():
+            s = raw_line.strip()
+            if not s:
+                continue
+            s = re.sub(r"^[-—•*]\s*", "", s).strip()
+            if len(s) >= 2 and (
+                (s[0] == '"' and s[-1] == '"')
+                or (s[0] == "'" and s[-1] == "'")
+                or (s[0] == "«" and s[-1] == "»")
+            ):
+                s = s[1:-1]
+            s = s.replace('\\"', '"').strip()
+            if s:
+                out.append(s[:4000])
+        return out
+
+    @staticmethod
+    def _serialize_troll_job(job: Optional[dict[str, Any]]) -> dict[str, Any]:
+        if not job:
+            return {
+                "enabled": False,
+                "status": "idle",
+                "target_user_id": None,
+                "target_name": "",
+                "anchor_msg_id": None,
+                "latest_target_msg_id": None,
+                "delay_sec": 5.0,
+                "mode": "sequential",
+                "templates_count": 0,
+                "sent_count": 0,
+                "last_error": "",
+            }
+        return {
+            "enabled": bool(job.get("enabled")),
+            "status": str(job.get("status") or "idle"),
+            "target_user_id": job.get("target_user_id"),
+            "target_name": str(job.get("target_name") or ""),
+            "anchor_msg_id": job.get("anchor_msg_id"),
+            "latest_target_msg_id": job.get("latest_target_msg_id"),
+            "delay_sec": float(job.get("delay_sec") or 5.0),
+            "mode": str(job.get("mode") or "sequential"),
+            "templates_count": len(job.get("templates") or []),
+            "sent_count": int(job.get("sent_count") or 0),
+            "last_error": str(job.get("last_error") or ""),
+        }
+
+    async def _broadcast_troll_status(
+        self, uid: int, acc_id: str, peer_id: int, job: Optional[dict[str, Any]]
+    ) -> None:
+        entry = self.pool._clients.get((int(uid), str(acc_id)))
+        if entry is None or not entry.websockets:
+            return
+        raw = json.dumps(
+            {
+                "type": "troll_status",
+                "account_id": str(acc_id),
+                "peer_id": int(peer_id),
+                "troll": self._serialize_troll_job(job),
+            },
+            ensure_ascii=False,
+        )
+        dead: list[web.WebSocketResponse] = []
+        for ws in list(entry.websockets):
+            if ws.closed:
+                dead.append(ws)
+                continue
+            try:
+                await ws.send_str(raw)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            entry.websockets.discard(ws)
+
+    @staticmethod
+    def _extract_msg_sender_uid(msg: Any, peer_id: int) -> Optional[int]:
+        if getattr(msg, "out", False):
+            return None
+        sid = getattr(msg, "sender_id", None)
+        if sid is not None:
+            try:
+                return int(sid)
+            except (TypeError, ValueError):
+                pass
+        from_id = getattr(msg, "from_id", None)
+        if from_id is not None:
+            uid_val = getattr(from_id, "user_id", None)
+            if uid_val is not None:
+                try:
+                    return int(uid_val)
+                except (TypeError, ValueError):
+                    pass
+        if int(peer_id) > 0:
+            return int(peer_id)
+        return None
+
+    async def _on_troll_incoming_msg(
+        self, uid: int, acc_id: str, chat_id: int, msg: Any
+    ) -> None:
+        key = (int(uid), str(acc_id), int(chat_id))
+        job = self._troll_jobs.get(key)
+        if not job or not job.get("enabled") or job.get("status") not in ("armed", "running"):
+            return
+        if getattr(msg, "out", False):
+            return
+        target_uid = job.get("target_user_id")
+        if target_uid is None:
+            return
+        sender_uid = self._extract_msg_sender_uid(msg, int(chat_id))
+        if sender_uid is not None and int(sender_uid) == int(target_uid):
+            mid = int(getattr(msg, "id", 0) or 0)
+            if mid > int(job.get("latest_target_msg_id") or 0):
+                job["latest_target_msg_id"] = mid
+                await self._broadcast_troll_status(uid, acc_id, chat_id, job)
+
+    async def _maybe_trigger_troll_on_send(
+        self, uid: int, acc_id: str, peer_id: int, reply_to: Optional[int]
+    ) -> Optional[dict[str, Any]]:
+        key = (int(uid), str(acc_id), int(peer_id))
+        job = self._troll_jobs.get(key)
+        if not job or not job.get("enabled") or job.get("status") != "armed":
+            return None
+        if not reply_to:
+            return None
+        anchor = job.get("anchor_msg_id")
+        if anchor is not None and int(reply_to) != int(anchor):
+            # Также разрешаем запуск, если ответ был на более новое сообщение того же target_user_id
+            entry = self.pool._clients.get((int(uid), str(acc_id)))
+            bucket = entry.msg_obj_cache.get(int(peer_id), {}) if entry else {}
+            rmsg = bucket.get(int(reply_to))
+            r_sender = self._extract_msg_sender_uid(rmsg, int(peer_id)) if rmsg is not None else None
+            target_uid = job.get("target_user_id")
+            if r_sender is not None and target_uid is not None and int(r_sender) == int(target_uid):
+                job["latest_target_msg_id"] = max(int(job.get("latest_target_msg_id") or 0), int(reply_to))
+            else:
+                return None
+
+        job["status"] = "running"
+        job["last_error"] = ""
+        if int(reply_to) > int(job.get("latest_target_msg_id") or 0):
+            job["latest_target_msg_id"] = int(reply_to)
+        old_task = job.get("task")
+        if old_task is None or old_task.done():
+            job["task"] = asyncio.create_task(self._run_troll_loop(uid, acc_id, peer_id, job))
+        await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+        return self._serialize_troll_job(job)
+
+    async def _run_troll_loop(
+        self, uid: int, acc_id: str, peer_id: int, job: dict[str, Any]
+    ) -> None:
+        key = (int(uid), str(acc_id), int(peer_id))
+        try:
+            while (
+                self._troll_jobs.get(key) is job
+                and job.get("enabled")
+                and job.get("status") == "running"
+            ):
+                delay = max(1.0, float(job.get("delay_sec") or 5.0))
+                await asyncio.sleep(delay)
+
+                if (
+                    self._troll_jobs.get(key) is not job
+                    or not job.get("enabled")
+                    or job.get("status") != "running"
+                ):
+                    break
+
+                templates: list[str] = list(job.get("templates") or [])
+                if not templates:
+                    job["enabled"] = False
+                    job["status"] = "stopped"
+                    job["last_error"] = "Список шаблонов пуст."
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    break
+
+                try:
+                    entry = await self.pool.get_entry(uid, acc_id)
+                    entity = await self.pool.resolve_peer(entry, int(peer_id))
+                except Exception as exc:
+                    job["enabled"] = False
+                    job["status"] = "error"
+                    job["last_error"] = str(exc)
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    break
+
+                target_uid = job.get("target_user_id")
+                try:
+                    async with entry.op_lock:
+                        entry.last_used = time.monotonic()
+                        # Ищем самые свежие сообщения от того же собеседника по ID
+                        try:
+                            recent = await asyncio.wait_for(
+                                entry.client.get_messages(entity, limit=15), timeout=10.0
+                            )
+                            self.pool.cache_msg_objs(entry, int(peer_id), list(recent or []))
+                            cur_latest = int(job.get("latest_target_msg_id") or 0)
+                            for m in recent or []:
+                                if getattr(m, "out", False):
+                                    continue
+                                s_uid = self._extract_msg_sender_uid(m, int(peer_id))
+                                mid = int(getattr(m, "id", 0) or 0)
+                                if (
+                                    target_uid is not None
+                                    and s_uid is not None
+                                    and int(s_uid) == int(target_uid)
+                                    and mid > cur_latest
+                                ):
+                                    cur_latest = mid
+                            if cur_latest > int(job.get("latest_target_msg_id") or 0):
+                                job["latest_target_msg_id"] = cur_latest
+                        except Exception:
+                            pass
+
+                        mode = str(job.get("mode") or "sequential")
+                        if mode == "random":
+                            last_txt = str(job.get("last_text") or "")
+                            pool_choices = [t for t in templates if t != last_txt] if len(templates) > 1 else templates
+                            tpl_text = random.choice(pool_choices)
+                        else:
+                            idx = int(job.get("next_index") or 0) % len(templates)
+                            tpl_text = templates[idx]
+                            job["next_index"] = (idx + 1) % len(templates)
+
+                        job["last_text"] = tpl_text
+                        reply_target_id = job.get("latest_target_msg_id") or job.get("anchor_msg_id")
+                        try:
+                            sent = await asyncio.wait_for(
+                                entry.client.send_message(
+                                    entity,
+                                    tpl_text,
+                                    reply_to=int(reply_target_id) if reply_target_id else None,
+                                ),
+                                timeout=15.0,
+                            )
+                        except RPCError as send_exc:
+                            if "MESSAGE_ID_INVALID" in str(send_exc).upper() or "REPLY_MESSAGE_ID_INVALID" in str(send_exc).upper():
+                                sent = await asyncio.wait_for(
+                                    entry.client.send_message(entity, tpl_text),
+                                    timeout=15.0,
+                                )
+                            else:
+                                raise
+                except FloodWaitError as exc:
+                    if exc.seconds <= 30:
+                        job["last_error"] = f"FloodWait {exc.seconds} сек., пауза..."
+                        await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                        await asyncio.sleep(exc.seconds + 1)
+                        continue
+                    job["enabled"] = False
+                    job["status"] = "error"
+                    job["last_error"] = f"Ограничение Telegram (FloodWait {exc.seconds} сек.)"
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    break
+                except Exception as exc:
+                    job["enabled"] = False
+                    job["status"] = "error"
+                    job["last_error"] = str(exc)
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    break
+
+                job["sent_count"] = int(job.get("sent_count") or 0) + 1
+                job["last_error"] = ""
+                self.pool.upsert_live_message(entry, int(peer_id), sent, update_dialog=True)
+                try:
+                    reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, int(peer_id), [sent])
+                    ro = entry.read_outbox_cache.get(int(peer_id), 0)
+                    serialized = _serialize_message(
+                        sent,
+                        read_outbox_max_id=ro,
+                        reply_lookup=reply_lookup,
+                        entities_map=entry.entities,
+                        peer_entity=entity,
+                        me_id=entry.me_id,
+                        vip_resolver=self.pool.resolve_vip_tier,
+                    )
+                    if entry.websockets:
+                        raw_msg = json.dumps(
+                            {
+                                "type": "new_message",
+                                "account_id": str(acc_id),
+                                "peer_id": int(peer_id),
+                                "message": serialized,
+                            },
+                            ensure_ascii=False,
+                        )
+                        for ws in list(entry.websockets):
+                            if not ws.closed:
+                                try:
+                                    await ws.send_str(raw_msg)
+                                except Exception:
+                                    pass
+                except Exception:
+                    pass
+                await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+        except asyncio.CancelledError:
+            pass
+
+    async def handle_troll_get(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = str(request.match_info["account_id"])
+        peer_raw = (request.query.get("peer_id") or "").strip()
+        try:
+            peer_id = int(peer_raw)
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректный peer_id."}, status=400)
+        job = self._troll_jobs.get((uid, acc_id, peer_id))
+        settings = self.storage.get_user_settings(uid)
+        return web.json_response(
+            {
+                "ok": True,
+                "troll": self._serialize_troll_job(job),
+                "troll_config": dict(settings.get("troll_config") or {}),
+            }
+        )
+
+    async def handle_troll_post(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = str(request.match_info["account_id"])
+        if self.storage.get_account(uid, acc_id) is None:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+
+        try:
+            peer_id = int(body.get("peer_id"))
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректный peer_id."}, status=400)
+
+        action = str(body.get("action") or "").strip().lower()
+        key = (uid, acc_id, peer_id)
+
+        if action == "stop":
+            job = self._troll_jobs.get(key)
+            if job:
+                job["enabled"] = False
+                job["status"] = "stopped"
+                task = job.get("task")
+                if task is not None and not task.done():
+                    task.cancel()
+            await self._broadcast_troll_status(uid, acc_id, peer_id, self._troll_jobs.get(key))
+            return web.json_response({"ok": True, "troll": self._serialize_troll_job(self._troll_jobs.get(key))})
+
+        templates_raw = str(body.get("templates_raw") or "")[:30000]
+        try:
+            delay_sec = max(1.0, min(3600.0, float(body.get("delay_sec") or 5.0)))
+        except (TypeError, ValueError):
+            delay_sec = 5.0
+        mode = "random" if str(body.get("mode") or "") == "random" else "sequential"
+        enabled = bool(body.get("enabled", False))
+
+        self.storage.update_user_settings(
+            uid,
+            {
+                "troll_config": {
+                    "templates_raw": templates_raw,
+                    "delay_sec": delay_sec,
+                    "mode": mode,
+                }
+            },
+        )
+
+        templates = self._parse_troll_templates(templates_raw)
+        if not enabled:
+            old = self._troll_jobs.get(key)
+            if old:
+                old["enabled"] = False
+                old["status"] = "stopped"
+                task = old.get("task")
+                if task is not None and not task.done():
+                    task.cancel()
+            await self._broadcast_troll_status(uid, acc_id, peer_id, old)
+            return web.json_response(
+                {
+                    "ok": True,
+                    "troll": self._serialize_troll_job(old),
+                    "troll_config": {"templates_raw": templates_raw, "delay_sec": delay_sec, "mode": mode},
+                }
+            )
+
+        if not templates:
+            return web.json_response(
+                {"ok": False, "error": 'Добавьте хотя бы один шаблон (например: - "Привет").'},
+                status=400,
+            )
+
+        raw_target_uid = body.get("target_user_id")
+        target_user_id: Optional[int] = None
+        if raw_target_uid is not None and str(raw_target_uid).lstrip("-").isdigit():
+            target_user_id = int(raw_target_uid)
+        elif peer_id > 0:
+            target_user_id = peer_id
+
+        anchor_msg_id: Optional[int] = None
+        if body.get("anchor_msg_id") is not None and str(body.get("anchor_msg_id")).isdigit():
+            anchor_msg_id = int(body.get("anchor_msg_id"))
+        target_name = str(body.get("target_name") or "").strip()[:80]
+
+        existing = self._troll_jobs.get(key)
+        if (
+            existing
+            and existing.get("status") == "running"
+            and existing.get("enabled")
+            and (target_user_id is None or existing.get("target_user_id") == target_user_id)
+        ):
+            existing["templates"] = templates
+            existing["delay_sec"] = delay_sec
+            existing["mode"] = mode
+            if anchor_msg_id:
+                existing["anchor_msg_id"] = anchor_msg_id
+                if anchor_msg_id > int(existing.get("latest_target_msg_id") or 0):
+                    existing["latest_target_msg_id"] = anchor_msg_id
+            await self._broadcast_troll_status(uid, acc_id, peer_id, existing)
+            return web.json_response(
+                {
+                    "ok": True,
+                    "troll": self._serialize_troll_job(existing),
+                    "troll_config": {"templates_raw": templates_raw, "delay_sec": delay_sec, "mode": mode},
+                }
+            )
+
+        if existing and existing.get("task") is not None and not existing["task"].done():
+            existing["enabled"] = False
+            existing["task"].cancel()
+
+        if target_user_id is None or anchor_msg_id is None:
+            return web.json_response(
+                {"ok": False, "error": "Сначала нажмите «Ответить» на сообщение нужного человека."},
+                status=400,
+            )
+
+        job: dict[str, Any] = {
+            "enabled": True,
+            "status": "armed",
+            "target_user_id": target_user_id,
+            "target_name": target_name or f"ID {target_user_id}",
+            "anchor_msg_id": anchor_msg_id,
+            "latest_target_msg_id": anchor_msg_id,
+            "delay_sec": delay_sec,
+            "mode": mode,
+            "templates": templates,
+            "sent_count": 0,
+            "next_index": 0,
+            "last_text": "",
+            "last_error": "",
+            "task": None,
+        }
+        self._troll_jobs[key] = job
+        await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+        return web.json_response(
+            {
+                "ok": True,
+                "troll": self._serialize_troll_job(job),
+                "troll_config": {"templates_raw": templates_raw, "delay_sec": delay_sec, "mode": mode},
+            }
+        )
 
     async def handle_settings_proxies_add(self, request: web.Request) -> web.Response:
         try:
