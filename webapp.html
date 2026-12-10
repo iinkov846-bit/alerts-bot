@@ -3654,7 +3654,7 @@
         </div>
         <div class="info-row" id="trollFormatHint" style="font-size:12px;line-height:1.45;border-color:rgba(56,189,248,0.35);background:rgba(56,189,248,0.08)">
           <div style="font-weight:600;margin-bottom:3px">Добавляйте шаблоны в таком формате:</div>
-          <div style="font-family:monospace;color:var(--text-pri)">- "Текст1"<br />- "Текст2"</div>
+          <div style="font-family:monospace;color:var(--text-pri)">• "Текст1"<br />• "Текст2"</div>
         </div>
         <textarea class="field-inp" id="trollTemplatesInput" rows="6" style="min-height:110px;resize:vertical;font-size:13px;line-height:1.45" placeholder='• "Текст1"
 • "Текст2"'></textarea>
@@ -3667,6 +3667,22 @@
             <button type="button" class="seg-btn sm" data-delay="5">5с</button>
             <button type="button" class="seg-btn sm" data-delay="10">10с</button>
             <button type="button" class="seg-btn sm" data-delay="30">30с</button>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <label class="field-lbl" for="trollDurationInput" style="margin:0">Длительность работы (минут)</label>
+          <span id="trollDurationLimitHint" style="font-size:11.5px;color:var(--text-sec)">макс. 60 мин (1 ч)</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input type="number" min="1" max="60" step="1" class="field-inp" id="trollDurationInput" value="60" style="max-width:110px" />
+          <div class="rule-pills" id="trollDurationPresets" style="margin:0;flex:1;flex-wrap:wrap">
+            <button type="button" class="seg-btn sm" data-dur="15">15м</button>
+            <button type="button" class="seg-btn sm" data-dur="30">30м</button>
+            <button type="button" class="seg-btn sm" data-dur="60">1ч</button>
+            <button type="button" class="seg-btn sm owner-only-dur" data-dur="360" style="display:none">6ч</button>
+            <button type="button" class="seg-btn sm owner-only-dur" data-dur="720" style="display:none">12ч</button>
+            <button type="button" class="seg-btn sm owner-only-dur" data-dur="1440" style="display:none">1 дн</button>
           </div>
         </div>
 
@@ -3687,7 +3703,7 @@
         <div class="toggle-row">
           <div style="min-width:0;flex:1">
             <div style="font-size:13px;font-weight:600">Включить троллинг</div>
-            <div style="font-size:11.5px;color:var(--text-sec);margin-top:2px">Запустится сразу по введённому ID пользователя с ответом на его последнее сообщение (макс. 1 час)</div>
+            <div id="trollEnableHint" style="font-size:11.5px;color:var(--text-sec);margin-top:2px">Запустится сразу по введённому ID пользователя с ответом на его последнее сообщение (до 1 часа)</div>
           </div>
           <button type="button" class="switch-btn" id="trollEnableSwitch"></button>
         </div>
@@ -3901,6 +3917,7 @@
           delay_sec: 5,
           mode: "sequential",
           mention_user: false,
+          duration_sec: 0,
         },
         trollJob: null,
         activeTrollJobs: [],
@@ -8413,9 +8430,19 @@
 
       function formatDurationMMSS(totalSec) {
         const s = Math.max(0, Math.floor(Number(totalSec) || 0));
-        const mm = String(Math.floor(s / 60)).padStart(2, "0");
+        const hh = Math.floor(s / 3600);
+        const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
         const ss = String(s % 60).padStart(2, "0");
+        if (hh > 0) return String(hh).padStart(2, "0") + ":" + mm + ":" + ss;
         return mm + ":" + ss;
+      }
+
+      function formatTrollLimitLabel(maxSec) {
+        const sec = Math.max(60, Number(maxSec) || (state.isOwner ? 86400 : 3600));
+        if (sec >= 86400) return "1 дн";
+        if (sec >= 3600 && sec % 3600 === 0) return Math.round(sec / 3600) + " ч";
+        if (sec >= 3600) return (sec / 3600).toFixed(1).replace(/\.0$/, "") + " ч";
+        return Math.round(sec / 60) + " мин";
       }
 
       function getTrollRemainingSec(job) {
@@ -8429,7 +8456,7 @@
         if (job.expires_at) {
           return Math.max(0, Math.floor(Number(job.expires_at) - Date.now() / 1000));
         }
-        return 3600;
+        return Number(job.max_duration_sec || (state.isOwner ? 86400 : 3600));
       }
 
       function stampTrollJobsDeadlines(jobs) {
@@ -8505,10 +8532,11 @@
               const j = state.activeTrollJobs.find((x) => (x.account_id + ":" + x.peer_id) === key);
               if (j && j.status === "running") {
                 const rem = getTrollRemainingSec(j);
+                const limLbl = formatTrollLimitLabel(j.max_duration_sec);
                 const errPart = j.last_error ? (" · ⚠️ " + j.last_error) : "";
                 node.textContent = j.waiting_for_message
-                  ? ("Ждём сообщение от цели в чате · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)" + errPart)
-                  : ("Отпр: " + (j.sent_count || 0) + " · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)" + errPart);
+                  ? ("Ждём сообщение от цели в чате · осталось " + formatDurationMMSS(rem) + " (лимит " + limLbl + ")" + errPart)
+                  : ("Отпр: " + (j.sent_count || 0) + " · осталось " + formatDurationMMSS(rem) + " (лимит " + limLbl + ")" + errPart);
                 if (rem <= 0) hitZero = true;
               }
             });
@@ -8583,12 +8611,13 @@
           if (j.status === "running") {
             sub.dataset.trollKey = j.account_id + ":" + j.peer_id;
             const rem = getTrollRemainingSec(j);
+            const limLbl = formatTrollLimitLabel(j.max_duration_sec);
             const errPart = j.last_error ? (" · ⚠️ " + j.last_error) : "";
             sub.textContent = j.waiting_for_message
-              ? ("Ждём сообщение от цели в чате · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)" + errPart)
-              : ("Отпр: " + (j.sent_count || 0) + " · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)" + errPart);
+              ? ("Ждём сообщение от цели в чате · осталось " + formatDurationMMSS(rem) + " (лимит " + limLbl + ")" + errPart)
+              : ("Отпр: " + (j.sent_count || 0) + " · осталось " + formatDurationMMSS(rem) + " (лимит " + limLbl + ")" + errPart);
           } else {
-            sub.textContent = "Готов к запуску · лимит 1 час";
+            sub.textContent = "Готов к запуску · лимит " + formatTrollLimitLabel(j.max_duration_sec);
           }
 
           info.appendChild(title);
@@ -14796,15 +14825,20 @@
           });
         }
         if (!box) return;
+        const maxLbl = state.isOwner ? "до 1 дня" : "до 1 часа";
         if (raw) {
           box.style.borderColor = "rgba(168, 85, 247, 0.45)";
           box.style.color = "";
-          box.textContent = "🎯 Бот найдёт последнее сообщение пользователя «" + raw + "» в этом чате и будет отвечать по шаблонам (макс. 1 час).";
+          box.textContent = "🎯 Бот найдёт последнее сообщение пользователя «" + raw + "» в этом чате и будет отвечать по шаблонам (" + maxLbl + ").";
         } else {
           box.style.borderColor = "rgba(251, 113, 133, 0.35)";
           box.style.color = "";
           box.textContent = "Введите ID пользователя (например 123456789) — отвечать вручную на сообщение не нужно.";
         }
+      }
+
+      function getTrollMaxDurationMin() {
+        return state.isOwner ? 1440 : 60;
       }
 
       function syncTrollModalControls(tMode, tEnabled) {
@@ -14813,6 +14847,26 @@
         el("trollDelayPresets").querySelectorAll(".seg-btn").forEach((b) => {
           b.classList.toggle("active", Number(b.dataset.delay) === dVal);
         });
+        const maxDurMin = getTrollMaxDurationMin();
+        const durInp = el("trollDurationInput");
+        if (durInp) {
+          durInp.max = String(maxDurMin);
+          const curDurMin = Math.max(1, Math.min(maxDurMin, Math.round(Number(durInp.value || maxDurMin))));
+          el("trollDurationPresets").querySelectorAll(".seg-btn").forEach((b) => {
+            if (b.classList.contains("owner-only-dur")) {
+              b.style.display = state.isOwner ? "" : "none";
+            }
+            b.classList.toggle("active", Number(b.dataset.dur) === curDurMin);
+          });
+        }
+        const limHint = el("trollDurationLimitHint");
+        if (limHint) {
+          limHint.textContent = state.isOwner ? "OWNER_ID: до 1440 мин (1 день)" : "макс. 60 мин (1 ч)";
+        }
+        const enHint = el("trollEnableHint");
+        if (enHint) {
+          enHint.textContent = "Запустится сразу по введённому ID пользователя с ответом на его последнее сообщение (" + (state.isOwner ? "до 1 дня" : "до 1 часа") + ")";
+        }
         el("trollModeGroup").querySelectorAll(".seg-btn").forEach((b) => {
           b.classList.toggle("active", b.dataset.tmode === tMode);
         });
@@ -14872,6 +14926,12 @@
 
         el("trollTemplatesInput").value = String(tc.templates_raw || "");
         el("trollDelayInput").value = String(Math.max(1, Math.round(Number((tj && tj.delay_sec) || tc.delay_sec || 5))));
+        const maxDurMin = getTrollMaxDurationMin();
+        const rawDurSec = (tj && tj.enabled && tj.max_duration_sec)
+          ? Number(tj.max_duration_sec)
+          : (Number(tc.duration_sec || 0) > 0 ? Number(tc.duration_sec) : maxDurMin * 60);
+        const initDurMin = Math.max(1, Math.min(maxDurMin, Math.round(rawDurSec / 60)));
+        if (el("trollDurationInput")) el("trollDurationInput").value = String(initDurMin);
         modalTrollMode = ((tj && tj.mode) || tc.mode) === "random" ? "random" : "sequential";
         modalTrollEnabled = true;
         modalTrollMention = !!(
@@ -14928,6 +14988,15 @@
         el("trollDelayInput").value = String(b.dataset.delay || "5");
         syncTrollModalControls(modalTrollMode, modalTrollEnabled);
       });
+      el("trollDurationInput").addEventListener("input", () => syncTrollModalControls(modalTrollMode, modalTrollEnabled));
+      el("trollDurationPresets").addEventListener("click", (ev) => {
+        const b = ev.target.closest(".seg-btn");
+        if (!b) return;
+        const maxDurMin = getTrollMaxDurationMin();
+        const picked = Math.max(1, Math.min(maxDurMin, Number(b.dataset.dur || maxDurMin)));
+        el("trollDurationInput").value = String(picked);
+        syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+      });
       el("trollModeGroup").addEventListener("click", (ev) => {
         const b = ev.target.closest(".seg-btn");
         if (!b) return;
@@ -14951,6 +15020,9 @@
         const rawTpls = el("trollTemplatesInput").value;
         const parsed = parseTrollTemplates(rawTpls);
         const delaySec = Math.max(1, Math.min(3600, Number(el("trollDelayInput").value || 5) || 5));
+        const maxDurMin = getTrollMaxDurationMin();
+        const durationMin = Math.max(1, Math.min(maxDurMin, Math.round(Number(el("trollDurationInput").value || maxDurMin) || maxDurMin)));
+        const durationSec = durationMin * 60;
         const rawTargetUid = el("trollTargetUserIdInput").value.trim().replace(/^#/, "");
 
         if (modalTrollEnabled && !parsed.length) {
@@ -14987,6 +15059,7 @@
               peer_id: state.activePeerId,
               templates_raw: rawTpls,
               delay_sec: delaySec,
+              duration_sec: durationSec,
               mode: modalTrollMode,
               mention_user: !!modalTrollMention,
               enabled: modalTrollEnabled,

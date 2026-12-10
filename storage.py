@@ -802,6 +802,7 @@ class LocalStorage:
                 "delay_sec": 5.0,
                 "mode": "sequential",
                 "mention_user": False,
+                "duration_sec": 0,
             },
         }
 

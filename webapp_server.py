@@ -8525,6 +8525,8 @@ class WebAppServer:
                 tc_upd["mode"] = raw_tc["mode"]
             if "mention_user" in raw_tc:
                 tc_upd["mention_user"] = bool(raw_tc.get("mention_user"))
+            if "duration_sec" in raw_tc:
+                tc_upd["duration_sec"] = self._resolve_troll_duration_sec(uid, raw_tc.get("duration_sec"))
             updates["troll_config"] = tc_upd
 
         self.storage.update_user_settings(uid, updates)
@@ -8633,6 +8635,33 @@ class WebAppServer:
             if s:
                 out.append(s[:4000])
         return out
+
+    def _get_troll_max_duration_sec(self, uid: int) -> int:
+        return 86400 if int(uid) == int(self.owner_id) else 3600
+
+    def _resolve_troll_duration_sec(self, uid: int, raw_val: Any) -> int:
+        max_sec = self._get_troll_max_duration_sec(uid)
+        if raw_val in (None, "", 0, "0"):
+            return max_sec
+        try:
+            sec = int(float(raw_val))
+        except (TypeError, ValueError):
+            return max_sec
+        if sec <= 0:
+            return max_sec
+        return max(60, min(max_sec, sec))
+
+    @staticmethod
+    def _format_duration_human(sec: int) -> str:
+        s = max(60, int(sec))
+        if s >= 86400 and s % 86400 == 0:
+            d = s // 86400
+            return "1 день" if d == 1 else f"{d} дн."
+        if s >= 3600 and s % 3600 == 0:
+            h = s // 3600
+            return "1 час" if h == 1 else (f"{h} часа" if 2 <= h <= 4 else f"{h} часов")
+        m = max(1, s // 60)
+        return f"{m} мин."
 
     @staticmethod
     def _format_troll_mention_prefix(entity: Any) -> str:
@@ -8966,12 +8995,13 @@ class WebAppServer:
                 return None
 
         now_ts = time.time()
+        dur_sec = self._resolve_troll_duration_sec(uid, job.get("max_duration_sec"))
         job["status"] = "running"
         job["account_id"] = str(acc_id)
         job["peer_id"] = int(peer_id)
         job["started_at"] = now_ts
-        job["max_duration_sec"] = 3600
-        job["expires_at"] = now_ts + 3600.0
+        job["max_duration_sec"] = dur_sec
+        job["expires_at"] = now_ts + float(dur_sec)
         job["last_error"] = ""
         if int(reply_to) > int(job.get("latest_target_msg_id") or 0):
             job["latest_target_msg_id"] = int(reply_to)
@@ -8987,9 +9017,12 @@ class WebAppServer:
         self, uid: int, acc_id: str, peer_id: int, job: dict[str, Any]
     ) -> None:
         key = (int(uid), str(acc_id), int(peer_id))
+        default_dur = self._get_troll_max_duration_sec(uid)
         started_at = float(job.get("started_at") or time.time())
-        expires_at = float(job.get("expires_at") or (started_at + 3600.0))
+        max_dur = int(job.get("max_duration_sec") or default_dur)
+        expires_at = float(job.get("expires_at") or (started_at + float(max_dur)))
         job["started_at"] = started_at
+        job["max_duration_sec"] = max_dur
         job["expires_at"] = expires_at
 
         target_ent: Any = None
@@ -8999,11 +9032,13 @@ class WebAppServer:
                 and job.get("enabled")
                 and job.get("status") == "running"
             ):
+                max_dur = int(job.get("max_duration_sec") or default_dur)
+                expires_at = float(job.get("expires_at") or (started_at + float(max_dur)))
                 remaining = expires_at - time.time()
                 if remaining <= 0:
                     job["enabled"] = False
                     job["status"] = "stopped"
-                    job["last_error"] = "Автоматическая остановка (макс. время 1 час)"
+                    job["last_error"] = f"Автоматическая остановка (лимит {self._format_duration_human(max_dur)})"
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
@@ -9290,7 +9325,7 @@ class WebAppServer:
                 if remaining_after <= 0:
                     job["enabled"] = False
                     job["status"] = "stopped"
-                    job["last_error"] = "Автоматическая остановка (макс. время 1 час)"
+                    job["last_error"] = f"Автоматическая остановка (лимит {self._format_duration_human(max_dur)})"
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
@@ -9336,6 +9371,7 @@ class WebAppServer:
                 "troll": self._serialize_troll_job(job, acc_id=acc_id, peer_id=peer_id),
                 "active_troll_jobs": self._list_active_troll_jobs(uid),
                 "troll_config": dict(settings.get("troll_config") or {}),
+                "max_duration_sec": self._get_troll_max_duration_sec(uid),
             }
         )
 
@@ -9396,12 +9432,23 @@ class WebAppServer:
         mode = "random" if str(body.get("mode") or "") == "random" else "sequential"
         mention_user = bool(body.get("mention_user", False))
         enabled = bool(body.get("enabled", False))
+        raw_dur_sec = body.get("duration_sec")
+        if raw_dur_sec is None and body.get("duration_min") is not None:
+            try:
+                raw_dur_sec = float(body.get("duration_min")) * 60.0
+            except (TypeError, ValueError):
+                raw_dur_sec = None
+        if raw_dur_sec is None:
+            saved_tc = dict((self.storage.get_user_settings(uid) or {}).get("troll_config") or {})
+            raw_dur_sec = saved_tc.get("duration_sec")
+        duration_sec = self._resolve_troll_duration_sec(uid, raw_dur_sec)
 
         troll_cfg = {
             "templates_raw": templates_raw,
             "delay_sec": delay_sec,
             "mode": mode,
             "mention_user": mention_user,
+            "duration_sec": duration_sec,
         }
         self.storage.update_user_settings(
             uid,
@@ -9490,6 +9537,8 @@ class WebAppServer:
             existing["delay_sec"] = delay_sec
             existing["mode"] = mode
             existing["mention_user"] = mention_user
+            existing["max_duration_sec"] = duration_sec
+            existing["expires_at"] = float(existing.get("started_at") or time.time()) + float(duration_sec)
             existing["target_raw"] = clean_target_str
             if target_name:
                 existing["target_name"] = target_name
@@ -9530,8 +9579,8 @@ class WebAppServer:
             "sent_count": 0,
             "next_index": 0,
             "started_at": now_ts,
-            "expires_at": now_ts + 3600.0,
-            "max_duration_sec": 3600,
+            "expires_at": now_ts + float(duration_sec),
+            "max_duration_sec": duration_sec,
             "last_text": "",
             "last_error": "",
             "task": None,
