@@ -3643,7 +3643,10 @@
         <button type="button" class="glass-icon-btn" id="closeTrollModalBtn" style="width:32px;height:32px;border-radius:10px">✕</button>
       </div>
       <div class="modal-body">
-        <div class="info-row" id="trollTargetInfo">Цель: не выбрана</div>
+        <label class="field-lbl" for="trollTargetUserIdInput">ID пользователя цели (или @username)</label>
+        <input type="text" class="field-inp" id="trollTargetUserIdInput" placeholder="Например: 123456789" autocomplete="off" />
+        <div id="trollQuickUsers" style="display:none;flex-wrap:wrap;gap:6px"></div>
+        <div class="info-row" id="trollTargetInfo">Бот сам найдёт последнее сообщение этого пользователя в чате и будет отвечать по шаблонам (макс. 1 час).</div>
 
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
           <label class="field-lbl" for="trollTemplatesInput" style="margin:0">Троллинг шаблоны (каждый с новой строки)</label>
@@ -3673,13 +3676,13 @@
         <div class="toggle-row">
           <div style="min-width:0;flex:1">
             <div style="font-size:13px;font-weight:600">Включить троллинг</div>
-            <div style="font-size:11.5px;color:var(--text-sec);margin-top:2px">После включения отправьте любое сообщение в ответ выбранному человеку — запустится автоотправка (макс. 1 час)</div>
+            <div style="font-size:11.5px;color:var(--text-sec);margin-top:2px">Запустится сразу по введённому ID пользователя с ответом на его последнее сообщение (макс. 1 час)</div>
           </div>
           <button type="button" class="switch-btn" id="trollEnableSwitch"></button>
         </div>
 
         <div style="display:flex;gap:8px;margin-top:4px">
-          <button type="button" class="btn-glass primary" id="trollSaveBtn" style="flex:1">💾 Сохранить</button>
+          <button type="button" class="btn-glass primary" id="trollSaveBtn" style="flex:1">🚀 Запустить троллинг</button>
           <button type="button" class="btn-glass danger" id="trollStopBtn" style="display:none">⏹ Стоп</button>
         </div>
       </div>
@@ -8484,7 +8487,9 @@
               const j = state.activeTrollJobs.find((x) => (x.account_id + ":" + x.peer_id) === key);
               if (j && j.status === "running") {
                 const rem = getTrollRemainingSec(j);
-                node.textContent = "Отпр: " + (j.sent_count || 0) + " · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)";
+                node.textContent = j.waiting_for_message
+                  ? ("Ждём сообщение от цели в чате · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)")
+                  : ("Отпр: " + (j.sent_count || 0) + " · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)");
                 if (rem <= 0) hitZero = true;
               }
             });
@@ -8556,9 +8561,11 @@
           if (j.status === "running") {
             sub.dataset.trollKey = j.account_id + ":" + j.peer_id;
             const rem = getTrollRemainingSec(j);
-            sub.textContent = "Отпр: " + (j.sent_count || 0) + " · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)";
+            sub.textContent = j.waiting_for_message
+              ? ("Ждём сообщение от цели в чате · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)")
+              : ("Отпр: " + (j.sent_count || 0) + " · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)");
           } else {
-            sub.textContent = "Ответьте на сообщение цели для запуска · лимит 1 час";
+            sub.textContent = "Готов к запуску · лимит 1 час";
           }
 
           info.appendChild(title);
@@ -8595,9 +8602,11 @@
         const who = tj.target_name || (tj.target_user_id ? ("ID " + tj.target_user_id) : "Цель");
         if (tj.status === "running") {
           const rem = getTrollRemainingSec(tj);
-          txt.textContent = "🔥 Троллинг: " + who + " · отпр: " + (tj.sent_count || 0) + " · ⏱ " + formatDurationMMSS(rem);
+          txt.textContent = tj.waiting_for_message
+            ? ("🔥 Троллинг: " + who + " · ждём сообщение · ⏱ " + formatDurationMMSS(rem))
+            : ("🔥 Троллинг: " + who + " · отпр: " + (tj.sent_count || 0) + " · ⏱ " + formatDurationMMSS(rem));
         } else {
-          txt.textContent = "🎭 Троллинг готов (" + who + ") — ответьте сообщением для запуска";
+          txt.textContent = "🎭 Троллинг готов (" + who + ")";
         }
         bar.classList.add("visible");
       }
@@ -14732,32 +14741,46 @@
       el("cancelReplyBtn").addEventListener("click", () => setReply(null));
       el("cancelEditBtn").addEventListener("click", () => { el("msgInput").value = ""; setEdit(null); });
       el("cancelFileBtn").addEventListener("click", () => setPendingFile(null));
-      function resolveTrollTargetDraft() {
-        const m = state.replyTo;
-        if (m) {
-          let uid = null;
-          if (!m.out && m.sender_id != null) {
-            uid = Number(m.sender_id);
-          } else if (state.activePeerId > 0) {
-            uid = Number(state.activePeerId);
-          }
-          if (uid) {
-            const nm =
-              (!m.out && m.sender_name) ||
-              (state.activePeerInfo && state.activePeerInfo.title) ||
-              ("ID " + uid);
-            return { target_user_id: uid, anchor_msg_id: m.id, target_name: String(nm) };
-          }
+      function getChatQuickTrollTargets() {
+        const map = new Map();
+        if (state.activePeerId > 0) {
+          const ttl = (state.activePeerInfo && state.activePeerInfo.title) || ("ID " + state.activePeerId);
+          map.set(String(state.activePeerId), { uid: String(state.activePeerId), name: String(ttl), msgId: null });
         }
-        const tj = state.trollJob;
-        if (tj && tj.target_user_id && tj.anchor_msg_id) {
-          return {
-            target_user_id: Number(tj.target_user_id),
-            anchor_msg_id: Number(tj.anchor_msg_id),
-            target_name: String(tj.target_name || ("ID " + tj.target_user_id)),
-          };
+        const list = Array.isArray(state.messages) ? state.messages : [];
+        for (let i = list.length - 1; i >= 0; i--) {
+          const m = list[i];
+          if (!m || m.out || m.sender_id == null) continue;
+          const sid = String(m.sender_id);
+          if (!sid) continue;
+          if (!map.has(sid)) {
+            map.set(sid, { uid: sid, name: String(m.sender_name || ("ID " + sid)), msgId: m.id || null });
+          }
+          if (map.size >= 5) break;
         }
-        return null;
+        return Array.from(map.values());
+      }
+
+      function syncTrollTargetHint() {
+        const inp = el("trollTargetUserIdInput");
+        const box = el("trollTargetInfo");
+        const raw = inp ? inp.value.trim() : "";
+        const quickBox = el("trollQuickUsers");
+        if (quickBox) {
+          quickBox.querySelectorAll(".seg-btn").forEach((b) => {
+            b.classList.toggle("active", !!raw && b.dataset.uid === raw);
+          });
+        }
+        if (!box) return;
+        if (raw) {
+          box.style.borderColor = "rgba(168, 85, 247, 0.45)";
+          box.style.color = "";
+          box.textContent = "🎯 Бот найдёт последнее сообщение пользователя «" + raw + "» в этом чате и будет отвечать по шаблонам (макс. 1 час).";
+        } else {
+          box.style.borderColor = "rgba(251, 113, 133, 0.35)";
+          box.style.color = "";
+          box.textContent = "Введите ID пользователя (например 123456789) — отвечать вручную на сообщение не нужно.";
+        }
       }
 
       function syncTrollModalControls(tMode, tEnabled) {
@@ -14771,11 +14794,11 @@
         });
         const sw = el("trollEnableSwitch");
         sw.classList.toggle("on", !!tEnabled);
-        el("trollSaveBtn").textContent = tEnabled ? "✅ Сохранить и включить" : "💾 Сохранить шаблоны";
+        el("trollSaveBtn").textContent = tEnabled ? "🚀 Запустить троллинг" : "💾 Сохранить шаблоны";
       }
 
       let modalTrollMode = "sequential";
-      let modalTrollEnabled = false;
+      let modalTrollEnabled = true;
 
       function openTrollModal() {
         if (!state.activeAccountId || !state.activePeerId) {
@@ -14783,28 +14806,50 @@
           return;
         }
         closeAllModals();
-        const draft = resolveTrollTargetDraft();
-        state.trollTargetDraft = draft;
-
-        const targetBox = el("trollTargetInfo");
-        if (draft) {
-          targetBox.style.borderColor = "rgba(168, 85, 247, 0.45)";
-          targetBox.style.color = "";
-          targetBox.textContent = "🎯 Цель: " + draft.target_name + " (ID " + draft.target_user_id + ") · отв. #" + draft.anchor_msg_id;
-        } else {
-          targetBox.style.borderColor = "rgba(248, 113, 113, 0.45)";
-          targetBox.style.color = "#fecaca";
-          targetBox.textContent = "⚠️ Сначала нажмите «Ответить» на сообщение человека (в группе — не на своё).";
-        }
 
         const tc = state.trollConfig || {};
         const tj = state.trollJob;
+        let prefillUid = "";
+        if (tj && tj.target_user_id != null) {
+          prefillUid = String(tj.target_user_id);
+        } else if (state.replyTo && !state.replyTo.out && state.replyTo.sender_id != null) {
+          prefillUid = String(state.replyTo.sender_id);
+        } else if (state.activePeerId > 0) {
+          prefillUid = String(state.activePeerId);
+        }
+
+        const uidInp = el("trollTargetUserIdInput");
+        uidInp.value = prefillUid;
+
+        const quickUsers = getChatQuickTrollTargets();
+        const quickBox = el("trollQuickUsers");
+        quickBox.textContent = "";
+        if (quickUsers.length) {
+          quickBox.style.display = "flex";
+          for (const qu of quickUsers) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "seg-btn sm" + (prefillUid === qu.uid ? " active" : "");
+            b.dataset.uid = qu.uid;
+            b.dataset.uname = qu.name;
+            b.textContent = qu.name.slice(0, 18) + " (" + qu.uid + ")";
+            b.addEventListener("click", () => {
+              uidInp.value = qu.uid;
+              syncTrollTargetHint();
+            });
+            quickBox.appendChild(b);
+          }
+        } else {
+          quickBox.style.display = "none";
+        }
+
         el("trollTemplatesInput").value = String(tc.templates_raw || "");
         el("trollDelayInput").value = String(Math.max(1, Math.round(Number((tj && tj.delay_sec) || tc.delay_sec || 5))));
         modalTrollMode = ((tj && tj.mode) || tc.mode) === "random" ? "random" : "sequential";
-        modalTrollEnabled = !!(tj && tj.enabled);
+        modalTrollEnabled = true;
 
         el("trollStopBtn").style.display = (tj && tj.enabled) ? "" : "none";
+        syncTrollTargetHint();
         syncTrollModalControls(modalTrollMode, modalTrollEnabled);
         el("trollModal").classList.add("visible");
         updateBackButton();
@@ -14830,6 +14875,7 @@
         }
       }
 
+      el("trollTargetUserIdInput").addEventListener("input", syncTrollTargetHint);
       el("trollTemplatesInput").addEventListener("input", () => {
         el("trollTplCount").textContent = parseTrollTemplates(el("trollTemplatesInput").value).length + " шт.";
       });
@@ -14859,13 +14905,25 @@
         const rawTpls = el("trollTemplatesInput").value;
         const parsed = parseTrollTemplates(rawTpls);
         const delaySec = Math.max(1, Math.min(3600, Number(el("trollDelayInput").value || 5) || 5));
-        const draft = state.trollTargetDraft || resolveTrollTargetDraft();
+        const rawTargetUid = el("trollTargetUserIdInput").value.trim().replace(/^#/, "");
 
         if (modalTrollEnabled && !parsed.length) {
           return showToast('Добавьте хотя бы один шаблон в формате: - "Текст шаблон1"');
         }
-        if (modalTrollEnabled && !draft) {
-          return showToast("Сначала нажмите «Ответить» на сообщение цели");
+        if (modalTrollEnabled && !rawTargetUid) {
+          return showToast("Введите ID пользователя для запуска троллинга");
+        }
+
+        const quickMatch = getChatQuickTrollTargets().find((q) => q.uid === rawTargetUid);
+        const resolvedName = quickMatch
+          ? quickMatch.name
+          : (state.trollJob && String(state.trollJob.target_user_id) === rawTargetUid ? state.trollJob.target_name : "");
+        const anchorMsgId = (state.replyTo && !state.replyTo.out && String(state.replyTo.sender_id) === rawTargetUid)
+          ? state.replyTo.id
+          : (quickMatch && quickMatch.msgId ? quickMatch.msgId : null);
+
+        if (document.activeElement && typeof document.activeElement.blur === "function") {
+          document.activeElement.blur();
         }
 
         const btn = el("trollSaveBtn");
@@ -14880,9 +14938,9 @@
               delay_sec: delaySec,
               mode: modalTrollMode,
               enabled: modalTrollEnabled,
-              target_user_id: draft ? draft.target_user_id : null,
-              anchor_msg_id: draft ? draft.anchor_msg_id : null,
-              target_name: draft ? draft.target_name : "",
+              target_user_id: rawTargetUid || null,
+              anchor_msg_id: anchorMsgId,
+              target_name: resolvedName || "",
             }),
           });
           if (res && res.troll_config) state.trollConfig = Object.assign({}, state.trollConfig, res.troll_config);
@@ -14890,12 +14948,13 @@
             syncActiveTrollJobs(res.active_troll_jobs);
           }
           state.trollJob = (res && res.troll) ? stampTrollJobsDeadlines([res.troll])[0] : null;
+          if (state.replyTo) setReply(null);
           renderTrollBanner();
           closeAllModals();
-          if (state.trollJob && state.trollJob.enabled && state.trollJob.status === "armed") {
-            showToast("Троллинг включён! Отправьте сообщение в ответ — автоотправка запустится");
-          } else if (state.trollJob && state.trollJob.enabled && state.trollJob.status === "running") {
-            showToast("Настройки троллинга обновлены");
+          if (state.trollJob && state.trollJob.enabled && state.trollJob.status === "running") {
+            showToast(state.trollJob.waiting_for_message
+              ? "🔥 Троллинг запущен! Ждём сообщение цели в чате"
+              : "🔥 Троллинг запущен!");
           } else {
             showToast("Шаблоны троллинга сохранены");
           }

@@ -8574,6 +8574,7 @@ class WebAppServer:
                 "expires_at": None,
                 "max_duration_sec": 3600,
                 "remaining_sec": None,
+                "waiting_for_message": False,
                 "last_error": "",
             }
         expires_at = job.get("expires_at")
@@ -8581,6 +8582,7 @@ class WebAppServer:
         rem_sec: Optional[int] = None
         if status_str == "running" and expires_at:
             rem_sec = max(0, int(float(expires_at) - time.time()))
+        has_msg_id = bool(job.get("latest_target_msg_id") or job.get("anchor_msg_id"))
         return {
             "enabled": bool(job.get("enabled")),
             "status": status_str,
@@ -8598,6 +8600,7 @@ class WebAppServer:
             "expires_at": expires_at,
             "max_duration_sec": int(job.get("max_duration_sec") or 3600),
             "remaining_sec": rem_sec,
+            "waiting_for_message": bool(status_str == "running" and not has_msg_id),
             "last_error": str(job.get("last_error") or ""),
         }
 
@@ -8644,8 +8647,8 @@ class WebAppServer:
                 entry.websockets.discard(ws)
 
     @staticmethod
-    def _extract_msg_sender_uid(msg: Any, peer_id: int) -> Optional[int]:
-        if getattr(msg, "out", False):
+    def _extract_msg_sender_uid(msg: Any, peer_id: int, allow_out: bool = False) -> Optional[int]:
+        if getattr(msg, "out", False) and not allow_out:
             return None
         sid = getattr(msg, "sender_id", None)
         if sid is not None:
@@ -8655,13 +8658,14 @@ class WebAppServer:
                 pass
         from_id = getattr(msg, "from_id", None)
         if from_id is not None:
-            uid_val = getattr(from_id, "user_id", None)
-            if uid_val is not None:
-                try:
-                    return int(uid_val)
-                except (TypeError, ValueError):
-                    pass
-        if int(peer_id) > 0:
+            for attr in ("user_id", "channel_id", "chat_id"):
+                uid_val = getattr(from_id, attr, None)
+                if uid_val is not None:
+                    try:
+                        return int(uid_val)
+                    except (TypeError, ValueError):
+                        pass
+        if int(peer_id) > 0 and not getattr(msg, "out", False):
             return int(peer_id)
         return None
 
@@ -8728,6 +8732,7 @@ class WebAppServer:
         key = (int(uid), str(acc_id), int(peer_id))
         expires_at = float(job.get("expires_at") or ((job.get("started_at") or time.time()) + 3600.0))
         job["expires_at"] = expires_at
+        first_send = True
         try:
             while (
                 self._troll_jobs.get(key) is job
@@ -8741,21 +8746,22 @@ class WebAppServer:
                     job["last_error"] = "Автоматическая остановка (макс. время 1 час)"
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
-                delay = min(max(1.0, float(job.get("delay_sec") or 5.0)), max(0.1, remaining))
-                await asyncio.sleep(delay)
 
-                if (
-                    self._troll_jobs.get(key) is not job
-                    or not job.get("enabled")
-                    or job.get("status") != "running"
-                ):
-                    break
-                if time.time() >= expires_at:
-                    job["enabled"] = False
-                    job["status"] = "stopped"
-                    job["last_error"] = "Автоматическая остановка (макс. время 1 час)"
-                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
-                    break
+                if not first_send:
+                    delay = min(max(1.0, float(job.get("delay_sec") or 5.0)), max(0.1, remaining))
+                    await asyncio.sleep(delay)
+                    if (
+                        self._troll_jobs.get(key) is not job
+                        or not job.get("enabled")
+                        or job.get("status") != "running"
+                    ):
+                        break
+                    if time.time() >= expires_at:
+                        job["enabled"] = False
+                        job["status"] = "stopped"
+                        job["last_error"] = "Автоматическая остановка (макс. время 1 час)"
+                        await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                        break
 
                 templates: list[str] = list(job.get("templates") or [])
                 if not templates:
@@ -8776,20 +8782,30 @@ class WebAppServer:
                     break
 
                 target_uid = job.get("target_user_id")
+                allow_out = bool(
+                    target_uid is not None
+                    and entry.me_id is not None
+                    and int(target_uid) == int(entry.me_id)
+                )
+                wait_for_first = False
                 try:
                     async with entry.op_lock:
                         entry.last_used = time.monotonic()
-                        # Ищем самые свежие сообщения от того же собеседника по ID
+                        # Ищем самые свежие сообщения от цели по ID
                         try:
                             recent = await asyncio.wait_for(
-                                entry.client.get_messages(entity, limit=15), timeout=10.0
+                                entry.client.get_messages(entity, limit=40), timeout=10.0
                             )
                             self.pool.cache_msg_objs(entry, int(peer_id), list(recent or []))
                             cur_latest = int(job.get("latest_target_msg_id") or 0)
                             for m in recent or []:
-                                if getattr(m, "out", False):
+                                if getattr(m, "out", False) and not allow_out:
                                     continue
-                                s_uid = self._extract_msg_sender_uid(m, int(peer_id))
+                                s_uid = (
+                                    int(entry.me_id)
+                                    if (allow_out and getattr(m, "out", False) and entry.me_id is not None)
+                                    else self._extract_msg_sender_uid(m, int(peer_id), allow_out=allow_out)
+                                )
                                 mid = int(getattr(m, "id", 0) or 0)
                                 if (
                                     target_uid is not None
@@ -8798,40 +8814,69 @@ class WebAppServer:
                                     and mid > cur_latest
                                 ):
                                     cur_latest = mid
+                                    if str(job.get("target_name") or "").startswith("ID "):
+                                        snd = getattr(m, "sender", None)
+                                        if snd is not None:
+                                            nm = (
+                                                f"{getattr(snd, 'first_name', '') or ''} {getattr(snd, 'last_name', '') or ''}".strip()
+                                                or (getattr(snd, "title", "") or "").strip()
+                                                or (f"@{getattr(snd, 'username', '')}" if getattr(snd, "username", None) else "")
+                                            )
+                                            if nm:
+                                                job["target_name"] = nm[:80]
+                            # Если среди последних 40 сообщений нет цели, пробуем поиск по from_user в группе
+                            if cur_latest <= 0 and target_uid is not None and int(peer_id) < 0:
+                                try:
+                                    from_ent = entry.entities.get(int(target_uid)) or int(target_uid)
+                                    hist = await asyncio.wait_for(
+                                        entry.client.get_messages(entity, limit=5, from_user=from_ent),
+                                        timeout=10.0,
+                                    )
+                                    for hm in hist or []:
+                                        if getattr(hm, "out", False) and not allow_out:
+                                            continue
+                                        hmid = int(getattr(hm, "id", 0) or 0)
+                                        if hmid > cur_latest:
+                                            cur_latest = hmid
+                                except Exception:
+                                    pass
                             if cur_latest > int(job.get("latest_target_msg_id") or 0):
                                 job["latest_target_msg_id"] = cur_latest
                         except Exception:
                             pass
 
-                        mode = str(job.get("mode") or "sequential")
-                        if mode == "random":
-                            last_txt = str(job.get("last_text") or "")
-                            pool_choices = [t for t in templates if t != last_txt] if len(templates) > 1 else templates
-                            tpl_text = random.choice(pool_choices)
-                        else:
-                            idx = int(job.get("next_index") or 0) % len(templates)
-                            tpl_text = templates[idx]
-                            job["next_index"] = (idx + 1) % len(templates)
-
-                        job["last_text"] = tpl_text
                         reply_target_id = job.get("latest_target_msg_id") or job.get("anchor_msg_id")
-                        try:
-                            sent = await asyncio.wait_for(
-                                entry.client.send_message(
-                                    entity,
-                                    tpl_text,
-                                    reply_to=int(reply_target_id) if reply_target_id else None,
-                                ),
-                                timeout=15.0,
-                            )
-                        except RPCError as send_exc:
-                            if "MESSAGE_ID_INVALID" in str(send_exc).upper() or "REPLY_MESSAGE_ID_INVALID" in str(send_exc).upper():
+                        if not reply_target_id:
+                            wait_for_first = True
+                        else:
+                            mode = str(job.get("mode") or "sequential")
+                            if mode == "random":
+                                last_txt = str(job.get("last_text") or "")
+                                pool_choices = [t for t in templates if t != last_txt] if len(templates) > 1 else templates
+                                tpl_text = random.choice(pool_choices)
+                            else:
+                                idx = int(job.get("next_index") or 0) % len(templates)
+                                tpl_text = templates[idx]
+                                job["next_index"] = (idx + 1) % len(templates)
+
+                            job["last_text"] = tpl_text
+                            try:
                                 sent = await asyncio.wait_for(
-                                    entry.client.send_message(entity, tpl_text),
+                                    entry.client.send_message(
+                                        entity,
+                                        tpl_text,
+                                        reply_to=int(reply_target_id),
+                                    ),
                                     timeout=15.0,
                                 )
-                            else:
-                                raise
+                            except RPCError as send_exc:
+                                exc_up = str(send_exc).upper()
+                                if "MESSAGE_ID_INVALID" in exc_up or "REPLY_MESSAGE_ID_INVALID" in exc_up:
+                                    job["latest_target_msg_id"] = None
+                                    job["anchor_msg_id"] = None
+                                    wait_for_first = True
+                                else:
+                                    raise
                 except FloodWaitError as exc:
                     if exc.seconds <= 30:
                         job["last_error"] = f"FloodWait {exc.seconds} сек., пауза..."
@@ -8849,6 +8894,14 @@ class WebAppServer:
                     job["last_error"] = str(exc)
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
+
+                if wait_for_first:
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    pause = min(2.5, max(0.2, expires_at - time.time()))
+                    await asyncio.sleep(pause)
+                    continue
+
+                first_send = False
 
                 job["sent_count"] = int(job.get("sent_count") or 0) + 1
                 job["last_error"] = ""
@@ -8999,26 +9052,64 @@ class WebAppServer:
 
         raw_target_uid = body.get("target_user_id")
         target_user_id: Optional[int] = None
-        if raw_target_uid is not None and str(raw_target_uid).lstrip("-").isdigit():
-            target_user_id = int(raw_target_uid)
-        elif peer_id > 0:
+        target_name = str(body.get("target_name") or "").strip()[:80]
+        if raw_target_uid is not None:
+            clean_target = str(raw_target_uid).strip().lstrip("#").strip()
+            if clean_target:
+                if clean_target.lstrip("+-").isdigit():
+                    target_user_id = int(clean_target)
+                else:
+                    try:
+                        entry = await self.pool.get_entry(uid, acc_id)
+                        ent = await asyncio.wait_for(entry.client.get_entity(clean_target), timeout=8.0)
+                        if ent is not None and getattr(ent, "id", None) is not None:
+                            target_user_id = int(ent.id)
+                            if not target_name:
+                                fn = (getattr(ent, "first_name", "") or "").strip()
+                                ln = (getattr(ent, "last_name", "") or "").strip()
+                                ttl = (getattr(ent, "title", "") or "").strip()
+                                un = (getattr(ent, "username", "") or "").strip()
+                                target_name = (f"{fn} {ln}".strip() or ttl or (f"@{un}" if un else ""))[:80]
+                    except Exception:
+                        pass
+        if target_user_id is None and peer_id > 0:
             target_user_id = peer_id
 
         anchor_msg_id: Optional[int] = None
         if body.get("anchor_msg_id") is not None and str(body.get("anchor_msg_id")).isdigit():
             anchor_msg_id = int(body.get("anchor_msg_id"))
-        target_name = str(body.get("target_name") or "").strip()[:80]
+
+        if target_user_id is None:
+            return web.json_response(
+                {"ok": False, "error": "Введите ID пользователя (или @username), на которого нужно запустить троллинг."},
+                status=400,
+            )
+
+        if not target_name:
+            try:
+                entry_cached = self.pool._clients.get((int(uid), str(acc_id)))
+                ent_cached = entry_cached.entities.get(int(target_user_id)) if entry_cached else None
+                if ent_cached is not None:
+                    fn = (getattr(ent_cached, "first_name", "") or "").strip()
+                    ln = (getattr(ent_cached, "last_name", "") or "").strip()
+                    ttl = (getattr(ent_cached, "title", "") or "").strip()
+                    un = (getattr(ent_cached, "username", "") or "").strip()
+                    target_name = (f"{fn} {ln}".strip() or ttl or (f"@{un}" if un else ""))[:80]
+            except Exception:
+                pass
 
         existing = self._troll_jobs.get(key)
         if (
             existing
             and existing.get("status") == "running"
             and existing.get("enabled")
-            and (target_user_id is None or existing.get("target_user_id") == target_user_id)
+            and (existing.get("target_user_id") == target_user_id)
         ):
             existing["templates"] = templates
             existing["delay_sec"] = delay_sec
             existing["mode"] = mode
+            if target_name:
+                existing["target_name"] = target_name
             if anchor_msg_id:
                 existing["anchor_msg_id"] = anchor_msg_id
                 if anchor_msg_id > int(existing.get("latest_target_msg_id") or 0):
@@ -9037,15 +9128,10 @@ class WebAppServer:
             existing["enabled"] = False
             existing["task"].cancel()
 
-        if target_user_id is None or anchor_msg_id is None:
-            return web.json_response(
-                {"ok": False, "error": "Сначала нажмите «Ответить» на сообщение нужного человека."},
-                status=400,
-            )
-
+        now_ts = time.time()
         job: dict[str, Any] = {
             "enabled": True,
-            "status": "armed",
+            "status": "running",
             "account_id": acc_id,
             "peer_id": peer_id,
             "target_user_id": target_user_id,
@@ -9057,14 +9143,15 @@ class WebAppServer:
             "templates": templates,
             "sent_count": 0,
             "next_index": 0,
-            "started_at": None,
-            "expires_at": None,
+            "started_at": now_ts,
+            "expires_at": now_ts + 3600.0,
             "max_duration_sec": 3600,
             "last_text": "",
             "last_error": "",
             "task": None,
         }
         self._troll_jobs[key] = job
+        job["task"] = asyncio.create_task(self._run_troll_loop(uid, acc_id, peer_id, job))
         await self._broadcast_troll_status(uid, acc_id, peer_id, job)
         return web.json_response(
             {
