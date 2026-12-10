@@ -140,6 +140,14 @@ GetPremiumPromoRequest = _opt_tl("telethon.tl.functions.help", "GetPremiumPromoR
 GetWebAuthorizationsRequest = _opt_tl("telethon.tl.functions.account", "GetWebAuthorizationsRequest")
 GetSavedStarGiftsRequest = _opt_tl("telethon.tl.functions.payments", "GetSavedStarGiftsRequest")
 GetUserStarGiftsRequest = _opt_tl("telethon.tl.functions.payments", "GetUserStarGiftsRequest")
+SendVerifyEmailCodeRequest = _opt_tl("telethon.tl.functions.account", "SendVerifyEmailCodeRequest")
+VerifyEmailRequest = _opt_tl("telethon.tl.functions.account", "VerifyEmailRequest")
+EmailVerifyPurposeLoginChange = _opt_tl("telethon.tl.types", "EmailVerifyPurposeLoginChange")
+EmailVerifyPurposeLoginSetup = _opt_tl("telethon.tl.types", "EmailVerifyPurposeLoginSetup")
+EmailVerificationCode = _opt_tl("telethon.tl.types", "EmailVerificationCode")
+SendCodeRequest = _opt_tl("telethon.tl.functions.auth", "SendCodeRequest")
+CancelCodeRequest = _opt_tl("telethon.tl.functions.auth", "CancelCodeRequest")
+CodeSettings = _opt_tl("telethon.tl.types", "CodeSettings")
 stripped_photo_to_jpg = _opt_tl("telethon.utils", "stripped_photo_to_jpg")
 
 _PRIVACY_KEYS = {
@@ -1823,6 +1831,7 @@ class WebAppServer:
         self._sites: list[web.TCPSite] = []
         self._active_users: dict[int, dict[str, Any]] = {}
         self._auth_flows: dict[str, dict[str, Any]] = {}
+        self._login_email_flows: dict[str, dict[str, Any]] = {}
         self._lic_adjust_lock = asyncio.Lock()
         self._one_time_announcement: Optional[dict[str, Any]] = None
         self._announcement_seen_uids: set[int] = set()
@@ -2468,6 +2477,7 @@ class WebAppServer:
                     "tag_color": tag_color,
                     "tag_deleted": tag_deleted,
                     "note": str(a.get("note") or ""),
+                    "login_email": str(a.get("login_email") or ""),
                     "is_premium": bool(a.get("is_premium", False)),
                     "premium_until": a.get("premium_until") or None,
                     "premium_status_text": str(a.get("premium_status_text") or ""),
@@ -4613,6 +4623,9 @@ class WebAppServer:
             "has_2fa",
             "password_2fa",
             "twoFA",
+            "login_email",
+            "recovery_email",
+            "email",
         ):
             if existing_meta.get(keep_key) not in (None, "", []):
                 merged.setdefault(keep_key, existing_meta.get(keep_key))
@@ -7758,6 +7771,30 @@ class WebAppServer:
             headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
 
+    @staticmethod
+    def _extract_saved_2fa(acc_meta: dict[str, Any]) -> str:
+        for k in ("password_2fa", "twoFA", "twofa", "two_fa", "2fa", "password"):
+            val = str(acc_meta.get(k) or "").strip()
+            if val:
+                return val
+        return ""
+
+    def _get_active_login_email_flow(self, uid: int, acc_id: str) -> Optional[dict[str, Any]]:
+        key = f"{uid}:{acc_id}"
+        flow = self._login_email_flows.get(key)
+        if not flow:
+            return None
+        if time.time() - float(flow.get("created_at") or 0) > 900:
+            self._cleanup_login_email_flow(uid, acc_id)
+            return None
+        return flow
+
+    def _cleanup_login_email_flow(self, uid: int, acc_id: str) -> None:
+        key = f"{uid}:{acc_id}"
+        flow = self._login_email_flows.pop(key, None)
+        if flow and flow.get("temp_dir"):
+            shutil.rmtree(flow["temp_dir"], ignore_errors=True)
+
     async def handle_password_get(self, request: web.Request) -> web.Response:
         try:
             u = await self._require_user(request)
@@ -7774,6 +7811,11 @@ class WebAppServer:
             pwd = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
+
+        saved_pwd = self._extract_saved_2fa(acc_meta)
+        saved_rec = str(acc_meta.get("recovery_email") or acc_meta.get("email") or "")
+        saved_login = str(acc_meta.get("login_email") or "")
+        pending_login = self._get_active_login_email_flow(uid, str(acc_id))
         return web.json_response(
             {
                 "ok": True,
@@ -7781,8 +7823,20 @@ class WebAppServer:
                 "has_recovery": bool(getattr(pwd, "has_recovery", False)),
                 "hint": str(getattr(pwd, "hint", None) or ""),
                 "email_unconfirmed_pattern": str(getattr(pwd, "email_unconfirmed_pattern", None) or ""),
-                "has_saved_password": bool(acc_meta.get("password_2fa")),
-                "saved_email": str(acc_meta.get("email") or ""),
+                "login_email_pattern": str(getattr(pwd, "login_email_pattern", None) or ""),
+                "has_saved_password": bool(saved_pwd),
+                "saved_email": saved_rec,
+                "saved_recovery_email": saved_rec,
+                "saved_login_email": saved_login,
+                "login_email_pending": (
+                    {
+                        "email": str(pending_login.get("email") or ""),
+                        "email_pattern": str(pending_login.get("email_pattern") or ""),
+                        "length": int(pending_login.get("length") or 6),
+                    }
+                    if pending_login
+                    else None
+                ),
             }
         )
 
@@ -7803,10 +7857,20 @@ class WebAppServer:
         except Exception:
             body = {}
         action = str(body.get("action") or "set").strip().lower()
+        saved_pwd = self._extract_saved_2fa(acc_meta)
+
+        if action == "reveal":
+            if not saved_pwd:
+                return web.json_response(
+                    {"ok": False, "error": "Сохранённый пароль 2FA отсутствует в базе бота."},
+                    status=404,
+                )
+            return web.json_response({"ok": True, "has_saved_password": True, "saved_password": saved_pwd})
+
         use_saved = bool(body.get("use_saved", False))
         cur_pwd = str(body.get("current_password") or "")
         if use_saved and not cur_pwd:
-            cur_pwd = str(acc_meta.get("password_2fa") or "")
+            cur_pwd = saved_pwd
 
         try:
             entry = await self.pool.get_entry(uid, acc_id)
@@ -7823,12 +7887,25 @@ class WebAppServer:
                         entry.client.edit_2fa(current_password=cur_pwd, new_password=None),
                         timeout=15,
                     )
-                    self.storage.update_account_metadata(uid, acc_id, {"has_2fa": False, "password_2fa": None})
+                    self.storage.update_account_metadata(
+                        uid,
+                        acc_id,
+                        {
+                            "has_2fa": False,
+                            "password_2fa": None,
+                            "twoFA": None,
+                            "twofa": None,
+                            "two_fa": None,
+                            "2fa": None,
+                        },
+                    )
                     return web.json_response({"ok": True, "has_password": False})
 
                 if action == "set":
                     new_pwd = str(body.get("new_password") or "").strip()
                     hint = str(body.get("hint") or "").strip()[:64]
+                    raw_rec_email = str(body.get("recovery_email") or "").strip()
+                    rec_email = validate_email_syntax(raw_rec_email) if raw_rec_email else ""
                     if len(new_pwd) < 1:
                         return web.json_response({"ok": False, "error": "Введите новый пароль 2FA."}, status=400)
                     if has_pwd and not cur_pwd:
@@ -7841,8 +7918,48 @@ class WebAppServer:
                         ),
                         timeout=15,
                     )
-                    self.storage.update_account_metadata(uid, acc_id, {"has_2fa": True, "password_2fa": new_pwd})
-                    return web.json_response({"ok": True, "has_password": True})
+                    self.storage.update_account_metadata(
+                        uid,
+                        acc_id,
+                        {"has_2fa": True, "password_2fa": new_pwd, "twoFA": new_pwd},
+                    )
+
+                    recovery_status = None
+                    if rec_email:
+                        pwd2 = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
+                        srp2 = compute_check(pwd2, new_pwd)
+                        try:
+                            await asyncio.wait_for(
+                                entry.client(
+                                    UpdatePasswordSettingsRequest(
+                                        password=srp2,
+                                        new_settings=PasswordInputSettings(email=rec_email),
+                                    )
+                                ),
+                                timeout=12,
+                            )
+                            self.storage.update_account_metadata(
+                                uid, acc_id, {"recovery_email": rec_email, "email": rec_email}
+                            )
+                            recovery_status = "confirmed"
+                        except RPCError as exc:
+                            mup = str(exc).upper()
+                            if "EMAIL_UNCONFIRMED" in mup or type(exc).__name__ == "EmailUnconfirmedError":
+                                self.storage.update_account_metadata(
+                                    uid, acc_id, {"recovery_email": rec_email, "email": rec_email}
+                                )
+                                recovery_status = "code_sent"
+                            else:
+                                return web.json_response(
+                                    {
+                                        "ok": True,
+                                        "has_password": True,
+                                        "recovery_error": f"Пароль установлен, но почту восстановления не удалось привязать: {exc}",
+                                    }
+                                )
+                    return web.json_response(
+                        {"ok": True, "has_password": True, "recovery_status": recovery_status}
+                    )
 
                 return web.json_response({"ok": False, "error": "Неизвестное действие."}, status=400)
         except PasswordHashInvalidError:
@@ -7867,7 +7984,7 @@ class WebAppServer:
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=401)
         uid = int(u["user_id"])
-        acc_id = request.match_info["account_id"]
+        acc_id = str(request.match_info["account_id"])
         acc_meta = self.storage.get_account(uid, acc_id)
         if acc_meta is None:
             return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
@@ -7877,40 +7994,293 @@ class WebAppServer:
             body = {}
         action = str(body.get("action") or "request").strip().lower()
 
+        # Нормализуем legacy recovery-экшены и новые разделённые login_* / recovery_*
+        recovery_aliases = {
+            "recovery_request": "recovery_request",
+            "request": "recovery_request",
+            "recovery_confirm": "recovery_confirm",
+            "confirm": "recovery_confirm",
+            "recovery_resend": "recovery_resend",
+            "resend": "recovery_resend",
+            "recovery_cancel": "recovery_cancel",
+            "cancel": "recovery_cancel",
+        }
+        norm_action = recovery_aliases.get(action, action)
+
         try:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                if action == "cancel":
+
+                # ----------------------------------------------------------
+                # 1. ПОЧТА ДЛЯ ВХОДА В АККАУНТ (account.SendVerifyEmailCode / VerifyEmail)
+                # ----------------------------------------------------------
+                if norm_action == "login_cancel":
+                    flow = self._get_active_login_email_flow(uid, acc_id)
+                    if flow and flow.get("mode") == "setup" and CancelCodeRequest is not None:
+                        temp_session = flow.get("temp_session")
+                        api_meta = flow.get("api_meta") or {}
+                        phone = str(flow.get("phone") or "")
+                        pch = str(flow.get("phone_code_hash") or "")
+                        if temp_session and phone and pch:
+                            tclient = build_client(temp_session, api_meta)
+                            try:
+                                await asyncio.wait_for(tclient.connect(), timeout=10)
+                                await asyncio.wait_for(
+                                    tclient(CancelCodeRequest(phone_number=phone, phone_code_hash=pch)),
+                                    timeout=8,
+                                )
+                            except Exception:
+                                pass
+                            finally:
+                                await self.tg_manager._safe_disconnect(tclient)
+                    self._cleanup_login_email_flow(uid, acc_id)
+                    return web.json_response({"ok": True, "status": "cancelled"})
+
+                if norm_action == "login_request":
+                    if SendVerifyEmailCodeRequest is None or VerifyEmailRequest is None or EmailVerificationCode is None:
+                        return web.json_response(
+                            {
+                                "ok": False,
+                                "error": "Установленная версия Telethon не поддерживает методы почты для входа. Обновите Telethon.",
+                            },
+                            status=400,
+                        )
+                    raw_email = str(body.get("new_email") or "").strip()
+                    new_email = validate_email_syntax(raw_email)
+
+                    self._cleanup_login_email_flow(uid, acc_id)
+                    pwd = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
+                    has_login_email = bool(str(getattr(pwd, "login_email_pattern", None) or "").strip())
+
+                    # Способ А: Смена уже привязанной почты для входа (EmailVerifyPurposeLoginChange)
+                    sent_email_res = None
+                    used_setup_fallback = False
+                    if has_login_email and EmailVerifyPurposeLoginChange is not None:
+                        try:
+                            sent_email_res = await asyncio.wait_for(
+                                entry.client(
+                                    SendVerifyEmailCodeRequest(
+                                        purpose=EmailVerifyPurposeLoginChange(),
+                                        email=new_email,
+                                    )
+                                ),
+                                timeout=12,
+                            )
+                            self._login_email_flows[f"{uid}:{acc_id}"] = {
+                                "mode": "change",
+                                "email": new_email,
+                                "email_pattern": str(getattr(sent_email_res, "email_pattern", "") or new_email),
+                                "length": int(getattr(sent_email_res, "length", 6) or 6),
+                                "created_at": time.time(),
+                            }
+                        except RPCError as exc:
+                            mup = str(exc).upper()
+                            if "EMAIL_NOT_SETUP" in mup or "EMAIL_NOT_SET" in mup:
+                                used_setup_fallback = True
+                            else:
+                                raise
+                    else:
+                        used_setup_fallback = True
+
+                    # Способ Б: Первичная привязка почты для входа (EmailVerifyPurposeLoginSetup)
+                    if used_setup_fallback:
+                        if EmailVerifyPurposeLoginSetup is None or SendCodeRequest is None:
+                            return web.json_response(
+                                {
+                                    "ok": False,
+                                    "error": "Почта для входа ещё не настроена на этом аккаунте, а версия Telethon не поддерживает EmailVerifyPurposeLoginSetup.",
+                                },
+                                status=400,
+                            )
+                        me = await asyncio.wait_for(entry.client.get_me(), timeout=10)
+                        raw_phone = str(getattr(me, "phone", None) or acc_meta.get("phone") or "").strip()
+                        if not raw_phone:
+                            return web.json_response(
+                                {"ok": False, "error": "У аккаунта не найден номер телефона для настройки почты входа."},
+                                status=400,
+                            )
+                        phone = normalize_phone(raw_phone)
+                        params = extract_api_params(acc_meta)
+                        api_meta: dict[str, Any] = {
+                            "app_id": int(params["app_id"]),
+                            "app_hash": str(params["app_hash"]),
+                            "device": str(params["device"]),
+                            "sdk": str(params["sdk"]),
+                            "app_version": str(params["app_version"]),
+                            "lang_code": str(params["lang_code"]),
+                            "system_lang_code": str(params["system_lang_code"]),
+                        }
+                        proxy_uri = str(acc_meta.get("proxy") or "").strip() or None
+                        if proxy_uri:
+                            api_meta["proxy"] = proxy_uri
+
+                        temp_dir = self._flows_root / f"le_{uuid.uuid4().hex[:12]}"
+                        temp_dir.mkdir(parents=True, exist_ok=True)
+                        temp_session = temp_dir / "login_email.session"
+                        tclient = build_client(temp_session, api_meta)
+                        try:
+                            await asyncio.wait_for(tclient.connect(), timeout=12)
+                            c_settings = CodeSettings() if CodeSettings is not None else None
+                            sent_phone = await asyncio.wait_for(
+                                tclient(
+                                    SendCodeRequest(
+                                        phone_number=phone,
+                                        api_id=int(params["app_id"]),
+                                        api_hash=str(params["app_hash"]),
+                                        settings=c_settings,
+                                    )
+                                ),
+                                timeout=12,
+                            )
+                            pch = str(getattr(sent_phone, "phone_code_hash", "") or "")
+                            if not pch:
+                                raise ValueError("Telegram не вернул phone_code_hash для привязки почты.")
+                            sent_email_res = await asyncio.wait_for(
+                                tclient(
+                                    SendVerifyEmailCodeRequest(
+                                        purpose=EmailVerifyPurposeLoginSetup(
+                                            phone_number=phone,
+                                            phone_code_hash=pch,
+                                        ),
+                                        email=new_email,
+                                    )
+                                ),
+                                timeout=12,
+                            )
+                            try:
+                                tclient.session.save()
+                            except Exception:
+                                pass
+                            self._login_email_flows[f"{uid}:{acc_id}"] = {
+                                "mode": "setup",
+                                "email": new_email,
+                                "phone": phone,
+                                "phone_code_hash": pch,
+                                "api_meta": api_meta,
+                                "temp_dir": temp_dir,
+                                "temp_session": temp_session,
+                                "email_pattern": str(getattr(sent_email_res, "email_pattern", "") or new_email),
+                                "length": int(getattr(sent_email_res, "length", 6) or 6),
+                                "created_at": time.time(),
+                            }
+                        except Exception:
+                            shutil.rmtree(temp_dir, ignore_errors=True)
+                            raise
+                        finally:
+                            await self.tg_manager._safe_disconnect(tclient)
+
+                    flow = self._get_active_login_email_flow(uid, acc_id) or {}
+                    return web.json_response(
+                        {
+                            "ok": True,
+                            "status": "code_sent",
+                            "email": new_email,
+                            "email_pattern": str(flow.get("email_pattern") or new_email),
+                            "length": int(flow.get("length") or 6),
+                        }
+                    )
+
+                if norm_action == "login_confirm":
+                    if VerifyEmailRequest is None or EmailVerificationCode is None:
+                        return web.json_response(
+                            {"ok": False, "error": "Метод VerifyEmailRequest недоступен в Telethon."},
+                            status=400,
+                        )
+                    code = str(body.get("code") or "").strip()
+                    if not code:
+                        return web.json_response(
+                            {"ok": False, "error": "Введите код подтверждения из письма."},
+                            status=400,
+                        )
+                    flow = self._get_active_login_email_flow(uid, acc_id)
+                    if not flow:
+                        return web.json_response(
+                            {"ok": False, "error": "Сессия привязки почты истекла. Запросите код заново."},
+                            status=400,
+                        )
+                    verification = EmailVerificationCode(code=code)
+                    if flow.get("mode") == "change":
+                        if EmailVerifyPurposeLoginChange is None:
+                            return web.json_response({"ok": False, "error": "EmailVerifyPurposeLoginChange недоступен."}, status=400)
+                        await asyncio.wait_for(
+                            entry.client(
+                                VerifyEmailRequest(
+                                    purpose=EmailVerifyPurposeLoginChange(),
+                                    verification=verification,
+                                )
+                            ),
+                            timeout=12,
+                        )
+                    else:
+                        if EmailVerifyPurposeLoginSetup is None:
+                            return web.json_response({"ok": False, "error": "EmailVerifyPurposeLoginSetup недоступен."}, status=400)
+                        tclient = build_client(flow["temp_session"], flow["api_meta"])
+                        phone = str(flow.get("phone") or "")
+                        pch = str(flow.get("phone_code_hash") or "")
+                        try:
+                            await asyncio.wait_for(tclient.connect(), timeout=12)
+                            await asyncio.wait_for(
+                                tclient(
+                                    VerifyEmailRequest(
+                                        purpose=EmailVerifyPurposeLoginSetup(
+                                            phone_number=phone,
+                                            phone_code_hash=pch,
+                                        ),
+                                        verification=verification,
+                                    )
+                                ),
+                                timeout=12,
+                            )
+                        finally:
+                            if CancelCodeRequest is not None and phone and pch:
+                                try:
+                                    await asyncio.wait_for(
+                                        tclient(CancelCodeRequest(phone_number=phone, phone_code_hash=pch)),
+                                        timeout=6,
+                                    )
+                                except Exception:
+                                    pass
+                            await self.tg_manager._safe_disconnect(tclient)
+
+                    bound_email = str(flow.get("email") or "")
+                    self.storage.update_account_metadata(uid, acc_id, {"login_email": bound_email})
+                    self._cleanup_login_email_flow(uid, acc_id)
+                    return web.json_response({"ok": True, "status": "confirmed", "login_email": bound_email})
+
+                # ----------------------------------------------------------
+                # 2. ПОЧТА ДЛЯ ВОССТАНОВЛЕНИЯ ПАРОЛЯ 2FA
+                # ----------------------------------------------------------
+                if norm_action == "recovery_cancel":
                     try:
                         await asyncio.wait_for(entry.client(CancelPasswordEmailRequest()), timeout=10)
                     except Exception:
                         pass
                     return web.json_response({"ok": True, "status": "cancelled"})
 
-                if action == "resend":
+                if norm_action == "recovery_resend":
                     await asyncio.wait_for(entry.client(ResendPasswordEmailRequest()), timeout=10)
                     return web.json_response({"ok": True, "status": "resent"})
 
-                if action == "confirm":
+                if norm_action == "recovery_confirm":
                     code = str(body.get("code") or "").strip()
                     if not code:
                         return web.json_response({"ok": False, "error": "Введите код подтверждения из письма."}, status=400)
                     await asyncio.wait_for(entry.client(ConfirmPasswordEmailRequest(code=code)), timeout=12)
                     return web.json_response({"ok": True, "status": "confirmed"})
 
-                if action == "request":
+                if norm_action == "recovery_request":
                     raw_email = str(body.get("new_email") or "").strip()
                     new_email = validate_email_syntax(raw_email)
                     use_saved = bool(body.get("use_saved", False))
                     cur_pwd = str(body.get("current_password") or "")
                     if use_saved and not cur_pwd:
-                        cur_pwd = str(acc_meta.get("password_2fa") or "")
+                        cur_pwd = self._extract_saved_2fa(acc_meta)
 
                     pwd = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
                     if not getattr(pwd, "has_password", False):
                         return web.json_response(
-                            {"ok": False, "error": "Сначала установите облачный пароль (2FA), затем привяжите почту."},
+                            {"ok": False, "error": "Сначала установите облачный пароль (2FA), затем привяжите почту восстановления."},
                             status=400,
                         )
                     if not cur_pwd:
@@ -7926,12 +8296,16 @@ class WebAppServer:
                             ),
                             timeout=12,
                         )
-                        self.storage.update_account_metadata(uid, acc_id, {"email": new_email})
+                        self.storage.update_account_metadata(
+                            uid, acc_id, {"recovery_email": new_email, "email": new_email}
+                        )
                         return web.json_response({"ok": True, "status": "confirmed"})
                     except RPCError as exc:
                         mup = str(exc).upper()
                         if "EMAIL_UNCONFIRMED" in mup or type(exc).__name__ == "EmailUnconfirmedError":
-                            self.storage.update_account_metadata(uid, acc_id, {"email": new_email})
+                            self.storage.update_account_metadata(
+                                uid, acc_id, {"recovery_email": new_email, "email": new_email}
+                            )
                             return web.json_response({"ok": True, "status": "code_sent"})
                         if "EMAIL_INVALID" in mup:
                             return web.json_response({"ok": False, "error": "Некорректный email-адрес."}, status=400)
@@ -7940,15 +8314,23 @@ class WebAppServer:
                         raise
 
                 return web.json_response({"ok": False, "error": "Неизвестное действие."}, status=400)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except PasswordHashInvalidError:
             return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)
         except FloodWaitError as exc:
             return web.json_response({"ok": False, "error": f"Ограничение Telegram: подождите {exc.seconds} сек."}, status=429)
         except RPCError as exc:
             mup = str(exc).upper()
+            if "EMAIL_INVALID" in mup:
+                return web.json_response({"ok": False, "error": "Некорректный email-адрес."}, status=400)
+            if "EMAIL_NOT_ALLOWED" in mup:
+                return web.json_response({"ok": False, "error": "Этот почтовый домен не принимается Telegram."}, status=400)
+            if "EMAIL_TOO_MANY" in mup:
+                return web.json_response({"ok": False, "error": "Слишком много попыток отправки на почту. Попробуйте позже."}, status=429)
             if "CODE_INVALID" in mup:
                 return web.json_response({"ok": False, "error": "Неверный код из письма."}, status=400)
-            if "EMAIL_HASH_EXPIRED" in mup:
+            if "EMAIL_HASH_EXPIRED" in mup or "EMAIL_VERIFY_EXPIRED" in mup or "CODE_EXPIRED" in mup:
                 return web.json_response({"ok": False, "error": "Код истёк, запросите заново."}, status=400)
             if "PASSWORD_HASH_INVALID" in mup:
                 return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)

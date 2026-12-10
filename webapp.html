@@ -1087,6 +1087,222 @@
       margin-top: 1px;
     }
 
+    /* Management Summary Card & Quick Strip (Rosewood & Ruby) */
+    .mgmt-summary-card {
+      width: 100%;
+      padding: 14px 16px;
+      border-radius: 18px;
+      background: linear-gradient(155deg, rgba(136, 19, 55, 0.28) 0%, rgba(24, 8, 16, 0.94) 55%, rgba(11, 4, 8, 0.98) 100%);
+      border: 1px solid rgba(253, 164, 175, 0.28);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.14), 0 12px 28px rgba(0, 0, 0, 0.6);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      margin-bottom: 10px;
+    }
+    .mgmt-sum-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .mgmt-sum-meta {
+      min-width: 0;
+      flex: 1;
+    }
+    .mgmt-sum-name {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .mgmt-sum-sub {
+      font-size: 11.5px;
+      color: var(--text-sec);
+      margin-top: 3px;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+    .mgmt-reauth-btn {
+      flex-shrink: 0;
+      padding: 9px 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(253, 164, 175, 0.48);
+      background: linear-gradient(135deg, #F43F5E 0%, #E11D48 100%);
+      color: #FFF1F4;
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      cursor: pointer;
+      box-shadow: 0 4px 16px rgba(225, 29, 72, 0.36);
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .mgmt-reauth-btn:active {
+      transform: scale(0.96);
+      filter: brightness(0.95);
+    }
+    .mgmt-sum-divider {
+      height: 1px;
+      background: rgba(253, 164, 175, 0.16);
+      margin: 12px 0 10px;
+    }
+    .mgmt-sum-metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+      text-align: center;
+    }
+    .mgmt-sum-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      padding: 4px 2px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .mgmt-sum-col:hover {
+      background: rgba(253, 164, 175, 0.08);
+    }
+    .mgmt-sum-k {
+      font-size: 10.5px;
+      color: var(--text-sec);
+      font-weight: 500;
+    }
+    .mgmt-sum-v {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+    .mgmt-sum-v.is-ok { color: #34D399; }
+    .mgmt-sum-v.is-warn { color: #FBBF24; }
+    .mgmt-sum-v.is-danger { color: #FB7185; }
+    .mgmt-sum-v.is-muted { color: var(--text-sec); }
+
+    .mgmt-quick-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .mgmt-quick-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 40px;
+      padding: 8px 6px;
+      border-radius: 13px;
+      background: rgba(24, 8, 16, 0.90);
+      border: 1px solid rgba(253, 164, 175, 0.22);
+      color: var(--text);
+      font-size: 11.5px;
+      font-weight: 650;
+      cursor: pointer;
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.08);
+      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    }
+    .mgmt-quick-btn:hover {
+      border-color: rgba(253, 164, 175, 0.48);
+      background: rgba(52, 14, 32, 0.92);
+    }
+    .mgmt-quick-btn:active {
+      transform: scale(0.97);
+    }
+    .mgmt-quick-btn svg {
+      color: #FB7185;
+      flex-shrink: 0;
+    }
+    .mgmt-quick-btn span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* 2FA Reveal Box & Login Code Card */
+    .pwd-reveal-box {
+      padding: 12px;
+      border-radius: 14px;
+      background: rgba(24, 8, 16, 0.92);
+      border: 1px solid rgba(253, 164, 175, 0.28);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .pwd-reveal-secret {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(9, 3, 6, 0.9);
+      border: 1px dashed rgba(253, 164, 175, 0.36);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #FFF1F4;
+      word-break: break-all;
+      text-align: center;
+    }
+    .pwd-reveal-actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .section-sep-card {
+      margin-top: 8px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(253, 164, 175, 0.18);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .section-sep-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #FDA4AF;
+      letter-spacing: -0.01em;
+    }
+    .login-code-card {
+      padding: 16px;
+      border-radius: 16px;
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.18) 0%, rgba(17, 5, 10, 0.96) 100%);
+      border: 1px solid rgba(253, 164, 175, 0.35);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .login-code-digits {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 30px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      color: #FFF1F4;
+      padding: 10px 8px;
+      border-radius: 12px;
+      background: rgba(9, 3, 6, 0.85);
+      border: 1px solid rgba(253, 164, 175, 0.25);
+    }
+    .login-code-meta {
+      font-size: 12px;
+      color: var(--text-sec);
+      line-height: 1.4;
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.03);
+      word-break: break-word;
+    }
+
     /* Account Hero Card (fallback / subviews) */
     .acc-hero-card {
       width: 100%;
@@ -3232,6 +3448,17 @@
     </div>
   </div>
 
+  <!-- Telegram Login Code (777000) Modal -->
+  <div class="modal-backdrop" id="loginCodeModal">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <span>🔑 Код входа (777000)</span>
+        <button type="button" class="glass-icon-btn" id="closeLoginCodeModalBtn" style="width:32px;height:32px;border-radius:10px">✕</button>
+      </div>
+      <div class="modal-body" id="loginCodeModalBody"></div>
+    </div>
+  </div>
+
   <!-- Account Wallet & Fragment Details Modal -->
   <div class="modal-backdrop" id="accDetailsModal">
     <div class="modal-sheet">
@@ -3311,6 +3538,7 @@
         announcement: null,
         dismissedAnnouncementId: (function () { try { return localStorage.getItem("tgmgr_dismissed_ann_id") || ""; } catch (_) { return ""; } })(),
         emailAwaitingConfirm: false,
+        loginEmailPending: null,
         filter: "all",
         searchQuery: "",
         searchResults: [],
@@ -3436,6 +3664,12 @@
           { d: "M9.5 12l1.8 1.8L15 10" },
         ], 20),
         key: () => makeSvg([{ tag: "circle", cx: 8, cy: 15, r: 4 }, { d: "M11 12l9-9M17 6l2 2M14.5 8.5l2 2" }], 18),
+        wifi: () => makeSvg([
+          { d: "M5 12.55a11 11 0 0 1 14.08 0" },
+          { d: "M8.53 16.11a6 6 0 0 1 6.95 0" },
+          { d: "M1.42 9a16 16 0 0 1 21.16 0" },
+          { tag: "circle", cx: 12, cy: 19.5, r: 1 },
+        ], 18),
         mail: () => makeSvg([{ tag: "rect", x: 3, y: 5, width: 18, height: 14, rx: 3 }, { d: "M3 7l9 6 9-6" }], 18),
         user: () => makeSvg([{ tag: "circle", cx: 12, cy: 8, r: 4 }, { d: "M5 20c1-4 4-6 7-6s6 2 7 6" }], 18),
         lock: () => makeSvg([{ tag: "rect", x: 5, y: 11, width: 14, height: 10, rx: 2 }, { d: "M8 11V7a4 4 0 1 1 8 0v4" }], 18),
@@ -4425,7 +4659,7 @@
       }
 
       function getAllModalIds() {
-        return ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "reauthModal", "lightbox"];
+        return ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "reauthModal", "loginCodeModal", "lightbox"];
       }
 
       function updateBackButton() {
@@ -4821,6 +5055,7 @@
           state.spbChecking.delete(accId);
           renderHeaderAndCapsules();
           if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
+          if (state.mainTab === "account" && state.accountSub === "hub") refreshMgmtSummaryInPlace(accId);
           if (el("accDetailsModal").classList.contains("visible") && el("accDetailsModal").dataset.accId === accId) {
             renderAccountDetailsModalBody(accId);
           }
@@ -4871,10 +5106,50 @@
         } finally {
           state.metricsLoading.delete(accId);
           if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
+          if (state.mainTab === "account" && state.accountSub === "hub") refreshMgmtSummaryInPlace(accId);
           if (el("accDetailsModal").classList.contains("visible") && el("accDetailsModal").dataset.accId === accId) {
             renderAccountDetailsModalBody(accId);
           }
           renderHeaderAndCapsules();
+        }
+      }
+
+      function refreshMgmtSummaryInPlace(accId) {
+        if (!accId || accId !== state.activeAccountId) return;
+        const card = document.querySelector('#tabAccount .mgmt-summary-card[data-acc-id="' + String(accId).replace(/"/g, '\\"') + '"]');
+        if (!card) return;
+        const acc = state.accounts.find((a) => a.account_id === accId);
+        if (!acc) return;
+        const isLoading = state.metricsLoading.has(accId);
+        const starsVal = card.querySelector('[data-mgmt-col="stars"]');
+        const tonVal = card.querySelector('[data-mgmt-col="ton"]');
+        const giftsVal = card.querySelector('[data-mgmt-col="gifts"]');
+        const statusVal = card.querySelector('[data-mgmt-col="status"]');
+        if (starsVal) {
+          if (isLoading && (acc.stars_balance === null || acc.stars_balance === undefined)) {
+            starsVal.textContent = "···";
+          } else {
+            starsVal.textContent = (acc.stars_balance !== null && acc.stars_balance !== undefined) ? formatNumCompact(acc.stars_balance, 0) : "—";
+          }
+        }
+        if (tonVal) {
+          const tTon = computeDisplayTonTotal(acc);
+          if (isLoading && tTon === null) tonVal.textContent = "···";
+          else tonVal.textContent = tTon !== null ? formatNumCompact(tTon, 2) : "—";
+        }
+        if (giftsVal) {
+          if (isLoading && (acc.gifts_count === null || acc.gifts_count === undefined)) giftsVal.textContent = "···";
+          else giftsVal.textContent = (acc.gifts_count !== null && acc.gifts_count !== undefined) ? String(acc.gifts_count) : "—";
+        }
+        if (statusVal) {
+          if (state.spbChecking.has(accId)) {
+            statusVal.className = "mgmt-sum-v is-muted";
+            statusVal.textContent = "···";
+          } else {
+            const sb = getSpamblockBadgeMeta(acc);
+            statusVal.className = "mgmt-sum-v " + (sb.tone === "ok" ? "is-ok" : sb.tone === "warn" ? "is-warn" : sb.tone === "danger" ? "is-danger" : "is-muted");
+            statusVal.textContent = sb.label;
+          }
         }
       }
 
@@ -8304,6 +8579,7 @@
         state.searchResults = [];
         state.accountSub = "hub";
         state.emailAwaitingConfirm = false;
+        state.loginEmailPending = null;
         setReply(null);
         setEdit(null);
         setPendingFile(null);
@@ -8695,6 +8971,92 @@
             save_proxy: !!saveObj.cb.checked,
           }),
         };
+      }
+
+      async function openLoginCodeModal(targetAccId) {
+        const accId = targetAccId || state.activeAccountId;
+        const acc = state.accounts.find((a) => a.account_id === accId);
+        if (!accId || !acc) {
+          showToast("Сначала выберите аккаунт");
+          return;
+        }
+        closeAllModals();
+        const modal = el("loginCodeModal");
+        const body = el("loginCodeModalBody");
+        modal.classList.add("visible");
+        updateBackButton();
+
+        const fetchAndRender = async () => {
+          body.textContent = "";
+          const note = document.createElement("div");
+          note.className = "status-note";
+          note.textContent = "Читаю последнее сообщение от Telegram (777000)...";
+          body.appendChild(note);
+
+          try {
+            const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/login_code", { timeoutMs: 15000 });
+            body.textContent = "";
+            if (res && res.found && res.code) {
+              const card = document.createElement("div");
+              card.className = "login-code-card";
+              const cap = document.createElement("div");
+              cap.style.fontSize = "12px";
+              cap.style.color = "var(--text-sec)";
+              cap.textContent = "Последний код входа Telegram" + (res.date ? " • " + res.date : "");
+              const digits = document.createElement("div");
+              digits.className = "login-code-digits";
+              digits.textContent = res.spaced_code || res.code;
+              card.appendChild(cap);
+              card.appendChild(digits);
+
+              if (res.snippet) {
+                const meta = document.createElement("div");
+                meta.className = "login-code-meta";
+                meta.textContent = res.snippet;
+                card.appendChild(meta);
+              }
+              body.appendChild(card);
+
+              const acts = document.createElement("div");
+              acts.className = "pwd-reveal-actions";
+              const copyBtn = document.createElement("button");
+              copyBtn.type = "button";
+              copyBtn.className = "btn-glass primary";
+              copyBtn.textContent = "📋 Скопировать код";
+              copyBtn.addEventListener("click", () => copyText(res.code, "Код входа"));
+              const refBtn = document.createElement("button");
+              refBtn.type = "button";
+              refBtn.className = "btn-glass";
+              refBtn.textContent = "↻ Обновить";
+              refBtn.addEventListener("click", fetchAndRender);
+              acts.appendChild(copyBtn);
+              acts.appendChild(refBtn);
+              body.appendChild(acts);
+            } else {
+              const empty = document.createElement("div");
+              empty.className = "info-row";
+              empty.textContent = "Свежий код входа в чате с Telegram (777000) не найден.";
+              const refBtn = document.createElement("button");
+              refBtn.type = "button";
+              refBtn.className = "btn-glass primary";
+              refBtn.textContent = "↻ Проверить ещё раз";
+              refBtn.addEventListener("click", fetchAndRender);
+              body.appendChild(empty);
+              body.appendChild(refBtn);
+            }
+          } catch (err) {
+            body.textContent = "";
+            renderProxyOrErrorNote(body, accId, err, "Не удалось получить код входа");
+            const refBtn = document.createElement("button");
+            refBtn.type = "button";
+            refBtn.className = "btn-glass";
+            refBtn.textContent = "↻ Повторить";
+            refBtn.addEventListener("click", fetchAndRender);
+            body.appendChild(refBtn);
+          }
+        };
+
+        fetchAndRender();
       }
 
       function openReauthModal(targetAccId) {
@@ -9099,12 +9461,12 @@
           return;
         }
 
-        // ХАБ АККАУНТА: ВЫДВИЖНОЙ DRAWER SHEET В СТИЛЕ MIDNIGHT CORAL С ПАЛИТРОЙ ROSEWOOD & RUBY
+        // ХАБ АККАУНТА: ВЕРХНЯЯ ПЛАШКА + КАРТОЧКА УПРАВЛЕНИЯ + 3 КНОПКИ + DRAWER SHEET
         if (state.accountSub === "hub") {
           const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Аккаунт";
           const accVip = getVipTierFromObj(acc);
 
-          // 1. Компактная плашка активного профиля над меню
+          // 1. Компактная плашка активного профиля сверху
           const topStrip = document.createElement("div");
           topStrip.className = "menu-top-strip";
           if (acc.tag_color) {
@@ -9137,23 +9499,20 @@
           nmSpan.style.minWidth = "0";
           nmSpan.style.overflow = "hidden";
           nmSpan.style.textOverflow = "ellipsis";
-          appendVipInlineName(nmSpan, "Профиль: " + full + (acc.is_premium ? " ⭐" : ""), accVip);
+          appendVipInlineName(nmSpan, full + (acc.is_premium ? " 👑" : ""), accVip);
           topName.appendChild(nmSpan);
           const hchip = buildTagChip(acc.tag_label, acc.tag_color);
           if (hchip) topName.appendChild(hchip);
 
           const topSub = document.createElement("div");
           topSub.className = "menu-top-sub";
-          const starsTxt = acc.stars_balance !== null && acc.stars_balance !== undefined
-            ? (formatNumCompact(acc.stars_balance, 0) + " ★")
-            : "— ★";
-          const totalTonTop = computeDisplayTonTotal(acc);
-          const tonTxt = totalTonTop !== null ? (formatNumCompact(totalTonTop, 2) + " TON") : "TON —";
-          const sbMeta = getSpamblockBadgeMeta(acc);
-          const subArr = [starsTxt, tonTxt, sbMeta.icon + " " + sbMeta.label];
-          const pFlag = formatPhoneWithFlag(acc);
-          if (pFlag) subArr.push(pFlag);
-          topSub.textContent = subArr.join(" · ");
+          const topSubParts = [];
+          if (acc.proxy_country) topSubParts.push(acc.proxy_country);
+          else if (acc.has_proxy) topSubParts.push("VPN");
+          if (acc.username) topSubParts.push("@" + acc.username);
+          const pFlagTop = formatPhoneWithFlag(acc);
+          if (!topSubParts.length && pFlagTop) topSubParts.push(pFlagTop);
+          topSub.textContent = topSubParts.join(" · ") || "Активный профиль";
 
           topInfo.appendChild(topName);
           topInfo.appendChild(topSub);
@@ -9163,29 +9522,154 @@
           const topRight = document.createElement("div");
           topRight.className = "menu-top-right";
 
-          const statsMiniBtn = document.createElement("button");
-          statsMiniBtn.type = "button";
-          statsMiniBtn.className = "glass-icon-btn";
-          statsMiniBtn.textContent = "📊";
-          statsMiniBtn.title = "Балансы, Fragment и СпамБлок";
-          statsMiniBtn.addEventListener("click", () => openAccountDetailsModal(accId));
-
           const switchMiniBtn = document.createElement("button");
           switchMiniBtn.type = "button";
           switchMiniBtn.className = "glass-icon-btn";
-          switchMiniBtn.textContent = "🔁";
-          switchMiniBtn.title = "Сменить активный аккаунт";
+          switchMiniBtn.appendChild(ICONS.refresh());
+          switchMiniBtn.title = "Сменить или обновить аккаунт";
           switchMiniBtn.addEventListener("click", () => {
             renderAccountModal();
             el("accModal").classList.add("visible");
             updateBackButton();
           });
 
-          topRight.appendChild(statsMiniBtn);
           topRight.appendChild(switchMiniBtn);
           topStrip.appendChild(topProf);
           topStrip.appendChild(topRight);
           root.appendChild(topStrip);
+
+          // 2. Карточка сводки аккаунта (Rosewood & Ruby) с кнопкой «Переавторизация» и 4 колонками метрик
+          const sumCard = document.createElement("div");
+          sumCard.className = "mgmt-summary-card";
+          sumCard.dataset.accId = accId;
+          if (acc.tag_color) {
+            applyCardTagStyle(sumCard, acc.tag_color, true);
+          }
+
+          const sumTop = document.createElement("div");
+          sumTop.className = "mgmt-sum-top";
+
+          const sumMeta = document.createElement("div");
+          sumMeta.className = "mgmt-sum-meta";
+          const sumName = document.createElement("div");
+          sumName.className = "mgmt-sum-name";
+          appendVipInlineName(sumName, full, accVip);
+          const sumSub = document.createElement("div");
+          sumSub.className = "mgmt-sum-sub";
+          const subPieces = [];
+          const pStr = formatPhoneWithFlag(acc);
+          if (pStr) subPieces.push(pStr);
+          if (acc.proxy_country) subPieces.push(acc.proxy_country);
+          else subPieces.push(acc.has_proxy ? "VPN подключён" : "Без VPN");
+          sumSub.textContent = subPieces.join(" · ");
+          sumMeta.appendChild(sumName);
+          sumMeta.appendChild(sumSub);
+
+          const reauthBtn = document.createElement("button");
+          reauthBtn.type = "button";
+          reauthBtn.className = "mgmt-reauth-btn";
+          reauthBtn.textContent = "Переавторизация";
+          reauthBtn.addEventListener("click", () => openReauthModal(accId));
+
+          sumTop.appendChild(sumMeta);
+          sumTop.appendChild(reauthBtn);
+          sumCard.appendChild(sumTop);
+
+          const divider = document.createElement("div");
+          divider.className = "mgmt-sum-divider";
+          sumCard.appendChild(divider);
+
+          const metricsGrid = document.createElement("div");
+          metricsGrid.className = "mgmt-sum-metrics";
+
+          const isMLoading = state.metricsLoading.has(accId);
+          const totalTonSum = computeDisplayTonTotal(acc);
+          const sbMetaSum = getSpamblockBadgeMeta(acc);
+          const statusCls = sbMetaSum.tone === "ok"
+            ? "is-ok"
+            : sbMetaSum.tone === "warn"
+              ? "is-warn"
+              : sbMetaSum.tone === "danger"
+                ? "is-danger"
+                : "is-muted";
+
+          const metricCols = [
+            {
+              key: "stars",
+              label: "Stars",
+              val: (acc.stars_balance !== null && acc.stars_balance !== undefined)
+                ? formatNumCompact(acc.stars_balance, 0)
+                : (isMLoading ? "···" : "—"),
+              cls: "",
+              onClick: () => openAccountDetailsModal(accId),
+            },
+            {
+              key: "ton",
+              label: "TON",
+              val: totalTonSum !== null ? formatNumCompact(totalTonSum, 2) : (isMLoading ? "···" : "—"),
+              cls: "",
+              onClick: () => openAccountDetailsModal(accId),
+            },
+            {
+              key: "gifts",
+              label: "Подарки",
+              val: (acc.gifts_count !== null && acc.gifts_count !== undefined)
+                ? String(acc.gifts_count)
+                : (isMLoading ? "···" : "—"),
+              cls: "",
+              onClick: () => openAccountDetailsModal(accId),
+            },
+            {
+              key: "status",
+              label: "Статус",
+              val: state.spbChecking.has(accId) ? "···" : sbMetaSum.label,
+              cls: state.spbChecking.has(accId) ? "is-muted" : statusCls,
+              onClick: () => quickCheckAccountSpamblock(accId),
+            },
+          ];
+
+          metricCols.forEach((col) => {
+            const c = document.createElement("div");
+            c.className = "mgmt-sum-col";
+            c.addEventListener("click", col.onClick);
+            const kEl = document.createElement("div");
+            kEl.className = "mgmt-sum-k";
+            kEl.textContent = col.label;
+            const vEl = document.createElement("div");
+            vEl.className = "mgmt-sum-v" + (col.cls ? " " + col.cls : "");
+            vEl.dataset.mgmtCol = col.key;
+            vEl.textContent = col.val;
+            c.appendChild(kEl);
+            c.appendChild(vEl);
+            metricsGrid.appendChild(c);
+          });
+
+          sumCard.appendChild(metricsGrid);
+          root.appendChild(sumCard);
+
+          if (!acc.metrics_updated_at && !state.metricsFetchedOnce.has(accId) && !state.proxyErrors.has(accId)) {
+            loadAccountMetrics(accId, false);
+          }
+
+          // 3. Три быстрые кнопки под карточкой: Код входа | Прокси страны | Сессии
+          const quickRow = document.createElement("div");
+          quickRow.className = "mgmt-quick-row";
+          [
+            { ico: ICONS.key, title: "Код входа", action: () => openLoginCodeModal(accId) },
+            { ico: ICONS.wifi, title: "Прокси страны", action: () => goSub("proxy") },
+            { ico: ICONS.devices, title: "Сессии", action: () => goSub("sessions") },
+          ].forEach((qb) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "mgmt-quick-btn";
+            b.appendChild(qb.ico());
+            const sp = document.createElement("span");
+            sp.textContent = qb.title;
+            b.appendChild(sp);
+            b.addEventListener("click", qb.action);
+            quickRow.appendChild(b);
+          });
+          root.appendChild(quickRow);
 
           const hubProxyErr = state.proxyErrors.get(accId);
           if (hubProxyErr || acc.proxy_status === "error") {
@@ -9194,7 +9678,7 @@
             );
           }
 
-          // 2. Главный elevated drawer sheet (Midnight Coral structure)
+          // 4. Главный elevated drawer sheet (Midnight Coral structure)
           const sheet = document.createElement("div");
           sheet.className = "menu-drawer-sheet";
           const handle = document.createElement("div");
@@ -9247,8 +9731,8 @@
           appendDrawerGroup("Профиль и безопасность", [
             { sub: "profile", ico: ICONS.user, title: "Профиль", subTxt: "Имя, @username, Bio" },
             { sub: "privacy", ico: ICONS.lock, title: "Приватность", subTxt: "Телефон, онлайн, фото" },
-            { sub: "password", ico: ICONS.key, title: "Пароль 2FA", subTxt: "Установка и смена" },
-            { sub: "email", ico: ICONS.mail, title: "Почта Email", subTxt: "Email для входа" },
+            { sub: "password", ico: ICONS.key, title: "Пароль 2FA", subTxt: "Пароль и почта сброса" },
+            { sub: "email", ico: ICONS.mail, title: "Почта для входа", subTxt: acc.login_email || "Смена Login Email" },
             { sub: "sessions", ico: ICONS.devices, title: "Сессии", subTxt: "Устройства и сброс" },
             { sub: "ids", ico: ICONS.hash, title: "View IDs", subTxt: "ID, DC и все чаты" },
           ]);
@@ -9270,8 +9754,8 @@
           profile: "Профиль",
           tag: "Метка и цвет аккаунта",
           privacy: "Настройки приватности",
-          password: "Пароль (2FA)",
-          email: "Почта (Email для входа)",
+          password: "Пароль (2FA) и восстановление",
+          email: "Почта для входа",
           sessions: "Активные сессии",
           ids: "View IDs",
           warmup: "Прогрев аккаунта",
@@ -10116,13 +10600,14 @@
         }
 
         if (state.accountSub === "password") {
-          const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Проверяю статус пароля 2FA...";
+          const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Проверяю статус пароля 2FA и почты восстановления...";
           panel.appendChild(note);
           try {
             const st = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/password", { signal: accSignal });
             if (state.activeAccountId !== accId || state.accountSub !== "password") return;
             panel.textContent = "";
 
+            // 1. Статус 2FA + Посмотреть сохранённый пароль
             const stRow = document.createElement("div"); stRow.className = "info-row";
             const stLbl = document.createElement("div"); stLbl.className = "info-lbl"; stLbl.textContent = "Статус облачного пароля (2FA)";
             const stVal = document.createElement("div"); stVal.className = "info-val";
@@ -10131,6 +10616,75 @@
               : "🔓 Не установлен";
             stRow.appendChild(stLbl); stRow.appendChild(stVal);
             panel.appendChild(stRow);
+
+            // Кнопка «Посмотреть пароль» — появляется ТОЛЬКО если пароль установлен И сохранён в боте
+            if (st.has_password && st.has_saved_password) {
+              const revBox = document.createElement("div");
+              revBox.className = "pwd-reveal-box";
+              const revTop = document.createElement("div");
+              revTop.style.display = "flex";
+              revTop.style.alignItems = "center";
+              revTop.style.justifyContent = "space-between";
+              revTop.style.gap = "8px";
+              const revLbl = document.createElement("div");
+              revLbl.style.fontSize = "12px";
+              revLbl.style.color = "var(--text-sec)";
+              revLbl.textContent = "Пароль сохранён в базе бота";
+              const revBtn = document.createElement("button");
+              revBtn.type = "button";
+              revBtn.className = "btn-glass sm";
+              revBtn.textContent = "👁 Посмотреть пароль";
+              revTop.appendChild(revLbl);
+              revTop.appendChild(revBtn);
+              revBox.appendChild(revTop);
+
+              const secretArea = document.createElement("div");
+              secretArea.style.display = "none";
+              secretArea.style.flexDirection = "column";
+              secretArea.style.gap = "8px";
+              const secretTxt = document.createElement("div");
+              secretTxt.className = "pwd-reveal-secret";
+              const copyPwdBtn = document.createElement("button");
+              copyPwdBtn.type = "button";
+              copyPwdBtn.className = "btn-glass primary sm";
+              copyPwdBtn.textContent = "📋 Скопировать пароль";
+              secretArea.appendChild(secretTxt);
+              secretArea.appendChild(copyPwdBtn);
+              revBox.appendChild(secretArea);
+
+              let revealedPwd = "";
+              let isShown = false;
+              revBtn.addEventListener("click", async () => {
+                if (isShown) {
+                  isShown = false;
+                  secretArea.style.display = "none";
+                  revBtn.textContent = "👁 Посмотреть пароль";
+                  return;
+                }
+                if (!revealedPwd) {
+                  revBtn.disabled = true;
+                  try {
+                    const r = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/password", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ action: "reveal" }),
+                    });
+                    revealedPwd = String((r && r.saved_password) || "");
+                  } catch (err) {
+                    showToast(err.message);
+                    revBtn.disabled = false;
+                    return;
+                  }
+                  revBtn.disabled = false;
+                }
+                secretTxt.textContent = revealedPwd;
+                copyPwdBtn.onclick = () => copyText(revealedPwd, "Пароль 2FA");
+                secretArea.style.display = "flex";
+                isShown = true;
+                revBtn.textContent = "🙈 Скрыть пароль";
+              });
+              panel.appendChild(revBox);
+            }
 
             let savedCb = null;
             let curPwdInp = null;
@@ -10169,6 +10723,17 @@
             hWrap.appendChild(hLbl); hWrap.appendChild(hintInp);
             panel.appendChild(hWrap);
 
+            let optRecInp = null;
+            if (!st.has_password) {
+              const orWrap = document.createElement("div");
+              const orLbl = document.createElement("label"); orLbl.className = "field-lbl";
+              orLbl.textContent = "Почта восстановления пароля (необязательно)";
+              optRecInp = document.createElement("input"); optRecInp.type = "email"; optRecInp.className = "field-inp";
+              optRecInp.placeholder = "recovery@example.com";
+              orWrap.appendChild(orLbl); orWrap.appendChild(optRecInp);
+              panel.appendChild(orWrap);
+            }
+
             const setBtn = document.createElement("button");
             setBtn.type = "button"; setBtn.className = "btn-glass primary";
             setBtn.textContent = st.has_password ? "Сменить пароль 2FA" : "Установить пароль 2FA";
@@ -10177,7 +10742,7 @@
               if (!np) return showToast("Введите новый пароль 2FA");
               setBtn.disabled = true;
               try {
-                await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/password", {
+                const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/password", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
@@ -10186,9 +10751,17 @@
                     current_password: curPwdInp ? curPwdInp.value : "",
                     new_password: np,
                     hint: hintInp.value.trim(),
+                    recovery_email: optRecInp ? optRecInp.value.trim() : "",
                   }),
                 });
-                showToast(st.has_password ? "Пароль 2FA изменён" : "Пароль 2FA установлен");
+                if (res && res.recovery_error) {
+                  showToast(res.recovery_error);
+                } else if (res && res.recovery_status === "code_sent") {
+                  state.emailAwaitingConfirm = true;
+                  showToast("Пароль установлен, код для почты восстановления отправлен!");
+                } else {
+                  showToast(st.has_password ? "Пароль 2FA изменён" : "Пароль 2FA установлен");
+                }
                 renderAccountTab();
               } catch (err) { showToast(err.message); }
               finally { setBtn.disabled = false; }
@@ -10215,120 +10788,209 @@
                 } catch (err) { showToast(err.message); }
               }));
               panel.appendChild(delBtn);
+
+              // 2. Перенесённый блок «Почта для восстановления пароля (2FA)»
+              const recSec = document.createElement("div");
+              recSec.className = "section-sep-card";
+              const recTitle = document.createElement("div");
+              recTitle.className = "section-sep-title";
+              recTitle.textContent = "📩 Почта для восстановления пароля (2FA)";
+              recSec.appendChild(recTitle);
+
+              const recStRow = document.createElement("div"); recStRow.className = "info-row";
+              const recStLbl = document.createElement("div"); recStLbl.className = "info-lbl";
+              recStLbl.textContent = "Текущая почта восстановления";
+              const recStVal = document.createElement("div"); recStVal.className = "info-val";
+              const savedRec = st.saved_recovery_email || st.saved_email || "";
+              if (st.email_unconfirmed_pattern) {
+                recStVal.textContent = "⏳ Ожидает подтверждения: " + st.email_unconfirmed_pattern;
+              } else if (st.has_recovery) {
+                recStVal.textContent = "✅ Привязана" + (savedRec ? ": " + savedRec : " (скрыта Telegram)");
+              } else {
+                recStVal.textContent = "Не привязана";
+              }
+              recStRow.appendChild(recStLbl); recStRow.appendChild(recStVal);
+              recSec.appendChild(recStRow);
+
+              if (st.email_unconfirmed_pattern || state.emailAwaitingConfirm) {
+                const codeLbl = document.createElement("label"); codeLbl.className = "field-lbl";
+                codeLbl.textContent = "Код подтверждения из письма (восстановление 2FA)";
+                const codeInp = document.createElement("input"); codeInp.className = "field-inp"; codeInp.placeholder = "Введите код из письма";
+                const confBtn = document.createElement("button"); confBtn.type = "button"; confBtn.className = "btn-glass primary";
+                confBtn.textContent = "Подтвердить почту восстановления";
+                confBtn.addEventListener("click", async () => {
+                  const c = codeInp.value.trim();
+                  if (!c) return showToast("Введите код из письма");
+                  confBtn.disabled = true;
+                  try {
+                    await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
+                      method: "POST", headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ action: "recovery_confirm", code: c }),
+                    });
+                    state.emailAwaitingConfirm = false;
+                    showToast("Почта восстановления подтверждена!");
+                    renderAccountTab();
+                  } catch (err) { showToast(err.message); }
+                  finally { confBtn.disabled = false; }
+                });
+
+                const actRow = document.createElement("div"); actRow.className = "lg-tile-grid";
+                const resBtn = document.createElement("button"); resBtn.type = "button"; resBtn.className = "btn-glass";
+                resBtn.textContent = "↻ Переотправить код";
+                resBtn.addEventListener("click", async () => {
+                  try {
+                    await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
+                      method: "POST", headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ action: "recovery_resend" }),
+                    });
+                    showToast("Код отправлен повторно");
+                  } catch (err) { showToast(err.message); }
+                });
+                const canBtn = document.createElement("button"); canBtn.type = "button"; canBtn.className = "btn-glass danger";
+                canBtn.textContent = "Отменить привязку";
+                canBtn.addEventListener("click", async () => {
+                  await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "recovery_cancel" }),
+                  });
+                  state.emailAwaitingConfirm = false;
+                  showToast("Привязка отменена");
+                  renderAccountTab();
+                });
+                actRow.appendChild(resBtn); actRow.appendChild(canBtn);
+                recSec.appendChild(codeLbl); recSec.appendChild(codeInp); recSec.appendChild(confBtn); recSec.appendChild(actRow);
+              } else {
+                const emLbl = document.createElement("label"); emLbl.className = "field-lbl";
+                emLbl.textContent = st.has_recovery ? "Новый Email для восстановления 2FA" : "Привязать Email для восстановления 2FA";
+                const emInp = document.createElement("input"); emInp.type = "email"; emInp.className = "field-inp";
+                emInp.placeholder = "recovery@example.com";
+                const sendEmBtn = document.createElement("button"); sendEmBtn.type = "button"; sendEmBtn.className = "btn-glass primary";
+                sendEmBtn.textContent = st.has_recovery ? "Сменить почту восстановления" : "Привязать почту восстановления";
+                sendEmBtn.addEventListener("click", async () => {
+                  const em = emInp.value.trim();
+                  if (!em) return showToast("Введите email-адрес");
+                  sendEmBtn.disabled = true;
+                  try {
+                    const r = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
+                      method: "POST", headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        action: "recovery_request",
+                        new_email: em,
+                        use_saved: !!(savedCb && savedCb.checked),
+                        current_password: curPwdInp ? curPwdInp.value : "",
+                      }),
+                    });
+                    if (r.status === "code_sent") {
+                      state.emailAwaitingConfirm = true;
+                      showToast("Код подтверждения отправлен на " + em);
+                    } else {
+                      showToast("Почта восстановления привязана!");
+                    }
+                    renderAccountTab();
+                  } catch (err) { showToast(err.message); }
+                  finally { sendEmBtn.disabled = false; }
+                });
+                recSec.appendChild(emLbl); recSec.appendChild(emInp); recSec.appendChild(sendEmBtn);
+              }
+              panel.appendChild(recSec);
             }
           } catch (err) { renderProxyOrErrorNote(panel, accId, err, "Не удалось проверить пароль 2FA"); }
           return;
         }
 
         if (state.accountSub === "email") {
-          const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Проверяю статус почты...";
+          const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Проверяю почту для входа...";
           panel.appendChild(note);
           try {
             const st = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", { signal: accSignal });
             if (state.activeAccountId !== accId || state.accountSub !== "email") return;
             panel.textContent = "";
 
+            const curPattern = String(st.login_email_pattern || "").trim();
+            const curSaved = String(st.saved_login_email || "").trim();
+            const hasLoginEmail = !!(curPattern || curSaved);
+
             const stRow = document.createElement("div"); stRow.className = "info-row";
-            const stLbl = document.createElement("div"); stLbl.className = "info-lbl"; stLbl.textContent = "Статус почты для 2FA / восстановления";
+            const stLbl = document.createElement("div"); stLbl.className = "info-lbl"; stLbl.textContent = "Текущая почта для входа (Login Email)";
             const stVal = document.createElement("div"); stVal.className = "info-val";
-            if (st.email_unconfirmed_pattern) {
-              stVal.textContent = "⏳ Ожидает подтверждения: " + st.email_unconfirmed_pattern;
-            } else if (st.has_recovery) {
-              stVal.textContent = "✅ Почта привязана" + (st.saved_email ? " (" + st.saved_email + ")" : "");
+            if (curSaved && curPattern) {
+              stVal.textContent = "✅ " + curSaved + " (" + curPattern + ")";
+            } else if (curPattern) {
+              stVal.textContent = "✅ " + curPattern;
+            } else if (curSaved) {
+              stVal.textContent = "✅ " + curSaved;
             } else {
-              stVal.textContent = "Почта не привязана";
+              stVal.textContent = "Почта для входа не установлена";
             }
             stRow.appendChild(stLbl); stRow.appendChild(stVal);
             panel.appendChild(stRow);
 
-            if (!st.has_password) {
-              const warn = document.createElement("div"); warn.className = "info-row";
-              warn.textContent = "Для привязки или смены почты сначала установите облачный пароль (2FA).";
-              const goPwdBtn = document.createElement("button"); goPwdBtn.type = "button"; goPwdBtn.className = "btn-glass primary";
-              goPwdBtn.textContent = "Перейти к установке пароля (2FA)";
-              goPwdBtn.addEventListener("click", () => goSub("password"));
-              panel.appendChild(warn); panel.appendChild(goPwdBtn);
-              return;
-            }
+            const hintBox = document.createElement("div");
+            hintBox.className = "status-note";
+            hintBox.textContent = "Эта почта отображается в Telegram в разделе «Конфиденциальность → Почта для входа» и используется для получения кодов авторизации.";
+            panel.appendChild(hintBox);
 
-            if (st.email_unconfirmed_pattern || state.emailAwaitingConfirm) {
+            const pendingLogin = st.login_email_pending || state.loginEmailPending;
+            if (pendingLogin && pendingLogin.email) {
+              const pInfo = document.createElement("div");
+              pInfo.className = "info-row";
+              pInfo.textContent = "⏳ Код подтверждения отправлен на " + (pendingLogin.email_pattern || pendingLogin.email);
+              panel.appendChild(pInfo);
+
               const codeLbl = document.createElement("label"); codeLbl.className = "field-lbl";
-              codeLbl.textContent = "Код подтверждения из письма";
-              const codeInp = document.createElement("input"); codeInp.className = "field-inp"; codeInp.placeholder = "Введите код из email";
+              codeLbl.textContent = "Код подтверждения из письма (" + (pendingLogin.length || 6) + " цифр)";
+              const codeInp = document.createElement("input");
+              codeInp.className = "field-inp";
+              codeInp.inputMode = "numeric";
+              codeInp.placeholder = "Введите код из email";
+
               const confBtn = document.createElement("button"); confBtn.type = "button"; confBtn.className = "btn-glass primary";
-              confBtn.textContent = "Подтвердить почту";
+              confBtn.textContent = "Подтвердить почту для входа";
               confBtn.addEventListener("click", async () => {
                 const c = codeInp.value.trim();
                 if (!c) return showToast("Введите код из письма");
                 confBtn.disabled = true;
                 try {
-                  await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
+                  const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
                     method: "POST", headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ action: "confirm", code: c }),
+                    body: JSON.stringify({ action: "login_confirm", code: c }),
                   });
-                  state.emailAwaitingConfirm = false;
-                  showToast("Почта успешно подтверждена!");
+                  state.loginEmailPending = null;
+                  const target = state.accounts.find((a) => a.account_id === accId);
+                  if (target && res && res.login_email) target.login_email = res.login_email;
+                  showToast("Почта для входа установлена!");
                   renderAccountTab();
                 } catch (err) { showToast(err.message); }
                 finally { confBtn.disabled = false; }
               });
 
-              const actRow = document.createElement("div"); actRow.className = "lg-tile-grid";
-              const resBtn = document.createElement("button"); resBtn.type = "button"; resBtn.className = "btn-glass";
-              resBtn.textContent = "↻ Переотправить код";
-              resBtn.addEventListener("click", async () => {
-                try {
-                  await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
-                    method: "POST", headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ action: "resend" }),
-                  });
-                  showToast("Код отправлен повторно");
-                } catch (err) { showToast(err.message); }
-              });
               const canBtn = document.createElement("button"); canBtn.type = "button"; canBtn.className = "btn-glass danger";
-              canBtn.textContent = "Отменить привязку";
+              canBtn.textContent = "Отменить смену почты";
               canBtn.addEventListener("click", async () => {
                 await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
                   method: "POST", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ action: "cancel" }),
-                });
-                state.emailAwaitingConfirm = false;
-                showToast("Привязка отменена");
+                  body: JSON.stringify({ action: "login_cancel" }),
+                }).catch(() => {});
+                state.loginEmailPending = null;
+                showToast("Запрос отменён");
                 renderAccountTab();
               });
-              actRow.appendChild(resBtn); actRow.appendChild(canBtn);
-              panel.appendChild(codeLbl); panel.appendChild(codeInp); panel.appendChild(confBtn); panel.appendChild(actRow);
+
+              panel.appendChild(codeLbl);
+              panel.appendChild(codeInp);
+              panel.appendChild(confBtn);
+              panel.appendChild(canBtn);
               return;
             }
 
-            let savedCb = null;
-            let curPwdInp = null;
-            if (st.has_saved_password) {
-              const savedObj = makeSavedPwdCheckbox("Использовать сохранённый пароль 2FA");
-              savedCb = savedObj.cb;
-              panel.appendChild(savedObj.wrap);
-            }
-            const cWrap = document.createElement("div");
-            const cLbl = document.createElement("label"); cLbl.className = "field-lbl"; cLbl.textContent = "Текущий пароль 2FA";
-            curPwdInp = document.createElement("input"); curPwdInp.type = "password"; curPwdInp.className = "field-inp";
-            curPwdInp.placeholder = "Введите пароль 2FA";
-            cWrap.appendChild(cLbl); cWrap.appendChild(curPwdInp);
-            if (savedCb) {
-              cWrap.style.display = savedCb.checked ? "none" : "block";
-              savedCb.addEventListener("change", () => {
-                cWrap.style.display = savedCb.checked ? "none" : "block";
-              });
-            }
-            panel.appendChild(cWrap);
-
             const emLbl = document.createElement("label"); emLbl.className = "field-lbl";
-            emLbl.textContent = st.has_recovery ? "Новый Email (для смены почты)" : "Email адрес для привязки";
+            emLbl.textContent = hasLoginEmail ? "Новый Email для входа" : "Установить Email для входа";
             const emInp = document.createElement("input"); emInp.type = "email"; emInp.className = "field-inp";
-            emInp.placeholder = "name@example.com";
+            emInp.placeholder = "name@gmail.com";
             panel.appendChild(emLbl); panel.appendChild(emInp);
 
             const sendEmBtn = document.createElement("button"); sendEmBtn.type = "button"; sendEmBtn.className = "btn-glass primary";
-            sendEmBtn.textContent = st.has_recovery ? "Сменить почту" : "Привязать почту";
+            sendEmBtn.textContent = hasLoginEmail ? "Сменить почту для входа" : "Установить почту для входа";
             sendEmBtn.addEventListener("click", async () => {
               const em = emInp.value.trim();
               if (!em) return showToast("Введите email-адрес");
@@ -10337,24 +10999,22 @@
                 const r = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email", {
                   method: "POST", headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
-                    action: "request",
+                    action: "login_request",
                     new_email: em,
-                    use_saved: !!(savedCb && savedCb.checked),
-                    current_password: curPwdInp ? curPwdInp.value : "",
                   }),
                 });
-                if (r.status === "code_sent") {
-                  state.emailAwaitingConfirm = true;
-                  showToast("Код подтверждения отправлен на " + em);
-                } else {
-                  showToast("Почта привязана!");
-                }
+                state.loginEmailPending = {
+                  email: (r && r.email) || em,
+                  email_pattern: (r && r.email_pattern) || em,
+                  length: (r && r.length) || 6,
+                };
+                showToast("Код отправлен на " + em);
                 renderAccountTab();
               } catch (err) { showToast(err.message); }
               finally { sendEmBtn.disabled = false; }
             });
             panel.appendChild(sendEmBtn);
-          } catch (err) { renderProxyOrErrorNote(panel, accId, err, "Не удалось проверить почту"); }
+          } catch (err) { renderProxyOrErrorNote(panel, accId, err, "Не удалось проверить почту для входа"); }
           return;
         }
 
@@ -12396,7 +13056,7 @@
       });
       el("refreshAccsBtn").addEventListener("click", () => refreshAccountsList({ skipDialogs: true }));
 
-      ["closeAccModalBtn", "closeAccDetailsBtn", "closeFragmentModalBtn", "closeInfoModalBtn", "closeMsgActionBtn", "closeForwardBtn", "closeConfirmBtn", "confirmCancelBtn", "closeReauthModalBtn", "lightbox"].forEach((id) => {
+      ["closeAccModalBtn", "closeAccDetailsBtn", "closeFragmentModalBtn", "closeInfoModalBtn", "closeMsgActionBtn", "closeForwardBtn", "closeConfirmBtn", "confirmCancelBtn", "closeReauthModalBtn", "closeLoginCodeModalBtn", "lightbox"].forEach((id) => {
         el(id).addEventListener("click", closeAllModals);
       });
       el("clearProgressCloseBtn").addEventListener("click", () => {
@@ -12412,7 +13072,7 @@
           acknowledgeAnnouncement(aid);
         });
       });
-      ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "reauthModal"].forEach((id) => {
+      ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "reauthModal", "loginCodeModal"].forEach((id) => {
         el(id).addEventListener("click", (ev) => { if (ev.target === el(id)) closeAllModals(); });
       });
       el("announcementModal").addEventListener("click", (ev) => {
