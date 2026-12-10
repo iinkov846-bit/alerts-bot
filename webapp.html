@@ -8,27 +8,28 @@
   <style>
     :root {
       color-scheme: dark;
-      --bg: #050001;
-      --surface-1: #0b0103;
-      --surface-2: #140306;
-      --glass-card: linear-gradient(155deg, rgba(185, 28, 28, 0.12) 0%, rgba(24, 3, 6, 0.62) 52%, rgba(8, 1, 2, 0.94) 100%);
-      --glass-card-active: linear-gradient(155deg, rgba(220, 38, 38, 0.28) 0%, rgba(127, 29, 29, 0.18) 55%, rgba(11, 2, 3, 0.96) 100%);
-      --glass-border: rgba(220, 38, 38, 0.24);
-      --glass-specular: rgba(254, 202, 202, 0.14);
-      --glass-active-border: rgba(239, 68, 68, 0.72);
-      --accent: #ef4444;
-      --accent-strong: #b91c1c;
-      --accent-deep: #7f1d1d;
-      --text: #faf3f3;
-      --text-sec: #ab8b8e;
-      --text-muted: #765659;
-      --danger: #f87171;
-      --danger-bg: rgba(185, 28, 28, 0.26);
+      --bg: #090306;
+      --surface-1: #11050A;
+      --surface-2: #180810;
+      --surface-3: #260C18;
+      --glass-card: linear-gradient(155deg, rgba(225, 29, 72, 0.11) 0%, rgba(24, 8, 16, 0.92) 56%, rgba(11, 4, 8, 0.97) 100%);
+      --glass-card-active: linear-gradient(155deg, rgba(225, 29, 72, 0.28) 0%, rgba(38, 12, 24, 0.90) 56%, rgba(15, 5, 10, 0.98) 100%);
+      --glass-border: rgba(253, 164, 175, 0.20);
+      --glass-specular: rgba(255, 241, 244, 0.14);
+      --glass-active-border: rgba(253, 164, 175, 0.56);
+      --accent: #FDA4AF;
+      --accent-strong: #E11D48;
+      --accent-deep: #9F1239;
+      --text: #FFF1F4;
+      --text-sec: #C79AA8;
+      --text-muted: #8C5E6D;
+      --danger: #FB7185;
+      --danger-bg: rgba(225, 29, 72, 0.24);
       --ok: #34d399;
       --online: #34d399;
       --warning: #fbbf24;
-      --bubble-out: linear-gradient(150deg, rgba(153, 27, 27, 0.58), rgba(82, 10, 14, 0.76));
-      --bubble-in: rgba(20, 3, 6, 0.94);
+      --bubble-out: linear-gradient(135deg, rgba(225, 29, 72, 0.34), rgba(253, 164, 175, 0.16));
+      --bubble-in: #1A0911;
       --app-h: 100dvh;
       --dock-h: 70px;
     }
@@ -41,7 +42,7 @@
       height: var(--app-h);
       width: 100%;
       overflow: hidden;
-      background: #050001;
+      background: #090306;
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
       font-size: 14px;
@@ -58,7 +59,7 @@
     }
     button { cursor: pointer; border: none; background: none; }
     button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
-      outline: 2px solid rgba(239, 68, 68, 0.78);
+      outline: 2px solid rgba(253, 164, 175, 0.72);
       outline-offset: 2px;
     }
 
@@ -68,10 +69,9 @@
       pointer-events: none;
       z-index: 0;
       background:
-        radial-gradient(ellipse 88% 46% at 24% -6%, rgba(165, 14, 24, 0.28), transparent 70%),
-        radial-gradient(circle at 8% 44%, rgba(115, 7, 15, 0.18), transparent 48%),
-        radial-gradient(circle at 90% 88%, rgba(88, 5, 11, 0.12), transparent 50%),
-        #050001;
+        radial-gradient(circle at 80% 0%, rgba(225, 29, 72, 0.22), transparent 55%),
+        radial-gradient(circle at 15% 85%, rgba(253, 164, 175, 0.14), transparent 50%),
+        #090306;
     }
 
     /* Gate screen */
@@ -83,7 +83,7 @@
       align-items: center;
       justify-content: center;
       padding: 24px;
-      background: #050001;
+      background: #090306;
     }
     .gate-card {
       width: 100%;
@@ -92,7 +92,7 @@
       border-radius: 26px;
       background: var(--glass-card);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 var(--glass-specular), 0 24px 60px rgba(0, 0, 0, 0.92);
+      box-shadow: inset 0 1px 0 var(--glass-specular), 0 24px 60px rgba(0, 0, 0, 0.90);
       backdrop-filter: blur(26px);
       text-align: center;
     }
@@ -104,9 +104,9 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background: linear-gradient(145deg, rgba(185, 28, 28, 0.34), rgba(100, 10, 18, 0.18));
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.34), rgba(253, 164, 175, 0.16));
       border: 1px solid var(--glass-active-border);
-      box-shadow: 0 0 26px rgba(185, 28, 28, 0.34);
+      box-shadow: 0 0 26px rgba(225, 29, 72, 0.32);
       font-size: 24px;
     }
     .gate-title { font-size: 18px; font-weight: 700; margin-bottom: 8px; }
@@ -124,16 +124,16 @@
       background: transparent;
     }
 
-    /* Top Role Header + Country VPN Capsule */
+    /* Top Role Header + Country VPN Capsule (Rosewood & Ruby) */
     .top-shell {
       flex-shrink: 0;
       padding: max(10px, env(safe-area-inset-top)) 14px 9px;
       display: flex;
       flex-direction: column;
       gap: 9px;
-      background: linear-gradient(180deg, rgba(9, 1, 2, 0.98) 0%, rgba(19, 3, 6, 0.88) 100%);
-      border-bottom: 1px solid rgba(220, 38, 38, 0.18);
-      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+      background: linear-gradient(180deg, rgba(17, 5, 10, 0.96) 0%, rgba(24, 8, 16, 0.90) 100%);
+      border-bottom: 1px solid rgba(253, 164, 175, 0.18);
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.48);
       backdrop-filter: blur(20px);
       z-index: 20;
     }
@@ -157,9 +157,9 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background: linear-gradient(145deg, rgba(185, 28, 28, 0.28), rgba(95, 10, 16, 0.18));
-      border: 1px solid rgba(239, 68, 68, 0.46);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.22), 0 0 18px rgba(185, 28, 28, 0.28);
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.28), rgba(253, 164, 175, 0.16));
+      border: 1px solid rgba(253, 164, 175, 0.42);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.20), 0 0 18px rgba(225, 29, 72, 0.26);
       color: var(--accent);
     }
     .brand-meta { min-width: 0; }
@@ -197,7 +197,7 @@
       gap: 6px;
       background: var(--glass-card);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 var(--glass-specular), 0 6px 18px rgba(0, 0, 0, 0.50);
+      box-shadow: inset 0 1px 0 var(--glass-specular), 0 6px 18px rgba(0, 0, 0, 0.48);
       backdrop-filter: blur(18px);
       color: var(--text);
       font-size: 12px;
@@ -208,9 +208,9 @@
     .top-mode-btn:active { transform: scale(0.95); }
     .top-mode-btn.active {
       border-color: var(--glass-active-border);
-      background: linear-gradient(145deg, rgba(220, 38, 38, 0.32), rgba(110, 12, 18, 0.26));
-      color: #fee2e2;
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.22), 0 0 16px rgba(185, 28, 28, 0.28);
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.34), rgba(159, 18, 57, 0.26));
+      color: #FFF1F4;
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.22), 0 0 16px rgba(225, 29, 72, 0.28);
     }
     .glass-icon-btn {
       width: 40px;
@@ -221,18 +221,18 @@
       justify-content: center;
       background: var(--glass-card);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 var(--glass-specular), 0 6px 18px rgba(0, 0, 0, 0.50);
+      box-shadow: inset 0 1px 0 var(--glass-specular), 0 6px 18px rgba(0, 0, 0, 0.48);
       backdrop-filter: blur(18px);
       color: var(--text);
       flex-shrink: 0;
       transition: transform 0.15s ease, border-color 0.2s ease, background 0.2s ease;
     }
     .glass-icon-btn:active { transform: scale(0.94); }
-    .glass-icon-btn:hover { border-color: rgba(239, 68, 68, 0.45); }
+    .glass-icon-btn:hover { border-color: rgba(253, 164, 175, 0.48); }
     .glass-icon-btn.accent {
       border-color: var(--glass-active-border);
-      color: #fee2e2;
-      background: linear-gradient(145deg, rgba(220, 38, 38, 0.42), rgba(127, 29, 29, 0.34));
+      color: #FFF1F4;
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.40), rgba(159, 18, 57, 0.32));
     }
     .glass-icon-btn.spinning svg { animation: spin360 0.75s linear infinite; }
     @keyframes spin360 { to { transform: rotate(360deg); } }
@@ -251,29 +251,29 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      background: linear-gradient(180deg, rgba(32, 5, 9, 0.84) 0%, rgba(14, 2, 4, 0.95) 100%);
-      border: 1px solid rgba(220, 38, 38, 0.26);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.10);
+      background: linear-gradient(180deg, rgba(38, 12, 24, 0.84) 0%, rgba(18, 6, 12, 0.96) 100%);
+      border: 1px solid rgba(253, 164, 175, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.10);
       backdrop-filter: blur(18px);
       text-align: left;
       transition: border-color 0.2s ease, transform 0.15s ease;
     }
     .proxy-capsule:active { transform: scale(0.99); }
-    .proxy-capsule.has-proxy { border-color: rgba(239, 68, 68, 0.48); }
+    .proxy-capsule.has-proxy { border-color: rgba(253, 164, 175, 0.46); }
     .proxy-capsule.proxy-broken {
-      border-color: rgba(248, 113, 113, 0.82);
-      background: linear-gradient(180deg, rgba(185, 28, 28, 0.28), rgba(20, 3, 6, 0.96));
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.2), 0 0 16px rgba(185, 28, 28, 0.34);
+      border-color: rgba(251, 113, 133, 0.82);
+      background: linear-gradient(180deg, rgba(225, 29, 72, 0.28), rgba(24, 8, 16, 0.96));
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.2), 0 0 16px rgba(225, 29, 72, 0.34);
     }
-    .proxy-capsule.proxy-broken .proxy-globe { color: #f87171; }
-    .proxy-capsule.proxy-broken .proxy-capsule-txt { color: #fecaca; font-weight: 600; }
+    .proxy-capsule.proxy-broken .proxy-globe { color: #FB7185; }
+    .proxy-capsule.proxy-broken .proxy-capsule-txt { color: #FFE4E6; font-weight: 600; }
     .proxy-globe { color: var(--accent); flex-shrink: 0; display: inline-flex; }
     .proxy-capsule-txt {
       flex: 1;
       min-width: 0;
       font-size: 12.5px;
       font-weight: 500;
-      color: #f6e6e7;
+      color: #FCE7EC;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -284,9 +284,9 @@
       margin: 6px 4px 10px;
       padding: 12px 13px;
       border-radius: 16px;
-      background: linear-gradient(160deg, rgba(185, 28, 28, 0.22), rgba(16, 4, 6, 0.96));
-      border: 1px solid rgba(248, 113, 113, 0.56);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.16), 0 10px 24px rgba(0, 0, 0, 0.62);
+      background: linear-gradient(160deg, rgba(225, 29, 72, 0.22), rgba(24, 8, 16, 0.96));
+      border: 1px solid rgba(251, 113, 133, 0.56);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.16), 0 10px 24px rgba(0, 0, 0, 0.62);
       display: flex;
       flex-direction: column;
       gap: 9px;
@@ -305,15 +305,15 @@
       border-radius: 999px;
       font-size: 10.5px;
       font-weight: 700;
-      background: rgba(185, 28, 28, 0.34);
-      border: 1px solid rgba(248, 113, 113, 0.58);
-      color: #fecaca;
+      background: rgba(225, 29, 72, 0.34);
+      border: 1px solid rgba(253, 164, 175, 0.54);
+      color: #FFE4E6;
       flex-shrink: 0;
     }
     .proxy-alert-title {
       font-size: 12.5px;
       font-weight: 650;
-      color: #fee2e2;
+      color: #FFF1F4;
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -322,7 +322,7 @@
     .proxy-alert-desc {
       font-size: 12px;
       line-height: 1.42;
-      color: #d6c5c7;
+      color: #E2C3CD;
       word-break: break-word;
     }
     .proxy-alert-actions {
@@ -342,9 +342,9 @@
       border-radius: 999px;
       font-size: 10px;
       font-weight: 700;
-      background: rgba(185, 28, 28, 0.28);
-      border: 1px solid rgba(248, 113, 113, 0.54);
-      color: #fca5a5;
+      background: rgba(225, 29, 72, 0.28);
+      border: 1px solid rgba(251, 113, 133, 0.54);
+      color: #FDA4AF;
       flex-shrink: 0;
     }
     .acc-pill-btn {
@@ -357,7 +357,7 @@
       gap: 7px;
       background: var(--glass-card);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.14);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.14);
       backdrop-filter: blur(18px);
       flex-shrink: 0;
       transition: border-color 0.2s ease, transform 0.15s ease;
@@ -428,7 +428,7 @@
       display: inline-flex;
       padding: 3px;
       border-radius: 13px;
-      background: rgba(14, 2, 4, 0.92);
+      background: rgba(24, 8, 16, 0.92);
       border: 1px solid var(--glass-border);
       gap: 3px;
     }
@@ -445,9 +445,9 @@
       transition: all 0.2s ease;
     }
     .home-seg-btn.active {
-      color: #fef2f2;
-      background: linear-gradient(155deg, rgba(185, 28, 28, 0.42), rgba(100, 10, 16, 0.28));
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.2), 0 0 14px rgba(185, 28, 28, 0.26);
+      color: #FFF1F4;
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.42), rgba(159, 18, 57, 0.28));
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.22), 0 0 14px rgba(225, 29, 72, 0.26);
     }
     .home-toolbar-actions {
       display: flex;
@@ -460,46 +460,54 @@
       flex-direction: column;
       gap: 10px;
     }
+    /* Симметричный padding по центру без scroll-behavior: smooth — исключает конфликты snap */
     .acc-carousel-track {
       display: flex;
       align-items: stretch;
       gap: 12px;
-      padding: 6px 22px 12px;
+      padding: 8px max(20px, calc(50% - 210px)) 14px;
       overflow-x: auto;
       scroll-snap-type: x mandatory;
-      scroll-behavior: smooth;
+      overscroll-behavior-x: contain;
       -webkit-overflow-scrolling: touch;
       scrollbar-width: none;
+      cursor: grab;
+      touch-action: pan-x pan-y;
+    }
+    .acc-carousel-track.is-dragging {
+      cursor: grabbing;
+      user-select: none;
     }
     .acc-carousel-track::-webkit-scrollbar { display: none; }
     .acc-carousel-slide {
-      flex: 0 0 calc(100% - 28px);
-      max-width: 440px;
+      flex: 0 0 min(calc(100% - 40px), 420px);
       scroll-snap-align: center;
+      scroll-snap-stop: always;
       border-radius: 22px;
       padding: 15px;
       background: var(--glass-card);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 var(--glass-specular), 0 14px 36px rgba(0, 0, 0, 0.72);
+      box-shadow: inset 0 1px 0 var(--glass-specular), 0 14px 36px rgba(0, 0, 0, 0.68);
       display: flex;
       flex-direction: column;
       gap: 12px;
       position: relative;
       overflow: hidden;
       transform: scale(0.94);
-      opacity: 0.72;
-      transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+      opacity: 0.74;
+      will-change: transform, opacity;
+      transition: border-color 0.24s ease, box-shadow 0.24s ease, background 0.24s ease;
       cursor: pointer;
     }
     @media (min-width: 768px) {
-      .acc-carousel-slide { flex: 0 0 400px; }
+      .acc-carousel-slide { flex: 0 0 420px; }
     }
     .acc-carousel-slide.is-center {
       transform: scale(1);
       opacity: 1;
       background: var(--glass-card-active);
       border-color: var(--glass-active-border);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.22), 0 18px 44px rgba(127, 29, 29, 0.34), 0 0 28px rgba(185, 28, 28, 0.2);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.22), 0 18px 44px rgba(159, 18, 57, 0.34), 0 0 28px rgba(225, 29, 72, 0.20);
     }
     .acc-card-head {
       display: flex;
@@ -530,8 +538,31 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .acc-active-pill {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      background: rgba(253, 164, 175, 0.10);
+      border: 1px solid rgba(253, 164, 175, 0.26);
+      color: var(--text-sec);
+      flex-shrink: 0;
+      transition: all 0.18s ease;
+    }
+    .acc-active-pill:hover {
+      border-color: rgba(253, 164, 175, 0.55);
+      color: var(--text);
+    }
+    .acc-active-pill.is-on {
+      background: linear-gradient(135deg, rgba(225, 29, 72, 0.38), rgba(159, 18, 57, 0.26));
+      border-color: rgba(253, 164, 175, 0.62);
+      color: #FFF1F4;
+      box-shadow: 0 0 12px rgba(225, 29, 72, 0.28);
+    }
 
-    /* Аккуратные мини-виджеты (Stars, Premium, TON/Gram, Fragment) */
+    /* Аккуратные мини-виджеты (Stars, Premium, TON/Gram, Fragment, Подарки, СпамБлок) */
     .acc-metrics-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -540,8 +571,8 @@
     .metric-tile {
       padding: 9px 10px;
       border-radius: 14px;
-      background: rgba(12, 2, 4, 0.78);
-      border: 1px solid rgba(220, 38, 38, 0.20);
+      background: rgba(16, 5, 11, 0.82);
+      border: 1px solid rgba(253, 164, 175, 0.18);
       display: flex;
       flex-direction: column;
       gap: 3px;
@@ -550,12 +581,12 @@
     }
     .metric-tile.is-clickable { cursor: pointer; }
     .metric-tile.is-clickable:hover {
-      border-color: rgba(239, 68, 68, 0.55);
-      background: rgba(34, 5, 9, 0.85);
+      border-color: rgba(253, 164, 175, 0.52);
+      background: rgba(38, 12, 24, 0.86);
     }
     .metric-tile.is-accent {
-      border-color: rgba(239, 68, 68, 0.42);
-      background: linear-gradient(155deg, rgba(153, 27, 27, 0.22), rgba(12, 2, 4, 0.86));
+      border-color: rgba(253, 164, 175, 0.42);
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.22), rgba(24, 8, 16, 0.88));
     }
     .metric-k {
       font-size: 10.5px;
@@ -586,10 +617,10 @@
     }
     .metric-s.ok { color: #6ee7b7; }
     .metric-s.warn { color: #fcd34d; }
-    .metric-s.danger { color: #fca5a5; }
+    .metric-s.danger { color: #FDA4AF; }
     .metric-tile.is-danger {
-      border-color: rgba(248, 113, 113, 0.45);
-      background: linear-gradient(155deg, rgba(153, 27, 27, 0.24), rgba(14, 2, 4, 0.90));
+      border-color: rgba(225, 29, 72, 0.56);
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.26), rgba(20, 6, 13, 0.92));
     }
 
     /* Skeleton shimmer при обновлении балансов */
@@ -600,9 +631,9 @@
       border-radius: 6px;
       background: linear-gradient(
         90deg,
-        rgba(185, 28, 28, 0.16) 0%,
-        rgba(254, 202, 202, 0.24) 50%,
-        rgba(185, 28, 28, 0.16) 100%
+        rgba(225, 29, 72, 0.16) 0%,
+        rgba(253, 164, 175, 0.26) 50%,
+        rgba(225, 29, 72, 0.16) 100%
       );
       background-size: 220% 100%;
       animation: tgSkeletonShimmer 1.15s ease-in-out infinite;
@@ -622,8 +653,8 @@
       min-height: 38px;
       padding: 6px 8px;
       border-radius: 12px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(220, 38, 38, 0.24);
+      background: rgba(255, 241, 244, 0.04);
+      border: 1px solid rgba(253, 164, 175, 0.22);
       color: var(--text);
       font-size: 11.5px;
       font-weight: 600;
@@ -636,9 +667,9 @@
     }
     .acc-card-act-btn:active { transform: scale(0.96); }
     .acc-card-act-btn.primary {
-      background: linear-gradient(150deg, rgba(185, 28, 28, 0.44), rgba(100, 12, 18, 0.34));
-      border-color: rgba(239, 68, 68, 0.62);
-      color: #fee2e2;
+      background: linear-gradient(150deg, rgba(225, 29, 72, 0.44), rgba(159, 18, 57, 0.34));
+      border-color: rgba(253, 164, 175, 0.56);
+      color: #FFF1F4;
     }
 
     .acc-carousel-nav {
@@ -649,17 +680,25 @@
       padding: 0 14px;
     }
     .acc-nav-arrow {
-      width: 34px;
-      height: 34px;
+      width: 36px;
+      height: 36px;
       border-radius: 11px;
-      background: rgba(18, 3, 6, 0.9);
-      border: 1px solid rgba(220, 38, 38, 0.28);
+      background: rgba(24, 8, 16, 0.92);
+      border: 1px solid rgba(253, 164, 175, 0.26);
       color: var(--text);
-      font-size: 15px;
+      font-size: 17px;
+      font-weight: 600;
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      transition: transform 0.14s ease, border-color 0.16s ease, background 0.16s ease;
     }
+    .acc-nav-arrow:hover:not(:disabled) {
+      border-color: rgba(253, 164, 175, 0.58);
+      background: rgba(38, 12, 24, 0.96);
+    }
+    .acc-nav-arrow:active:not(:disabled) { transform: scale(0.92); }
+    .acc-nav-arrow:disabled { opacity: 0.36; cursor: default; }
     .acc-dots {
       display: flex;
       align-items: center;
@@ -672,14 +711,14 @@
       width: 7px;
       height: 7px;
       border-radius: 999px;
-      background: rgba(220, 38, 38, 0.30);
+      background: rgba(253, 164, 175, 0.28);
       transition: all 0.24s ease;
       cursor: pointer;
     }
     .acc-dot.active {
       width: 22px;
       background: var(--accent);
-      box-shadow: 0 0 10px rgba(239, 68, 68, 0.8);
+      box-shadow: 0 0 10px rgba(253, 164, 175, 0.72);
     }
     .acc-carousel-counter {
       font-size: 11.5px;
@@ -721,7 +760,7 @@
     .acc-list-card.selected {
       background: var(--glass-card-active);
       border-color: var(--glass-active-border);
-      box-shadow: 0 8px 24px rgba(185, 28, 28, 0.22);
+      box-shadow: 0 8px 24px rgba(225, 29, 72, 0.22);
     }
     .acc-mini-badges {
       display: flex;
@@ -733,17 +772,17 @@
       border-radius: 9px;
       font-size: 11px;
       font-weight: 600;
-      background: rgba(14, 2, 4, 0.86);
-      border: 1px solid rgba(220, 38, 38, 0.22);
-      color: #f3dada;
+      background: rgba(20, 7, 13, 0.88);
+      border: 1px solid rgba(253, 164, 175, 0.20);
+      color: #FCE7EC;
       font-variant-numeric: tabular-nums;
       display: inline-flex;
       align-items: center;
       gap: 4px;
     }
     .mini-stat-chip.frag {
-      border-color: rgba(239, 68, 68, 0.48);
-      color: #fecaca;
+      border-color: rgba(253, 164, 175, 0.48);
+      color: #FDA4AF;
     }
 
     /* Native Fragment Hub + Live Lookup (без заблокированного iframe) */
@@ -760,26 +799,26 @@
       border-radius: 10px;
       font-size: 12px;
       font-weight: 650;
-      background: rgba(185, 28, 28, 0.16);
-      border: 1px solid rgba(239, 68, 68, 0.40);
-      color: #fee2e2;
+      background: rgba(225, 29, 72, 0.18);
+      border: 1px solid rgba(253, 164, 175, 0.40);
+      color: #FFF1F4;
       cursor: pointer;
     }
     .fragment-asset-chip:hover {
-      border-color: rgba(248, 113, 113, 0.78);
-      background: rgba(185, 28, 28, 0.28);
+      border-color: rgba(253, 164, 175, 0.78);
+      background: rgba(225, 29, 72, 0.30);
     }
     .fragment-lookup-card {
       padding: 12px;
       border-radius: 15px;
-      background: linear-gradient(155deg, rgba(127, 29, 29, 0.22), rgba(12, 2, 4, 0.92));
-      border: 1px solid rgba(220, 38, 38, 0.34);
+      background: linear-gradient(155deg, rgba(159, 18, 57, 0.22), rgba(20, 7, 13, 0.94));
+      border: 1px solid rgba(253, 164, 175, 0.32);
       display: flex;
       flex-direction: column;
       gap: 6px;
     }
 
-    /* Bottom Blood-Obsidian Dock */
+    /* Bottom Rosewood & Ruby Dock */
     .bottom-dock {
       position: fixed;
       left: 0;
@@ -791,9 +830,9 @@
       align-items: center;
       justify-content: space-around;
       gap: 6px;
-      background: linear-gradient(180deg, rgba(16, 2, 4, 0.94) 0%, rgba(6, 0, 1, 0.99) 100%);
-      border-top: 1px solid rgba(220, 38, 38, 0.24);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.10), 0 -10px 30px rgba(0, 0, 0, 0.92);
+      background: linear-gradient(180deg, rgba(18, 6, 12, 0.94) 0%, rgba(11, 3, 7, 0.98) 100%);
+      border-top: 1px solid rgba(253, 164, 175, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.10), 0 -10px 30px rgba(0, 0, 0, 0.88);
       backdrop-filter: blur(28px) saturate(150%);
       z-index: 30;
     }
@@ -816,10 +855,10 @@
     .dock-item svg { width: 20px; height: 20px; transition: transform 0.2s ease; }
     .dock-lbl { font-size: 11px; font-weight: 550; letter-spacing: 0.01em; }
     .dock-item.active {
-      color: #fef2f2;
-      background: linear-gradient(160deg, rgba(185, 28, 28, 0.34), rgba(100, 12, 18, 0.18));
-      border-color: rgba(239, 68, 68, 0.65);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.22), 0 0 22px rgba(185, 28, 28, 0.30);
+      color: #FFF1F4;
+      background: linear-gradient(160deg, rgba(225, 29, 72, 0.24), rgba(253, 164, 175, 0.12));
+      border-color: rgba(253, 164, 175, 0.44);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.20), 0 0 22px rgba(225, 29, 72, 0.26);
     }
     .dock-item.active::before {
       content: "";
@@ -830,10 +869,10 @@
       width: 28px;
       height: 2.5px;
       border-radius: 0 0 999px 999px;
-      background: #ef4444;
-      box-shadow: 0 0 10px rgba(239, 68, 68, 0.85);
+      background: var(--accent);
+      box-shadow: 0 0 10px rgba(253, 164, 175, 0.85);
     }
-    .dock-item.active svg { color: #f87171; transform: translateY(-0.5px); }
+    .dock-item.active svg { color: var(--accent); transform: translateY(-0.5px); }
     .dock-badge {
       position: absolute;
       top: 5px;
@@ -850,17 +889,17 @@
       display: none;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 0 8px rgba(185, 28, 28, 0.65);
+      box-shadow: 0 0 8px rgba(225, 29, 72, 0.65);
     }
     .dock-badge.visible { display: inline-flex; }
 
-    /* Shared Blood-Glass Cards & Controls */
+    /* Shared Rosewood & Ruby Cards & Controls */
     .lg-panel {
       border-radius: 20px;
       padding: 14px;
-      background: linear-gradient(165deg, rgba(185, 28, 28, 0.08) 0%, rgba(16, 2, 5, 0.92) 100%);
+      background: linear-gradient(165deg, rgba(225, 29, 72, 0.08) 0%, rgba(22, 7, 14, 0.94) 100%);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.11), 0 14px 36px rgba(0, 0, 0, 0.78);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.11), 0 14px 36px rgba(0, 0, 0, 0.74);
       backdrop-filter: blur(22px);
       margin-bottom: 12px;
     }
@@ -881,7 +920,7 @@
       border-radius: 17px;
       background: var(--glass-card);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 var(--glass-specular), 0 10px 24px rgba(0, 0, 0, 0.52);
+      box-shadow: inset 0 1px 0 var(--glass-specular), 0 10px 24px rgba(0, 0, 0, 0.50);
       backdrop-filter: blur(20px);
       text-align: left;
       display: flex;
@@ -893,17 +932,169 @@
     .lg-card.selected {
       background: var(--glass-card-active);
       border-color: var(--glass-active-border);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.24), 0 0 24px rgba(185, 28, 28, 0.28);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.24), 0 0 24px rgba(225, 29, 72, 0.26);
     }
 
-    /* Account Hub Hero Card */
+    /* ===== МЕНЮ В СТИЛЕ MIDNIGHT CORAL + ПАЛИТРА ROSEWOOD & RUBY ===== */
+    .menu-top-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, rgba(225, 29, 72, 0.22), rgba(24, 8, 16, 0.94));
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.14);
+    }
+    .menu-top-profile {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      cursor: pointer;
+      flex: 1;
+    }
+    .menu-top-info { min-width: 0; }
+    .menu-top-name {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .menu-top-sub {
+      font-size: 11.5px;
+      color: var(--text-sec);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .menu-top-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .menu-drawer-sheet {
+      border-radius: 24px;
+      padding: 12px 13px 16px;
+      background: linear-gradient(175deg, rgba(30, 10, 20, 0.96) 0%, rgba(16, 5, 11, 0.99) 100%);
+      border: 1px solid rgba(253, 164, 175, 0.24);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.16), 0 18px 46px rgba(0, 0, 0, 0.72);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      margin-bottom: 12px;
+    }
+    .menu-drawer-handle {
+      width: 44px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(253, 164, 175, 0.30);
+      margin: 0 auto 2px;
+    }
+    .menu-drawer-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .menu-drawer-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--text-sec);
+      padding-left: 2px;
+    }
+    .menu-drawer-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (min-width: 680px) {
+      .menu-drawer-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+    .menu-drawer-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 11px;
+      border-radius: 15px;
+      background: rgba(38, 12, 24, 0.72);
+      border: 1px solid rgba(253, 164, 175, 0.17);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.08);
+      text-align: left;
+      min-width: 0;
+      transition: transform 0.14s ease, border-color 0.2s ease, background 0.2s ease;
+    }
+    .menu-drawer-item:hover {
+      border-color: rgba(253, 164, 175, 0.44);
+      background: rgba(48, 15, 30, 0.88);
+    }
+    .menu-drawer-item:active { transform: scale(0.97); }
+    .menu-drawer-item.featured {
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.34), rgba(38, 12, 24, 0.88));
+      border-color: rgba(253, 164, 175, 0.48);
+    }
+    .menu-drawer-item.danger {
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.22), rgba(24, 8, 16, 0.90));
+      border-color: rgba(251, 113, 133, 0.40);
+    }
+    .menu-drawer-ico {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(225, 29, 72, 0.16);
+      border: 1px solid rgba(253, 164, 175, 0.24);
+      color: var(--accent);
+    }
+    .menu-drawer-item.featured .menu-drawer-ico {
+      background: var(--accent-strong);
+      border-color: rgba(253, 164, 175, 0.55);
+      color: #FFF1F4;
+    }
+    .menu-drawer-item.danger .menu-drawer-ico {
+      color: #FB7185;
+      border-color: rgba(251, 113, 133, 0.42);
+    }
+    .menu-drawer-text {
+      flex: 1;
+      min-width: 0;
+    }
+    .menu-drawer-title {
+      font-size: 12.5px;
+      font-weight: 650;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .menu-drawer-sub {
+      font-size: 10.5px;
+      color: var(--text-sec);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 1px;
+    }
+
+    /* Account Hero Card (fallback / subviews) */
     .acc-hero-card {
       width: 100%;
       padding: 14px;
       border-radius: 20px;
-      background: linear-gradient(155deg, rgba(185, 28, 28, 0.22) 0%, rgba(30, 4, 8, 0.78) 52%, rgba(9, 1, 3, 0.96) 100%);
-      border: 1px solid rgba(239, 68, 68, 0.45);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.18), 0 14px 32px rgba(0, 0, 0, 0.65);
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.22) 0%, rgba(38, 12, 24, 0.80) 52%, rgba(15, 5, 10, 0.96) 100%);
+      border: 1px solid rgba(253, 164, 175, 0.42);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.18), 0 14px 32px rgba(0, 0, 0, 0.65);
       backdrop-filter: blur(22px);
       display: flex;
       flex-direction: column;
@@ -922,15 +1113,15 @@
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 7px;
       padding-top: 10px;
-      border-top: 1px solid rgba(220, 38, 38, 0.20);
+      border-top: 1px solid rgba(253, 164, 175, 0.20);
     }
     .acc-hero-btn {
       min-height: 36px;
       padding: 6px 8px;
       border-radius: 11px;
-      background: rgba(185, 28, 28, 0.14);
-      border: 1px solid rgba(220, 38, 38, 0.30);
-      color: #fee2e2;
+      background: rgba(225, 29, 72, 0.14);
+      border: 1px solid rgba(253, 164, 175, 0.26);
+      color: #FFF1F4;
       font-size: 11.5px;
       font-weight: 600;
       display: inline-flex;
@@ -944,9 +1135,9 @@
     }
     .acc-hero-btn:active { transform: scale(0.96); }
     .acc-hero-btn.primary {
-      background: linear-gradient(155deg, rgba(220, 38, 38, 0.42), rgba(127, 29, 29, 0.26));
-      border-color: rgba(239, 68, 68, 0.68);
-      box-shadow: 0 0 16px rgba(185, 28, 28, 0.26);
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.46), rgba(159, 18, 57, 0.30));
+      border-color: rgba(253, 164, 175, 0.64);
+      box-shadow: 0 0 16px rgba(225, 29, 72, 0.26);
     }
 
     .lg-card-body { flex: 1; min-width: 0; }
@@ -1254,9 +1445,9 @@
       font-size: 10.5px;
       font-weight: 700;
       letter-spacing: 0.03em;
-      border: 1px solid rgba(220, 38, 38, 0.55);
-      background: rgba(185, 28, 28, 0.20);
-      color: #fee2e2;
+      border: 1px solid rgba(253, 164, 175, 0.45);
+      background: rgba(225, 29, 72, 0.22);
+      color: #FFF1F4;
       max-width: 86px;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -1384,7 +1575,7 @@
       cursor: pointer;
     }
     .tag-preset-icon-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.14); }
-    .tag-preset-icon-btn.del:hover { color: #fca5a5; border-color: rgba(248, 113, 113, 0.45); background: rgba(220, 38, 38, 0.20); }
+    .tag-preset-icon-btn.del:hover { color: #FDA4AF; border-color: rgba(253, 164, 175, 0.45); background: rgba(225, 29, 72, 0.22); }
     .rgb-banner-preview {
       height: 32px;
       border-radius: 10px;
@@ -1398,7 +1589,7 @@
       font-weight: 700;
       letter-spacing: 0.06em;
       text-transform: uppercase;
-      color: #fca5a5;
+      color: #FDA4AF;
       flex-shrink: 0;
     }
     .lg-card-sub {
@@ -1412,7 +1603,7 @@
       -webkit-box-orient: vertical;
     }
 
-    /* Blood-Glass Grid Tiles */
+    /* Rosewood & Ruby Grid Tiles */
     .lg-tile-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1436,14 +1627,14 @@
       transition: transform 0.15s ease, border-color 0.2s ease, background 0.2s ease;
     }
     .lg-tile:active { transform: scale(0.97); }
-    .lg-tile:hover { border-color: rgba(239, 68, 68, 0.48); }
+    .lg-tile:hover { border-color: rgba(253, 164, 175, 0.48); }
     .lg-tile.cyan {
-      border-color: rgba(220, 38, 38, 0.42);
-      background: linear-gradient(155deg, rgba(185, 28, 28, 0.20), rgba(14, 2, 4, 0.90));
+      border-color: rgba(253, 164, 175, 0.36);
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.20), rgba(18, 6, 12, 0.92));
     }
     .lg-tile.danger {
-      border-color: rgba(248, 113, 113, 0.44);
-      background: linear-gradient(155deg, rgba(185, 28, 28, 0.22), rgba(14, 3, 5, 0.92));
+      border-color: rgba(251, 113, 133, 0.44);
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.24), rgba(18, 6, 12, 0.94));
     }
     .lg-tile-top {
       display: flex;
@@ -1458,11 +1649,11 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background: rgba(220, 38, 38, 0.14);
-      border: 1px solid rgba(220, 38, 38, 0.28);
+      background: rgba(225, 29, 72, 0.16);
+      border: 1px solid rgba(253, 164, 175, 0.28);
       color: var(--accent);
     }
-    .lg-tile.danger .lg-tile-ico { color: var(--danger); border-color: rgba(248, 113, 113, 0.42); }
+    .lg-tile.danger .lg-tile-ico { color: var(--danger); border-color: rgba(251, 113, 133, 0.42); }
     .lg-tile-title { font-size: 13.5px; font-weight: 650; color: var(--text); }
     .lg-tile-sub { font-size: 11.5px; color: var(--text-sec); line-height: 1.32; }
 
@@ -1488,15 +1679,15 @@
     .btn-glass:active { transform: scale(0.985); }
     .btn-glass:disabled { opacity: 0.52; pointer-events: none; }
     .btn-glass.primary {
-      background: linear-gradient(155deg, rgba(220, 38, 38, 0.44), rgba(127, 29, 29, 0.28));
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.46), rgba(159, 18, 57, 0.30));
       border-color: var(--glass-active-border);
-      color: #fee2e2;
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.24), 0 0 22px rgba(185, 28, 28, 0.28);
+      color: #FFF1F4;
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.24), 0 0 22px rgba(225, 29, 72, 0.28);
     }
     .btn-glass.danger {
-      background: linear-gradient(155deg, rgba(185, 28, 28, 0.34), rgba(100, 12, 18, 0.22));
-      border-color: rgba(248, 113, 113, 0.52);
-      color: #fecaca;
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.34), rgba(120, 12, 42, 0.24));
+      border-color: rgba(251, 113, 133, 0.52);
+      color: #FECDD3;
     }
     .btn-glass.sm { width: auto; min-height: 34px; padding: 7px 12px; font-size: 12.5px; border-radius: 11px; }
 
@@ -1511,10 +1702,10 @@
       width: 100%;
       padding: 10px 12px;
       border-radius: 13px;
-      background-color: #0d0203;
-      border: 1px solid rgba(220, 38, 38, 0.24);
+      background-color: #14060D;
+      border: 1px solid rgba(253, 164, 175, 0.24);
       box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.78);
-      color: #faf3f3;
+      color: #FFF1F4;
       color-scheme: dark;
       font-size: 13.5px;
       transition: border-color 0.2s ease;
@@ -1523,14 +1714,14 @@
       -webkit-appearance: none;
       appearance: none;
       padding-right: 32px;
-      background-image: linear-gradient(45deg, transparent 50%, #ab8b8e 50%), linear-gradient(135deg, #ab8b8e 50%, transparent 50%);
+      background-image: linear-gradient(45deg, transparent 50%, #C79AA8 50%), linear-gradient(135deg, #C79AA8 50%, transparent 50%);
       background-position: calc(100% - 17px) center, calc(100% - 12px) center;
       background-size: 5px 5px, 5px 5px;
       background-repeat: no-repeat;
     }
     select option, .field-select option {
-      background-color: #0d0203;
-      color: #faf3f3;
+      background-color: #14060D;
+      color: #FFF1F4;
     }
     .field-inp:focus, .field-area:focus, .field-select:focus {
       border-color: var(--glass-active-border);
@@ -1540,8 +1731,8 @@
     .info-row {
       padding: 10px 12px;
       border-radius: 14px;
-      background: rgba(220, 38, 38, 0.06);
-      border: 1px solid rgba(220, 38, 38, 0.16);
+      background: rgba(225, 29, 72, 0.08);
+      border: 1px solid rgba(253, 164, 175, 0.18);
       display: flex;
       flex-direction: column;
       gap: 3px;
@@ -1571,8 +1762,8 @@
       font-size: 12.5px;
       font-weight: 600;
       color: var(--text-sec);
-      background: rgba(24, 4, 7, 0.78);
-      border: 1px solid rgba(220, 38, 38, 0.22);
+      background: rgba(24, 8, 16, 0.84);
+      border: 1px solid rgba(253, 164, 175, 0.20);
       transition: all 0.18s ease;
     }
     .seg-btn.sm {
@@ -1581,17 +1772,17 @@
       font-size: 12px;
     }
     .seg-btn.active {
-      color: #fef2f2;
-      background: linear-gradient(155deg, rgba(220, 38, 38, 0.36), rgba(127, 29, 29, 0.22));
-      border-color: rgba(239, 68, 68, 0.82);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.22), 0 0 14px rgba(185, 28, 28, 0.30);
+      color: #FFF1F4;
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.40), rgba(159, 18, 57, 0.24));
+      border-color: rgba(253, 164, 175, 0.72);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.22), 0 0 14px rgba(225, 29, 72, 0.28);
     }
 
     .rule-card {
       padding: 11px 12px;
       border-radius: 15px;
-      background: rgba(220, 38, 38, 0.055);
-      border: 1px solid rgba(220, 38, 38, 0.16);
+      background: rgba(225, 29, 72, 0.07);
+      border: 1px solid rgba(253, 164, 175, 0.18);
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -1603,7 +1794,7 @@
       gap: 8px;
     }
     .rule-title { font-size: 13px; font-weight: 600; color: var(--text); }
-    .rule-val { font-size: 11.5px; font-weight: 600; color: #fca5a5; flex-shrink: 0; }
+    .rule-val { font-size: 11.5px; font-weight: 600; color: #FDA4AF; flex-shrink: 0; }
     .rule-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 
     .toggle-row {
@@ -1613,8 +1804,8 @@
       gap: 12px;
       padding: 10px 12px;
       border-radius: 14px;
-      background: rgba(220, 38, 38, 0.055);
-      border: 1px solid rgba(220, 38, 38, 0.16);
+      background: rgba(225, 29, 72, 0.07);
+      border: 1px solid rgba(253, 164, 175, 0.18);
     }
     .switch-btn {
       width: 46px;
@@ -1638,7 +1829,7 @@
       transition: transform 0.2s ease;
     }
     .switch-btn.on {
-      background: rgba(185, 28, 28, 0.85);
+      background: rgba(225, 29, 72, 0.88);
       border-color: var(--glass-active-border);
     }
     .switch-btn.on::after { transform: translateX(20px); }
@@ -1651,9 +1842,9 @@
       border-radius: 999px;
       font-size: 11.5px;
       font-weight: 700;
-      background: rgba(185, 28, 28, 0.20);
-      border: 1px solid rgba(220, 38, 38, 0.42);
-      color: #fca5a5;
+      background: rgba(225, 29, 72, 0.22);
+      border: 1px solid rgba(253, 164, 175, 0.40);
+      color: #FDA4AF;
       white-space: nowrap;
     }
     .country-chip.ok {
@@ -1673,8 +1864,8 @@
       gap: 10px;
       padding: 14px;
       border-radius: 18px;
-      background: rgba(220, 38, 38, 0.06);
-      border: 1px solid rgba(220, 38, 38, 0.18);
+      background: rgba(225, 29, 72, 0.08);
+      border: 1px solid rgba(253, 164, 175, 0.20);
     }
     .qr-frame {
       padding: 10px;
@@ -1697,8 +1888,8 @@
       width: 100%;
       padding: 18px 14px;
       border-radius: 16px;
-      border: 1px dashed rgba(220, 38, 38, 0.48);
-      background: rgba(185, 28, 28, 0.10);
+      border: 1px dashed rgba(253, 164, 175, 0.45);
+      background: rgba(225, 29, 72, 0.10);
       color: var(--text);
       text-align: center;
       cursor: pointer;
@@ -1706,7 +1897,7 @@
     }
     .file-drop:hover {
       border-color: var(--accent);
-      background: rgba(185, 28, 28, 0.18);
+      background: rgba(225, 29, 72, 0.18);
     }
     .proxy-pool-scroll {
       display: flex;
@@ -1728,15 +1919,15 @@
       display: flex;
       flex-direction: column;
       min-height: 0;
-      background: linear-gradient(180deg, rgba(36, 4, 9, 0.46) 0%, rgba(12, 2, 4, 0.72) 100%);
-      border-right: 1px solid rgba(220, 38, 38, 0.18);
+      background: linear-gradient(180deg, rgba(38, 12, 24, 0.44) 0%, rgba(14, 5, 9, 0.78) 100%);
+      border-right: 1px solid rgba(253, 164, 175, 0.18);
     }
     .chat-pane {
       flex: 1;
       min-width: 0;
       display: none;
       flex-direction: column;
-      background: #050001;
+      background: #090306;
       position: relative;
     }
     @media (min-width: 768px) {
@@ -1763,8 +1954,8 @@
       height: 40px;
       padding: 0 12px;
       border-radius: 13px;
-      background: rgba(18, 3, 5, 0.94);
-      border: 1px solid rgba(220, 38, 38, 0.22);
+      background: rgba(20, 7, 13, 0.94);
+      border: 1px solid rgba(253, 164, 175, 0.20);
     }
     .search-wrap input {
       flex: 1;
@@ -1805,11 +1996,11 @@
       border: 1px solid transparent;
       transition: background 0.16s ease, border-color 0.16s ease;
     }
-    .dialog-row:hover { background: rgba(220, 38, 38, 0.10); }
+    .dialog-row:hover { background: rgba(225, 29, 72, 0.10); }
     .dialog-row.active {
-      background: linear-gradient(155deg, rgba(185, 28, 28, 0.26), rgba(95, 10, 16, 0.14));
-      border-color: rgba(239, 68, 68, 0.52);
-      box-shadow: inset 3px 0 0 #ef4444;
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.24), rgba(159, 18, 57, 0.14));
+      border-color: rgba(253, 164, 175, 0.48);
+      box-shadow: inset 3px 0 0 #FDA4AF;
     }
     .avatar {
       width: 44px;
@@ -1839,7 +2030,7 @@
       height: 10px;
       border-radius: 50%;
       background: var(--ok);
-      border: 2px solid #000;
+      border: 2px solid #090306;
       z-index: 2;
     }
     .d-body { flex: 1; min-width: 0; }
@@ -1897,30 +2088,30 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      background: rgba(14, 2, 4, 0.96);
-      border-bottom: 1px solid rgba(220, 38, 38, 0.18);
+      background: rgba(17, 5, 10, 0.96);
+      border-bottom: 1px solid rgba(253, 164, 175, 0.18);
       backdrop-filter: blur(20px);
     }
     .chat-head-info { flex: 1; min-width: 0; cursor: pointer; }
     .chat-head-title { display: flex; align-items: center; gap: 4px; font-weight: 650; font-size: 14.5px; min-width: 0; }
     .chat-head-title-txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .chat-head-sub { font-size: 12px; color: var(--text-sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .chat-head-sub.online { color: #fca5a5; }
+    .chat-head-sub.online { color: #FDA4AF; }
 
     .inchat-search-bar {
       display: none;
       padding: 8px 12px;
       gap: 8px;
-      background: rgba(16, 2, 5, 0.97);
-      border-bottom: 1px solid rgba(220, 38, 38, 0.16);
+      background: rgba(20, 6, 13, 0.97);
+      border-bottom: 1px solid rgba(253, 164, 175, 0.16);
     }
     .inchat-search-bar.visible { display: flex; align-items: center; }
     .inchat-search-results {
       display: none;
       max-height: 180px;
       overflow-y: auto;
-      background: rgba(13, 2, 4, 0.98);
-      border-bottom: 1px solid rgba(220, 38, 38, 0.16);
+      background: rgba(16, 5, 11, 0.98);
+      border-bottom: 1px solid rgba(253, 164, 175, 0.16);
       padding: 6px 12px;
     }
     .inchat-search-results.visible { display: block; }
@@ -1933,7 +2124,7 @@
       font-size: 12.5px;
       color: var(--text);
     }
-    .search-hit:hover { background: rgba(185, 28, 28, 0.22); }
+    .search-hit:hover { background: rgba(225, 29, 72, 0.22); }
 
     .messages-stage {
       position: relative;
@@ -1958,11 +2149,11 @@
       width: 40px;
       height: 40px;
       border-radius: 999px;
-      background: rgba(24, 3, 6, 0.94);
-      border: 1px solid rgba(220, 38, 38, 0.40);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(254, 202, 202, 0.18);
+      background: rgba(24, 8, 16, 0.94);
+      border: 1px solid rgba(253, 164, 175, 0.40);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 241, 244, 0.18);
       backdrop-filter: blur(18px);
-      color: #fef2f2;
+      color: #FFF1F4;
       font-size: 18px;
       font-weight: 700;
       display: none;
@@ -1996,8 +2187,8 @@
       margin: 6px 0;
       padding: 4px 11px;
       border-radius: 999px;
-      background: rgba(220, 38, 38, 0.10);
-      border: 1px solid rgba(220, 38, 38, 0.18);
+      background: rgba(225, 29, 72, 0.12);
+      border: 1px solid rgba(253, 164, 175, 0.20);
       font-size: 11.5px;
       color: var(--text-sec);
     }
@@ -2016,7 +2207,7 @@
     }
     .msg-avatar-col .avatar.xs:active { transform: scale(0.92); }
     .msg-row.flash .bubble {
-      box-shadow: 0 0 0 2px var(--accent), 0 0 22px rgba(185, 28, 28, 0.48);
+      box-shadow: 0 0 0 2px var(--accent), 0 0 22px rgba(225, 29, 72, 0.48);
       transition: box-shadow 0.25s ease;
     }
     .bubble {
@@ -2024,8 +2215,8 @@
       padding: 8px 11px 6px;
       border-radius: 17px;
       background: var(--bubble-in);
-      border: 1px solid rgba(220, 38, 38, 0.16);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.08);
+      border: 1px solid rgba(253, 164, 175, 0.16);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.08);
       cursor: pointer;
     }
     .msg-row.has-avatar .bubble {
@@ -2033,24 +2224,24 @@
     }
     .msg-row.out .bubble {
       background: var(--bubble-out);
-      border-color: rgba(239, 68, 68, 0.44);
+      border-color: rgba(253, 164, 175, 0.36);
     }
-    .sender-name { font-size: 12px; font-weight: 650; color: #fca5a5; margin-bottom: 2px; }
-    .fwd-label { font-size: 11.5px; color: #fca5a5; margin-bottom: 3px; }
+    .sender-name { font-size: 12px; font-weight: 650; color: #FDA4AF; margin-bottom: 2px; }
+    .fwd-label { font-size: 11.5px; color: #FDA4AF; margin-bottom: 3px; }
     .reply-quote {
       border-left: 3px solid var(--accent);
       padding: 4px 9px;
       margin-bottom: 5px;
       border-radius: 8px;
-      background: rgba(220, 38, 38, 0.09);
+      background: rgba(225, 29, 72, 0.11);
       cursor: pointer;
       transition: background 0.15s ease;
     }
-    .reply-quote:hover { background: rgba(185, 28, 28, 0.22); }
-    .reply-quote.deleted { border-left-color: rgba(171, 139, 142, 0.45); }
+    .reply-quote:hover { background: rgba(225, 29, 72, 0.24); }
+    .reply-quote.deleted { border-left-color: rgba(199, 154, 168, 0.45); }
     .reply-quote.deleted .reply-quote-text { font-style: italic; opacity: 0.75; }
-    .reply-quote-sender { font-size: 11.5px; font-weight: 700; color: #fca5a5; line-height: 1.25; margin-bottom: 1px; }
-    .reply-quote-text { font-size: 12px; color: rgba(250, 243, 243, 0.85); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+    .reply-quote-sender { font-size: 11.5px; font-weight: 700; color: #FDA4AF; line-height: 1.25; margin-bottom: 1px; }
+    .reply-quote-text { font-size: 12px; color: rgba(255, 241, 244, 0.85); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
     .msg-text { font-size: 14px; white-space: pre-wrap; word-break: break-word; }
     .msg-media { margin-bottom: 4px; }
     .msg-img-wrap {
@@ -2058,7 +2249,7 @@
       display: inline-block;
       overflow: hidden;
       border-radius: 12px;
-      background: rgba(16, 2, 5, 0.85);
+      background: rgba(20, 6, 13, 0.85);
       min-width: 110px;
       min-height: 74px;
       max-width: 100%;
@@ -2085,9 +2276,9 @@
       bottom: 7px;
       padding: 2px 7px;
       border-radius: 8px;
-      background: rgba(5, 0, 1, 0.74);
-      border: 1px solid rgba(220, 38, 38, 0.35);
-      color: #fae8e8;
+      background: rgba(9, 3, 6, 0.78);
+      border: 1px solid rgba(253, 164, 175, 0.35);
+      color: #FFF1F4;
       font-size: 10px;
       font-weight: 700;
       letter-spacing: 0.02em;
@@ -2105,7 +2296,7 @@
       padding: 8px 10px;
       border-radius: 12px;
       background: rgba(0, 0, 0, 0.40);
-      border: 1px solid rgba(220, 38, 38, 0.20);
+      border: 1px solid rgba(253, 164, 175, 0.20);
       color: var(--text);
       text-decoration: none;
       font-size: 12.5px;
@@ -2116,9 +2307,9 @@
       border-radius: 999px;
       font-size: 12px;
       background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(220, 38, 38, 0.18);
+      border: 1px solid rgba(253, 164, 175, 0.18);
     }
-    .react-chip.chosen { background: rgba(185, 28, 28, 0.30); border-color: var(--glass-active-border); }
+    .react-chip.chosen { background: rgba(225, 29, 72, 0.30); border-color: var(--glass-active-border); }
     .msg-footer {
       display: flex;
       align-items: center;
@@ -2126,7 +2317,7 @@
       gap: 5px;
       margin-top: 3px;
       font-size: 10.5px;
-      color: rgba(245, 225, 225, 0.65);
+      color: rgba(255, 241, 244, 0.65);
       font-variant-numeric: tabular-nums;
     }
 
@@ -2138,8 +2329,8 @@
       justify-content: space-between;
       gap: 8px;
       padding: 7px 12px;
-      background: rgba(18, 3, 5, 0.97);
-      border-top: 1px solid rgba(220, 38, 38, 0.30);
+      background: rgba(20, 6, 13, 0.97);
+      border-top: 1px solid rgba(253, 164, 175, 0.30);
       font-size: 12.5px;
     }
     .c-banner.visible { display: flex; }
@@ -2147,23 +2338,23 @@
       display: none;
       flex-direction: column;
       max-height: 230px;
-      background: rgba(13, 2, 4, 0.98);
-      border-top: 1px solid rgba(220, 38, 38, 0.18);
+      background: rgba(16, 5, 11, 0.98);
+      border-top: 1px solid rgba(253, 164, 175, 0.18);
       padding: 8px 12px;
     }
     .picker-panel.visible { display: flex; }
     .picker-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
     .emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; overflow-y: auto; }
     .emoji-cell { font-size: 20px; padding: 5px; border-radius: 8px; }
-    .emoji-cell:hover { background: rgba(220, 38, 38, 0.14); }
+    .emoji-cell:hover { background: rgba(225, 29, 72, 0.16); }
     .composer {
       flex-shrink: 0;
       padding: 8px 10px max(10px, env(safe-area-inset-bottom));
       display: flex;
       align-items: flex-end;
       gap: 7px;
-      background: rgba(12, 2, 4, 0.97);
-      border-top: 1px solid rgba(220, 38, 38, 0.18);
+      background: rgba(14, 5, 9, 0.97);
+      border-top: 1px solid rgba(253, 164, 175, 0.18);
       backdrop-filter: blur(20px);
     }
     .composer textarea {
@@ -2172,8 +2363,8 @@
       min-height: 40px;
       padding: 9px 12px;
       border-radius: 15px;
-      background: rgba(220, 38, 38, 0.07);
-      border: 1px solid rgba(220, 38, 38, 0.20);
+      background: rgba(225, 29, 72, 0.08);
+      border: 1px solid rgba(253, 164, 175, 0.22);
       resize: none;
       font-size: 14px;
     }
@@ -2188,7 +2379,7 @@
       position: fixed;
       inset: 0;
       z-index: 70;
-      background: rgba(4, 0, 1, 0.82);
+      background: rgba(6, 2, 4, 0.84);
       backdrop-filter: blur(12px);
       display: none;
       align-items: flex-end;
@@ -2205,9 +2396,9 @@
       max-width: 460px;
       max-height: 84dvh;
       border-radius: 24px;
-      background: linear-gradient(170deg, rgba(30, 5, 8, 0.98), rgba(8, 1, 2, 0.99));
-      border: 1px solid rgba(220, 38, 38, 0.28);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.15), 0 24px 60px rgba(0, 0, 0, 0.94);
+      background: linear-gradient(170deg, rgba(32, 10, 21, 0.98), rgba(11, 3, 7, 0.99));
+      border: 1px solid rgba(253, 164, 175, 0.28);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.15), 0 24px 60px rgba(0, 0, 0, 0.94);
       display: flex;
       flex-direction: column;
       overflow: hidden;
@@ -2217,7 +2408,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      border-bottom: 1px solid rgba(220, 38, 38, 0.16);
+      border-bottom: 1px solid rgba(253, 164, 175, 0.16);
       font-weight: 650;
       font-size: 15px;
     }
@@ -2233,10 +2424,10 @@
       height: 44px;
       margin: 4px auto;
       border-radius: 50%;
-      border: 3px solid rgba(220, 38, 38, 0.22);
-      border-top-color: #ef4444;
+      border: 3px solid rgba(253, 164, 175, 0.22);
+      border-top-color: #FDA4AF;
       animation: spin360 0.85s linear infinite;
-      box-shadow: 0 0 18px rgba(220, 38, 38, 0.35);
+      box-shadow: 0 0 18px rgba(225, 29, 72, 0.35);
     }
 
     /* Centered Cleanup & Export Progress Modals (Admin-configurable RGB) */
@@ -2472,9 +2663,9 @@
       border-radius: 999px;
       font-size: 11px;
       font-weight: 650;
-      background: rgba(185, 28, 28, 0.22);
-      border: 1px solid rgba(220, 38, 38, 0.42);
-      color: #fecaca;
+      background: rgba(225, 29, 72, 0.22);
+      border: 1px solid rgba(253, 164, 175, 0.40);
+      color: #FFE4E9;
     }
     .modal-preview-mini {
       position: relative;
@@ -2510,7 +2701,7 @@
       align-items: center;
       justify-content: center;
       gap: 10px;
-      background: rgba(5, 0, 1, 0.96);
+      background: rgba(9, 3, 6, 0.96);
       padding: 16px;
     }
     .lightbox.visible { display: flex; }
@@ -2518,8 +2709,8 @@
     .lightbox-status {
       padding: 5px 12px;
       border-radius: 10px;
-      background: rgba(20, 3, 6, 0.88);
-      border: 1px solid rgba(220, 38, 38, 0.34);
+      background: rgba(24, 8, 16, 0.90);
+      border: 1px solid rgba(253, 164, 175, 0.32);
       color: var(--text-sec);
       font-size: 12px;
       font-weight: 600;
@@ -2528,7 +2719,7 @@
     .lightbox-status.visible { display: inline-flex; align-items: center; gap: 6px; }
 
     .react-palette { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
-    .react-pick { font-size: 22px; padding: 6px; border-radius: 12px; background: rgba(220, 38, 38, 0.10); }
+    .react-pick { font-size: 22px; padding: 6px; border-radius: 12px; background: rgba(225, 29, 72, 0.12); }
 
     .stat-grid {
       display: grid;
@@ -2564,23 +2755,23 @@
     }
     .t-msg.user {
       align-self: flex-start;
-      background: rgba(220, 38, 38, 0.09);
-      border: 1px solid rgba(220, 38, 38, 0.18);
+      background: rgba(225, 29, 72, 0.10);
+      border: 1px solid rgba(253, 164, 175, 0.18);
     }
     .t-msg.admin {
       align-self: flex-end;
-      background: rgba(185, 28, 28, 0.28);
-      border: 1px solid rgba(220, 38, 38, 0.48);
+      background: rgba(225, 29, 72, 0.28);
+      border: 1px solid rgba(253, 164, 175, 0.44);
     }
     .ticket-thread.user-view .t-msg.user {
       align-self: flex-end;
-      background: rgba(185, 28, 28, 0.28);
-      border: 1px solid rgba(220, 38, 38, 0.48);
+      background: rgba(225, 29, 72, 0.28);
+      border: 1px solid rgba(253, 164, 175, 0.44);
     }
     .ticket-thread.user-view .t-msg.admin {
       align-self: flex-start;
-      background: rgba(220, 38, 38, 0.09);
-      border: 1px solid rgba(220, 38, 38, 0.18);
+      background: rgba(225, 29, 72, 0.10);
+      border: 1px solid rgba(253, 164, 175, 0.18);
     }
     .t-msg-meta { font-size: 10.5px; color: var(--text-sec); margin-top: 4px; }
 
@@ -2595,9 +2786,9 @@
       gap: 10px;
       padding: 10px 12px;
       border-radius: 16px;
-      background: linear-gradient(155deg, rgba(185, 28, 28, 0.26) 0%, rgba(127, 29, 29, 0.14) 55%, rgba(12, 2, 4, 0.96) 100%);
-      border: 1px solid rgba(239, 68, 68, 0.48);
-      box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.20), 0 10px 26px rgba(0, 0, 0, 0.60);
+      background: linear-gradient(155deg, rgba(225, 29, 72, 0.24) 0%, rgba(159, 18, 57, 0.14) 55%, rgba(18, 6, 12, 0.96) 100%);
+      border: 1px solid rgba(253, 164, 175, 0.42);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.20), 0 10px 26px rgba(0, 0, 0, 0.60);
       backdrop-filter: blur(20px);
     }
     .ann-banner-body {
@@ -2617,9 +2808,9 @@
       font-weight: 700;
       letter-spacing: 0.05em;
       text-transform: uppercase;
-      color: #fee2e2;
-      background: rgba(185, 28, 28, 0.36);
-      border: 1px solid rgba(239, 68, 68, 0.50);
+      color: #FFF1F4;
+      background: rgba(225, 29, 72, 0.36);
+      border: 1px solid rgba(253, 164, 175, 0.48);
       padding: 2px 7px;
       border-radius: 999px;
     }
@@ -2634,7 +2825,7 @@
     }
     .ann-text-preview {
       font-size: 12.5px;
-      color: #f6e6e7;
+      color: #FCE7EC;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
@@ -2650,8 +2841,8 @@
       align-items: center;
       justify-content: center;
       color: var(--text-sec);
-      background: rgba(220, 38, 38, 0.12);
-      border: 1px solid rgba(220, 38, 38, 0.20);
+      background: rgba(225, 29, 72, 0.14);
+      border: 1px solid rgba(253, 164, 175, 0.22);
       flex-shrink: 0;
     }
     .ann-close-btn:active { transform: scale(0.92); }
@@ -2672,8 +2863,8 @@
       border-radius: 10px;
       font-size: 12px;
       font-weight: 700;
-      background: rgba(220, 38, 38, 0.10);
-      border: 1px solid rgba(220, 38, 38, 0.22);
+      background: rgba(225, 29, 72, 0.12);
+      border: 1px solid rgba(253, 164, 175, 0.22);
       color: var(--text);
       transition: transform 0.14s ease, border-color 0.2s ease;
     }
@@ -2684,9 +2875,9 @@
       color: #6ee7b7;
     }
     .lic-delta-btn.minus {
-      border-color: rgba(248, 113, 113, 0.44);
-      background: rgba(185, 28, 28, 0.16);
-      color: #fca5a5;
+      border-color: rgba(251, 113, 133, 0.44);
+      background: rgba(225, 29, 72, 0.18);
+      color: #FDA4AF;
     }
 
     .status-note { text-align: center; padding: 24px 12px; color: var(--text-sec); font-size: 13px; }
@@ -2698,9 +2889,9 @@
       transform: translateX(-50%) translateY(18px);
       padding: 9px 16px;
       border-radius: 999px;
-      background: rgba(22, 3, 6, 0.97);
-      border: 1px solid rgba(239, 68, 68, 0.58);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.88), 0 0 18px rgba(185, 28, 28, 0.24);
+      background: rgba(24, 8, 16, 0.97);
+      border: 1px solid rgba(253, 164, 175, 0.48);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.88), 0 0 18px rgba(225, 29, 72, 0.26);
       color: var(--text);
       font-size: 13px;
       opacity: 0;
@@ -2712,7 +2903,7 @@
     }
     .toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
   </style>
-<script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
+</head>
 <body>
   <div class="ambient-bg"></div>
 
@@ -3181,8 +3372,8 @@
       function applyTelegramTheme() {
         if (!tg) return;
         try {
-          if (typeof tg.setHeaderColor === "function") tg.setHeaderColor("#090102");
-          if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor("#050001");
+          if (typeof tg.setHeaderColor === "function") tg.setHeaderColor("#11050A");
+          if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor("#090306");
         } catch (_) {}
         if (tg.viewportStableHeight) {
           document.documentElement.style.setProperty("--app-h", tg.viewportStableHeight + "px");
@@ -3288,7 +3479,7 @@
 
       function renderAvatar(node, peerId, title, isSelf, online, avatarAccountId) {
         node.textContent = "";
-        node.style.background = isSelf ? "linear-gradient(135deg,#b91c1c,#680912)" : hashColor(peerId);
+        node.style.background = isSelf ? "linear-gradient(135deg,#E11D48,#9F1239)" : hashColor(peerId);
         if (isSelf) {
           node.textContent = "🔖";
         } else {
@@ -4555,7 +4746,7 @@
           renderBottomDock();
           updateTopModeBtn();
           if (el("accModal").classList.contains("visible")) renderAccountModal();
-          if (state.mainTab === "home") renderHomeTab();
+          if (state.mainTab === "home") refreshHomeCardsInPlace();
           if (!(opts && opts.skipDialogs)) {
             if (state.mainTab === "chats") await loadDialogs(true);
             else if (state.mainTab === "account") renderAccountTab();
@@ -4605,7 +4796,7 @@
       async function quickCheckAccountSpamblock(accId) {
         if (!accId || state.spbChecking.has(accId)) return;
         state.spbChecking.add(accId);
-        if (state.mainTab === "home") renderHomeTab();
+        if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
         if (el("accDetailsModal").classList.contains("visible") && el("accDetailsModal").dataset.accId === accId) {
           renderAccountDetailsModalBody(accId);
         }
@@ -4629,7 +4820,7 @@
         } finally {
           state.spbChecking.delete(accId);
           renderHeaderAndCapsules();
-          if (state.mainTab === "home") renderHomeTab();
+          if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
           if (el("accDetailsModal").classList.contains("visible") && el("accDetailsModal").dataset.accId === accId) {
             renderAccountDetailsModalBody(accId);
           }
@@ -4646,7 +4837,7 @@
       async function loadAccountMetrics(accId, forceRefresh) {
         if (!accId || state.metricsLoading.has(accId)) return;
         state.metricsLoading.add(accId);
-        if (state.mainTab === "home") renderHomeTab();
+        if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
         try {
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(accId) + "/wallet_metrics" + (forceRefresh ? "?refresh=1" : ""),
@@ -4679,7 +4870,7 @@
           }
         } finally {
           state.metricsLoading.delete(accId);
-          if (state.mainTab === "home") renderHomeTab();
+          if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
           if (el("accDetailsModal").classList.contains("visible") && el("accDetailsModal").dataset.accId === accId) {
             renderAccountDetailsModalBody(accId);
           }
@@ -4868,10 +5059,40 @@
         return grid;
       }
 
-      // Анимация масштабирования, индикатора активного слайда и автоподгрузка стат
-      function updateCarouselVisualState(trackEl, slides, dotsWrap, counterEl) {
+      function getHomeOrderedIdsSig() {
+        return (state.accounts || []).map((a) => a.account_id).join(",");
+      }
+
+      function buildHomeSubLineText(acc) {
+        const hasProxyErr = !!(state.proxyErrors.has(acc.account_id) || acc.proxy_status === "error");
+        const pTxt = formatPhoneWithFlag(acc);
+        const subArr = [];
+        if (pTxt) subArr.push(pTxt);
+        if (acc.username) subArr.push("@" + acc.username);
+        subArr.push(hasProxyErr ? "⚠️ прокси завис" : formatVpnCountryLabel(acc));
+        subArr.push(getSpamblockDotEmoji(acc));
+        return subArr.join(" • ");
+      }
+
+      // Точечное обновление карточек без пересоздания DOM карусели/списка (исключает сброс скролла и дёрганье)
+      function refreshHomeCardsInPlace(onlyAccId) {
+        const root = el("tabHome");
+        if (!root) return;
+        const meta = root._homeMeta;
+        if (!meta || meta.mode !== state.homeViewMode || meta.idsSig !== getHomeOrderedIdsSig()) {
+          renderHomeTab();
+          return;
+        }
+        if (typeof meta.refreshInPlace === "function") {
+          meta.refreshInPlace(onlyAccId || null);
+        }
+      }
+
+      // Плавный расчёт масштаба, активного слайда и отложенной загрузки метрик без дерганья
+      function updateCarouselVisualState(trackEl, slides, dotsWrap, counterEl, prevArrow, nextArrow, opts) {
         if (!trackEl || !slides.length) return;
         const tRect = trackEl.getBoundingClientRect();
+        if (!tRect.width) return;
         const centerX = tRect.left + tRect.width / 2;
         let bestIdx = 0;
         let bestDist = Infinity;
@@ -4880,8 +5101,8 @@
           const sc = r.left + r.width / 2;
           const dist = Math.abs(sc - centerX);
           const ratio = Math.min(1, dist / Math.max(180, r.width));
-          const scale = 1 - ratio * 0.07;
-          const opacity = 1 - ratio * 0.30;
+          const scale = 1 - ratio * 0.065;
+          const opacity = 1 - ratio * 0.28;
           slide.style.transform = "scale(" + scale.toFixed(3) + ")";
           slide.style.opacity = opacity.toFixed(3);
           if (dist < bestDist) {
@@ -4889,17 +5110,25 @@
             bestIdx = idx;
           }
         });
-        state.carouselIndex = bestIdx;
-        slides.forEach((slide, idx) => slide.classList.toggle("is-center", idx === bestIdx));
+        const lockIdx = opts && typeof opts.forceIdx === "number" ? opts.forceIdx : null;
+        const activeIdx = lockIdx !== null ? lockIdx : bestIdx;
+        if (!(opts && opts.keepCarouselIndex)) {
+          state.carouselIndex = activeIdx;
+        }
+        slides.forEach((slide, idx) => slide.classList.toggle("is-center", idx === activeIdx));
         if (dotsWrap) {
-          dotsWrap.querySelectorAll(".acc-dot").forEach((d, idx) => d.classList.toggle("active", idx === bestIdx));
+          dotsWrap.querySelectorAll(".acc-dot").forEach((d, idx) => d.classList.toggle("active", idx === activeIdx));
         }
         if (counterEl) {
-          counterEl.textContent = (bestIdx + 1) + " / " + slides.length;
+          counterEl.textContent = (activeIdx + 1) + " / " + slides.length;
         }
+        if (prevArrow) prevArrow.disabled = activeIdx <= 0;
+        if (nextArrow) nextArrow.disabled = activeIdx >= slides.length - 1;
+
+        if (opts && opts.skipMetricFetch) return;
         clearTimeout(state.carouselMetricTimer);
         state.carouselMetricTimer = setTimeout(() => {
-          const curAcc = state.accounts[bestIdx];
+          const curAcc = state.accounts[state.carouselIndex];
           if (
             curAcc &&
             !state.proxyErrors.has(curAcc.account_id) &&
@@ -4909,12 +5138,17 @@
           ) {
             loadAccountMetrics(curAcc.account_id, false);
           }
-        }, 280);
+        }, 320);
       }
 
       function renderHomeTab() {
         const root = el("tabHome");
         if (!root) return;
+        if (typeof root._homeCleanup === "function") {
+          try { root._homeCleanup(); } catch (_) {}
+          root._homeCleanup = null;
+        }
+        root._homeMeta = null;
         root.textContent = "";
         updateTopModeBtn();
 
@@ -4980,29 +5214,41 @@
           emptyBox.appendChild(note);
           emptyBox.appendChild(goAdd);
           root.appendChild(emptyBox);
+          root._homeMeta = { mode: state.homeViewMode, idsSig: "" };
           return;
         }
 
-        // РЕЖИМ 1: СВАЙПАЕМАЯ КАРУСЕЛЬ КАРТОЧЕК
+        // РЕЖИМ 1: СВАЙПАЕМАЯ КАРУСЕЛЬ КАРТОЧЕК (исправленный snap + mouse drag + in-place updates)
         if (state.homeViewMode === "carousel") {
           const stage = document.createElement("div");
           stage.className = "acc-carousel-stage";
 
           const track = document.createElement("div");
           track.className = "acc-carousel-track";
+          track.tabIndex = 0;
           const slides = [];
+          const cardRefs = new Map();
 
           const activeIdx = Math.max(0, state.accounts.findIndex((a) => a.account_id === state.activeAccountId));
-          const initialIdx = Math.min(state.accounts.length - 1, state.carouselIndex >= 0 ? state.carouselIndex : activeIdx);
+          const initialIdx = (state.carouselIndex >= 0 && state.carouselIndex < state.accounts.length)
+            ? state.carouselIndex
+            : activeIdx;
+          state.carouselIndex = initialIdx;
+
+          let suppressClickUntil = 0;
+          let programmaticLockUntil = 0;
+          let programmaticTargetIdx = initialIdx;
+          let snapRestoreTimer = 0;
+          let isPointerDragging = false;
 
           state.accounts.forEach((acc, idx) => {
             const isSelected = acc.account_id === state.activeAccountId;
             const accVip = getVipTierFromObj(acc);
-            const hasProxyErr = !!(state.proxyErrors.has(acc.account_id) || acc.proxy_status === "error");
             const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
 
             const slide = document.createElement("div");
             slide.className = "acc-carousel-slide" + (idx === initialIdx ? " is-center" : "");
+            slide.dataset.accCard = acc.account_id;
             if (acc.tag_color) {
               applyCardTagStyle(slide, acc.tag_color, isSelected);
             } else {
@@ -5031,23 +5277,24 @@
             badges.className = "lg-card-badges";
             const tchip = buildTagChip(acc.tag_label, acc.tag_color);
             if (tchip) badges.appendChild(tchip);
-            if (isSelected) {
-              const sel = document.createElement("span");
-              sel.className = "lg-selected-tag";
-              sel.textContent = "АКТИВЕН";
-              badges.appendChild(sel);
-            }
-            if (badges.childElementCount > 0) trow.appendChild(badges);
+
+            const activePill = document.createElement("button");
+            activePill.type = "button";
+            activePill.className = "acc-active-pill" + (isSelected ? " is-on" : "");
+            activePill.textContent = isSelected ? "✓ Активен" : "Выбрать";
+            activePill.title = isSelected ? "Открыть детали профиля" : "Сделать активным аккаунтом";
+            activePill.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              if (performance.now() < suppressClickUntil) return;
+              if (state.activeAccountId !== acc.account_id) selectAccount(acc.account_id);
+              else openAccountDetailsModal(acc.account_id);
+            });
+            badges.appendChild(activePill);
+            trow.appendChild(badges);
 
             const sub = document.createElement("div");
             sub.className = "acc-card-sub";
-            const pTxt = formatPhoneWithFlag(acc);
-            const subArr = [];
-            if (pTxt) subArr.push(pTxt);
-            if (acc.username) subArr.push("@" + acc.username);
-            subArr.push(hasProxyErr ? "⚠️ прокси завис" : formatVpnCountryLabel(acc));
-            subArr.push(getSpamblockDotEmoji(acc));
-            sub.textContent = subArr.join(" • ");
+            sub.textContent = buildHomeSubLineText(acc);
 
             meta.appendChild(trow);
             meta.appendChild(sub);
@@ -5055,8 +5302,10 @@
             head.appendChild(meta);
             slide.appendChild(head);
 
-            // Мини-виджеты (Stars, Premium, TON/GRAM, Fragment)
-            slide.appendChild(buildAccountMetricTiles(acc));
+            // Контейнер для 6 мини-виджетов (перерисовывается только при обновлении метрик)
+            const metricsHost = document.createElement("div");
+            metricsHost.appendChild(buildAccountMetricTiles(acc));
+            slide.appendChild(metricsHost);
 
             // Кнопки действий в карточке
             const cardActs = document.createElement("div");
@@ -5068,6 +5317,7 @@
             chatBtn.textContent = acc.unread_total > 0 ? ("💬 Чаты (" + acc.unread_total + ")") : "💬 Чаты";
             chatBtn.addEventListener("click", (ev) => {
               ev.stopPropagation();
+              if (performance.now() < suppressClickUntil) return;
               if (state.activeAccountId !== acc.account_id) selectAccount(acc.account_id);
               switchMainTab("chats");
             });
@@ -5078,6 +5328,7 @@
             detBtn.textContent = "📊 Детали";
             detBtn.addEventListener("click", (ev) => {
               ev.stopPropagation();
+              if (performance.now() < suppressClickUntil) return;
               openAccountDetailsModal(acc.account_id);
             });
 
@@ -5087,6 +5338,7 @@
             ctrlBtn.textContent = "⚙️ Меню";
             ctrlBtn.addEventListener("click", (ev) => {
               ev.stopPropagation();
+              if (performance.now() < suppressClickUntil) return;
               if (state.activeAccountId !== acc.account_id) selectAccount(acc.account_id);
               state.accountSub = "hub";
               switchMainTab("account");
@@ -5099,6 +5351,7 @@
             refBtn.title = "Обновить Stars, Premium, TON и Fragment";
             refBtn.addEventListener("click", (ev) => {
               ev.stopPropagation();
+              if (performance.now() < suppressClickUntil) return;
               loadAccountMetrics(acc.account_id, true);
             });
 
@@ -5108,13 +5361,7 @@
             cardActs.appendChild(refBtn);
             slide.appendChild(cardActs);
 
-            slide.addEventListener("click", () => {
-              if (state.activeAccountId !== acc.account_id) {
-                selectAccount(acc.account_id);
-              }
-              openAccountDetailsModal(acc.account_id);
-            });
-
+            cardRefs.set(acc.account_id, { slide, activePill, sub, metricsHost, chatBtn, refBtn });
             track.appendChild(slide);
             slides.push(slide);
           });
@@ -5126,6 +5373,7 @@
           prevArrow.type = "button";
           prevArrow.className = "acc-nav-arrow";
           prevArrow.textContent = "‹";
+          prevArrow.title = "Предыдущий аккаунт";
           const dotsWrap = document.createElement("div");
           dotsWrap.className = "acc-dots";
           const counterEl = document.createElement("div");
@@ -5135,14 +5383,70 @@
           nextArrow.type = "button";
           nextArrow.className = "acc-nav-arrow";
           nextArrow.textContent = "›";
+          nextArrow.title = "Следующий аккаунт";
+
+          const finishProgrammaticScroll = () => {
+            clearTimeout(snapRestoreTimer);
+            snapRestoreTimer = 0;
+            programmaticLockUntil = 0;
+            track.style.scrollSnapType = "x mandatory";
+            updateCarouselVisualState(track, slides, dotsWrap, counterEl, prevArrow, nextArrow);
+          };
 
           const scrollToSlide = (targetIdx, instant) => {
+            if (!slides.length) return;
             const clamped = Math.max(0, Math.min(slides.length - 1, targetIdx));
             const s = slides[clamped];
             if (!s) return;
-            const leftPos = s.offsetLeft - (track.clientWidth - s.clientWidth) / 2;
-            track.scrollTo({ left: Math.max(0, leftPos), behavior: instant ? "auto" : "smooth" });
+
+            programmaticTargetIdx = clamped;
+            state.carouselIndex = clamped;
+            slides.forEach((sl, i) => sl.classList.toggle("is-center", i === clamped));
+            dotsWrap.querySelectorAll(".acc-dot").forEach((d, i) => d.classList.toggle("active", i === clamped));
+            counterEl.textContent = (clamped + 1) + " / " + slides.length;
+            prevArrow.disabled = clamped <= 0;
+            nextArrow.disabled = clamped >= slides.length - 1;
+
+            const leftPos = Math.max(0, s.offsetLeft - (track.clientWidth - s.clientWidth) / 2);
+            clearTimeout(snapRestoreTimer);
+
+            if (instant) {
+              programmaticLockUntil = 0;
+              track.style.scrollSnapType = "none";
+              track.scrollLeft = leftPos;
+              updateCarouselVisualState(track, slides, dotsWrap, counterEl, prevArrow, nextArrow, { forceIdx: clamped });
+              requestAnimationFrame(() => {
+                track.style.scrollSnapType = "x mandatory";
+              });
+              return;
+            }
+
+            // Временно отключаем CSS scroll-snap на время плавной прокрутки, чтобы браузер не отбрасывал слайд назад
+            programmaticLockUntil = performance.now() + 580;
+            track.style.scrollSnapType = "none";
+            if (Math.abs(track.scrollLeft - leftPos) < 2) {
+              finishProgrammaticScroll();
+              return;
+            }
+            track.scrollTo({ left: leftPos, behavior: "smooth" });
+            snapRestoreTimer = setTimeout(finishProgrammaticScroll, 460);
           };
+
+          // Навигация тапом по боковым карточкам и открытие деталей по центральной
+          slides.forEach((slide, idx) => {
+            const acc = state.accounts[idx];
+            slide.addEventListener("click", () => {
+              if (performance.now() < suppressClickUntil) return;
+              if (idx !== state.carouselIndex) {
+                scrollToSlide(idx, false);
+                return;
+              }
+              if (state.activeAccountId !== acc.account_id) {
+                selectAccount(acc.account_id);
+              }
+              openAccountDetailsModal(acc.account_id);
+            });
+          });
 
           slides.forEach((_, idx) => {
             const dot = document.createElement("button");
@@ -5153,17 +5457,146 @@
             dotsWrap.appendChild(dot);
           });
 
+          prevArrow.disabled = initialIdx <= 0;
+          nextArrow.disabled = initialIdx >= slides.length - 1;
           prevArrow.addEventListener("click", () => scrollToSlide(state.carouselIndex - 1, false));
           nextArrow.addEventListener("click", () => scrollToSlide(state.carouselIndex + 1, false));
 
+          track.addEventListener("keydown", (ev) => {
+            if (ev.key === "ArrowLeft") {
+              ev.preventDefault();
+              scrollToSlide(state.carouselIndex - 1, false);
+            } else if (ev.key === "ArrowRight") {
+              ev.preventDefault();
+              scrollToSlide(state.carouselIndex + 1, false);
+            }
+          });
+
           let carRaf = 0;
           track.addEventListener("scroll", () => {
+            if (isPointerDragging) return;
             if (carRaf) return;
             carRaf = requestAnimationFrame(() => {
               carRaf = 0;
-              updateCarouselVisualState(track, slides, dotsWrap, counterEl);
+              const locked = performance.now() < programmaticLockUntil;
+              updateCarouselVisualState(
+                track,
+                slides,
+                dotsWrap,
+                counterEl,
+                prevArrow,
+                nextArrow,
+                locked ? { forceIdx: programmaticTargetIdx, keepCarouselIndex: true, skipMetricFetch: true } : undefined
+              );
             });
           }, { passive: true });
+
+          track.addEventListener("scrollend", () => {
+            if (programmaticLockUntil > 0 && !isPointerDragging) {
+              finishProgrammaticScroll();
+            }
+          });
+
+          // Поддержка плавного перетаскивания мышью на десктопе (touch/swipe работают нативно)
+          let dragStartX = 0;
+          let dragStartScroll = 0;
+          let dragMoved = false;
+          const onPointerMove = (ev) => {
+            if (!isPointerDragging) return;
+            const dx = ev.clientX - dragStartX;
+            if (!dragMoved && Math.abs(dx) > 6) {
+              dragMoved = true;
+              track.classList.add("is-dragging");
+              track.style.scrollSnapType = "none";
+            }
+            if (dragMoved) {
+              ev.preventDefault();
+              track.scrollLeft = dragStartScroll - dx;
+              updateCarouselVisualState(track, slides, dotsWrap, counterEl, prevArrow, nextArrow, { skipMetricFetch: true });
+            }
+          };
+          const onPointerEnd = () => {
+            if (!isPointerDragging) return;
+            isPointerDragging = false;
+            track.classList.remove("is-dragging");
+            if (dragMoved) {
+              suppressClickUntil = performance.now() + 260;
+              const tCenter = track.scrollLeft + track.clientWidth / 2;
+              let nearIdx = 0;
+              let nearDist = Infinity;
+              slides.forEach((s, i) => {
+                const sc = s.offsetLeft + s.clientWidth / 2;
+                const d = Math.abs(sc - tCenter);
+                if (d < nearDist) {
+                  nearDist = d;
+                  nearIdx = i;
+                }
+              });
+              scrollToSlide(nearIdx, false);
+            }
+          };
+          track.addEventListener("pointerdown", (ev) => {
+            if (ev.pointerType !== "mouse" || ev.button !== 0) return;
+            if (ev.target && ev.target.closest("button, a, input, select, textarea")) return;
+            isPointerDragging = true;
+            dragMoved = false;
+            dragStartX = ev.clientX;
+            dragStartScroll = track.scrollLeft;
+            programmaticLockUntil = 0;
+            clearTimeout(snapRestoreTimer);
+          });
+          window.addEventListener("pointermove", onPointerMove);
+          window.addEventListener("pointerup", onPointerEnd);
+          window.addEventListener("pointercancel", onPointerEnd);
+
+          let ro = null;
+          if (typeof ResizeObserver !== "undefined") {
+            let lastW = 0;
+            ro = new ResizeObserver(() => {
+              const w = track.clientWidth;
+              if (w > 0 && w !== lastW && !isPointerDragging && performance.now() > programmaticLockUntil) {
+                lastW = w;
+                scrollToSlide(state.carouselIndex, true);
+              }
+            });
+            ro.observe(track);
+          }
+
+          root._homeCleanup = () => {
+            clearTimeout(snapRestoreTimer);
+            if (carRaf) cancelAnimationFrame(carRaf);
+            window.removeEventListener("pointermove", onPointerMove);
+            window.removeEventListener("pointerup", onPointerEnd);
+            window.removeEventListener("pointercancel", onPointerEnd);
+            if (ro) ro.disconnect();
+          };
+
+          root._homeMeta = {
+            mode: "carousel",
+            idsSig: getHomeOrderedIdsSig(),
+            refreshInPlace: (onlyId) => {
+              state.accounts.forEach((acc) => {
+                const ref = cardRefs.get(acc.account_id);
+                if (!ref) return;
+                const isSelected = acc.account_id === state.activeAccountId;
+                ref.activePill.className = "acc-active-pill" + (isSelected ? " is-on" : "");
+                ref.activePill.textContent = isSelected ? "✓ Активен" : "Выбрать";
+                ref.sub.textContent = buildHomeSubLineText(acc);
+                ref.chatBtn.textContent = acc.unread_total > 0 ? ("💬 Чаты (" + acc.unread_total + ")") : "💬 Чаты";
+                ref.refBtn.textContent = state.metricsLoading.has(acc.account_id) ? "⏳" : "↻ Статы";
+                const accVip = getVipTierFromObj(acc);
+                if (acc.tag_color) applyCardTagStyle(ref.slide, acc.tag_color, isSelected);
+                else {
+                  applyCardTagStyle(ref.slide, "", isSelected);
+                  applyVipBorderClass(ref.slide, accVip);
+                }
+                if (!onlyId || onlyId === acc.account_id) {
+                  ref.metricsHost.textContent = "";
+                  ref.metricsHost.appendChild(buildAccountMetricTiles(acc));
+                }
+              });
+            },
+          };
 
           nav.appendChild(prevArrow);
           nav.appendChild(dotsWrap);
@@ -5176,7 +5609,6 @@
 
           requestAnimationFrame(() => {
             scrollToSlide(initialIdx, true);
-            updateCarouselVisualState(track, slides, dotsWrap, counterEl);
           });
           return;
         }
@@ -5257,7 +5689,6 @@
           for (const acc of filtered) {
             const selected = acc.account_id === state.activeAccountId;
             const accVip = getVipTierFromObj(acc);
-            const hasProxyErr = !!(state.proxyErrors.has(acc.account_id) || acc.proxy_status === "error");
             const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
 
             const card = document.createElement("div");
@@ -5298,13 +5729,7 @@
 
             const sub = document.createElement("div");
             sub.className = "lg-card-sub";
-            const sParts = [];
-            const ph = formatPhoneWithFlag(acc);
-            if (ph) sParts.push(ph);
-            if (acc.username) sParts.push("@" + acc.username);
-            sParts.push(hasProxyErr ? "⚠️ прокси завис" : formatVpnCountryLabel(acc));
-            sParts.push(getSpamblockDotEmoji(acc));
-            sub.textContent = sParts.join(" · ");
+            sub.textContent = buildHomeSubLineText(acc).replaceAll(" • ", " · ");
 
             body.appendChild(hrow);
             body.appendChild(sub);
@@ -5348,6 +5773,11 @@
           }
         };
         renderFilteredListItems();
+        root._homeMeta = {
+          mode: "list",
+          idsSig: getHomeOrderedIdsSig(),
+          refreshInPlace: () => renderFilteredListItems(),
+        };
       }
 
       function renderAccountDetailsModalBody(accId) {
@@ -5425,7 +5855,7 @@
             acc.ton_balance = res.ton_balance;
             acc.gram_balance = res.gram_balance;
             renderAccountDetailsModalBody(accId);
-            if (state.mainTab === "home") renderHomeTab();
+            if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
             showToast(acc.ton_address ? "TON-кошелёк обновлён" : "TON-кошелёк отвязан");
           } catch (err) {
             showToast(err.message);
@@ -6050,7 +6480,7 @@
           }
           renderHeaderAndCapsules();
           renderBottomDock();
-          if (state.mainTab === "home") renderHomeTab();
+          if (state.mainTab === "home") refreshHomeCardsInPlace(accSnap);
           renderDialogs();
           prefetchTopChats(accSnap);
         } catch (err) {
@@ -7883,7 +8313,7 @@
         updateBackButton();
         renderHeaderAndCapsules();
         renderBottomDock();
-        if (state.mainTab === "home") renderHomeTab();
+        if (state.mainTab === "home") refreshHomeCardsInPlace(accountId);
         loadDialogs();
         if (state.mainTab === "account") renderAccountTab();
         if (!state.proxyErrors.has(accountId)) {
@@ -7929,7 +8359,7 @@
         cb.checked = true;
         cb.style.width = "18px";
         cb.style.height = "18px";
-        cb.style.accentColor = "#ef4444";
+        cb.style.accentColor = "#FDA4AF";
         wrap.appendChild(txt);
         wrap.appendChild(cb);
         return { wrap, cb };
@@ -8631,124 +9061,131 @@
         };
 
         if ((!accId || !acc) && state.accountSub !== "add" && state.accountSub !== "support") {
+          const sheetEmpty = document.createElement("div");
+          sheetEmpty.className = "menu-drawer-sheet";
+          const hnd = document.createElement("div");
+          hnd.className = "menu-drawer-handle";
+          sheetEmpty.appendChild(hnd);
+
           const n = document.createElement("div");
           n.className = "status-note";
-          n.textContent = "Аккаунтов пока нет. Добавьте аккаунт или обратитесь в поддержку.";
-          root.appendChild(n);
+          n.style.padding = "12px";
+          n.textContent = "Аккаунтов пока нет. Добавьте первый профиль или напишите в поддержку.";
+          sheetEmpty.appendChild(n);
 
-          const g0 = document.createElement("div");
-          g0.className = "lg-tile-grid";
-          const startTiles = [
-            { sub: "add", ico: ICONS.plus, title: "Добавить аккаунт", subTxt: "Телефон, QR-код, .session/.json или TData", cyan: true },
-            { sub: "support", ico: ICONS.support, title: "Поддержка", subTxt: "Чат с администратором и тикеты" },
-          ];
-          for (const t of startTiles) {
+          const grp = document.createElement("div");
+          grp.className = "menu-drawer-group";
+          const grid = document.createElement("div");
+          grid.className = "menu-drawer-grid";
+          [
+            { sub: "add", ico: ICONS.plus, title: "Добавить аккаунт", subTxt: "Телефон, QR или .session", featured: true },
+            { sub: "support", ico: ICONS.support, title: "Поддержка", subTxt: "Чат с админом" },
+          ].forEach((t) => {
             const btn = document.createElement("button");
             btn.type = "button";
-            btn.className = "lg-tile" + (t.cyan ? " cyan" : "");
-            const top = document.createElement("div"); top.className = "lg-tile-top";
-            const ico = document.createElement("div"); ico.className = "lg-tile-ico"; ico.appendChild(t.ico());
-            top.appendChild(ico);
-            const tt = document.createElement("div"); tt.className = "lg-tile-title"; tt.textContent = t.title;
-            const ts = document.createElement("div"); ts.className = "lg-tile-sub"; ts.textContent = t.subTxt;
-            btn.appendChild(top); btn.appendChild(tt); btn.appendChild(ts);
+            btn.className = "menu-drawer-item" + (t.featured ? " featured" : "");
+            const ico = document.createElement("div"); ico.className = "menu-drawer-ico"; ico.appendChild(t.ico());
+            const tx = document.createElement("div"); tx.className = "menu-drawer-text";
+            const tt = document.createElement("div"); tt.className = "menu-drawer-title"; tt.textContent = t.title;
+            const ts = document.createElement("div"); ts.className = "menu-drawer-sub"; ts.textContent = t.subTxt;
+            tx.appendChild(tt); tx.appendChild(ts);
+            btn.appendChild(ico); btn.appendChild(tx);
             btn.addEventListener("click", () => goSub(t.sub));
-            g0.appendChild(btn);
-          }
-          root.appendChild(g0);
+            grid.appendChild(btn);
+          });
+          grp.appendChild(grid);
+          sheetEmpty.appendChild(grp);
+          root.appendChild(sheetEmpty);
           return;
         }
 
+        // ХАБ АККАУНТА: ВЫДВИЖНОЙ DRAWER SHEET В СТИЛЕ MIDNIGHT CORAL С ПАЛИТРОЙ ROSEWOOD & RUBY
         if (state.accountSub === "hub") {
           const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Аккаунт";
           const accVip = getVipTierFromObj(acc);
-          const heroCard = document.createElement("div");
-          heroCard.className = "acc-hero-card";
+
+          // 1. Компактная плашка активного профиля над меню
+          const topStrip = document.createElement("div");
+          topStrip.className = "menu-top-strip";
           if (acc.tag_color) {
-            applyCardTagStyle(heroCard, acc.tag_color, true);
+            applyCardTagStyle(topStrip, acc.tag_color, true);
           } else {
-            applyCardTagStyle(heroCard, "", true);
-            applyVipBorderClass(heroCard, accVip);
+            applyVipBorderClass(topStrip, accVip);
           }
 
-          const heroTop = document.createElement("div");
-          heroTop.className = "acc-hero-top";
-          heroTop.addEventListener("click", () => {
+          const topProf = document.createElement("div");
+          topProf.className = "menu-top-profile";
+          topProf.addEventListener("click", () => {
             renderAccountModal();
             el("accModal").classList.add("visible");
             updateBackButton();
           });
 
           const av = document.createElement("div");
-          av.className = "avatar lg";
-          renderAvatar(av, accId, full, false, acc.session_active);
+          av.className = "avatar md";
+          renderAvatar(av, accId, full, false, acc.session_active, accId);
           applyVipAvatarRing(av, accVip);
-          const hb = document.createElement("div");
-          hb.className = "lg-card-body";
-          const hhead = document.createElement("div");
-          hhead.className = "lg-card-head";
-          const ht = document.createElement("div");
-          ht.className = "lg-card-title";
-          appendVipInlineName(ht, full + (acc.is_premium ? " ⭐" : ""), accVip);
-          const hbadges = document.createElement("div");
-          hbadges.className = "lg-card-badges";
+
+          const topInfo = document.createElement("div");
+          topInfo.className = "menu-top-info";
+          const topName = document.createElement("div");
+          topName.className = "menu-top-name";
+          topName.style.display = "flex";
+          topName.style.alignItems = "center";
+          topName.style.gap = "6px";
+          const nmSpan = document.createElement("span");
+          nmSpan.style.minWidth = "0";
+          nmSpan.style.overflow = "hidden";
+          nmSpan.style.textOverflow = "ellipsis";
+          appendVipInlineName(nmSpan, "Профиль: " + full + (acc.is_premium ? " ⭐" : ""), accVip);
+          topName.appendChild(nmSpan);
           const hchip = buildTagChip(acc.tag_label, acc.tag_color);
-          if (hchip) hbadges.appendChild(hchip);
-          const htag = document.createElement("span");
-          htag.className = "lg-selected-tag";
-          htag.textContent = "АКТИВЕН";
-          hbadges.appendChild(htag);
-          hhead.appendChild(ht);
-          hhead.appendChild(hbadges);
-          const hs = document.createElement("div");
-          hs.className = "lg-card-sub";
-          const hsParts = [];
+          if (hchip) topName.appendChild(hchip);
+
+          const topSub = document.createElement("div");
+          topSub.className = "menu-top-sub";
+          const starsTxt = acc.stars_balance !== null && acc.stars_balance !== undefined
+            ? (formatNumCompact(acc.stars_balance, 0) + " ★")
+            : "— ★";
+          const totalTonTop = computeDisplayTonTotal(acc);
+          const tonTxt = totalTonTop !== null ? (formatNumCompact(totalTonTop, 2) + " TON") : "TON —";
+          const sbMeta = getSpamblockBadgeMeta(acc);
+          const subArr = [starsTxt, tonTxt, sbMeta.icon + " " + sbMeta.label];
           const pFlag = formatPhoneWithFlag(acc);
-          if (pFlag) hsParts.push({ txt: pFlag, vip: "" });
-          if (acc.username) hsParts.push({ txt: "@" + acc.username, vip: accVip });
-          hsParts.push({ txt: "ID " + accId, vip: "" });
-          hsParts.push({ txt: getSpamblockDotEmoji(acc), vip: "" });
-          hsParts.forEach((sp, idx) => {
-            if (idx > 0) hs.appendChild(document.createTextNode(" • "));
-            if (sp.vip) appendVipInlineName(hs, sp.txt, sp.vip, { noCrown: true });
-            else hs.appendChild(document.createTextNode(sp.txt));
-          });
-          hb.appendChild(hhead);
-          hb.appendChild(hs);
-          heroTop.appendChild(av);
-          heroTop.appendChild(hb);
+          if (pFlag) subArr.push(pFlag);
+          topSub.textContent = subArr.join(" · ");
 
-          const heroActions = document.createElement("div");
-          heroActions.className = "acc-hero-actions";
-          const reauthHeroBtn = document.createElement("button");
-          reauthHeroBtn.type = "button";
-          reauthHeroBtn.className = "acc-hero-btn primary";
-          reauthHeroBtn.textContent = "🔄 Переавторизация";
-          reauthHeroBtn.addEventListener("click", () => openReauthModal(accId));
+          topInfo.appendChild(topName);
+          topInfo.appendChild(topSub);
+          topProf.appendChild(av);
+          topProf.appendChild(topInfo);
 
-          const proxyHeroBtn = document.createElement("button");
-          proxyHeroBtn.type = "button";
-          proxyHeroBtn.className = "acc-hero-btn";
-          proxyHeroBtn.textContent = "🌍 Прокси";
-          proxyHeroBtn.addEventListener("click", () => goSub("proxy"));
+          const topRight = document.createElement("div");
+          topRight.className = "menu-top-right";
 
-          const switchHeroBtn = document.createElement("button");
-          switchHeroBtn.type = "button";
-          switchHeroBtn.className = "acc-hero-btn";
-          switchHeroBtn.textContent = "🔁 Сменить";
-          switchHeroBtn.addEventListener("click", () => {
+          const statsMiniBtn = document.createElement("button");
+          statsMiniBtn.type = "button";
+          statsMiniBtn.className = "glass-icon-btn";
+          statsMiniBtn.textContent = "📊";
+          statsMiniBtn.title = "Балансы, Fragment и СпамБлок";
+          statsMiniBtn.addEventListener("click", () => openAccountDetailsModal(accId));
+
+          const switchMiniBtn = document.createElement("button");
+          switchMiniBtn.type = "button";
+          switchMiniBtn.className = "glass-icon-btn";
+          switchMiniBtn.textContent = "🔁";
+          switchMiniBtn.title = "Сменить активный аккаунт";
+          switchMiniBtn.addEventListener("click", () => {
             renderAccountModal();
             el("accModal").classList.add("visible");
             updateBackButton();
           });
 
-          heroActions.appendChild(reauthHeroBtn);
-          heroActions.appendChild(proxyHeroBtn);
-          heroActions.appendChild(switchHeroBtn);
-
-          heroCard.appendChild(heroTop);
-          heroCard.appendChild(heroActions);
-          root.appendChild(heroCard);
+          topRight.appendChild(statsMiniBtn);
+          topRight.appendChild(switchMiniBtn);
+          topStrip.appendChild(topProf);
+          topStrip.appendChild(topRight);
+          root.appendChild(topStrip);
 
           const hubProxyErr = state.proxyErrors.get(accId);
           if (hubProxyErr || acc.proxy_status === "error") {
@@ -8757,93 +9194,73 @@
             );
           }
 
-          const sec0 = document.createElement("div");
-          sec0.className = "lg-section-title";
-          sec0.textContent = "Подключение и поддержка";
-          root.appendChild(sec0);
+          // 2. Главный elevated drawer sheet (Midnight Coral structure)
+          const sheet = document.createElement("div");
+          sheet.className = "menu-drawer-sheet";
+          const handle = document.createElement("div");
+          handle.className = "menu-drawer-handle";
+          sheet.appendChild(handle);
 
-          const g0 = document.createElement("div");
-          g0.className = "lg-tile-grid";
-          g0.style.marginBottom = "14px";
-          const onboardingTiles = [
-            { sub: "add", ico: ICONS.plus, title: "Добавить аккаунт", subTxt: "Номер, QR-код, .session / TData", cyan: true },
-            { sub: "support", ico: ICONS.support, title: "Поддержка", subTxt: "Обращение к администратору и тикеты" },
-          ];
-          for (const t of onboardingTiles) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "lg-tile" + (t.cyan ? " cyan" : "");
-            const top = document.createElement("div"); top.className = "lg-tile-top";
-            const ico = document.createElement("div"); ico.className = "lg-tile-ico"; ico.appendChild(t.ico());
-            top.appendChild(ico);
-            const tt = document.createElement("div"); tt.className = "lg-tile-title"; tt.textContent = t.title;
-            const ts = document.createElement("div"); ts.className = "lg-tile-sub"; ts.textContent = t.subTxt;
-            btn.appendChild(top); btn.appendChild(tt); btn.appendChild(ts);
-            btn.addEventListener("click", () => goSub(t.sub));
-            g0.appendChild(btn);
-          }
-          root.appendChild(g0);
+          const appendDrawerGroup = (groupTitle, items) => {
+            const grp = document.createElement("div");
+            grp.className = "menu-drawer-group";
+            const lbl = document.createElement("div");
+            lbl.className = "menu-drawer-label";
+            lbl.textContent = groupTitle;
+            grp.appendChild(lbl);
 
-          const sec1 = document.createElement("div");
-          sec1.className = "lg-section-title";
-          sec1.textContent = "Настройка аккаунта и безопасность";
-          root.appendChild(sec1);
+            const grid = document.createElement("div");
+            grid.className = "menu-drawer-grid";
+            items.forEach((t) => {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "menu-drawer-item" + (t.featured ? " featured" : "") + (t.danger ? " danger" : "");
+              const ico = document.createElement("div");
+              ico.className = "menu-drawer-ico";
+              ico.appendChild(t.ico());
+              const txt = document.createElement("div");
+              txt.className = "menu-drawer-text";
+              const tt = document.createElement("div");
+              tt.className = "menu-drawer-title";
+              tt.textContent = t.title;
+              const ts = document.createElement("div");
+              ts.className = "menu-drawer-sub";
+              ts.textContent = t.subTxt;
+              txt.appendChild(tt);
+              txt.appendChild(ts);
+              btn.appendChild(ico);
+              btn.appendChild(txt);
+              btn.addEventListener("click", () => (typeof t.action === "function" ? t.action() : goSub(t.sub)));
+              grid.appendChild(btn);
+            });
+            grp.appendChild(grid);
+            sheet.appendChild(grp);
+          };
 
-          const g1 = document.createElement("div");
-          g1.className = "lg-tile-grid";
-          g1.style.marginBottom = "14px";
-          const setupTiles = [
-            { sub: "profile", ico: ICONS.user, title: "Профиль", subTxt: "Имя, @username, Bio, фото", cyan: true },
-            { sub: "proxy", ico: ICONS.globe, title: "VPN / Прокси", subTxt: acc.has_proxy ? formatVpnCountryLabel(acc) : "Подключить прокси страны", cyan: true },
-            { sub: "tag", ico: ICONS.tag, title: "Метка и цвет", subTxt: acc.tag_label ? ("#" + acc.tag_label + " • цвет обводки") : "Тег до 8 букв и цвет обводки", cyan: true },
-            { action: () => openReauthModal(accId), ico: ICONS.reauth, title: "Переавторизация", subTxt: "Новая свежая сессия и удаление старых", cyan: true },
-            { sub: "privacy", ico: ICONS.lock, title: "Приватность", subTxt: "Телефон, онлайн, фото, инвайты" },
-            { sub: "password", ico: ICONS.key, title: "Пароль (2FA)", subTxt: "Установка, смена и удаление" },
-            { sub: "email", ico: ICONS.mail, title: "Почта (Email)", subTxt: "Привязка и смена почты входа" },
-            { sub: "sessions", ico: ICONS.devices, title: "Сессии", subTxt: "Устройства и сброс лишних" },
-            { sub: "ids", ico: ICONS.hash, title: "View IDs", subTxt: "ID аккаунта, DC и всех чатов" },
-          ];
-          for (const t of setupTiles) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "lg-tile" + (t.cyan ? " cyan" : "");
-            const top = document.createElement("div"); top.className = "lg-tile-top";
-            const ico = document.createElement("div"); ico.className = "lg-tile-ico"; ico.appendChild(t.ico());
-            top.appendChild(ico);
-            const tt = document.createElement("div"); tt.className = "lg-tile-title"; tt.textContent = t.title;
-            const ts = document.createElement("div"); ts.className = "lg-tile-sub"; ts.textContent = t.subTxt;
-            btn.appendChild(top); btn.appendChild(tt); btn.appendChild(ts);
-            btn.addEventListener("click", () => (typeof t.action === "function" ? t.action() : goSub(t.sub)));
-            g1.appendChild(btn);
-          }
-          root.appendChild(g1);
+          appendDrawerGroup("Быстрые операции", [
+            { action: () => openReauthModal(accId), ico: ICONS.reauth, title: "Переавторизация", subTxt: "Новая свежая сессия", featured: true },
+            { sub: "proxy", ico: ICONS.globe, title: "Прокси страны", subTxt: acc.has_proxy ? formatVpnCountryLabel(acc) : "Подключить VPN" },
+            { sub: "tag", ico: ICONS.tag, title: "Метка и цвет", subTxt: acc.tag_label ? ("#" + acc.tag_label + " · обводка") : "Тег до 8 букв" },
+            { sub: "add", ico: ICONS.plus, title: "Добавить аккаунт", subTxt: "Номер, QR / .session" },
+          ]);
 
-          const sec2 = document.createElement("div");
-          sec2.className = "lg-section-title";
-          sec2.textContent = "Действия с аккаунтом";
-          root.appendChild(sec2);
+          appendDrawerGroup("Профиль и безопасность", [
+            { sub: "profile", ico: ICONS.user, title: "Профиль", subTxt: "Имя, @username, Bio" },
+            { sub: "privacy", ico: ICONS.lock, title: "Приватность", subTxt: "Телефон, онлайн, фото" },
+            { sub: "password", ico: ICONS.key, title: "Пароль 2FA", subTxt: "Установка и смена" },
+            { sub: "email", ico: ICONS.mail, title: "Почта Email", subTxt: "Email для входа" },
+            { sub: "sessions", ico: ICONS.devices, title: "Сессии", subTxt: "Устройства и сброс" },
+            { sub: "ids", ico: ICONS.hash, title: "View IDs", subTxt: "ID, DC и все чаты" },
+          ]);
 
-          const g2 = document.createElement("div");
-          g2.className = "lg-tile-grid";
-          const actionTiles = [
-            { sub: "warmup", ico: ICONS.flame, title: "Прогрев", subTxt: "Активность и просмотры каналов" },
-            { sub: "export", ico: ICONS.download, title: "Экспорт", subTxt: ".session+.json и контакты ZIP" },
-            { sub: "clear", ico: ICONS.trash, title: "Очистка", subTxt: "Удаление сообщений и контактов", danger: true },
-          ];
-          for (const t of actionTiles) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "lg-tile" + (t.danger ? " danger" : "");
-            const top = document.createElement("div"); top.className = "lg-tile-top";
-            const ico = document.createElement("div"); ico.className = "lg-tile-ico"; ico.appendChild(t.ico());
-            top.appendChild(ico);
-            const tt = document.createElement("div"); tt.className = "lg-tile-title"; tt.textContent = t.title;
-            const ts = document.createElement("div"); ts.className = "lg-tile-sub"; ts.textContent = t.subTxt;
-            btn.appendChild(top); btn.appendChild(tt); btn.appendChild(ts);
-            btn.addEventListener("click", () => goSub(t.sub));
-            g2.appendChild(btn);
-          }
-          root.appendChild(g2);
+          appendDrawerGroup("Защита, очистка и экспорт", [
+            { sub: "warmup", ico: ICONS.flame, title: "Прогрев", subTxt: "Активность и каналы" },
+            { sub: "export", ico: ICONS.download, title: "Экспорт", subTxt: ".session и контакты ZIP" },
+            { sub: "clear", ico: ICONS.trash, title: "Очистка", subTxt: "Удалить чаты и контакты", danger: true },
+            { sub: "support", ico: ICONS.support, title: "Поддержка", subTxt: "Чат с администратором" },
+          ]);
+
+          root.appendChild(sheet);
           return;
         }
 
