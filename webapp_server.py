@@ -1967,6 +1967,8 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/autosetup", self.handle_account_autosetup)
         app.router.add_get("/api/accounts/{account_id}/troll", self.handle_troll_get)
         app.router.add_post("/api/accounts/{account_id}/troll", self.handle_troll_post)
+        app.router.add_get("/api/troll/active", self.handle_troll_active)
+        app.router.add_post("/api/troll/stop", self.handle_troll_stop_global)
         app.router.add_post("/api/accounts/{account_id}/check", self.handle_account_check)
         app.router.add_get("/api/accounts/{account_id}/ids", self.handle_view_ids)
         app.router.add_post("/api/accounts/{account_id}/warmup", self.handle_warmup)
@@ -2663,6 +2665,7 @@ class WebAppServer:
                     "auto_setup": dict(user_settings.get("auto_setup") or {}),
                     "troll_config": dict(user_settings.get("troll_config") or {}),
                 },
+                "active_troll_jobs": self._list_active_troll_jobs(uid),
             },
             headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
@@ -3351,6 +3354,7 @@ class WebAppServer:
                     vip_resolver=self.pool.resolve_vip_tier,
                 ),
                 "troll": troll_res,
+                "active_troll_jobs": self._list_active_troll_jobs(uid),
             }
         )
 
@@ -8547,11 +8551,17 @@ class WebAppServer:
         return out
 
     @staticmethod
-    def _serialize_troll_job(job: Optional[dict[str, Any]]) -> dict[str, Any]:
+    def _serialize_troll_job(
+        job: Optional[dict[str, Any]],
+        acc_id: Optional[str] = None,
+        peer_id: Optional[int] = None,
+    ) -> dict[str, Any]:
         if not job:
             return {
                 "enabled": False,
                 "status": "idle",
+                "account_id": str(acc_id or ""),
+                "peer_id": int(peer_id or 0),
                 "target_user_id": None,
                 "target_name": "",
                 "anchor_msg_id": None,
@@ -8560,11 +8570,22 @@ class WebAppServer:
                 "mode": "sequential",
                 "templates_count": 0,
                 "sent_count": 0,
+                "started_at": None,
+                "expires_at": None,
+                "max_duration_sec": 3600,
+                "remaining_sec": None,
                 "last_error": "",
             }
+        expires_at = job.get("expires_at")
+        status_str = str(job.get("status") or "idle")
+        rem_sec: Optional[int] = None
+        if status_str == "running" and expires_at:
+            rem_sec = max(0, int(float(expires_at) - time.time()))
         return {
             "enabled": bool(job.get("enabled")),
-            "status": str(job.get("status") or "idle"),
+            "status": status_str,
+            "account_id": str(job.get("account_id") or acc_id or ""),
+            "peer_id": int(job.get("peer_id") if job.get("peer_id") is not None else (peer_id or 0)),
             "target_user_id": job.get("target_user_id"),
             "target_name": str(job.get("target_name") or ""),
             "anchor_msg_id": job.get("anchor_msg_id"),
@@ -8573,35 +8594,54 @@ class WebAppServer:
             "mode": str(job.get("mode") or "sequential"),
             "templates_count": len(job.get("templates") or []),
             "sent_count": int(job.get("sent_count") or 0),
+            "started_at": job.get("started_at"),
+            "expires_at": expires_at,
+            "max_duration_sec": int(job.get("max_duration_sec") or 3600),
+            "remaining_sec": rem_sec,
             "last_error": str(job.get("last_error") or ""),
         }
+
+    def _list_active_troll_jobs(self, uid: int) -> list[dict[str, Any]]:
+        now_ts = time.time()
+        out: list[dict[str, Any]] = []
+        for (j_uid, j_acc, j_peer), job in list(self._troll_jobs.items()):
+            if int(j_uid) != int(uid):
+                continue
+            if not job.get("enabled") or job.get("status") not in ("armed", "running"):
+                continue
+            exp = job.get("expires_at")
+            if job.get("status") == "running" and exp and now_ts >= float(exp):
+                continue
+            out.append(self._serialize_troll_job(job, acc_id=str(j_acc), peer_id=int(j_peer)))
+        return out
 
     async def _broadcast_troll_status(
         self, uid: int, acc_id: str, peer_id: int, job: Optional[dict[str, Any]]
     ) -> None:
-        entry = self.pool._clients.get((int(uid), str(acc_id)))
-        if entry is None or not entry.websockets:
-            return
         raw = json.dumps(
             {
                 "type": "troll_status",
                 "account_id": str(acc_id),
                 "peer_id": int(peer_id),
-                "troll": self._serialize_troll_job(job),
+                "troll": self._serialize_troll_job(job, acc_id=str(acc_id), peer_id=int(peer_id)),
+                "active_jobs": self._list_active_troll_jobs(uid),
             },
             ensure_ascii=False,
         )
-        dead: list[web.WebSocketResponse] = []
-        for ws in list(entry.websockets):
-            if ws.closed:
-                dead.append(ws)
+        for (c_uid, _), entry in list(self.pool._clients.items()):
+            if int(c_uid) != int(uid) or not entry.websockets:
                 continue
-            try:
-                await ws.send_str(raw)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            entry.websockets.discard(ws)
+            dead: list[web.WebSocketResponse] = []
+            for ws in list(entry.websockets):
+                if ws.closed:
+                    dead.append(ws)
+                    continue
+                try:
+                    await ws.send_str(raw)
+                except Exception:
+                    dead.append(ws)
+            for ws in dead:
+                entry.websockets.discard(ws)
 
     @staticmethod
     def _extract_msg_sender_uid(msg: Any, peer_id: int) -> Optional[int]:
@@ -8666,7 +8706,13 @@ class WebAppServer:
             else:
                 return None
 
+        now_ts = time.time()
         job["status"] = "running"
+        job["account_id"] = str(acc_id)
+        job["peer_id"] = int(peer_id)
+        job["started_at"] = now_ts
+        job["max_duration_sec"] = 3600
+        job["expires_at"] = now_ts + 3600.0
         job["last_error"] = ""
         if int(reply_to) > int(job.get("latest_target_msg_id") or 0):
             job["latest_target_msg_id"] = int(reply_to)
@@ -8674,19 +8720,28 @@ class WebAppServer:
         if old_task is None or old_task.done():
             job["task"] = asyncio.create_task(self._run_troll_loop(uid, acc_id, peer_id, job))
         await self._broadcast_troll_status(uid, acc_id, peer_id, job)
-        return self._serialize_troll_job(job)
+        return self._serialize_troll_job(job, acc_id=str(acc_id), peer_id=int(peer_id))
 
     async def _run_troll_loop(
         self, uid: int, acc_id: str, peer_id: int, job: dict[str, Any]
     ) -> None:
         key = (int(uid), str(acc_id), int(peer_id))
+        expires_at = float(job.get("expires_at") or ((job.get("started_at") or time.time()) + 3600.0))
+        job["expires_at"] = expires_at
         try:
             while (
                 self._troll_jobs.get(key) is job
                 and job.get("enabled")
                 and job.get("status") == "running"
             ):
-                delay = max(1.0, float(job.get("delay_sec") or 5.0))
+                remaining = expires_at - time.time()
+                if remaining <= 0:
+                    job["enabled"] = False
+                    job["status"] = "stopped"
+                    job["last_error"] = "Автоматическая остановка (макс. время 1 час)"
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    break
+                delay = min(max(1.0, float(job.get("delay_sec") or 5.0)), max(0.1, remaining))
                 await asyncio.sleep(delay)
 
                 if (
@@ -8694,6 +8749,12 @@ class WebAppServer:
                     or not job.get("enabled")
                     or job.get("status") != "running"
                 ):
+                    break
+                if time.time() >= expires_at:
+                    job["enabled"] = False
+                    job["status"] = "stopped"
+                    job["last_error"] = "Автоматическая остановка (макс. время 1 час)"
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
                 templates: list[str] = list(job.get("templates") or [])
@@ -8845,7 +8906,8 @@ class WebAppServer:
         return web.json_response(
             {
                 "ok": True,
-                "troll": self._serialize_troll_job(job),
+                "troll": self._serialize_troll_job(job, acc_id=acc_id, peer_id=peer_id),
+                "active_troll_jobs": self._list_active_troll_jobs(uid),
                 "troll_config": dict(settings.get("troll_config") or {}),
             }
         )
@@ -8883,7 +8945,13 @@ class WebAppServer:
                 if task is not None and not task.done():
                     task.cancel()
             await self._broadcast_troll_status(uid, acc_id, peer_id, self._troll_jobs.get(key))
-            return web.json_response({"ok": True, "troll": self._serialize_troll_job(self._troll_jobs.get(key))})
+            return web.json_response(
+                {
+                    "ok": True,
+                    "troll": self._serialize_troll_job(self._troll_jobs.get(key), acc_id=acc_id, peer_id=peer_id),
+                    "active_troll_jobs": self._list_active_troll_jobs(uid),
+                }
+            )
 
         templates_raw = str(body.get("templates_raw") or "")[:30000]
         try:
@@ -8917,7 +8985,8 @@ class WebAppServer:
             return web.json_response(
                 {
                     "ok": True,
-                    "troll": self._serialize_troll_job(old),
+                    "troll": self._serialize_troll_job(old, acc_id=acc_id, peer_id=peer_id),
+                    "active_troll_jobs": self._list_active_troll_jobs(uid),
                     "troll_config": {"templates_raw": templates_raw, "delay_sec": delay_sec, "mode": mode},
                 }
             )
@@ -8958,7 +9027,8 @@ class WebAppServer:
             return web.json_response(
                 {
                     "ok": True,
-                    "troll": self._serialize_troll_job(existing),
+                    "troll": self._serialize_troll_job(existing, acc_id=acc_id, peer_id=peer_id),
+                    "active_troll_jobs": self._list_active_troll_jobs(uid),
                     "troll_config": {"templates_raw": templates_raw, "delay_sec": delay_sec, "mode": mode},
                 }
             )
@@ -8976,6 +9046,8 @@ class WebAppServer:
         job: dict[str, Any] = {
             "enabled": True,
             "status": "armed",
+            "account_id": acc_id,
+            "peer_id": peer_id,
             "target_user_id": target_user_id,
             "target_name": target_name or f"ID {target_user_id}",
             "anchor_msg_id": anchor_msg_id,
@@ -8985,6 +9057,9 @@ class WebAppServer:
             "templates": templates,
             "sent_count": 0,
             "next_index": 0,
+            "started_at": None,
+            "expires_at": None,
+            "max_duration_sec": 3600,
             "last_text": "",
             "last_error": "",
             "task": None,
@@ -8994,10 +9069,53 @@ class WebAppServer:
         return web.json_response(
             {
                 "ok": True,
-                "troll": self._serialize_troll_job(job),
+                "troll": self._serialize_troll_job(job, acc_id=acc_id, peer_id=peer_id),
+                "active_troll_jobs": self._list_active_troll_jobs(uid),
                 "troll_config": {"templates_raw": templates_raw, "delay_sec": delay_sec, "mode": mode},
             }
         )
+
+    async def handle_troll_active(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        return web.json_response({"ok": True, "active_troll_jobs": self._list_active_troll_jobs(uid)})
+
+    async def handle_troll_stop_global(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        req_acc = str(body.get("account_id") or "").strip()
+        req_peer = body.get("peer_id")
+        stopped: list[tuple[str, int, Optional[dict[str, Any]]]] = []
+        for (j_uid, j_acc, j_peer), job in list(self._troll_jobs.items()):
+            if int(j_uid) != uid:
+                continue
+            if req_acc and str(j_acc) != req_acc:
+                continue
+            if req_peer is not None and str(req_peer).lstrip("-").isdigit() and int(j_peer) != int(req_peer):
+                continue
+            job["enabled"] = False
+            job["status"] = "stopped"
+            task = job.get("task")
+            if task is not None and not task.done():
+                task.cancel()
+            stopped.append((str(j_acc), int(j_peer), job))
+        for j_acc, j_peer, job in stopped:
+            await self._broadcast_troll_status(uid, j_acc, j_peer, job)
+        return web.json_response({"ok": True, "active_troll_jobs": self._list_active_troll_jobs(uid)})
 
     async def handle_settings_proxies_add(self, request: web.Request) -> web.Response:
         try:
