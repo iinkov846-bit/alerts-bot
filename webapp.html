@@ -3681,6 +3681,8 @@
           <button type="button" class="switch-btn" id="trollEnableSwitch"></button>
         </div>
 
+        <div class="info-row" id="trollModalError" style="display:none;border-color:rgba(244,63,94,0.55);background:rgba(244,63,94,0.12);color:#fecdd3"></div>
+
         <div style="display:flex;gap:8px;margin-top:4px">
           <button type="button" class="btn-glass primary" id="trollSaveBtn" style="flex:1">🚀 Запустить троллинг</button>
           <button type="button" class="btn-glass danger" id="trollStopBtn" style="display:none">⏹ Стоп</button>
@@ -8478,7 +8480,9 @@
         }
         if (state.globalTrollTimer) return;
         let syncedExpireOnce = false;
+        let tickCount = 0;
         state.globalTrollTimer = setInterval(() => {
+          tickCount += 1;
           const bar = el("globalTrollBar");
           let hitZero = false;
           if (bar) {
@@ -8487,9 +8491,10 @@
               const j = state.activeTrollJobs.find((x) => (x.account_id + ":" + x.peer_id) === key);
               if (j && j.status === "running") {
                 const rem = getTrollRemainingSec(j);
+                const errPart = j.last_error ? (" · ⚠️ " + j.last_error) : "";
                 node.textContent = j.waiting_for_message
-                  ? ("Ждём сообщение от цели в чате · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)")
-                  : ("Отпр: " + (j.sent_count || 0) + " · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)");
+                  ? ("Ждём сообщение от цели в чате · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)" + errPart)
+                  : ("Отпр: " + (j.sent_count || 0) + " · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)" + errPart);
                 if (rem <= 0) hitZero = true;
               }
             });
@@ -8497,14 +8502,17 @@
           if (state.trollJob && state.trollJob.enabled && state.trollJob.status === "running") {
             renderTrollBanner();
           }
-          if (hitZero && !syncedExpireOnce) {
-            syncedExpireOnce = true;
-            apiFetch("/api/troll/active")
-              .then((r) => {
-                if (r && Array.isArray(r.active_troll_jobs)) syncActiveTrollJobs(r.active_troll_jobs);
-                if (state.activeAccountId && state.activePeerId) syncChatTrollState(state.activeAccountId, state.activePeerId);
-              })
-              .catch(() => {});
+          if ((hitZero && !syncedExpireOnce) || (tickCount % 5 === 0)) {
+            if (hitZero) syncedExpireOnce = true;
+            if (state.activeAccountId && state.activePeerId) {
+              syncChatTrollState(state.activeAccountId, state.activePeerId);
+            } else {
+              apiFetch("/api/troll/active")
+                .then((r) => {
+                  if (r && Array.isArray(r.active_troll_jobs)) syncActiveTrollJobs(r.active_troll_jobs);
+                })
+                .catch(() => {});
+            }
           }
         }, 1000);
       }
@@ -8561,9 +8569,10 @@
           if (j.status === "running") {
             sub.dataset.trollKey = j.account_id + ":" + j.peer_id;
             const rem = getTrollRemainingSec(j);
+            const errPart = j.last_error ? (" · ⚠️ " + j.last_error) : "";
             sub.textContent = j.waiting_for_message
-              ? ("Ждём сообщение от цели в чате · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)")
-              : ("Отпр: " + (j.sent_count || 0) + " · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)");
+              ? ("Ждём сообщение от цели в чате · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)" + errPart)
+              : ("Отпр: " + (j.sent_count || 0) + " · осталось " + formatDurationMMSS(rem) + " (лимит 1 ч)" + errPart);
           } else {
             sub.textContent = "Готов к запуску · лимит 1 час";
           }
@@ -8600,11 +8609,12 @@
           return;
         }
         const who = tj.target_name || (tj.target_user_id ? ("ID " + tj.target_user_id) : "Цель");
+        const errPart = tj.last_error ? (" · ⚠️ " + tj.last_error) : "";
         if (tj.status === "running") {
           const rem = getTrollRemainingSec(tj);
           txt.textContent = tj.waiting_for_message
-            ? ("🔥 Троллинг: " + who + " · ждём сообщение · ⏱ " + formatDurationMMSS(rem))
-            : ("🔥 Троллинг: " + who + " · отпр: " + (tj.sent_count || 0) + " · ⏱ " + formatDurationMMSS(rem));
+            ? ("🔥 Троллинг: " + who + " · ждём сообщение · ⏱ " + formatDurationMMSS(rem) + errPart)
+            : ("🔥 Троллинг: " + who + " · отпр: " + (tj.sent_count || 0) + " · ⏱ " + formatDurationMMSS(rem) + errPart);
         } else {
           txt.textContent = "🎭 Троллинг готов (" + who + ")";
         }
@@ -14849,6 +14859,16 @@
         modalTrollEnabled = true;
 
         el("trollStopBtn").style.display = (tj && tj.enabled) ? "" : "none";
+        const errBox = el("trollModalError");
+        if (errBox) {
+          if (tj && tj.last_error && (tj.status === "error" || tj.status === "running")) {
+            errBox.style.display = "block";
+            errBox.textContent = "⚠️ " + tj.last_error;
+          } else {
+            errBox.style.display = "none";
+            errBox.textContent = "";
+          }
+        }
         syncTrollTargetHint();
         syncTrollModalControls(modalTrollMode, modalTrollEnabled);
         el("trollModal").classList.add("visible");
@@ -14927,6 +14947,11 @@
         }
 
         const btn = el("trollSaveBtn");
+        const errBox = el("trollModalError");
+        if (errBox) {
+          errBox.style.display = "none";
+          errBox.textContent = "";
+        }
         btn.disabled = true;
         try {
           const res = await apiFetch("/api/accounts/" + encodeURIComponent(state.activeAccountId) + "/troll", {
@@ -14950,15 +14975,33 @@
           state.trollJob = (res && res.troll) ? stampTrollJobsDeadlines([res.troll])[0] : null;
           if (state.replyTo) setReply(null);
           renderTrollBanner();
+          if (state.trollJob && state.trollJob.status === "error") {
+            const errTxt = state.trollJob.last_error || "Неизвестная ошибка воркера";
+            if (errBox) {
+              errBox.style.display = "block";
+              errBox.textContent = "⚠️ " + errTxt;
+            }
+            showToast("Ошибка троллинга: " + errTxt);
+            return;
+          }
           closeAllModals();
           if (state.trollJob && state.trollJob.enabled && state.trollJob.status === "running") {
             showToast(state.trollJob.waiting_for_message
               ? "🔥 Троллинг запущен! Ждём сообщение цели в чате"
               : "🔥 Троллинг запущен!");
+            setTimeout(() => {
+              if (state.activeAccountId && state.activePeerId) {
+                syncChatTrollState(state.activeAccountId, state.activePeerId);
+              }
+            }, 1500);
           } else {
             showToast("Шаблоны троллинга сохранены");
           }
         } catch (err) {
+          if (errBox) {
+            errBox.style.display = "block";
+            errBox.textContent = "⚠️ " + (err.message || "Ошибка запуска троллинга");
+          }
           showToast(err.message);
         } finally {
           btn.disabled = false;

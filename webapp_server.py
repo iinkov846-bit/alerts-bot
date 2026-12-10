@@ -489,8 +489,8 @@ def _extract_thumb_bytes_and_dims(msg: Any) -> tuple[Optional[bytes], Optional[i
                                 if jpg:
                                     thumb_bytes = bytes(jpg)
                                     break
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                logger.debug("Stripped photo decode skipped: %s", exc)
     return thumb_bytes, best_w, best_h, best_size
 
 
@@ -1028,8 +1028,8 @@ class WebAppClientPool:
                 try:
                     if int(l_uid) == pid_int:
                         return "licensed"
-                except (TypeError, ValueError):
-                    pass
+                except (TypeError, ValueError) as exc:
+                    logger.debug("Invalid licensed user_id %r: %s", l_uid, exc)
             l_uname = str(entry.get("username") or "").strip().lstrip("@").lower()
             if uname and l_uname and uname == l_uname:
                 return "licensed"
@@ -1045,7 +1045,7 @@ class WebAppClientPool:
             try:
                 await self._reaper_task
             except asyncio.CancelledError:
-                pass
+                logger.debug("Pool reaper loop cancelled")
         async with self._pool_lock:
             entries = list(self._clients.values())
             self._clients.clear()
@@ -1117,13 +1117,13 @@ class WebAppClientPool:
         for ws in list(entry.websockets):
             try:
                 await ws.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("WS close err on pool eviction: %s", exc)
         entry.websockets.clear()
         try:
             await asyncio.wait_for(entry.client.disconnect(), timeout=4)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Client disconnect err on pool eviction: %s", exc)
 
     def _serialize_dialog_item(self, d: Any, me_id: Optional[int]) -> dict[str, Any]:
         entity = d.entity
@@ -1356,8 +1356,8 @@ class WebAppClientPool:
                     for rm in valid_r:
                         reply_lookup[int(rm.id)] = rm
                     self.cache_msg_objs(entry, peer_id, valid_r)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("resolve_reply_lookup batch failed (peer=%s): %s", peer_id, exc)
 
         for r_peer, rid_int in cross_peer_reqs[:5]:
             try:
@@ -1371,8 +1371,8 @@ class WebAppClientPool:
                     sid = getattr(sender, "id", None)
                     if sender is not None and sid is not None:
                         entry.entities[int(sid)] = sender
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("resolve_reply_lookup cross-peer failed (rid=%s): %s", rid_int, exc)
 
         return reply_lookup
 
@@ -1412,8 +1412,8 @@ class WebAppClientPool:
                             await self.resolve_reply_lookup(entry, ent, pid, msg_list)
                         except asyncio.CancelledError:
                             raise
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            logger.debug("Prefetch dialog skipped (peer=%s): %s", pid, exc)
                         await asyncio.sleep(0.08)
             except asyncio.CancelledError:
                 return
@@ -1483,8 +1483,8 @@ class WebAppClientPool:
                             archived_count,
                         )
                         self.schedule_prefetch_top_dialogs(entry, top_peer_ids)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Pool prewarm failed (%s/%s): %s", user_id, account_id, exc)
 
     async def get_entry(
         self, user_id: int, account_id: str, force_probe: bool = False
@@ -1616,8 +1616,8 @@ class WebAppClientPool:
             except Exception as exc:
                 try:
                     await asyncio.wait_for(client.disconnect(), timeout=2)
-                except Exception:
-                    pass
+                except Exception as disc_exc:
+                    logger.debug("Client cleanup disconnect failed (%s/%s): %s", user_id, account_id, disc_exc)
                 if proxy_uri and _is_proxy_exception(exc, has_proxy=True):
                     detail = str(exc) or type(exc).__name__
                     msg = self.mark_proxy_error(user_id, account_id, proxy_uri, detail)
@@ -1681,8 +1681,8 @@ class WebAppClientPool:
                         if rmsg is not None and getattr(rmsg, "id", None) is not None:
                             reply_lookup[int(rmsg.id)] = rmsg
                             self.cache_msg_objs(entry, chat_id, [rmsg])
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Live NewMessage reply fetch skipped (chat=%s): %s", chat_id, exc)
 
                 ro = entry.read_outbox_cache.get(chat_id, 0)
                 serialized = _serialize_message(
@@ -1706,9 +1706,30 @@ class WebAppClientPool:
                     try:
                         res_cb = self._on_incoming_msg_cb(uid, acc_id, chat_id, msg)
                         if inspect.isawaitable(res_cb):
-                            asyncio.create_task(res_cb)
+                            cb_task = asyncio.create_task(res_cb)
+
+                            def _log_cb_err(t: asyncio.Task[Any]) -> None:
+                                if t.cancelled():
+                                    return
+                                cb_exc = t.exception()
+                                if cb_exc is not None:
+                                    logger.error(
+                                        "[TROLL] Ошибка в обработчике входящего сообщения (%s/%s chat=%s): %s",
+                                        uid,
+                                        acc_id,
+                                        chat_id,
+                                        cb_exc,
+                                        exc_info=(type(cb_exc), cb_exc, cb_exc.__traceback__),
+                                    )
+
+                            cb_task.add_done_callback(_log_cb_err)
                     except Exception:
-                        pass
+                        logger.exception(
+                            "[TROLL] Ошибка запуска callback входящего сообщения (%s/%s chat=%s)",
+                            uid,
+                            acc_id,
+                            chat_id,
+                        )
             except Exception as exc:
                 logger.debug("WS NewMessage broadcast err (%s/%s): %s", uid, acc_id, exc)
 
@@ -1736,8 +1757,8 @@ class WebAppClientPool:
                         if rmsg is not None and getattr(rmsg, "id", None) is not None:
                             reply_lookup[int(rmsg.id)] = rmsg
                             self.cache_msg_objs(entry, chat_id, [rmsg])
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Live EditMessage reply fetch skipped (chat=%s): %s", chat_id, exc)
 
                 ro = entry.read_outbox_cache.get(chat_id, 0)
                 serialized = _serialize_message(
@@ -1797,8 +1818,8 @@ class WebAppClientPool:
                         "action": "record_audio" if is_rec else "typing",
                     }
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Live UserUpdate broadcast err (%s/%s): %s", uid, acc_id, exc)
 
     async def resolve_peer_entity(self, entry: _ManagedClient, peer_id: int) -> Any:
         if peer_id in entry.entities:
@@ -1846,6 +1867,7 @@ class WebAppServer:
         self._clear_jobs: dict[str, dict[str, Any]] = {}
         self._export_jobs: dict[str, dict[str, Any]] = {}
         self._troll_jobs: dict[tuple[int, str, int], dict[str, Any]] = {}
+        self._troll_tasks: dict[str, dict[tuple[int, str, int], asyncio.Task[None]]] = {}
         self.pool._on_incoming_msg_cb = self._on_troll_incoming_msg
         self._flows_root = Path(tempfile.gettempdir()) / "tg_mgr_webapp_flows"
         self._flows_root.mkdir(parents=True, exist_ok=True)
@@ -1879,10 +1901,10 @@ class WebAppServer:
         async def _req_logger(request: web.Request, handler: Any) -> web.StreamResponse:
             try:
                 resp = await handler(request)
-                logger.info("HTTP %s %s -> %s", request.method, request.path, resp.status)
+                logger.debug("HTTP %s %s -> %s", request.method, request.path, resp.status)
                 return resp
             except web.HTTPException as exc:
-                logger.info("HTTP %s %s -> %s", request.method, request.path, exc.status)
+                logger.debug("HTTP %s %s -> %s", request.method, request.path, exc.status)
                 raise
             except Exception as exc:
                 logger.exception("HTTP %s %s failed: %s", request.method, request.path, exc)
@@ -2066,10 +2088,10 @@ class WebAppServer:
                                         self.pool._owner_username = uname
                                     elif role == "queen":
                                         self.pool._queen_username = uname
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except Exception as exc:
+                        logger.debug("Prefetch getChat failed for role=%s: %s", role, exc)
+        except Exception as exc:
+            logger.debug("Prefetch owner username skipped: %s", exc)
 
     async def handle_robots(self, request: web.Request) -> web.Response:
         return web.Response(text="User-agent: *\nDisallow: /\n", content_type="text/plain")
@@ -2106,7 +2128,7 @@ class WebAppServer:
         if not self._sites:
             raise RuntimeError(f"Failed to bind Mini App server on port {listen_port}")
 
-        logger.info(
+        logger.debug(
             "Mini App HTTP/WS server listening on sockets=%s (PORT env=%r)",
             bound_addrs,
             raw_port or None,
@@ -2121,6 +2143,11 @@ class WebAppServer:
                 task = job.get("task")
                 if task is not None and not task.done():
                     task.cancel()
+        for acc_tasks in list(self._troll_tasks.values()):
+            for t in list(acc_tasks.values()):
+                if not t.done():
+                    t.cancel()
+        self._troll_tasks.clear()
         for fid in list(self._auth_flows.keys()):
             self._discard_flow(fid)
         await self.pool.stop()
@@ -2249,8 +2276,8 @@ class WebAppServer:
                     if g:
                         self.pool._proxy_geo_cache[uri] = g
                         self.storage.update_account_metadata(user_id, acc_id, {"proxy_geo": g})
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Proxy geo background probe failed (%s): %s", acc_id, exc)
 
         tasks = [asyncio.create_task(_probe(aid, u)) for aid, u in missing[:16]]
         # Ждём не более 0.65с на быстрое определение страны, остальные дозагрузятся в фоне
@@ -2377,8 +2404,8 @@ class WebAppServer:
                     cfg["clear_color"] = cc
                 if ec:
                     cfg["export_color"] = ec
-        except (OSError, ValueError, TypeError):
-            pass
+        except (OSError, ValueError, TypeError) as exc:
+            logger.warning("Failed to load miniapp UI colors: %s", exc)
         return cfg
 
     def _save_ui_colors(
@@ -2408,8 +2435,8 @@ class WebAppServer:
                     continue
                 try:
                     await ws.send_str(raw)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("WS broadcast ui_colors skipped: %s", exc)
 
     def _serialize_user_accounts(self, user_id: int) -> list[dict[str, Any]]:
         raw_accs = self.storage.list_user_accounts(user_id)
@@ -2875,8 +2902,8 @@ class WebAppServer:
                             "verified": bool(getattr(ent, "verified", False)),
                         }
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Global search SearchRequest failed (%s/%s): %s", uid, acc_id, exc)
             if not results and len(clean_q) >= 4:
                 try:
                     ent = await asyncio.wait_for(
@@ -2901,8 +2928,8 @@ class WebAppServer:
                                 "verified": bool(getattr(ent, "verified", False)),
                             }
                         )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Global search get_entity fallback skipped (%r): %s", clean_q, exc)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
@@ -2971,8 +2998,8 @@ class WebAppServer:
                     )
                     if ro:
                         entry.read_outbox_cache[peer_id] = ro
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Peer full meta fetch skipped (peer=%s): %s", peer_id, exc)
                 return ro, b, pc
 
             read_outbox_max = entry.read_outbox_cache.get(peer_id, 0)
@@ -3047,8 +3074,8 @@ class WebAppServer:
                         read_outbox_max, bio, participants_count = await asyncio.wait_for(
                             asyncio.shield(meta_task), timeout=0.25
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Peer meta shield timeout/err (peer=%s): %s", peer_id, exc)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
@@ -3177,8 +3204,8 @@ class WebAppServer:
                 if fc is not None:
                     bio = str(getattr(fc, "about", None) or "")
                 participants_count = getattr(entity, "participants_count", None)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Peer profile full fetch skipped: %s", exc)
 
         online, status_text = (False, "")
         if isinstance(entity, User):
@@ -3394,8 +3421,8 @@ class WebAppServer:
                     if not it.get("archived")
                 )
                 entry.dialogs_cache = (d_ts, d_items, entry.unread_total, arch_cnt)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Read dialogs cache update failed (%s/%s): %s", uid, acc_id, exc)
         return web.json_response({"ok": True})
 
     async def handle_delete(self, request: web.Request) -> web.Response:
@@ -3669,8 +3696,8 @@ class WebAppServer:
                             sent_bytes += len(piece)
                         await sresp.write_eof()
                         return sresp
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Media range stream failed (%s): %s", mid, exc)
 
                 # 4. Потоковая передача оригинала напрямую из памяти MTProto (Chunked Streaming),
                 # без сохранения на диск сервера и без раздувания RAM-кэша.
@@ -3686,12 +3713,13 @@ class WebAppServer:
                             await sresp.write(chunk)
                     await sresp.write_eof()
                     return sresp
-                except Exception:
+                except Exception as stream_exc:
+                    logger.debug("Media iter_download stream interrupted (%s): %s", mid, stream_exc)
                     if wrote_any:
                         try:
                             await sresp.write_eof()
-                        except Exception:
-                            pass
+                        except Exception as eof_exc:
+                            logger.debug("Media stream EOF failed (%s): %s", mid, eof_exc)
                         return sresp
                     # Резервный поток через временный файл в /tmp с мгновенным автоудалением
                     tmp_path: Optional[Path] = None
@@ -3716,9 +3744,10 @@ class WebAppServer:
                         if tmp_path is not None:
                             try:
                                 tmp_path.unlink(missing_ok=True)
-                            except Exception:
-                                pass
-        except Exception:
+                            except Exception as unlink_exc:
+                                logger.debug("Temp media file unlink failed (%s): %s", tmp_path, unlink_exc)
+        except Exception as exc:
+            logger.warning("handle_media failed (%s/%s mid=%s): %s", uid, acc_id, mid, exc)
             return web.Response(status=404)
 
     async def handle_search_messages(self, request: web.Request) -> web.Response:
@@ -3909,8 +3938,8 @@ class WebAppServer:
                 entry.client(SetTypingRequest(peer=entity, action=act)),
                 timeout=5,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("SetTypingRequest ignored (%s/%s): %s", uid, acc_id, exc)
         return web.json_response({"ok": True})
 
     async def handle_dialog_action(self, request: web.Request) -> web.Response:
@@ -4191,8 +4220,8 @@ class WebAppServer:
                         entry.client(UpdateUsernameRequest(username=username)),
                         timeout=12,
                     )
-                except UsernameNotModifiedError:
-                    pass
+                except UsernameNotModifiedError as exc:
+                    logger.debug("Username unchanged (%s/%s): %s", uid, acc_id, exc)
                 except UsernameOccupiedError as exc:
                     raise ValueError("Этот @username уже занят.") from exc
                 except UsernameInvalidError as exc:
@@ -4694,14 +4723,15 @@ class WebAppServer:
                             timeout=6.0,
                         )
                         terminated_other += 1
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning("Reauth ResetAuthorizationRequest failed (hash=%s): %s", h, exc)
             # 2) Разлогиниваем старую серверную сессию бота на серверах Telegram
             if LogOutRequest is not None:
                 try:
                     await asyncio.wait_for(old_entry.client(LogOutRequest()), timeout=8.0)
                     old_logged_out = True
-                except Exception:
+                except Exception as exc:
+                    logger.warning("Reauth old LogOutRequest failed (%s): %s", acc_id, exc)
                     old_logged_out = False
 
         # Выгружаем старый клиент и очищаем кэш пула
@@ -4720,14 +4750,26 @@ class WebAppServer:
                 if sidecar.exists():
                     try:
                         sidecar.unlink()
-                    except OSError:
-                        pass
+                    except OSError as exc:
+                        logger.warning("Failed to remove old session sidecar %s: %s", sidecar, exc)
             saved = self.storage.save_account(uid, acc_id, temp_session, merged)
             self.storage.append_account_event(
                 uid,
                 acc_id,
                 "Переавторизация",
                 f"Создана новая сессия ({merged['platform']}), старые удалены",
+            )
+            reauth_name = (
+                f"{saved.get('first_name') or ''} {saved.get('last_name') or ''}".strip()
+                or (f"@{saved.get('username')}" if saved.get("username") else "")
+                or "Без имени"
+            )
+            reauth_phone = str(saved.get("phone") or "").strip() or "-"
+            logger.info(
+                "Авторизован аккаунт (переавторизация): id=%s phone=%s name=%s",
+                acc_id,
+                reauth_phone,
+                reauth_name,
             )
 
         # 4) Пробуем подключить новую сессию и при необходимости добить оставшиеся старые сессии
@@ -4744,8 +4786,8 @@ class WebAppServer:
                     )
                     old_logged_out = True
                     terminated_other = len(pre_other_hashes)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Reauth ResetAuthorizationsRequest skipped (%s): %s", acc_id, exc)
             try:
                 auths = await asyncio.wait_for(
                     new_entry.client(GetAuthorizationsRequest()), timeout=8.0
@@ -4755,10 +4797,11 @@ class WebAppServer:
                     for a in (getattr(auths, "authorizations", None) or [])
                     if not getattr(a, "current", False)
                 )
-            except Exception:
+            except Exception as exc:
+                logger.warning("Reauth GetAuthorizationsRequest failed (%s): %s", acc_id, exc)
                 remaining_other = 0
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Reauth post-connect check failed (%s): %s", acc_id, exc)
 
         accs = self._serialize_user_accounts(uid)
         acc_item = next((a for a in accs if a["account_id"] == str(acc_id)), None)
@@ -4880,8 +4923,8 @@ class WebAppServer:
             )
             try:
                 client.session.save()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Reauth temp session save warning: %s", exc)
         except Exception as exc:
             await self.tg_manager._safe_disconnect(client)
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -5220,8 +5263,8 @@ class WebAppServer:
                         await entry.client.delete_messages(
                             spambot, [sent.id, reply_msg.id]
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("SpamBot delete_messages skipped (%s): %s", acc_id, exc)
                 else:
                     spb_status = "⚠️ Нет ответа от @SpamBot"
         except FloodWaitError as exc:
@@ -5386,8 +5429,8 @@ class WebAppServer:
                         await asyncio.wait_for(
                             entry.client(UpdateStatusRequest(offline=False)), timeout=6
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Warmup online UpdateStatusRequest skipped (%s): %s", acc_id, exc)
                 dialogs = await asyncio.wait_for(
                     entry.client.get_dialogs(limit=40), timeout=15
                 )
@@ -5418,8 +5461,8 @@ class WebAppServer:
                                         timeout=6,
                                     )
                                     posts_viewed += len(msg_ids[:3])
-                                except Exception:
-                                    pass
+                                except Exception as exc:
+                                    logger.debug("Warmup views increment skipped (%s): %s", acc_id, exc)
                         await asyncio.sleep(0.3)
                     except Exception:
                         continue
@@ -5447,8 +5490,8 @@ class WebAppServer:
                         await asyncio.wait_for(
                             entry.client(UpdateStatusRequest(offline=True)), timeout=6
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Warmup offline UpdateStatusRequest skipped (%s): %s", acc_id, exc)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
@@ -5497,8 +5540,8 @@ class WebAppServer:
                         "session_active": True,
                     },
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Post-clear get_me refresh failed (%s): %s", acc_id, exc)
 
         try:
             async with entry.dialogs_lock:
@@ -5831,8 +5874,8 @@ class WebAppServer:
                             job["updated_at"] = time.monotonic()
                         try:
                             await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            logger.debug("Clear contacts ResetSavedRequest skipped (%s): %s", acc_id, exc)
                     job["status"] = "refreshing"
                     job["current_label"] = "Обновляю аккаунт и чаты..."
                     job["updated_at"] = time.monotonic()
@@ -5879,8 +5922,8 @@ class WebAppServer:
                         failed += len(batch)
                 try:
                     await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Clear contacts ResetSavedRequest skipped (%s): %s", acc_id, exc)
             await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
@@ -6210,8 +6253,8 @@ class WebAppServer:
                             bal = getattr(st_res, "balance", None)
                             if bal is not None:
                                 return int(getattr(bal, "amount", 0))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Audit stars fetch skipped (%s): %s", acc_id, exc)
                     return None
 
                 me, full_u, stars_balance, dialogs = await asyncio.gather(
@@ -6442,8 +6485,8 @@ class WebAppServer:
                 if st_ent is not None:
                     status_text = str(st_ent or "").strip()
                     premium_until = self._parse_premium_expiry_text(status_text)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("GetPremiumPromoRequest skipped (%s): %s", entry.account_id, exc)
         if is_premium and not premium_until:
             try:
                 p_ent = await asyncio.wait_for(entry.client.get_entity("PremiumBot"), timeout=4)
@@ -6454,8 +6497,8 @@ class WebAppServer:
                     if parsed:
                         premium_until = parsed
                         break
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("PremiumBot expiry parse skipped (%s): %s", entry.account_id, exc)
         return is_premium, premium_until, status_text
 
     @staticmethod
@@ -6550,8 +6593,8 @@ class WebAppServer:
                                 return found, f"bot:{uname or eid}"
                     except Exception:
                         continue
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Wallet dialogs scan skipped (%s): %s", entry.account_id, exc)
 
         return "", ""
 
@@ -6592,8 +6635,8 @@ class WebAppServer:
                                 w_addr = str(((dns_data or {}).get("wallet") or {}).get("address") or "").strip()
                                 if w_addr:
                                     lookup_addr = w_addr
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("TonAPI DNS resolve skipped (%s): %s", addr, exc)
 
                 q_addr = quote(lookup_addr, safe=":")
                 async with sess.get(f"{TONAPI_BASE}/accounts/{q_addr}", headers=headers_tonapi) as r1:
@@ -6647,8 +6690,8 @@ class WebAppServer:
                                             "address": str(item.get("address") or ""),
                                         }
                                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("TonAPI NFT fetch skipped (%s): %s", lookup_addr, exc)
         except Exception as exc:
             last_err = str(exc)
             logger.debug("TonAPI fetch error for %s: %s", addr, exc)
@@ -6751,8 +6794,8 @@ class WebAppServer:
                         if "fragment.com" in dom:
                             web_auth_active = True
                             break
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("GetWebAuthorizationsRequest skipped (%s): %s", entry.account_id, exc)
 
         linked = bool(is_anon_888 or collectible_usernames or web_auth_active or nfts)
         parts: list[str] = []
@@ -6852,8 +6895,8 @@ class WebAppServer:
                             if "fragment.com" in str(getattr(auth, "domain", "") or "").lower():
                                 web_auth_active = True
                                 break
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Batch GetWebAuthorizationsRequest skipped (%s): %s", entry.account_id, exc)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
@@ -7268,8 +7311,8 @@ class WebAppServer:
             if job and job.get("file_path"):
                 try:
                     Path(job["file_path"]).unlink(missing_ok=True)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Failed to delete stale export file %s: %s", job.get("file_path"), exc)
 
     async def handle_export_start(self, request: web.Request) -> web.Response:
         try:
@@ -8069,8 +8112,8 @@ class WebAppServer:
                                     tclient(CancelCodeRequest(phone_number=phone, phone_code_hash=pch)),
                                     timeout=8,
                                 )
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                logger.debug("CancelCodeRequest during login_cancel skipped for %s: %s", acc_id, exc)
                             finally:
                                 await self.tg_manager._safe_disconnect(tclient)
                     self._cleanup_login_email_flow(uid, acc_id)
@@ -8189,8 +8232,8 @@ class WebAppServer:
                             )
                             try:
                                 tclient.session.save()
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                logger.warning("Failed to save temp login-email session for %s: %s", acc_id, exc)
                             self._login_email_flows[f"{uid}:{acc_id}"] = {
                                 "mode": "setup",
                                 "email": new_email,
@@ -8278,8 +8321,8 @@ class WebAppServer:
                                         tclient(CancelCodeRequest(phone_number=phone, phone_code_hash=pch)),
                                         timeout=6,
                                     )
-                                except Exception:
-                                    pass
+                                except Exception as exc:
+                                    logger.debug("CancelCodeRequest after login_confirm skipped for %s: %s", acc_id, exc)
                             await self.tg_manager._safe_disconnect(tclient)
 
                     bound_email = str(flow.get("email") or "")
@@ -8293,8 +8336,8 @@ class WebAppServer:
                 if norm_action == "recovery_cancel":
                     try:
                         await asyncio.wait_for(entry.client(CancelPasswordEmailRequest()), timeout=10)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("CancelPasswordEmailRequest skipped for %s: %s", acc_id, exc)
                     return web.json_response({"ok": True, "status": "cancelled"})
 
                 if norm_action == "recovery_resend":
@@ -8531,6 +8574,43 @@ class WebAppServer:
     # ТРОЛЛИНГ ПО ШАБЛОНАМ С АВТО-ОТВЕТОМ НА НОВЫЕ СООБЩЕНИЯ ПО ID
     # ==========================================================================
 
+    def _register_troll_task(
+        self, key: tuple[int, str, int], task: asyncio.Task[None]
+    ) -> None:
+        acc_key = str(key[1])
+        bucket = self._troll_tasks.setdefault(acc_key, {})
+        bucket[key] = task
+
+        def _on_done(done_task: asyncio.Task[None]) -> None:
+            acc_bucket = self._troll_tasks.get(acc_key)
+            if acc_bucket is not None and acc_bucket.get(key) is done_task:
+                acc_bucket.pop(key, None)
+                if not acc_bucket:
+                    self._troll_tasks.pop(acc_key, None)
+            if done_task.cancelled():
+                return
+            exc = done_task.exception()
+            if exc is not None:
+                logger.error(
+                    "[TROLL] Необработанное исключение фоновой задачи (uid=%s account_id=%s chat_id=%s): %s",
+                    key[0],
+                    key[1],
+                    key[2],
+                    exc,
+                    exc_info=(type(exc), exc, exc.__traceback__),
+                )
+
+        task.add_done_callback(_on_done)
+
+    def _cancel_troll_task(self, key: tuple[int, str, int]) -> None:
+        job = self._troll_jobs.get(key)
+        task_from_job = job.get("task") if job else None
+        acc_bucket = self._troll_tasks.get(str(key[1])) or {}
+        task_from_map = acc_bucket.get(key)
+        for task in {task_from_job, task_from_map}:
+            if task is not None and not task.done():
+                task.cancel()
+
     @staticmethod
     def _parse_troll_templates(raw: str) -> list[str]:
         out: list[str] = []
@@ -8641,7 +8721,14 @@ class WebAppServer:
                     continue
                 try:
                     await ws.send_str(raw)
-                except Exception:
+                except Exception as exc:
+                    logger.warning(
+                        "[TROLL] Ошибка отправки WS troll_status (uid=%s account_id=%s peer_id=%s): %s",
+                        uid,
+                        acc_id,
+                        peer_id,
+                        exc,
+                    )
                     dead.append(ws)
             for ws in dead:
                 entry.websockets.discard(ws)
@@ -8654,8 +8741,8 @@ class WebAppServer:
         if sid is not None:
             try:
                 return int(sid)
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                logger.warning("[TROLL] Некорректный msg.sender_id=%r: %s", sid, exc)
         from_id = getattr(msg, "from_id", None)
         if from_id is not None:
             for attr in ("user_id", "channel_id", "chat_id"):
@@ -8663,11 +8750,159 @@ class WebAppServer:
                 if uid_val is not None:
                     try:
                         return int(uid_val)
-                    except (TypeError, ValueError):
-                        pass
+                    except (TypeError, ValueError) as exc:
+                        logger.warning("[TROLL] Некорректный from_id.%s=%r: %s", attr, uid_val, exc)
         if int(peer_id) > 0 and not getattr(msg, "out", False):
             return int(peer_id)
         return None
+
+    async def _resolve_troll_target(
+        self,
+        entry: _ManagedClient,
+        chat_entity: Any,
+        peer_id: int,
+        raw_target: Any,
+        target_name_hint: str = "",
+    ) -> tuple[int, Any, str]:
+        clean = str(raw_target or "").strip().lstrip("#").strip()
+        if not clean:
+            raise ValueError("Не указан ID пользователя или @username цели.")
+
+        if clean.lstrip("+-").isdigit():
+            target_uid = int(clean)
+            ent = entry.entities.get(target_uid)
+            if ent is None:
+                try:
+                    ent = await asyncio.wait_for(entry.client.get_entity(target_uid), timeout=10.0)
+                    if ent is not None:
+                        entry.entities[target_uid] = ent
+                except Exception as exc:
+                    logger.warning(
+                        "[TROLL] client.get_entity(%s) вернул ошибку (%s) — пробуем кэшировать отправителей из истории chat_id=%s",
+                        target_uid,
+                        exc,
+                        peer_id,
+                    )
+                    try:
+                        recent = await asyncio.wait_for(
+                            entry.client.get_messages(chat_entity, limit=60), timeout=10.0
+                        )
+                        self.pool.cache_msg_objs(entry, int(peer_id), list(recent or []))
+                        ent = entry.entities.get(target_uid)
+                    except Exception:
+                        logger.exception(
+                            "[TROLL] Ошибка предварительного сканирования истории chat_id=%s при резолве target_user_id=%s",
+                            peer_id,
+                            target_uid,
+                        )
+            resolved_name = (
+                (_entity_display_name(ent) if ent is not None else "")
+                or target_name_hint
+                or f"ID {target_uid}"
+            )[:80]
+            return target_uid, ent, resolved_name
+
+        ent = await asyncio.wait_for(entry.client.get_entity(clean), timeout=10.0)
+        if ent is None or getattr(ent, "id", None) is None:
+            raise ValueError(f"Не удалось найти пользователя {clean}.")
+        target_uid = int(ent.id)
+        entry.entities[target_uid] = ent
+        resolved_name = (_entity_display_name(ent) or target_name_hint or clean)[:80]
+        return target_uid, ent, resolved_name
+
+    async def _find_latest_target_message(
+        self,
+        entry: _ManagedClient,
+        chat_entity: Any,
+        peer_id: int,
+        target_uid: int,
+        target_ent: Any = None,
+        prev_latest_id: Optional[int] = None,
+    ) -> tuple[Optional[int], bool, str]:
+        max_found_id = 0
+        discovered_name = ""
+
+        recent = await asyncio.wait_for(entry.client.get_messages(chat_entity, limit=50), timeout=12.0)
+        recent_list = list(recent or [])
+        self.pool.cache_msg_objs(entry, int(peer_id), recent_list)
+
+        for m in recent_list:
+            if getattr(m, "out", False):
+                continue
+            s_uid = self._extract_msg_sender_uid(m, int(peer_id), allow_out=False)
+            mid = int(getattr(m, "id", 0) or 0)
+            if s_uid is not None and int(s_uid) == int(target_uid) and mid > max_found_id:
+                max_found_id = mid
+                snd = getattr(m, "sender", None)
+                if snd is not None and not discovered_name:
+                    discovered_name = _entity_display_name(snd)[:80]
+
+        if max_found_id <= 0 and (not prev_latest_id or int(prev_latest_id) <= 0):
+            from_candidate = target_ent if target_ent is not None else entry.entities.get(int(target_uid))
+            if from_candidate is None and int(peer_id) < 0:
+                try:
+                    from_candidate = await asyncio.wait_for(
+                        entry.client.get_entity(int(target_uid)), timeout=6.0
+                    )
+                    if from_candidate is not None:
+                        entry.entities[int(target_uid)] = from_candidate
+                except Exception as exc:
+                    logger.warning(
+                        "[TROLL] Не удалось получить entity target_user_id=%s для фильтра from_user в chat_id=%s: %s",
+                        target_uid,
+                        peer_id,
+                        exc,
+                    )
+                    from_candidate = None
+
+            if from_candidate is not None and int(peer_id) < 0:
+                try:
+                    hist = await asyncio.wait_for(
+                        entry.client.get_messages(chat_entity, limit=15, from_user=from_candidate),
+                        timeout=10.0,
+                    )
+                    hist_list = list(hist or [])
+                    self.pool.cache_msg_objs(entry, int(peer_id), hist_list)
+                    for hm in hist_list:
+                        if getattr(hm, "out", False):
+                            continue
+                        s_uid = self._extract_msg_sender_uid(hm, int(peer_id), allow_out=False)
+                        hmid = int(getattr(hm, "id", 0) or 0)
+                        if s_uid is not None and int(s_uid) == int(target_uid) and hmid > max_found_id:
+                            max_found_id = hmid
+                            snd = getattr(hm, "sender", None)
+                            if snd is not None and not discovered_name:
+                                discovered_name = _entity_display_name(snd)[:80]
+                except Exception:
+                    logger.exception(
+                        "[TROLL] Ошибка поиска сообщений через from_user для target_user_id=%s в chat_id=%s",
+                        target_uid,
+                        peer_id,
+                    )
+
+            if max_found_id <= 0:
+                deep = await asyncio.wait_for(
+                    entry.client.get_messages(chat_entity, limit=200), timeout=15.0
+                )
+                deep_list = list(deep or [])
+                self.pool.cache_msg_objs(entry, int(peer_id), deep_list)
+                for dm in deep_list:
+                    if getattr(dm, "out", False):
+                        continue
+                    s_uid = self._extract_msg_sender_uid(dm, int(peer_id), allow_out=False)
+                    dmid = int(getattr(dm, "id", 0) or 0)
+                    if s_uid is not None and int(s_uid) == int(target_uid) and dmid > max_found_id:
+                        max_found_id = dmid
+                        snd = getattr(dm, "sender", None)
+                        if snd is not None and not discovered_name:
+                            discovered_name = _entity_display_name(snd)[:80]
+
+        prev_id = int(prev_latest_id or 0)
+        if max_found_id > prev_id:
+            return max_found_id, True, discovered_name
+        if prev_id > 0:
+            return prev_id, False, discovered_name
+        return None, False, discovered_name
 
     async def _on_troll_incoming_msg(
         self, uid: int, acc_id: str, chat_id: int, msg: Any
@@ -8681,11 +8916,12 @@ class WebAppServer:
         target_uid = job.get("target_user_id")
         if target_uid is None:
             return
-        sender_uid = self._extract_msg_sender_uid(msg, int(chat_id))
+        sender_uid = self._extract_msg_sender_uid(msg, int(chat_id), allow_out=False)
         if sender_uid is not None and int(sender_uid) == int(target_uid):
             mid = int(getattr(msg, "id", 0) or 0)
             if mid > int(job.get("latest_target_msg_id") or 0):
                 job["latest_target_msg_id"] = mid
+                job["_no_msg_warned"] = False
                 await self._broadcast_troll_status(uid, acc_id, chat_id, job)
 
     async def _maybe_trigger_troll_on_send(
@@ -8699,11 +8935,10 @@ class WebAppServer:
             return None
         anchor = job.get("anchor_msg_id")
         if anchor is not None and int(reply_to) != int(anchor):
-            # Также разрешаем запуск, если ответ был на более новое сообщение того же target_user_id
             entry = self.pool._clients.get((int(uid), str(acc_id)))
             bucket = entry.msg_obj_cache.get(int(peer_id), {}) if entry else {}
             rmsg = bucket.get(int(reply_to))
-            r_sender = self._extract_msg_sender_uid(rmsg, int(peer_id)) if rmsg is not None else None
+            r_sender = self._extract_msg_sender_uid(rmsg, int(peer_id), allow_out=False) if rmsg is not None else None
             target_uid = job.get("target_user_id")
             if r_sender is not None and target_uid is not None and int(r_sender) == int(target_uid):
                 job["latest_target_msg_id"] = max(int(job.get("latest_target_msg_id") or 0), int(reply_to))
@@ -8722,7 +8957,9 @@ class WebAppServer:
             job["latest_target_msg_id"] = int(reply_to)
         old_task = job.get("task")
         if old_task is None or old_task.done():
-            job["task"] = asyncio.create_task(self._run_troll_loop(uid, acc_id, peer_id, job))
+            task = asyncio.create_task(self._run_troll_loop(uid, acc_id, peer_id, job))
+            job["task"] = task
+            self._register_troll_task(key, task)
         await self._broadcast_troll_status(uid, acc_id, peer_id, job)
         return self._serialize_troll_job(job, acc_id=str(acc_id), peer_id=int(peer_id))
 
@@ -8730,9 +8967,12 @@ class WebAppServer:
         self, uid: int, acc_id: str, peer_id: int, job: dict[str, Any]
     ) -> None:
         key = (int(uid), str(acc_id), int(peer_id))
-        expires_at = float(job.get("expires_at") or ((job.get("started_at") or time.time()) + 3600.0))
+        started_at = float(job.get("started_at") or time.time())
+        expires_at = float(job.get("expires_at") or (started_at + 3600.0))
+        job["started_at"] = started_at
         job["expires_at"] = expires_at
-        first_send = True
+
+        target_ent: Any = None
         try:
             while (
                 self._troll_jobs.get(key) is job
@@ -8747,22 +8987,6 @@ class WebAppServer:
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
-                if not first_send:
-                    delay = min(max(1.0, float(job.get("delay_sec") or 5.0)), max(0.1, remaining))
-                    await asyncio.sleep(delay)
-                    if (
-                        self._troll_jobs.get(key) is not job
-                        or not job.get("enabled")
-                        or job.get("status") != "running"
-                    ):
-                        break
-                    if time.time() >= expires_at:
-                        job["enabled"] = False
-                        job["status"] = "stopped"
-                        job["last_error"] = "Автоматическая остановка (макс. время 1 час)"
-                        await self._broadcast_troll_status(uid, acc_id, peer_id, job)
-                        break
-
                 templates: list[str] = list(job.get("templates") or [])
                 if not templates:
                     job["enabled"] = False
@@ -8773,148 +8997,233 @@ class WebAppServer:
 
                 try:
                     entry = await self.pool.get_entry(uid, acc_id)
-                    entity = await self.pool.resolve_peer(entry, int(peer_id))
+                    entry.last_used = time.monotonic()
+                    chat_entity = await self.pool.resolve_peer_entity(entry, int(peer_id))
                 except Exception as exc:
+                    logger.exception(
+                        "[TROLL] Ошибка подключения или поиска чата (uid=%s account_id=%s chat_id=%s)",
+                        uid,
+                        acc_id,
+                        peer_id,
+                    )
+                    stop_reason = f"ошибка подключения/чата: {exc}"
                     job["enabled"] = False
                     job["status"] = "error"
                     job["last_error"] = str(exc)
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
-                target_uid = job.get("target_user_id")
-                allow_out = bool(
-                    target_uid is not None
-                    and entry.me_id is not None
-                    and int(target_uid) == int(entry.me_id)
-                )
-                wait_for_first = False
-                try:
-                    async with entry.op_lock:
-                        entry.last_used = time.monotonic()
-                        # Ищем самые свежие сообщения от цели по ID
+                if job.get("target_user_id") is None or target_ent is None:
+                    raw_for_lookup = (
+                        job.get("target_user_id")
+                        if job.get("target_user_id") is not None
+                        else job.get("target_raw")
+                    )
+                    if raw_for_lookup is not None:
                         try:
-                            recent = await asyncio.wait_for(
-                                entry.client.get_messages(entity, limit=40), timeout=10.0
+                            resolved_uid, resolved_ent, resolved_name = await self._resolve_troll_target(
+                                entry,
+                                chat_entity,
+                                int(peer_id),
+                                raw_for_lookup,
+                                str(job.get("target_name") or ""),
                             )
-                            self.pool.cache_msg_objs(entry, int(peer_id), list(recent or []))
-                            cur_latest = int(job.get("latest_target_msg_id") or 0)
-                            for m in recent or []:
-                                if getattr(m, "out", False) and not allow_out:
-                                    continue
-                                s_uid = (
-                                    int(entry.me_id)
-                                    if (allow_out and getattr(m, "out", False) and entry.me_id is not None)
-                                    else self._extract_msg_sender_uid(m, int(peer_id), allow_out=allow_out)
-                                )
-                                mid = int(getattr(m, "id", 0) or 0)
-                                if (
-                                    target_uid is not None
-                                    and s_uid is not None
-                                    and int(s_uid) == int(target_uid)
-                                    and mid > cur_latest
-                                ):
-                                    cur_latest = mid
-                                    if str(job.get("target_name") or "").startswith("ID "):
-                                        snd = getattr(m, "sender", None)
-                                        if snd is not None:
-                                            nm = (
-                                                f"{getattr(snd, 'first_name', '') or ''} {getattr(snd, 'last_name', '') or ''}".strip()
-                                                or (getattr(snd, "title", "") or "").strip()
-                                                or (f"@{getattr(snd, 'username', '')}" if getattr(snd, "username", None) else "")
-                                            )
-                                            if nm:
-                                                job["target_name"] = nm[:80]
-                            # Если среди последних 40 сообщений нет цели, пробуем поиск по from_user в группе
-                            if cur_latest <= 0 and target_uid is not None and int(peer_id) < 0:
-                                try:
-                                    from_ent = entry.entities.get(int(target_uid)) or int(target_uid)
-                                    hist = await asyncio.wait_for(
-                                        entry.client.get_messages(entity, limit=5, from_user=from_ent),
-                                        timeout=10.0,
-                                    )
-                                    for hm in hist or []:
-                                        if getattr(hm, "out", False) and not allow_out:
-                                            continue
-                                        hmid = int(getattr(hm, "id", 0) or 0)
-                                        if hmid > cur_latest:
-                                            cur_latest = hmid
-                                except Exception:
-                                    pass
-                            if cur_latest > int(job.get("latest_target_msg_id") or 0):
-                                job["latest_target_msg_id"] = cur_latest
-                        except Exception:
-                            pass
+                            job["target_user_id"] = resolved_uid
+                            if resolved_ent is not None:
+                                target_ent = resolved_ent
+                            if resolved_name and (
+                                not job.get("target_name")
+                                or str(job.get("target_name")).startswith("ID ")
+                                or str(job.get("target_name")).startswith("@")
+                            ):
+                                job["target_name"] = resolved_name
+                        except FloodWaitError as exc:
+                            logger.warning(
+                                "[TROLL] FloodWait %s сек. при резолве цели (account_id=%s chat_id=%s) — ждём и продолжаем",
+                                exc.seconds,
+                                acc_id,
+                                peer_id,
+                            )
+                            job["last_error"] = f"FloodWait {exc.seconds} сек., пауза..."
+                            await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                            wait_sec = min(float(exc.seconds) + 1.0, max(0.5, expires_at - time.time()))
+                            await asyncio.sleep(wait_sec)
+                            continue
+                        except Exception as exc:
+                            logger.exception(
+                                "[TROLL] Не удалось резолвить цель %r (uid=%s account_id=%s chat_id=%s)",
+                                raw_for_lookup,
+                                uid,
+                                acc_id,
+                                peer_id,
+                            )
+                            stop_reason = f"не удалось найти цель: {exc}"
+                            job["enabled"] = False
+                            job["status"] = "error"
+                            job["last_error"] = str(exc)
+                            await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                            break
 
-                        reply_target_id = job.get("latest_target_msg_id") or job.get("anchor_msg_id")
-                        if not reply_target_id:
-                            wait_for_first = True
-                        else:
-                            mode = str(job.get("mode") or "sequential")
-                            if mode == "random":
-                                last_txt = str(job.get("last_text") or "")
-                                pool_choices = [t for t in templates if t != last_txt] if len(templates) > 1 else templates
-                                tpl_text = random.choice(pool_choices)
-                            else:
-                                idx = int(job.get("next_index") or 0) % len(templates)
-                                tpl_text = templates[idx]
-                                job["next_index"] = (idx + 1) % len(templates)
-
-                            job["last_text"] = tpl_text
-                            try:
-                                sent = await asyncio.wait_for(
-                                    entry.client.send_message(
-                                        entity,
-                                        tpl_text,
-                                        reply_to=int(reply_target_id),
-                                    ),
-                                    timeout=15.0,
-                                )
-                            except RPCError as send_exc:
-                                exc_up = str(send_exc).upper()
-                                if "MESSAGE_ID_INVALID" in exc_up or "REPLY_MESSAGE_ID_INVALID" in exc_up:
-                                    job["latest_target_msg_id"] = None
-                                    job["anchor_msg_id"] = None
-                                    wait_for_first = True
-                                else:
-                                    raise
-                except FloodWaitError as exc:
-                    if exc.seconds <= 30:
-                        job["last_error"] = f"FloodWait {exc.seconds} сек., пауза..."
-                        await self._broadcast_troll_status(uid, acc_id, peer_id, job)
-                        await asyncio.sleep(exc.seconds + 1)
-                        continue
+                target_uid_val = job.get("target_user_id")
+                if target_uid_val is None:
+                    stop_reason = "не указан target_user_id"
+                    logger.error(
+                        "[TROLL] Остановка воркера: target_user_id отсутствует (account_id=%s chat_id=%s)",
+                        acc_id,
+                        peer_id,
+                    )
                     job["enabled"] = False
                     job["status"] = "error"
-                    job["last_error"] = f"Ограничение Telegram (FloodWait {exc.seconds} сек.)"
+                    job["last_error"] = "Не удалось определить ID пользователя цели."
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
+                target_uid = int(target_uid_val)
+
+                try:
+                    found_msg_id, is_newer, found_name = await self._find_latest_target_message(
+                        entry,
+                        chat_entity,
+                        int(peer_id),
+                        target_uid,
+                        target_ent=target_ent,
+                        prev_latest_id=job.get("latest_target_msg_id") or job.get("anchor_msg_id"),
+                    )
+                except FloodWaitError as exc:
+                    logger.warning(
+                        "[TROLL] FloodWait %s сек. при поиске сообщений (account_id=%s chat_id=%s) — ждём и продолжаем",
+                        exc.seconds,
+                        acc_id,
+                        peer_id,
+                    )
+                    job["last_error"] = f"FloodWait {exc.seconds} сек., пауза..."
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    wait_sec = min(float(exc.seconds) + 1.0, max(0.5, expires_at - time.time()))
+                    await asyncio.sleep(wait_sec)
+                    continue
                 except Exception as exc:
+                    logger.exception(
+                        "[TROLL] Ошибка поиска сообщений цели target_user_id=%s в chat_id=%s (account_id=%s)",
+                        target_uid,
+                        peer_id,
+                        acc_id,
+                    )
+                    stop_reason = f"ошибка чтения сообщений чата: {exc}"
                     job["enabled"] = False
                     job["status"] = "error"
                     job["last_error"] = str(exc)
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
-                if wait_for_first:
+                if found_msg_id:
+                    job["latest_target_msg_id"] = int(found_msg_id)
+                    job["_no_msg_warned"] = False
+                if found_name and str(job.get("target_name") or "").startswith("ID "):
+                    job["target_name"] = found_name
+
+                reply_target_id = job.get("latest_target_msg_id") or job.get("anchor_msg_id")
+                if not reply_target_id:
+                    if not job.get("_no_msg_warned"):
+                        logger.warning(
+                            "[TROLL] Нет сообщений от цели target_user_id=%s в chat_id=%s (account_id=%s) — ожидание входящего сообщения",
+                            target_uid,
+                            peer_id,
+                            acc_id,
+                        )
+                        job["_no_msg_warned"] = True
+                    job["last_error"] = ""
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     pause = min(2.5, max(0.2, expires_at - time.time()))
                     await asyncio.sleep(pause)
                     continue
 
-                first_send = False
+                mode = str(job.get("mode") or "sequential")
+                if mode == "random":
+                    last_txt = str(job.get("last_text") or "")
+                    pool_choices = [t for t in templates if t != last_txt] if len(templates) > 1 else templates
+                    tpl_text = random.choice(pool_choices)
+                else:
+                    idx = int(job.get("next_index") or 0) % len(templates)
+                    tpl_text = templates[idx]
+                    job["next_index"] = (idx + 1) % len(templates)
+                job["last_text"] = tpl_text
+
+                try:
+                    sent = await asyncio.wait_for(
+                        entry.client.send_message(
+                            chat_entity,
+                            tpl_text,
+                            reply_to=int(reply_target_id),
+                        ),
+                        timeout=15.0,
+                    )
+                except FloodWaitError as exc:
+                    logger.warning(
+                        "[TROLL] FloodWait %s сек. при отправке сообщения (account_id=%s chat_id=%s) — ждём и продолжаем",
+                        exc.seconds,
+                        acc_id,
+                        peer_id,
+                    )
+                    job["last_error"] = f"FloodWait {exc.seconds} сек., ждём..."
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    wait_sec = min(float(exc.seconds) + 1.0, max(0.5, expires_at - time.time()))
+                    await asyncio.sleep(wait_sec)
+                    job["last_error"] = ""
+                    continue
+                except RPCError as send_exc:
+                    exc_up = str(send_exc).upper()
+                    if "MESSAGE_ID_INVALID" in exc_up or "REPLY_MESSAGE_ID_INVALID" in exc_up:
+                        logger.warning(
+                            "[TROLL] Сообщение reply_to=%s недействительно или удалено (%s) — сбрасываем ID цели и ждём/ищем заново",
+                            reply_target_id,
+                            send_exc,
+                        )
+                        job["latest_target_msg_id"] = None
+                        job["anchor_msg_id"] = None
+                        job["_no_msg_warned"] = False
+                        await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                        await asyncio.sleep(min(1.5, max(0.2, expires_at - time.time())))
+                        continue
+                    logger.exception(
+                        "[TROLL] RPCError при отправке ответа (account_id=%s chat_id=%s reply_to=%s)",
+                        acc_id,
+                        peer_id,
+                        reply_target_id,
+                    )
+                    stop_reason = f"RPCError при отправке: {send_exc}"
+                    job["enabled"] = False
+                    job["status"] = "error"
+                    job["last_error"] = str(send_exc)
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    break
+                except Exception as exc:
+                    logger.exception(
+                        "[TROLL] Непредвиденная ошибка при отправке ответа (account_id=%s chat_id=%s reply_to=%s)",
+                        acc_id,
+                        peer_id,
+                        reply_target_id,
+                    )
+                    stop_reason = f"ошибка отправки: {exc}"
+                    job["enabled"] = False
+                    job["status"] = "error"
+                    job["last_error"] = str(exc)
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    break
 
                 job["sent_count"] = int(job.get("sent_count") or 0) + 1
                 job["last_error"] = ""
+
                 self.pool.upsert_live_message(entry, int(peer_id), sent, update_dialog=True)
                 try:
-                    reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, int(peer_id), [sent])
+                    reply_lookup = await self.pool.resolve_reply_lookup(
+                        entry, chat_entity, int(peer_id), [sent]
+                    )
                     ro = entry.read_outbox_cache.get(int(peer_id), 0)
                     serialized = _serialize_message(
                         sent,
                         read_outbox_max_id=ro,
                         reply_lookup=reply_lookup,
                         entities_map=entry.entities,
-                        peer_entity=entity,
+                        peer_entity=chat_entity,
                         me_id=entry.me_id,
                         vip_resolver=self.pool.resolve_vip_tier,
                     )
@@ -8932,13 +9241,49 @@ class WebAppServer:
                             if not ws.closed:
                                 try:
                                     await ws.send_str(raw_msg)
-                                except Exception:
-                                    pass
+                                except Exception as ws_exc:
+                                    logger.warning(
+                                        "[TROLL] Не удалось отправить new_message в WS (account_id=%s chat_id=%s): %s",
+                                        acc_id,
+                                        peer_id,
+                                        ws_exc,
+                                    )
                 except Exception:
-                    pass
+                    logger.exception(
+                        "[TROLL] Ошибка сериализации/рассылки отправленного сообщения в WS (account_id=%s chat_id=%s)",
+                        acc_id,
+                        peer_id,
+                    )
+
                 await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+
+                remaining_after = expires_at - time.time()
+                if remaining_after <= 0:
+                    job["enabled"] = False
+                    job["status"] = "stopped"
+                    job["last_error"] = "Автоматическая остановка (макс. время 1 час)"
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    break
+
+                delay = min(max(1.0, float(job.get("delay_sec") or 5.0)), remaining_after)
+                await asyncio.sleep(delay)
+
         except asyncio.CancelledError:
-            pass
+            return
+        except Exception as exc:
+            logger.exception(
+                "[TROLL] Критический сбой воркера (uid=%s account_id=%s chat_id=%s)",
+                uid,
+                acc_id,
+                peer_id,
+            )
+            job["enabled"] = False
+            job["status"] = "error"
+            job["last_error"] = str(exc)
+            try:
+                await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+            except Exception:
+                logger.exception("[TROLL] Ошибка отправки статуса сбоя в WS")
 
     async def handle_troll_get(self, request: web.Request) -> web.Response:
         try:
@@ -8949,10 +9294,10 @@ class WebAppServer:
             return web.json_response({"ok": False, "error": str(exc)}, status=401)
         uid = int(u["user_id"])
         acc_id = str(request.match_info["account_id"])
-        peer_raw = (request.query.get("peer_id") or "").strip()
+        peer_raw = (request.query.get("peer_id") or request.query.get("chat_id") or "").strip()
         try:
             peer_id = int(peer_raw)
-        except Exception:
+        except (TypeError, ValueError):
             return web.json_response({"ok": False, "error": "Некорректный peer_id."}, status=400)
         job = self._troll_jobs.get((uid, acc_id, peer_id))
         settings = self.storage.get_user_settings(uid)
@@ -8978,12 +9323,14 @@ class WebAppServer:
             return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
         try:
             body = await request.json()
-        except Exception:
+        except Exception as exc:
+            logger.warning("[TROLL] Некорректный JSON в POST /troll: %s", exc)
             return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
 
+        raw_peer = body.get("peer_id") if body.get("peer_id") is not None else body.get("chat_id")
         try:
-            peer_id = int(body.get("peer_id"))
-        except Exception:
+            peer_id = int(raw_peer)
+        except (TypeError, ValueError):
             return web.json_response({"ok": False, "error": "Некорректный peer_id."}, status=400)
 
         action = str(body.get("action") or "").strip().lower()
@@ -8994,9 +9341,8 @@ class WebAppServer:
             if job:
                 job["enabled"] = False
                 job["status"] = "stopped"
-                task = job.get("task")
-                if task is not None and not task.done():
-                    task.cancel()
+                job["last_error"] = ""
+            self._cancel_troll_task(key)
             await self._broadcast_troll_status(uid, acc_id, peer_id, self._troll_jobs.get(key))
             return web.json_response(
                 {
@@ -9006,9 +9352,16 @@ class WebAppServer:
                 }
             )
 
-        templates_raw = str(body.get("templates_raw") or "")[:30000]
+        raw_tpl_input = body.get("templates_raw")
+        if raw_tpl_input is None and isinstance(body.get("templates"), list):
+            raw_tpl_input = "\n".join(str(x) for x in body.get("templates") or [])
+        elif raw_tpl_input is None and body.get("templates") is not None:
+            raw_tpl_input = str(body.get("templates") or "")
+        templates_raw = str(raw_tpl_input or "")[:30000]
+
+        raw_delay = body.get("delay_sec") if body.get("delay_sec") is not None else body.get("delay")
         try:
-            delay_sec = max(1.0, min(3600.0, float(body.get("delay_sec") or 5.0)))
+            delay_sec = max(1.0, min(3600.0, float(raw_delay or 5.0)))
         except (TypeError, ValueError):
             delay_sec = 5.0
         mode = "random" if str(body.get("mode") or "") == "random" else "sequential"
@@ -9031,9 +9384,7 @@ class WebAppServer:
             if old:
                 old["enabled"] = False
                 old["status"] = "stopped"
-                task = old.get("task")
-                if task is not None and not task.done():
-                    task.cancel()
+            self._cancel_troll_task(key)
             await self._broadcast_troll_status(uid, acc_id, peer_id, old)
             return web.json_response(
                 {
@@ -9050,64 +9401,65 @@ class WebAppServer:
                 status=400,
             )
 
-        raw_target_uid = body.get("target_user_id")
-        target_user_id: Optional[int] = None
-        target_name = str(body.get("target_name") or "").strip()[:80]
-        if raw_target_uid is not None:
-            clean_target = str(raw_target_uid).strip().lstrip("#").strip()
-            if clean_target:
-                if clean_target.lstrip("+-").isdigit():
-                    target_user_id = int(clean_target)
-                else:
-                    try:
-                        entry = await self.pool.get_entry(uid, acc_id)
-                        ent = await asyncio.wait_for(entry.client.get_entity(clean_target), timeout=8.0)
-                        if ent is not None and getattr(ent, "id", None) is not None:
-                            target_user_id = int(ent.id)
-                            if not target_name:
-                                fn = (getattr(ent, "first_name", "") or "").strip()
-                                ln = (getattr(ent, "last_name", "") or "").strip()
-                                ttl = (getattr(ent, "title", "") or "").strip()
-                                un = (getattr(ent, "username", "") or "").strip()
-                                target_name = (f"{fn} {ln}".strip() or ttl or (f"@{un}" if un else ""))[:80]
-                    except Exception:
-                        pass
-        if target_user_id is None and peer_id > 0:
-            target_user_id = peer_id
+        raw_target_uid = (
+            body.get("target_user_id")
+            if body.get("target_user_id") is not None
+            else (body.get("user_id") if body.get("user_id") is not None else body.get("target"))
+        )
+        clean_target_str = str(raw_target_uid).strip().lstrip("#").strip() if raw_target_uid is not None else ""
+        if not clean_target_str and peer_id > 0:
+            clean_target_str = str(peer_id)
 
-        anchor_msg_id: Optional[int] = None
-        if body.get("anchor_msg_id") is not None and str(body.get("anchor_msg_id")).isdigit():
-            anchor_msg_id = int(body.get("anchor_msg_id"))
-
-        if target_user_id is None:
+        if not clean_target_str:
             return web.json_response(
                 {"ok": False, "error": "Введите ID пользователя (или @username), на которого нужно запустить троллинг."},
                 status=400,
             )
 
-        if not target_name:
-            try:
-                entry_cached = self.pool._clients.get((int(uid), str(acc_id)))
-                ent_cached = entry_cached.entities.get(int(target_user_id)) if entry_cached else None
-                if ent_cached is not None:
-                    fn = (getattr(ent_cached, "first_name", "") or "").strip()
-                    ln = (getattr(ent_cached, "last_name", "") or "").strip()
-                    ttl = (getattr(ent_cached, "title", "") or "").strip()
-                    un = (getattr(ent_cached, "username", "") or "").strip()
-                    target_name = (f"{fn} {ln}".strip() or ttl or (f"@{un}" if un else ""))[:80]
-            except Exception:
-                pass
+        target_name = str(body.get("target_name") or "").strip()[:80]
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            chat_entity = await self.pool.resolve_peer_entity(entry, peer_id)
+            target_user_id, _target_ent, resolved_name = await self._resolve_troll_target(
+                entry,
+                chat_entity,
+                peer_id,
+                clean_target_str,
+                target_name_hint=target_name,
+            )
+            if not target_name:
+                target_name = resolved_name
+        except Exception as exc:
+            logger.exception(
+                "[TROLL] Ошибка подготовки/резолва при старте троллинга (uid=%s account_id=%s chat_id=%s target=%r)",
+                uid,
+                acc_id,
+                peer_id,
+                clean_target_str,
+            )
+            return web.json_response(
+                {"ok": False, "error": f"Не удалось подготовить троллинг: {exc}"},
+                status=400,
+            )
+
+        anchor_msg_id: Optional[int] = None
+        if body.get("anchor_msg_id") is not None and str(body.get("anchor_msg_id")).isdigit():
+            anchor_msg_id = int(body.get("anchor_msg_id"))
 
         existing = self._troll_jobs.get(key)
+        existing_task = existing.get("task") if existing else None
         if (
             existing
             and existing.get("status") == "running"
             and existing.get("enabled")
+            and existing_task is not None
+            and not existing_task.done()
             and (existing.get("target_user_id") == target_user_id)
         ):
             existing["templates"] = templates
             existing["delay_sec"] = delay_sec
             existing["mode"] = mode
+            existing["target_raw"] = clean_target_str
             if target_name:
                 existing["target_name"] = target_name
             if anchor_msg_id:
@@ -9124,9 +9476,10 @@ class WebAppServer:
                 }
             )
 
-        if existing and existing.get("task") is not None and not existing["task"].done():
+        if existing:
             existing["enabled"] = False
-            existing["task"].cancel()
+            existing["status"] = "stopped"
+        self._cancel_troll_task(key)
 
         now_ts = time.time()
         job: dict[str, Any] = {
@@ -9134,6 +9487,7 @@ class WebAppServer:
             "status": "running",
             "account_id": acc_id,
             "peer_id": peer_id,
+            "target_raw": clean_target_str,
             "target_user_id": target_user_id,
             "target_name": target_name or f"ID {target_user_id}",
             "anchor_msg_id": anchor_msg_id,
@@ -9151,7 +9505,9 @@ class WebAppServer:
             "task": None,
         }
         self._troll_jobs[key] = job
-        job["task"] = asyncio.create_task(self._run_troll_loop(uid, acc_id, peer_id, job))
+        task = asyncio.create_task(self._run_troll_loop(uid, acc_id, peer_id, job))
+        job["task"] = task
+        self._register_troll_task(key, task)
         await self._broadcast_troll_status(uid, acc_id, peer_id, job)
         return web.json_response(
             {
@@ -9182,7 +9538,8 @@ class WebAppServer:
         uid = int(u["user_id"])
         try:
             body = await request.json()
-        except Exception:
+        except Exception as exc:
+            logger.warning("[TROLL] Пустой/некорректный JSON в POST /api/troll/stop: %s", exc)
             body = {}
         req_acc = str(body.get("account_id") or "").strip()
         req_peer = body.get("peer_id")
@@ -9196,9 +9553,8 @@ class WebAppServer:
                 continue
             job["enabled"] = False
             job["status"] = "stopped"
-            task = job.get("task")
-            if task is not None and not task.done():
-                task.cancel()
+            job["last_error"] = ""
+            self._cancel_troll_task((int(j_uid), str(j_acc), int(j_peer)))
             stopped.append((str(j_acc), int(j_peer), job))
         for j_acc, j_peer, job in stopped:
             await self._broadcast_troll_status(uid, j_acc, j_peer, job)
@@ -9432,10 +9788,10 @@ class WebAppServer:
                 for fname in files:
                     try:
                         total += (Path(root) / fname).stat().st_size
-                    except OSError:
-                        pass
-        except Exception:
-            pass
+                    except OSError as exc:
+                        logger.debug("Cannot stat file in data_dir (%s/%s): %s", root, fname, exc)
+        except Exception as exc:
+            logger.warning("Failed to calculate data_dir size (%s): %s", self.storage.data_dir, exc)
         return total
 
     async def handle_admin_overview(self, request: web.Request) -> web.Response:
@@ -10030,8 +10386,8 @@ class WebAppServer:
                     continue
                 try:
                     await ws.send_str(raw)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Failed to push announcement to WebSocket: %s", exc)
 
     async def _broadcast_bot_announcement(self, ann: dict[str, Any], targets: list[int]) -> None:
         title = str(ann.get("title") or "Обновление бота").strip()
@@ -10290,8 +10646,8 @@ class WebAppServer:
                         }
                     )
                     await ws.close(code=4002, message=b"proxy_error")
-                except Exception:
-                    pass
+                except Exception as close_exc:
+                    logger.debug("Failed closing proxy_error WebSocket for %s: %s", acc_id, close_exc)
         finally:
             if entry is not None:
                 entry.websockets.discard(ws)
@@ -10309,14 +10665,14 @@ class WebAppServer:
         if task is not None and not task.done():
             try:
                 task.cancel()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed cancelling QR task for flow %s: %s", flow_id, exc)
         temp_dir = flow.get("temp_dir")
         if temp_dir:
             try:
                 shutil.rmtree(temp_dir, ignore_errors=True)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed removing temp flow directory %s: %s", temp_dir, exc)
 
     def _cleanup_expired_flows(self) -> None:
         now = int(time.time())
@@ -10395,8 +10751,8 @@ class WebAppServer:
                     "lang_pack": "ios",
                     "platform": "ios",
                 }
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("OpenTele TelegramIOS.Generate fallback to preset: %s", exc)
         return {
             "app_id": 10840,
             "app_hash": "33c45224029d59cb3ad0c16134215aeb",
@@ -10663,6 +11019,26 @@ class WebAppServer:
                 profile["proxy_geo"] = cached_geo
 
         saved = self.storage.save_account(uid, account_id, temp_session_path, profile)
+        acc_phone = str(saved.get("phone") or profile.get("phone") or "").strip() or "-"
+        acc_name = (
+            " ".join(
+                p
+                for p in (
+                    str(saved.get("first_name") or profile.get("first_name") or "").strip(),
+                    str(saved.get("last_name") or profile.get("last_name") or "").strip(),
+                )
+                if p
+            )
+            or (f"@{saved.get('username')}" if saved.get("username") else "")
+            or account_id
+        )
+        logger.info(
+            "Авторизован/добавлен аккаунт: id=%s phone=%s name=%s (%s)",
+            account_id,
+            acc_phone,
+            acc_name,
+            event_action,
+        )
         self.storage.append_account_event(uid, account_id, event_action, event_details)
 
         settings = self.storage.get_user_settings(uid)
@@ -10830,8 +11206,8 @@ class WebAppServer:
             )
             try:
                 client.session.save()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to save pending phone-login session (%s): %s", phone, exc)
         except Exception as exc:
             await self.tg_manager._safe_disconnect(client)
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -11124,7 +11500,8 @@ class WebAppServer:
                     flow["status"] = "error"
                     flow["error"] = "Неожиданный ответ QR-авторизации."
             except asyncio.CancelledError:
-                pass
+                logger.debug("QR login task cancelled (flow=%s)", flow_id)
+                return
             except Exception as exc:
                 flow["status"] = "error"
                 flow["error"] = str(exc)
@@ -11134,7 +11511,7 @@ class WebAppServer:
         try:
             await asyncio.wait_for(ready_event.wait(), timeout=8.0)
         except asyncio.TimeoutError:
-            pass
+            logger.warning("QR code generation timed out after 8s (flow=%s)", flow_id)
 
         if flow.get("status") == "error":
             err = flow.get("error") or "Не удалось сгенерировать QR-код."
