@@ -215,33 +215,171 @@
       min-width: 0;
     }
     .brand-squircle {
-      width: 32px;
-      height: 32px;
-      border-radius: 11px;
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
       flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: center;
-      background: linear-gradient(145deg, rgba(225, 29, 72, 0.28), rgba(253, 164, 175, 0.16));
-      border: 1px solid rgba(253, 164, 175, 0.42);
+      position: relative;
+      overflow: hidden;
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.24), rgba(20, 6, 13, 0.92));
+      border: 1px solid rgba(253, 164, 175, 0.40);
       box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.20), 0 0 16px rgba(225, 29, 72, 0.24);
       color: var(--accent);
     }
-    .brand-squircle svg { width: 17px; height: 17px; }
-    .brand-meta { min-width: 0; flex: 1; }
+    .brand-squircle.is-owner-badge {
+      background: radial-gradient(circle at 30% 25%, rgba(255, 209, 102, 0.28), rgba(225, 29, 72, 0.20) 55%, rgba(14, 4, 9, 0.96));
+      border-color: rgba(255, 209, 102, 0.56);
+      box-shadow: inset 0 1px 0 rgba(255, 248, 220, 0.34), 0 0 18px rgba(255, 110, 165, 0.34), 0 0 10px rgba(255, 209, 102, 0.22);
+    }
+    .brand-squircle.is-lic-badge {
+      background: radial-gradient(circle at 72% 28%, rgba(253, 164, 175, 0.28), rgba(192, 132, 252, 0.16) 52%, rgba(14, 4, 9, 0.96));
+      border-color: rgba(253, 164, 175, 0.52);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.28), 0 0 16px rgba(253, 164, 175, 0.28);
+    }
+    .brand-squircle svg { width: 22px; height: 22px; overflow: visible; }
+
+    /* Animated Crown (Owner) */
+    .anim-crown-svg {
+      animation: crownHover 2.8s ease-in-out infinite;
+      filter: drop-shadow(0 0 6px rgba(255, 209, 102, 0.58));
+      transform-origin: center;
+    }
+    .anim-crown-gem { animation: crownGemPulse 1.9s ease-in-out infinite; transform-origin: center; }
+    .anim-crown-gem.g2 { animation-delay: 0.45s; }
+    .anim-crown-gem.g3 { animation-delay: 0.9s; }
+    .anim-crown-spark { animation: starTwinkle 2.2s ease-in-out infinite; transform-origin: center; }
+    @keyframes crownHover {
+      0%, 100% { transform: translateY(0.8px) rotate(-2deg) scale(1); }
+      50% { transform: translateY(-1.5px) rotate(2deg) scale(1.06); }
+    }
+    @keyframes crownGemPulse {
+      0%, 100% { opacity: 0.72; transform: scale(0.92); }
+      50% { opacity: 1; transform: scale(1.25); }
+    }
+
+    /* Animated Shooting Star with Animated Trail (Licensed Users) */
+    .shoot-star-group {
+      animation: shootStarDrift 2.6s cubic-bezier(0.25, 0.85, 0.35, 1) infinite;
+      transform-origin: center;
+    }
+    .shoot-star-core {
+      filter: drop-shadow(0 0 5px rgba(255, 228, 236, 0.95));
+      animation: starCorePulse 1.3s ease-in-out infinite;
+      transform-origin: 8px 16px;
+    }
+    .shoot-trail {
+      stroke-dasharray: 22;
+      stroke-dashoffset: 22;
+      animation: shootTrailFlow 2.6s ease-in-out infinite;
+    }
+    .shoot-trail.t2 {
+      stroke-dasharray: 16;
+      stroke-dashoffset: 16;
+      animation-delay: 0.14s;
+    }
+    .shoot-trail.t3 {
+      stroke-dasharray: 12;
+      stroke-dashoffset: 12;
+      animation-delay: 0.28s;
+    }
+    .shoot-spark {
+      animation: shootSparkFade 2.6s ease-in-out infinite;
+      transform-origin: center;
+    }
+    .shoot-spark.s2 { animation-delay: 0.35s; }
+    .shoot-spark.s3 { animation-delay: 0.65s; }
+    @keyframes shootStarDrift {
+      0% { transform: translate(5px, -5px) scale(0.84); opacity: 0.25; }
+      22% { opacity: 1; }
+      68% { transform: translate(-1.5px, 1.5px) scale(1.05); opacity: 1; }
+      100% { transform: translate(-5px, 5px) scale(0.82); opacity: 0.15; }
+    }
+    @keyframes shootTrailFlow {
+      0% { stroke-dashoffset: 22; opacity: 0; }
+      28% { stroke-dashoffset: 0; opacity: 0.95; }
+      72% { stroke-dashoffset: -4; opacity: 0.7; }
+      100% { stroke-dashoffset: -22; opacity: 0; }
+    }
+    @keyframes starCorePulse {
+      0%, 100% { transform: scale(0.92) rotate(0deg); }
+      50% { transform: scale(1.16) rotate(14deg); }
+    }
+    @keyframes shootSparkFade {
+      0%, 100% { opacity: 0; transform: scale(0.4); }
+      45% { opacity: 1; transform: scale(1.2); }
+      78% { opacity: 0.35; transform: scale(0.7); }
+    }
+    @keyframes starTwinkle {
+      0%, 100% { opacity: 0.25; transform: scale(0.6); }
+      50% { opacity: 1; transform: scale(1.25); }
+    }
+
+    /* Neon Iridescent Owner Label & Licensed Glow Label */
+    .owner-neon-label {
+      display: inline-block;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+      background: linear-gradient(90deg, #ff5d9e 0%, #ffd166 22%, #7dd3fc 46%, #d8b4fe 68%, #fda4af 86%, #ff5d9e 100%);
+      background-size: 280% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      color: #fda4af;
+      animation: ownerNeonShift 4.2s linear infinite;
+      filter: drop-shadow(0 0 8px rgba(255, 93, 158, 0.58)) drop-shadow(0 0 16px rgba(216, 180, 254, 0.26));
+    }
+    .lic-glow-label {
+      display: inline-block;
+      font-weight: 780;
+      background: linear-gradient(90deg, #fff1f4 0%, #fda4af 45%, #fde68a 75%, #fff1f4 100%);
+      background-size: 220% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      color: #fff1f4;
+      animation: ownerNeonShift 5.2s linear infinite;
+      filter: drop-shadow(0 0 6px rgba(253, 164, 175, 0.42));
+    }
+    @keyframes ownerNeonShift {
+      0% { background-position: 0% 50%; }
+      100% { background-position: 280% 50%; }
+    }
+    .brand-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
     .brand-title-row {
       display: flex;
       align-items: center;
       flex-wrap: nowrap;
-      gap: 4px;
-      font-size: 12.5px;
-      font-weight: 700;
+      gap: 6px;
+      font-size: 13.5px;
+      font-weight: 750;
       letter-spacing: -0.01em;
       color: var(--text);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .brand-sep {
+      color: rgba(253, 164, 175, 0.42);
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    .brand-acc-count {
+      color: rgba(255, 241, 244, 0.90);
+      font-size: 12px;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .brand-acc-count .cnt-short { display: none; }
+    @media (max-width: 440px) {
+      .brand-acc-count .cnt-long { display: none; }
+      .brand-acc-count .cnt-short { display: inline; }
+      .brand-title-row { font-size: 13px; gap: 5px; }
+      .top-mode-btn { padding: 0 9px; font-size: 11px; }
     }
     .brand-sub-row {
       font-size: 11px;
@@ -592,12 +730,13 @@
       gap: 12px;
       min-width: 0;
     }
-    .acc-card-meta { flex: 1; min-width: 0; }
+    .acc-card-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
     .acc-card-title-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
+      flex-wrap: wrap;
+      gap: 4px 8px;
     }
     .acc-card-name {
       font-size: 16px;
@@ -606,6 +745,8 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      min-width: 72px;
+      flex: 1 1 auto;
     }
     .acc-card-sub {
       font-size: 12px;
@@ -723,31 +864,65 @@
 
     .acc-card-actions {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 6px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 2px;
     }
     .acc-card-act-btn {
-      min-height: 40px;
-      padding: 6px 8px;
+      min-height: 42px;
+      padding: 8px 14px;
       border-radius: 999px;
-      background: rgba(255, 241, 244, 0.05);
+      background: rgba(255, 241, 244, 0.055);
       border: 1px solid rgba(253, 164, 175, 0.24);
       color: var(--text);
-      font-size: 11.5px;
-      font-weight: 600;
+      font-size: 12.5px;
+      font-weight: 650;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 4px;
-      transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+      gap: 7px;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
       white-space: nowrap;
+    }
+    .acc-card-act-btn:hover {
+      background: rgba(225, 29, 72, 0.14);
+      border-color: rgba(253, 164, 175, 0.44);
     }
     .acc-card-act-btn:active { transform: scale(0.96); }
     .acc-card-act-btn.primary {
-      background: linear-gradient(150deg, rgba(225, 29, 72, 0.48), rgba(159, 18, 57, 0.34));
-      border-color: rgba(253, 164, 175, 0.60);
+      grid-column: 1 / -1;
+      min-height: 44px;
+      font-size: 13.5px;
+      font-weight: 700;
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.62), rgba(159, 18, 57, 0.44));
+      border-color: rgba(253, 164, 175, 0.64);
       color: #FFF1F4;
-      box-shadow: 0 4px 16px rgba(225, 29, 72, 0.28);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.24), 0 6px 20px rgba(225, 29, 72, 0.32);
+    }
+    .acc-card-act-btn.primary:hover {
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.76), rgba(159, 18, 57, 0.56));
+    }
+    .acc-card-act-btn svg {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .acc-card-act-btn.is-busy svg {
+      animation: spin360 0.78s linear infinite;
+    }
+    .acc-card-act-btn.primary:hover svg {
+      transform: translateX(2px);
+    }
+    .acc-card-unread-cnt {
+      font-size: 11px;
+      font-weight: 750;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(9, 3, 6, 0.42);
+      border: 1px solid rgba(255, 241, 244, 0.30);
+      color: #FFF1F4;
+      font-variant-numeric: tabular-nums;
     }
 
     .acc-carousel-nav {
@@ -2097,37 +2272,213 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 10px 12px;
-      border-radius: 14px;
-      background: rgba(225, 29, 72, 0.07);
-      border: 1px solid rgba(253, 164, 175, 0.18);
+      padding: 11px 13px;
+      border-radius: 16px;
+      background: rgba(225, 29, 72, 0.065);
+      border: 1px solid rgba(253, 164, 175, 0.17);
+      text-align: left;
+      transition: background 0.2s ease, border-color 0.2s ease, transform 0.14s ease, box-shadow 0.2s ease;
     }
+    .toggle-row.is-clickable { cursor: pointer; }
+    .toggle-row.is-clickable:active { transform: scale(0.99); }
+    .toggle-row.is-on {
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.16), rgba(20, 6, 13, 0.88));
+      border-color: rgba(253, 164, 175, 0.38);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.10);
+    }
+    .toggle-row-main {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+      flex: 1;
+    }
+    .anim-ico-box {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 241, 244, 0.055);
+      border: 1px solid rgba(253, 164, 175, 0.18);
+      color: var(--text-sec);
+      transition: background 0.22s ease, border-color 0.22s ease, color 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+    }
+    .anim-ico-box.sm { width: 32px; height: 32px; border-radius: 10px; }
+    .anim-ico-box svg { width: 18px; height: 18px; overflow: visible; }
+    .anim-ico-box.sm svg { width: 16px; height: 16px; }
+    .toggle-row.is-on .anim-ico-box,
+    .anim-ico-box.is-active {
+      background: linear-gradient(145deg, rgba(225, 29, 72, 0.36), rgba(159, 18, 57, 0.22));
+      border-color: rgba(253, 164, 175, 0.54);
+      color: #FFF1F4;
+      box-shadow: 0 0 14px rgba(225, 29, 72, 0.28);
+    }
+    .switch-ctrl {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+    .switch-state-lbl {
+      font-size: 11px;
+      font-weight: 700;
+      min-width: 28px;
+      text-align: right;
+      color: var(--text-muted);
+      transition: color 0.2s ease, transform 0.18s ease;
+    }
+    .switch-state-lbl.on { color: #FDA4AF; }
     .switch-btn {
-      width: 46px;
-      height: 26px;
+      width: 48px;
+      height: 28px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.14);
-      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 241, 244, 0.11);
+      border: 1px solid rgba(253, 164, 175, 0.22);
       position: relative;
       flex-shrink: 0;
-      transition: background 0.2s ease, border-color 0.2s ease;
+      cursor: pointer;
+      transition: background 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.24s ease, box-shadow 0.24s ease;
     }
     .switch-btn::after {
       content: "";
       position: absolute;
-      top: 2px;
-      left: 2px;
+      top: 3px;
+      left: 3px;
       width: 20px;
       height: 20px;
-      border-radius: 50%;
-      background: #fff;
-      transition: transform 0.2s ease;
+      border-radius: 999px;
+      background: #fff1f4;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+      transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), width 0.16s ease, background 0.2s ease;
     }
+    .switch-btn:active::after { width: 24px; }
     .switch-btn.on {
-      background: rgba(225, 29, 72, 0.88);
-      border-color: var(--glass-active-border);
+      background: linear-gradient(135deg, #e11d48, #fb7185);
+      border-color: rgba(253, 164, 175, 0.72);
+      box-shadow: 0 0 14px rgba(225, 29, 72, 0.42);
     }
-    .switch-btn.on::after { transform: translateX(20px); }
+    .switch-btn.on::after {
+      transform: translateX(20px);
+      background: #ffffff;
+    }
+    .switch-btn.on:active::after {
+      transform: translateX(16px);
+    }
+    .switch-btn.is-toggled-pop {
+      animation: switchTrackPulse 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes switchTrackPulse {
+      0% { transform: scale(1); }
+      42% { transform: scale(1.07); }
+      100% { transform: scale(1); }
+    }
+
+    /* Thematic Animated Icons (AutoSetup, Switches, Buttons) */
+    .toggle-row.is-on .ico-mail-flap,
+    .ico-trigger .ico-mail-flap {
+      animation: icoMailBounce 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+      transform-origin: center top;
+    }
+    .toggle-row.is-on .ico-mail-arrow,
+    .ico-trigger .ico-mail-arrow {
+      animation: icoSlideRight 1.8s ease-in-out infinite;
+    }
+    .toggle-row.is-on .ico-shield-pulse,
+    .ico-trigger .ico-shield-pulse {
+      animation: icoSoftPulse 2.2s ease-in-out infinite;
+      transform-origin: center;
+    }
+    .toggle-row.is-on .ico-sessions-ring,
+    .ico-trigger .ico-sessions-ring {
+      animation: icoTiltWave 2.1s ease-in-out infinite;
+      transform-origin: center;
+    }
+    .toggle-row.is-on .ico-eye-slash,
+    .ico-trigger .ico-eye-slash {
+      animation: icoDrawSlash 0.42s ease-out both;
+    }
+    .toggle-row.is-on .ico-contacts-x,
+    .ico-trigger .ico-contacts-x {
+      animation: icoWiggle 1.9s ease-in-out infinite;
+      transform-origin: center;
+    }
+    .anim-ico-box.is-active .ico-broom-sweep,
+    .ico-trigger .ico-broom-sweep {
+      animation: icoBroomTilt 1.5s ease-in-out infinite;
+      transform-origin: 70% 18%;
+    }
+    .anim-ico-box.is-active .ico-lock-shackle,
+    .ico-trigger .ico-lock-shackle {
+      animation: icoLockSnap 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+      transform-origin: center bottom;
+    }
+    .ico-pop {
+      animation: btnIcoPop 0.34s cubic-bezier(0.34, 1.56, 0.64, 1) !important;
+      transform-origin: center;
+    }
+    .ico-spin-once {
+      animation: spin360 0.56s cubic-bezier(0.22, 1, 0.36, 1) !important;
+      transform-origin: center;
+    }
+    @keyframes btnIcoPop {
+      0% { transform: scale(1) rotate(0deg); }
+      38% { transform: scale(1.24) rotate(-9deg); }
+      72% { transform: scale(0.95) rotate(5deg); }
+      100% { transform: scale(1) rotate(0deg); }
+    }
+    @keyframes icoMailBounce {
+      0% { transform: scaleY(1); }
+      40% { transform: scaleY(0.68); }
+      100% { transform: scaleY(1); }
+    }
+    @keyframes icoSlideRight {
+      0%, 100% { transform: translateX(0); opacity: 0.85; }
+      50% { transform: translateX(2.4px); opacity: 1; }
+    }
+    @keyframes icoSoftPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.1); }
+    }
+    @keyframes icoTiltWave {
+      0%, 100% { transform: rotate(0deg); }
+      30% { transform: rotate(-10deg); }
+      65% { transform: rotate(8deg); }
+    }
+    @keyframes icoDrawSlash {
+      from { stroke-dasharray: 24; stroke-dashoffset: 24; }
+      to { stroke-dasharray: 24; stroke-dashoffset: 0; }
+    }
+    @keyframes icoWiggle {
+      0%, 100% { transform: rotate(0deg) scale(1); }
+      35% { transform: rotate(-12deg) scale(1.1); }
+      70% { transform: rotate(10deg) scale(1.06); }
+    }
+    @keyframes icoBroomTilt {
+      0%, 100% { transform: rotate(-11deg); }
+      50% { transform: rotate(11deg); }
+    }
+    @keyframes icoLockSnap {
+      0% { transform: translateY(-2.5px); }
+      60% { transform: translateY(0.8px); }
+      100% { transform: translateY(0); }
+    }
+    .field-lbl-with-ico {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-top: 4px;
+    }
+    .field-lbl-with-ico .field-lbl { margin: 0; }
+    .btn-svg-ico {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      display: inline-block;
+      vertical-align: middle;
+    }
 
     .country-chip {
       display: inline-flex;
@@ -2525,8 +2876,40 @@
       font-size: 11.5px;
       color: var(--text-sec);
     }
-    .msg-row { display: flex; align-items: flex-end; gap: 7px; justify-content: flex-start; }
+    .msg-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 7px;
+      justify-content: flex-start;
+      position: relative;
+    }
     .msg-row.out { justify-content: flex-end; gap: 0; }
+    .swipe-reply-ind {
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      background: rgba(24, 8, 16, 0.88);
+      border: 1px solid rgba(253, 164, 175, 0.34);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(-50%) scale(0.5);
+      transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+      z-index: 1;
+    }
+    .swipe-reply-ind.ready {
+      background: linear-gradient(135deg, #e11d48, #fb7185);
+      border-color: #fff1f4;
+      color: #ffffff;
+      box-shadow: 0 0 18px rgba(225, 29, 72, 0.56);
+    }
+    .swipe-reply-ind svg { width: 17px; height: 17px; }
     .msg-avatar-col {
       width: 30px;
       flex-shrink: 0;
@@ -2544,6 +2927,8 @@
       transition: box-shadow 0.25s ease;
     }
     .bubble {
+      position: relative;
+      z-index: 2;
       max-width: min(82%, 520px);
       padding: 9px 12px 7px;
       border-radius: 20px;
@@ -2552,8 +2937,18 @@
       border: 1px solid rgba(253, 164, 175, 0.16);
       box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.08);
       cursor: pointer;
-      touch-action: manipulation;
-      transition: transform 0.14s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+      touch-action: pan-y;
+      -webkit-touch-callout: none;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+    }
+    .bubble.is-swiping {
+      transition: none !important;
+      user-select: none;
+    }
+    .bubble.is-pressing {
+      transform: scale(0.962) !important;
+      border-color: rgba(253, 164, 175, 0.55);
+      box-shadow: 0 6px 24px rgba(225, 29, 72, 0.26);
     }
     .msg-row.has-avatar .bubble {
       max-width: min(calc(86% - 37px), 500px);
@@ -2568,6 +2963,24 @@
       transform: scale(0.97);
       border-color: rgba(253, 164, 175, 0.85) !important;
       box-shadow: 0 0 0 2px rgba(253, 164, 175, 0.45), 0 0 22px rgba(225, 29, 72, 0.38) !important;
+    }
+    .tg-dbl-heart-burst {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      font-size: 36px;
+      line-height: 1;
+      pointer-events: none;
+      z-index: 12;
+      transform: translate(-50%, -50%) scale(0.2);
+      filter: drop-shadow(0 6px 18px rgba(225, 29, 72, 0.78));
+      animation: tgHeartBurst 0.68s cubic-bezier(0.18, 0.9, 0.28, 1.15) forwards;
+    }
+    @keyframes tgHeartBurst {
+      0% { opacity: 0; transform: translate(-50%, -35%) scale(0.25) rotate(-14deg); }
+      28% { opacity: 1; transform: translate(-50%, -62%) scale(1.26) rotate(8deg); }
+      56% { opacity: 1; transform: translate(-50%, -74%) scale(1.02) rotate(-4deg); }
+      100% { opacity: 0; transform: translate(-50%, -118%) scale(1.42) rotate(0deg); }
     }
     .sender-name { font-size: 12px; font-weight: 650; color: #FDA4AF; margin-bottom: 2px; }
     .fwd-label { font-size: 11.5px; color: #FDA4AF; margin-bottom: 3px; }
@@ -2787,11 +3200,18 @@
     .post-auth-box {
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      padding: 10px 12px;
-      border-radius: 14px;
-      background: rgba(255, 255, 255, 0.04);
+      gap: 8px;
+      padding: 12px;
+      border-radius: 18px;
+      background: rgba(255, 241, 244, 0.035);
       border: 1px solid rgba(253, 164, 175, 0.18);
+    }
+    .post-auth-box-title {
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--text-sec);
+      padding: 0 2px 2px;
+      text-align: left;
     }
     .post-auth-opt {
       display: flex;
@@ -2800,8 +3220,9 @@
       gap: 10px;
       font-size: 13px;
       cursor: pointer;
+      text-align: left;
     }
-    .post-auth-opt input[type="checkbox"] { width: 18px; height: 18px; accent-color: #e11d48; cursor: pointer; }
+    .post-auth-opt input[type="checkbox"] { display: none; }
     .composer {
       flex-shrink: 0;
       padding: 8px 10px max(10px, env(safe-area-inset-bottom));
@@ -3173,9 +3594,221 @@
     }
     .lightbox-status.visible { display: inline-flex; align-items: center; gap: 6px; }
 
-    .react-palette { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
-    .react-pick { display: inline-flex; align-items: center; justify-content: center; font-size: 22px; padding: 7px 9px; border-radius: 12px; background: rgba(255, 255, 255, 0.08); }
-    .react-pick .tg-emoji { width: 24px; height: 24px; vertical-align: middle; }
+    /* Telegram-style Message Context Overlay */
+    .modal-backdrop.tg-ctx-backdrop {
+      background: rgba(7, 2, 5, 0.66);
+      backdrop-filter: blur(22px) saturate(145%);
+      -webkit-backdrop-filter: blur(22px) saturate(145%);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 76;
+    }
+    .tg-ctx-stack {
+      width: min(336px, calc(100vw - 28px));
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      align-items: flex-start;
+      animation: tgCtxIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      transform-origin: center;
+    }
+    .tg-ctx-stack.is-out {
+      align-items: flex-end;
+    }
+    @keyframes tgCtxIn {
+      0% { opacity: 0; transform: scale(0.88) translateY(10px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    .react-palette {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      padding: 6px 8px;
+      border-radius: 999px;
+      max-width: 100%;
+      overflow-x: auto;
+      scrollbar-width: none;
+      background: linear-gradient(160deg, rgba(36, 11, 23, 0.96), rgba(15, 4, 10, 0.97));
+      border: 1px solid rgba(253, 164, 175, 0.30);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.18), 0 14px 36px rgba(0, 0, 0, 0.72);
+    }
+    .react-palette::-webkit-scrollbar { display: none; }
+    .react-pick {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      flex-shrink: 0;
+      font-size: 22px;
+      border-radius: 999px;
+      background: transparent;
+      transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.16s ease;
+      animation: tgReactPop 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+    }
+    .react-pick:hover { background: rgba(253, 164, 175, 0.16); transform: scale(1.24) translateY(-2px); }
+    .react-pick:active { transform: scale(0.92); }
+    .react-pick.is-chosen {
+      background: rgba(225, 29, 72, 0.38);
+      box-shadow: inset 0 0 0 1px rgba(253, 164, 175, 0.56);
+    }
+    .react-pick .tg-emoji { width: 25px; height: 25px; vertical-align: middle; }
+    .react-pick .tg-emoji-native { font-size: 22px; }
+    @keyframes tgReactPop {
+      0% { opacity: 0; transform: scale(0.45) translateY(6px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    .tg-ctx-preview {
+      max-width: 100%;
+      padding: 10px 13px 8px;
+      border-radius: 19px;
+      border-bottom-left-radius: 7px;
+      background: var(--bubble-in);
+      border: 1px solid rgba(253, 164, 175, 0.30);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.64);
+      font-size: 13.5px;
+      line-height: 1.38;
+      color: var(--text);
+      word-break: break-word;
+    }
+    .tg-ctx-stack.is-out .tg-ctx-preview {
+      background: var(--bubble-out);
+      border-bottom-left-radius: 19px;
+      border-bottom-right-radius: 7px;
+    }
+    .tg-ctx-preview-sender {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--accent);
+      margin-bottom: 2px;
+    }
+    .tg-ctx-preview-text {
+      display: -webkit-box;
+      -webkit-line-clamp: 4;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      white-space: pre-wrap;
+    }
+    .tg-ctx-preview-time {
+      margin-top: 3px;
+      font-size: 10.5px;
+      text-align: right;
+      color: rgba(255, 241, 244, 0.66);
+      font-variant-numeric: tabular-nums;
+    }
+    .tg-ctx-menu {
+      width: min(258px, 100%);
+      border-radius: 18px;
+      overflow: hidden;
+      background: linear-gradient(170deg, rgba(32, 10, 21, 0.96), rgba(13, 4, 9, 0.98));
+      border: 1px solid rgba(253, 164, 175, 0.26);
+      box-shadow: inset 0 1px 0 rgba(255, 241, 244, 0.14), 0 18px 46px rgba(0, 0, 0, 0.86);
+      display: flex;
+      flex-direction: column;
+    }
+    .tg-ctx-item {
+      width: 100%;
+      min-height: 45px;
+      padding: 10px 15px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 14px;
+      font-weight: 560;
+      color: var(--text);
+      text-align: left;
+      background: transparent;
+      border-bottom: 1px solid rgba(253, 164, 175, 0.10);
+      transition: background 0.14s ease, transform 0.12s ease;
+    }
+    .tg-ctx-item:last-child { border-bottom: none; }
+    .tg-ctx-item:hover { background: rgba(225, 29, 72, 0.18); }
+    .tg-ctx-item:active { background: rgba(225, 29, 72, 0.28); transform: scale(0.985); }
+    .tg-ctx-item.danger { color: #fb7185; }
+    .tg-ctx-item svg { width: 18px; height: 18px; flex-shrink: 0; opacity: 0.92; }
+
+    /* Account Quick Action Context Menu & Row Action Trigger */
+    .acc-modal-row-wrap {
+      display: flex;
+      align-items: stretch;
+      gap: 6px;
+      position: relative;
+    }
+    .acc-modal-row-wrap .lg-card {
+      flex: 1;
+      min-width: 0;
+      -webkit-touch-callout: none;
+      transition: transform 0.16s ease, border-color 0.2s ease, background 0.2s ease;
+    }
+    .acc-modal-row-wrap .lg-card.is-pressing,
+    .acc-list-card.is-pressing {
+      transform: scale(0.972);
+    }
+    .acc-row-more-btn {
+      width: 38px;
+      flex-shrink: 0;
+      border-radius: 16px;
+      background: rgba(255, 241, 244, 0.045);
+      border: 1px solid rgba(253, 164, 175, 0.18);
+      color: var(--text-sec);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.14s ease;
+    }
+    .acc-row-more-btn:hover {
+      background: rgba(225, 29, 72, 0.18);
+      border-color: rgba(253, 164, 175, 0.45);
+      color: #FFF1F4;
+    }
+    .acc-row-more-btn:active { transform: scale(0.92); }
+    .acc-row-more-btn svg { width: 17px; height: 17px; }
+    .acc-ctx-head-card {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 11px 13px;
+      border-radius: 18px;
+      background: linear-gradient(160deg, rgba(36, 11, 23, 0.96), rgba(15, 4, 10, 0.98));
+      border: 1px solid rgba(253, 164, 175, 0.30);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+    }
+    .acc-ctx-presets-list {
+      width: 100%;
+      max-height: 46dvh;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+    .acc-ctx-preset-btn {
+      width: 100%;
+      min-height: 46px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid rgba(253, 164, 175, 0.10);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      transition: background 0.14s ease;
+    }
+    .acc-ctx-preset-btn:last-child { border-bottom: none; }
+    .acc-ctx-preset-btn:hover { background: rgba(225, 29, 72, 0.18); }
+
+    @media (prefers-reduced-motion: reduce) {
+      .anim-crown-svg, .anim-crown-gem, .anim-crown-spark,
+      .shoot-star-group, .shoot-star-core, .shoot-trail, .shoot-spark,
+      .owner-neon-label, .lic-glow-label,
+      .ico-mail-flap, .ico-mail-arrow, .ico-shield-pulse,
+      .ico-sessions-ring, .ico-contacts-x, .ico-broom-sweep {
+        animation: none !important;
+      }
+    }
 
     .stat-grid {
       display: grid;
@@ -3444,7 +4077,7 @@
     }
     .toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
   </style>
-</head>
+<script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
 <body>
   <div class="ambient-bg"></div>
 
@@ -3488,8 +4121,8 @@
           <div class="brand-meta">
             <div class="brand-title-row">
               <span id="roleTitleText">Лицензия</span>
-              <span>•</span>
-              <span id="roleAccCounter">Аккаунтов: 0</span>
+              <span class="brand-sep" aria-hidden="true">·</span>
+              <span class="brand-acc-count" id="roleAccCounter"><span class="cnt-long">Аккаунтов: 0</span><span class="cnt-short">0 акк.</span></span>
             </div>
             <div class="brand-sub-row" id="roleSubText">TG Account Manager</div>
           </div>
@@ -3654,22 +4287,49 @@
     </div>
   </div>
 
-  <!-- Message Action Modal -->
-  <div class="modal-backdrop" id="msgActionModal">
-    <div class="modal-sheet">
-      <div class="modal-head">
-        <span>Действия с сообщением</span>
-        <button type="button" class="glass-icon-btn" id="closeMsgActionBtn" style="width:32px;height:32px;border-radius:10px">✕</button>
-      </div>
-      <div class="modal-body">
-        <div class="react-palette" id="reactPalette"></div>
-        <button type="button" class="btn-glass" id="actProfileBtn">👤 Перейти в профиль</button>
-        <button type="button" class="btn-glass" id="actReplyBtn">↩️ Ответить</button>
-        <button type="button" class="btn-glass" id="actEditBtn">✏️ Редактировать</button>
-        <button type="button" class="btn-glass" id="actForwardBtn">↪️ Переслать</button>
-        <button type="button" class="btn-glass" id="actPinBtn">📌 Закрепить</button>
-        <button type="button" class="btn-glass" id="actCopyBtn">📋 Копировать текст</button>
-        <button type="button" class="btn-glass danger" id="actDeleteBtn">🗑 Удалить</button>
+  <!-- Telegram-Style Account Quick Actions Modal (Hold on mobile / LMB-hold, ⋮ or RMB on PC) -->
+  <div class="modal-backdrop tg-ctx-backdrop" id="accQuickActionModal">
+    <div class="tg-ctx-stack" id="accQuickActionStack" style="width:min(312px,calc(100vw - 28px));align-items:stretch">
+      <div id="accQuickActionHead"></div>
+      <div class="tg-ctx-menu" id="accQuickActionBody" style="width:100%"></div>
+    </div>
+  </div>
+
+  <!-- Telegram-Style Message Action Popup -->
+  <div class="modal-backdrop tg-ctx-backdrop" id="msgActionModal">
+    <button type="button" id="closeMsgActionBtn" style="display:none" aria-label="Закрыть"></button>
+    <div class="tg-ctx-stack" id="msgActionStack">
+      <div class="react-palette" id="reactPalette"></div>
+      <div class="tg-ctx-preview" id="msgActionPreview" style="display:none"></div>
+      <div class="tg-ctx-menu">
+        <button type="button" class="tg-ctx-item" id="actReplyBtn">
+          <span>Ответить</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+        </button>
+        <button type="button" class="tg-ctx-item" id="actProfileBtn">
+          <span>Перейти в профиль</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        </button>
+        <button type="button" class="tg-ctx-item" id="actEditBtn">
+          <span>Редактировать</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </button>
+        <button type="button" class="tg-ctx-item" id="actForwardBtn">
+          <span>Переслать</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg>
+        </button>
+        <button type="button" class="tg-ctx-item" id="actPinBtn">
+          <span class="act-lbl">Закрепить</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+        </button>
+        <button type="button" class="tg-ctx-item" id="actCopyBtn">
+          <span>Копировать текст</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+        <button type="button" class="tg-ctx-item danger" id="actDeleteBtn">
+          <span>Удалить</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+        </button>
       </div>
     </div>
   </div>
@@ -5404,7 +6064,7 @@
       }
 
       function getAllModalIds() {
-        return ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "lightbox"];
+        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "lightbox"];
       }
 
       function updateBackButton() {
@@ -5452,23 +6112,454 @@
         updateBackButton();
       }
 
+      function makeSvgFromMarkup(markup) {
+        const tpl = document.createElement("template");
+        tpl.innerHTML = markup.trim();
+        return tpl.content.firstElementChild;
+      }
+
+      function makeAnimatedCrownSvg(variant) {
+        const isQueen = variant === "queen";
+        const g1 = isQueen ? "#fbcfe8" : "#fef08a";
+        const g2 = isQueen ? "#f472b6" : "#fbbf24";
+        const g3 = isQueen ? "#e11d48" : "#f97316";
+        const gemMain = isQueen ? "#ffffff" : "#ff4d8d";
+        const gemSide = isQueen ? "#fde68a" : "#7dd3fc";
+        const uid = "crn_" + (isQueen ? "q" : "o");
+        return makeSvgFromMarkup(
+          '<svg class="anim-crown-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+            '<defs><linearGradient id="' + uid + '" x1="3" y1="6" x2="21" y2="19" gradientUnits="userSpaceOnUse">' +
+              '<stop offset="0%" stop-color="' + g1 + '"/>' +
+              '<stop offset="52%" stop-color="' + g2 + '"/>' +
+              '<stop offset="100%" stop-color="' + g3 + '"/>' +
+            '</linearGradient></defs>' +
+            '<path class="anim-crown-spark" d="M12 1.8L12.6 3.2L14 3.8L12.6 4.4L12 5.8L11.4 4.4L10 3.8L11.4 3.2Z" fill="#fff7ed"/>' +
+            '<path d="M3.2 9.2L7.4 13L12 6.6L16.6 13L20.8 9.2L19.1 17.8C18.95 18.5 18.34 19 17.62 19H6.38C5.66 19 5.05 18.5 4.9 17.8L3.2 9.2Z" fill="url(#' + uid + ')" stroke="#fff7ed" stroke-opacity="0.72" stroke-width="1.15" stroke-linejoin="round"/>' +
+            '<rect x="5.4" y="17.2" width="13.2" height="2" rx="1" fill="#fff1f2" fill-opacity="0.34"/>' +
+            '<circle class="anim-crown-gem g1" cx="12" cy="14.2" r="1.35" fill="' + gemMain + '"/>' +
+            '<circle class="anim-crown-gem g2" cx="8.2" cy="15.1" r="1" fill="' + gemSide + '"/>' +
+            '<circle class="anim-crown-gem g3" cx="15.8" cy="15.1" r="1" fill="' + gemSide + '"/>' +
+          '</svg>'
+        );
+      }
+
+      function makeShootingStarSvg() {
+        return makeSvgFromMarkup(
+          '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+            '<defs>' +
+              '<linearGradient id="stTrail1" x1="21" y1="3" x2="8" y2="16" gradientUnits="userSpaceOnUse">' +
+                '<stop offset="0%" stop-color="#fda4af" stop-opacity="0"/>' +
+                '<stop offset="55%" stop-color="#f472b6" stop-opacity="0.82"/>' +
+                '<stop offset="100%" stop-color="#fff1f4" stop-opacity="1"/>' +
+              '</linearGradient>' +
+              '<linearGradient id="stTrail2" x1="20" y1="8" x2="10.5" y2="17.5" gradientUnits="userSpaceOnUse">' +
+                '<stop offset="0%" stop-color="#d8b4fe" stop-opacity="0"/>' +
+                '<stop offset="100%" stop-color="#fde68a" stop-opacity="0.9"/>' +
+              '</linearGradient>' +
+            '</defs>' +
+            '<g class="shoot-star-group">' +
+              '<path class="shoot-trail t1" d="M21 3L8.8 15.2" stroke="url(#stTrail1)" stroke-width="2.2" stroke-linecap="round"/>' +
+              '<path class="shoot-trail t2" d="M19.8 8.2L10.8 17.2" stroke="url(#stTrail2)" stroke-width="1.35" stroke-linecap="round"/>' +
+              '<path class="shoot-trail t3" d="M15.8 4.2L8.4 11.6" stroke="url(#stTrail2)" stroke-width="1.2" stroke-linecap="round"/>' +
+              '<circle class="shoot-spark s1" cx="17.6" cy="4.4" r="1.05" fill="#fde68a"/>' +
+              '<circle class="shoot-spark s2" cx="14.4" cy="11.2" r="0.95" fill="#fff1f4"/>' +
+              '<circle class="shoot-spark s3" cx="18.2" cy="11.8" r="0.85" fill="#fda4af"/>' +
+              '<path class="shoot-star-core" d="M8 10.6L9.45 14.55L13.4 16L9.45 17.45L8 21.4L6.55 17.45L2.6 16L6.55 14.55Z" fill="#fff1f4" stroke="#fda4af" stroke-width="0.65" stroke-linejoin="round"/>' +
+            '</g>' +
+          '</svg>'
+        );
+      }
+
+      const UI_ANIM_ICONS = {
+        goChat: '<svg class="btn-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><path d="M10 12h4"/><path d="m12.5 9.8 2.2 2.2-2.2 2.2"/></svg>',
+        refresh: '<svg class="btn-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>',
+        details: '<svg class="btn-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 15v-4"/><path d="M12 15V9"/><path d="M16 15v-2"/></svg>',
+        moreVert: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5.5" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="12" cy="18.5" r="1.75"/></svg>',
+        reauth: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>',
+        tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>',
+        flame: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>',
+        mailLogin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.6"/><path class="ico-mail-flap" d="m3.5 6.8 8.5 5.9 8.5-5.9"/><path class="ico-mail-arrow" d="M15 15h4m0 0-1.6-1.5M19 15l-1.6 1.5"/></svg>',
+        mailShield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10V7.5A2.5 2.5 0 0 0 18.5 5h-13A2.5 2.5 0 0 0 3 7.5v9A2.5 2.5 0 0 0 5.5 19H11"/><path class="ico-mail-flap" d="m3.6 7 8.4 5.4L20.4 7"/><path class="ico-shield-pulse" d="M17.5 12.2 14 13.7v2.7c0 2.2 1.5 3.9 3.5 4.5 2-.6 3.5-2.3 3.5-4.5v-2.7l-3.5-1.5Z"/></svg>',
+        sessionsReset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="14" height="10" rx="2"/><path d="M6.5 18.5h6"/><path d="M9.5 14.5v4"/><g class="ico-sessions-ring"><path d="M16 11h5.5"/><path d="m19 8.5 2.5 2.5-2.5 2.5"/></g></svg>',
+        privacyHide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 12s3.5-6.2 9.8-6.2c2 0 3.7.6 5.2 1.5"/><path d="M21.8 12s-3.5 6.2-9.8 6.2c-2.2 0-4.1-.7-5.7-1.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path class="ico-eye-slash" d="M3 3l18 18"/></svg>',
+        contactsClear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M16 20v-1.8a3.8 3.8 0 0 0-3.8-3.8H6.8A3.8 3.8 0 0 0 3 18.2V20"/><circle cx="9.5" cy="7.8" r="3.4"/><g class="ico-contacts-x"><path d="m17 9 4 4"/><path d="m21 9-4 4"/></g></svg>',
+        chatsClean: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><g class="ico-broom-sweep"><path d="M17.5 3.5 11.2 11"/><path d="M7.6 10.6c1.5-.9 3.6-.5 5.1.8 1.4 1.3 1.9 3.1 1.1 4.5l-2.6 4.4c-2.8-.5-5.4-2.4-6.9-5.1l3.3-4.6Z"/><path d="M8.8 14.5 7 17.5"/><path d="m11.2 16-1.5 2.8"/></g></svg>',
+        lock2fa: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="11" width="15" height="9.5" rx="2.6"/><path class="ico-lock-shackle" d="M8 11V7.6a4 4 0 0 1 8 0V11"/><circle cx="12" cy="15.8" r="1.2" fill="currentColor"/></svg>',
+        saveDisk: '<svg class="btn-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>',
+        bolt: '<svg class="btn-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+        serverPin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6.5" rx="2"/><rect x="3" y="13.5" width="18" height="6.5" rx="2"/><circle class="ico-shield-pulse" cx="7" cy="7.25" r="0.9" fill="currentColor"/><circle class="ico-shield-pulse" cx="7" cy="16.75" r="0.9" fill="currentColor"/></svg>',
+        keyCheck: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="14" r="4"/><path class="ico-mail-arrow" d="M11 11.2 20 3m-2.5 2.5L20 8m-4.8-.8 2 2"/></svg>',
+        swipeReply: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>',
+        backArrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
+        trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>',
+      };
+
+      function makeActionSvg(key) {
+        return makeSvgFromMarkup(UI_ANIM_ICONS[key] || UI_ANIM_ICONS.details);
+      }
+
+      function makeAnimatedIconBox(iconKey, isActive, small) {
+        const box = document.createElement("span");
+        box.className = "anim-ico-box" + (small ? " sm" : "") + (isActive ? " is-active" : "");
+        box.appendChild(makeActionSvg(iconKey));
+        return box;
+      }
+
+      function triggerHaptic(style) {
+        try {
+          if (tg && tg.HapticFeedback && typeof tg.HapticFeedback.impactOccurred === "function") {
+            tg.HapticFeedback.impactOccurred(style || "light");
+          }
+        } catch (_) {}
+      }
+
+      function pulseIconEl(node, spinOnce) {
+        if (!node) return;
+        const cls = spinOnce ? "ico-spin-once" : "ico-pop";
+        node.classList.remove("ico-pop", "ico-spin-once", "ico-trigger");
+        void node.offsetWidth;
+        node.classList.add(cls, "ico-trigger");
+        clearTimeout(node._icoPopT);
+        node._icoPopT = setTimeout(() => {
+          node.classList.remove(cls, "ico-trigger");
+        }, spinOnce ? 600 : 420);
+      }
+
+      async function refreshAccountStatsAndSpamblock(accId) {
+        if (!accId) return;
+        const tasks = [];
+        if (!state.metricsLoading.has(accId)) tasks.push(loadAccountMetrics(accId, true));
+        if (!state.spbChecking.has(accId)) tasks.push(quickCheckAccountSpamblock(accId));
+        if (!tasks.length) {
+          showToast("Обновление уже выполняется...");
+          return;
+        }
+        showToast("Обновляю статистику и СпамБлок...");
+        await Promise.allSettled(tasks);
+      }
+
+      async function applyBadgeToAccountById(accId, lblVal, colVal) {
+        const acc = state.accounts.find((a) => a.account_id === accId);
+        if (!accId || !acc) return false;
+        const trimmed = String(lblVal || "").trim().replace(/^#+/, "").slice(0, 8);
+        const normCol = trimmed ? (normalizeTagColor(colVal) || "#38bdf8") : "";
+        const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/meta", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "set_badge",
+            label: trimmed,
+            color: normCol,
+          }),
+        });
+        const savedLbl = trimmed ? (res.tag_label || trimmed) : "";
+        const savedCol = trimmed ? (res.tag_color || normCol) : "";
+        acc.tag_label = savedLbl;
+        acc.tag_color = savedCol;
+        acc.tag_deleted = !savedLbl;
+        if (Array.isArray(res.tags)) acc.tags = res.tags;
+        saveLocalBadge(accId, acc.phone, savedLbl, savedCol, !savedLbl);
+        renderHeaderAndCapsules();
+        if (state.mainTab === "home") renderHomeTab();
+        if (el("accModal").classList.contains("visible")) renderAccountModal();
+        showToast(savedLbl ? ("Метка установлена: " + savedLbl) : "Метка удалена");
+        return true;
+      }
+
+      function renderAccountQuickMenu(acc, mode) {
+        const headHost = el("accQuickActionHead");
+        const bodyHost = el("accQuickActionBody");
+        if (!headHost || !bodyHost || !acc) return;
+        const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
+        const accVip = getVipTierFromObj(acc);
+
+        headHost.textContent = "";
+        const headCard = document.createElement("div");
+        headCard.className = "acc-ctx-head-card";
+        headCard.style.cursor = "pointer";
+        headCard.title = "Переключиться на этот аккаунт";
+        const av = document.createElement("div");
+        av.className = "avatar md";
+        renderAvatar(av, acc.account_id, full, false, acc.session_active, acc.account_id);
+        applyVipAvatarRing(av, accVip);
+        const meta = document.createElement("div");
+        meta.style.minWidth = "0";
+        meta.style.flex = "1";
+        const tRow = document.createElement("div");
+        tRow.style.display = "flex";
+        tRow.style.alignItems = "center";
+        tRow.style.gap = "6px";
+        tRow.style.flexWrap = "wrap";
+        const nm = document.createElement("div");
+        nm.className = "lg-card-title";
+        appendVipInlineName(nm, full, accVip);
+        tRow.appendChild(nm);
+        const tChip = buildTagChip(acc.tag_label, acc.tag_color);
+        if (tChip) tRow.appendChild(tChip);
+        const sub = document.createElement("div");
+        sub.className = "lg-card-sub";
+        sub.textContent = [formatPhoneWithFlag(acc), acc.username ? "@" + acc.username : ""].filter(Boolean).join(" · ") || ("ID " + acc.account_id);
+        meta.appendChild(tRow);
+        meta.appendChild(sub);
+        headCard.appendChild(av);
+        headCard.appendChild(meta);
+        headCard.addEventListener("click", () => {
+          closeAllModals();
+          selectAccount(acc.account_id);
+        });
+        headHost.appendChild(headCard);
+
+        bodyHost.textContent = "";
+        const mkItem = (label, iconKey, onClick, isDanger) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "tg-ctx-item" + (isDanger ? " danger" : "");
+          const sp = document.createElement("span");
+          sp.textContent = label;
+          b.appendChild(sp);
+          b.appendChild(makeActionSvg(iconKey));
+          b.addEventListener("click", onClick);
+          return b;
+        };
+
+        if (mode === "tags") {
+          const backBtn = document.createElement("button");
+          backBtn.type = "button";
+          backBtn.className = "tg-ctx-item";
+          backBtn.style.fontWeight = "700";
+          backBtn.style.color = "var(--accent)";
+          const bLeft = document.createElement("span");
+          bLeft.style.display = "inline-flex";
+          bLeft.style.alignItems = "center";
+          bLeft.style.gap = "6px";
+          bLeft.appendChild(makeActionSvg("backArrow"));
+          bLeft.appendChild(document.createTextNode("Шаблоны меток"));
+          backBtn.appendChild(bLeft);
+          backBtn.addEventListener("click", () => renderAccountQuickMenu(acc, "actions"));
+          bodyHost.appendChild(backBtn);
+
+          const pList = Array.isArray(state.tagPresets) ? state.tagPresets : [];
+          const scrollWrap = document.createElement("div");
+          scrollWrap.className = "acc-ctx-presets-list";
+          if (!pList.length) {
+            const emp = document.createElement("div");
+            emp.className = "status-note";
+            emp.style.padding = "14px";
+            emp.style.fontSize = "12.5px";
+            emp.textContent = "Нет готовых шаблонов. Создайте их в разделе «Управление → Метка и цвет».";
+            scrollWrap.appendChild(emp);
+          } else {
+            for (const preset of pList) {
+              const pBtn = document.createElement("button");
+              pBtn.type = "button";
+              pBtn.className = "acc-ctx-preset-btn";
+              const chip = buildTagChip(preset.label, preset.color);
+              if (chip) pBtn.appendChild(chip);
+              else {
+                const fb = document.createElement("span");
+                fb.textContent = preset.label || "Метка";
+                pBtn.appendChild(fb);
+              }
+              const isCur = acc.tag_label === preset.label && acc.tag_color === preset.color;
+              const mark = document.createElement("span");
+              mark.style.fontSize = "12px";
+              mark.style.color = isCur ? "var(--accent)" : "var(--text-sec)";
+              mark.textContent = isCur ? "✓ Текущая" : "Применить";
+              pBtn.appendChild(mark);
+              pBtn.addEventListener("click", async () => {
+                pBtn.disabled = true;
+                mark.textContent = "···";
+                try {
+                  await applyBadgeToAccountById(acc.account_id, preset.label, preset.color);
+                  el("accQuickActionModal").classList.remove("visible");
+                  updateBackButton();
+                } catch (err) {
+                  showToast((err && err.message) || "Не удалось применить метку");
+                  pBtn.disabled = false;
+                  mark.textContent = "Применить";
+                }
+              });
+              scrollWrap.appendChild(pBtn);
+            }
+          }
+          bodyHost.appendChild(scrollWrap);
+
+          if (acc.tag_label || acc.tag_color) {
+            bodyHost.appendChild(mkItem("Убрать метку и цвет", "trash", async () => {
+              try {
+                await applyBadgeToAccountById(acc.account_id, "", "");
+                el("accQuickActionModal").classList.remove("visible");
+                updateBackButton();
+              } catch (err) {
+                showToast((err && err.message) || "Не удалось удалить метку");
+              }
+            }, true));
+          }
+          bodyHost.appendChild(mkItem("Редактор меток (Управление)", "tag", () => {
+            if (state.activeAccountId !== acc.account_id) selectAccount(acc.account_id);
+            openAccountAction("tag");
+          }));
+          return;
+        }
+
+        bodyHost.appendChild(mkItem("Переавторизация", "reauth", () => {
+          openReauthModal(acc.account_id);
+        }));
+        bodyHost.appendChild(mkItem("Установить Метку и цвет", "tag", () => {
+          renderAccountQuickMenu(acc, "tags");
+        }));
+        bodyHost.appendChild(mkItem("Обновить детали (Спамблок и т.д)", "refresh", () => {
+          el("accQuickActionModal").classList.remove("visible");
+          updateBackButton();
+          refreshAccountStatsAndSpamblock(acc.account_id);
+        }));
+        bodyHost.appendChild(mkItem("Прогрев", "flame", () => {
+          if (state.activeAccountId !== acc.account_id) selectAccount(acc.account_id);
+          openAccountAction("warmup");
+        }));
+      }
+
+      function openAccountQuickActionModal(acc) {
+        if (!acc) return;
+        const modal = el("accQuickActionModal");
+        if (!modal) return;
+        renderAccountQuickMenu(acc, "actions");
+        modal.classList.add("visible");
+        triggerHaptic("medium");
+        updateBackButton();
+      }
+
+      function attachAccountLongPress(targetEl, acc, onShortClick) {
+        let holdTimer = null;
+        let startX = 0;
+        let startY = 0;
+        let longPressFired = false;
+        const clearHold = () => {
+          if (holdTimer) {
+            clearTimeout(holdTimer);
+            holdTimer = null;
+          }
+          targetEl.classList.remove("is-pressing");
+        };
+        targetEl.addEventListener("pointerdown", (ev) => {
+          if (ev.pointerType === "mouse" && ev.button !== 0) return;
+          if (ev.target && ev.target.closest(".acc-row-more-btn")) return;
+          longPressFired = false;
+          startX = ev.clientX;
+          startY = ev.clientY;
+          targetEl.classList.add("is-pressing");
+          clearTimeout(holdTimer);
+          holdTimer = setTimeout(() => {
+            holdTimer = null;
+            longPressFired = true;
+            targetEl.classList.remove("is-pressing");
+            openAccountQuickActionModal(acc);
+          }, ev.pointerType === "mouse" ? 340 : 390);
+        });
+        targetEl.addEventListener("pointermove", (ev) => {
+          if (!holdTimer) return;
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 10) clearHold();
+        });
+        targetEl.addEventListener("pointerup", clearHold);
+        targetEl.addEventListener("pointercancel", clearHold);
+        targetEl.addEventListener("pointerleave", clearHold);
+        targetEl.addEventListener("contextmenu", (ev) => {
+          ev.preventDefault();
+          clearHold();
+          longPressFired = true;
+          openAccountQuickActionModal(acc);
+        });
+        targetEl.addEventListener("click", (ev) => {
+          if (ev.target && ev.target.closest(".acc-row-more-btn")) return;
+          if (longPressFired) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            longPressFired = false;
+            return;
+          }
+          if (onShortClick) onShortClick(ev);
+        });
+      }
+
+      function populateHomeCardButtons(chatBtn, refBtn, detBtn, acc) {
+        if (chatBtn) {
+          chatBtn.textContent = "";
+          chatBtn.appendChild(makeActionSvg("goChat"));
+          const lbl = document.createElement("span");
+          lbl.textContent = "Перейти в аккаунт";
+          chatBtn.appendChild(lbl);
+          if (acc.unread_total > 0) {
+            const cnt = document.createElement("span");
+            cnt.className = "acc-card-unread-cnt";
+            cnt.textContent = acc.unread_total > 99 ? "99+" : String(acc.unread_total);
+            chatBtn.appendChild(cnt);
+          }
+        }
+        if (refBtn) {
+          const isBusy = state.metricsLoading.has(acc.account_id) || state.spbChecking.has(acc.account_id);
+          refBtn.classList.toggle("is-busy", isBusy);
+          refBtn.disabled = isBusy;
+          refBtn.textContent = "";
+          refBtn.appendChild(makeActionSvg("refresh"));
+          const rLbl = document.createElement("span");
+          rLbl.textContent = isBusy ? "Обновляю..." : "Обновить";
+          refBtn.appendChild(rLbl);
+        }
+        if (detBtn) {
+          detBtn.textContent = "";
+          detBtn.appendChild(makeActionSvg("details"));
+          const dLbl = document.createElement("span");
+          dLbl.textContent = "Детали";
+          detBtn.appendChild(dLbl);
+        }
+      }
+
       function renderHeaderAndCapsules() {
         const userVip = state.isOwner
           ? "owner"
           : (state.user && state.user.vip_tier) || (state.license && state.license.active ? "licensed" : "");
         const bs = el("brandSquircle");
         bs.textContent = "";
-        bs.appendChild(state.isOwner ? ICONS.shield() : ICONS.sparkles());
-        applyVipBorderClass(bs, userVip);
+        bs.classList.toggle("is-owner-badge", state.isOwner || userVip === "queen");
+        bs.classList.toggle("is-lic-badge", !state.isOwner && userVip !== "queen");
+        applyVipBorderClass(bs, state.isOwner ? "" : (userVip === "queen" ? "queen" : ""));
+        if (state.isOwner) {
+          bs.appendChild(makeAnimatedCrownSvg("owner"));
+        } else if (userVip === "queen") {
+          bs.appendChild(makeAnimatedCrownSvg("queen"));
+        } else {
+          bs.appendChild(makeShootingStarSvg());
+        }
 
         const licLimit = state.license && state.license.limit !== null && state.license.limit !== undefined
           ? "/" + state.license.limit
           : "";
         const roleTitleEl = el("roleTitleText");
         roleTitleEl.textContent = "";
-        const roleLabel = state.isOwner ? "Владелец" : (userVip === "queen" ? "Королева" : "Лицензия");
-        appendVipInlineName(roleTitleEl, roleLabel, userVip);
-        el("roleAccCounter").textContent = "Аккаунтов: " + state.accounts.length + licLimit;
+        if (state.isOwner) {
+          const neon = document.createElement("span");
+          neon.className = "owner-neon-label";
+          neon.textContent = "Владелец";
+          roleTitleEl.appendChild(neon);
+        } else if (userVip === "queen") {
+          appendVipInlineName(roleTitleEl, "Королева", "queen", { noCrown: true });
+        } else {
+          const licSp = document.createElement("span");
+          licSp.className = "lic-glow-label";
+          licSp.textContent = "Лицензия";
+          roleTitleEl.appendChild(licSp);
+        }
+        const cntEl = el("roleAccCounter");
+        cntEl.textContent = "";
+        const cntStr = state.accounts.length + licLimit;
+        const spLong = document.createElement("span");
+        spLong.className = "cnt-long";
+        spLong.textContent = "Аккаунтов: " + cntStr;
+        const spShort = document.createElement("span");
+        spShort.className = "cnt-short";
+        spShort.textContent = cntStr + " акк.";
+        cntEl.appendChild(spLong);
+        cntEl.appendChild(spShort);
 
         const acc = state.accounts.find((a) => a.account_id === state.activeAccountId);
         const accCapBtn = el("accSwitchBtn");
@@ -6055,12 +7146,8 @@
         const giftsCnt = acc.gifts_count !== null && acc.gifts_count !== undefined ? Number(acc.gifts_count) : null;
         const nftGiftsCnt = Number(acc.nft_gifts_count || 0);
         const tGifts = document.createElement("div");
-        tGifts.className = "metric-tile is-clickable" + (nftGiftsCnt > 0 ? " is-accent" : "");
+        tGifts.className = "metric-tile" + (nftGiftsCnt > 0 ? " is-accent" : "");
         tGifts.title = "Подарки профиля (обычные и коллекционные NFT)";
-        tGifts.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          openAccountDetailsModal(acc.account_id);
-        });
         const k5 = document.createElement("div"); k5.className = "metric-k"; k5.textContent = "🎁 Подарки";
         tGifts.appendChild(k5);
         if (isLoading) {
@@ -6237,11 +7324,11 @@
 
         panel.appendChild(makeToggleRow("Привязка почты для входа", !!draft.bind_login_email, async (v) => {
           draft.bind_login_email = v;
-        }, "После входа или переавторизации откроет ввод email и кода"));
+        }, "После входа или переавторизации откроет ввод email и кода", "mailLogin"));
 
         panel.appendChild(makeToggleRow("Привязка почты восстановления (2FA)", !!draft.bind_recovery_email, async (v) => {
           draft.bind_recovery_email = v;
-        }, "Привяжет ту же введённую почту к облачному паролю 2FA"));
+        }, "Привяжет ту же введённую почту к облачному паролю 2FA", "mailShield"));
 
         const secSysTitle = document.createElement("div");
         secSysTitle.className = "lg-section-title";
@@ -6251,20 +7338,29 @@
 
         panel.appendChild(makeToggleRow("Сбросить остальные сессии", !!draft.reset_sessions, async (v) => {
           draft.reset_sessions = v;
-        }, "Завершает чужие устройства после добавления"));
+        }, "Завершает чужие устройства после добавления", "sessionsReset"));
 
         panel.appendChild(makeToggleRow("Скрыть приватность (Никто)", !!draft.hide_privacy, async (v) => {
           draft.hide_privacy = v;
-        }, "Скрывает телефон, онлайн, фото, звонки и приглашения"));
+        }, "Скрывает телефон, онлайн, фото, звонки и приглашения", "privacyHide"));
 
         panel.appendChild(makeToggleRow("Очистить контакты", !!draft.clear_contacts, async (v) => {
           draft.clear_contacts = v;
-        }, "Удаляет все контакты аккаунта"));
+        }, "Удаляет все контакты аккаунта", "contactsClear"));
 
         const clrCard = document.createElement("div");
         clrCard.className = "rule-card";
         const clrHead = document.createElement("div"); clrHead.className = "rule-head";
-        const clrTitle = document.createElement("div"); clrTitle.className = "rule-title"; clrTitle.textContent = "🧹 Очистка чатов при входе";
+        const clrIco = makeAnimatedIconBox("chatsClean", draft.clear_chats_mode !== "none", true);
+        const clrTitle = document.createElement("div");
+        clrTitle.className = "rule-title";
+        clrTitle.style.display = "flex";
+        clrTitle.style.alignItems = "center";
+        clrTitle.style.gap = "9px";
+        clrTitle.appendChild(clrIco);
+        const clrTitleTxt = document.createElement("span");
+        clrTitleTxt.textContent = "Очистка чатов при входе";
+        clrTitle.appendChild(clrTitleTxt);
         clrHead.appendChild(clrTitle);
         const clrPills = document.createElement("div"); clrPills.className = "rule-pills";
         const clrModes = [
@@ -6283,6 +7379,9 @@
           b.addEventListener("click", () => {
             draft.clear_chats_mode = mVal;
             clrBtns.forEach((x, idx) => x.classList.toggle("active", clrModes[idx][0] === mVal));
+            clrIco.classList.toggle("is-active", mVal !== "none");
+            pulseIconEl(clrIco);
+            triggerHaptic("light");
           });
           clrBtns.push(b);
           clrPills.appendChild(b);
@@ -6291,22 +7390,41 @@
         clrCard.appendChild(clrPills);
         panel.appendChild(clrCard);
 
+        const pLblWrap = document.createElement("div");
+        pLblWrap.className = "field-lbl-with-ico";
+        const pIco = makeAnimatedIconBox("lock2fa", !!(draft.set_2fa_password && draft.set_2fa_password.trim()), true);
         const pLbl = document.createElement("label");
         pLbl.className = "field-lbl";
         pLbl.textContent = "Авто-пароль 2FA при входе (оставьте пустым, чтобы не менять)";
+        pLblWrap.appendChild(pIco);
+        pLblWrap.appendChild(pLbl);
         const pInp = document.createElement("input");
         pInp.type = "text";
         pInp.className = "field-inp";
         pInp.placeholder = "Например: MySecret2FA";
         pInp.value = draft.set_2fa_password || "";
-        pInp.addEventListener("input", () => { draft.set_2fa_password = pInp.value.trim(); });
-        panel.appendChild(pLbl);
+        pInp.addEventListener("input", () => {
+          const wasActive = pIco.classList.contains("is-active");
+          draft.set_2fa_password = pInp.value.trim();
+          const nowActive = !!draft.set_2fa_password;
+          pIco.classList.toggle("is-active", nowActive);
+          if (wasActive !== nowActive) pulseIconEl(pIco);
+        });
+        panel.appendChild(pLblWrap);
         panel.appendChild(pInp);
+
+        const setBtnWithIcon = (btnEl, icoKey, text) => {
+          btnEl.textContent = "";
+          if (icoKey) btnEl.appendChild(makeActionSvg(icoKey));
+          const sp = document.createElement("span");
+          sp.textContent = text;
+          btnEl.appendChild(sp);
+        };
 
         const saveBtn = document.createElement("button");
         saveBtn.type = "button";
         saveBtn.className = "btn-glass primary";
-        saveBtn.textContent = "💾 Сохранить автонастройку";
+        setBtnWithIcon(saveBtn, "saveDisk", "Сохранить автонастройку");
         saveBtn.addEventListener("click", async () => {
           saveBtn.disabled = true;
           try {
@@ -6337,10 +7455,12 @@
           const applyNowBtn = document.createElement("button");
           applyNowBtn.type = "button";
           applyNowBtn.className = "btn-glass";
-          applyNowBtn.textContent = "⚡ Применить сейчас к текущему аккаунту";
+          setBtnWithIcon(applyNowBtn, "bolt", "Применить сейчас к текущему аккаунту");
           applyNowBtn.addEventListener("click", async () => {
             applyNowBtn.disabled = true;
-            applyNowBtn.textContent = "Выполняю автонастройку...";
+            setBtnWithIcon(applyNowBtn, "refresh", "Выполняю автонастройку...");
+            const spinSvg = applyNowBtn.querySelector("svg");
+            if (spinSvg) spinSvg.classList.add("ico-spin-once");
             try {
               await apiFetch("/api/settings", {
                 method: "POST",
@@ -6370,7 +7490,7 @@
               showToast(err.message);
             } finally {
               applyNowBtn.disabled = false;
-              applyNowBtn.textContent = "⚡ Применить сейчас к текущему аккаунту";
+              setBtnWithIcon(applyNowBtn, "bolt", "Применить сейчас к текущему аккаунту");
             }
           });
           panel.appendChild(applyNowBtn);
@@ -6428,21 +7548,15 @@
         postAddTitle.className = "post-auth-box-title";
         postAddTitle.textContent = "Действия после авторизации (одна почта пошагово):";
         postAddBox.appendChild(postAddTitle);
-        const mkAddPostOpt = (lblTxt, key) => {
-          const lbl = document.createElement("label");
-          lbl.className = "post-auth-opt";
-          const cb = document.createElement("input");
-          cb.type = "checkbox";
-          cb.checked = !!state.addPostEmail[key];
-          cb.addEventListener("change", () => { state.addPostEmail[key] = cb.checked; });
-          const sp = document.createElement("span");
-          sp.textContent = lblTxt;
-          lbl.appendChild(cb);
-          lbl.appendChild(sp);
-          postAddBox.appendChild(lbl);
+        const mkAddPostOpt = (lblTxt, key, iconKey) => {
+          const optRow = makeToggleRow(lblTxt, !!state.addPostEmail[key], (val) => {
+            state.addPostEmail[key] = !!val;
+          }, "", iconKey);
+          optRow.classList.add("post-auth-opt");
+          postAddBox.appendChild(optRow);
         };
-        mkAddPostOpt("Привязка почты для входа", "login");
-        mkAddPostOpt("Привязка почты для восстановления пароля", "recovery");
+        mkAddPostOpt("Привязка почты для входа", "login", "mailLogin");
+        mkAddPostOpt("Привязка почты для восстановления пароля", "recovery", "mailShield");
         panel.appendChild(postAddBox);
 
         if (state.addMethod === "phone") {
@@ -6992,12 +8106,12 @@
             activePill.type = "button";
             activePill.className = "acc-active-pill" + (isSelected ? " is-on" : "");
             activePill.textContent = isSelected ? "✓ Активен" : "Выбрать";
-            activePill.title = isSelected ? "Открыть детали профиля" : "Сделать активным аккаунтом";
+            activePill.title = isSelected ? "Перейти в чаты аккаунта" : "Сделать активным аккаунтом";
             activePill.addEventListener("click", (ev) => {
               ev.stopPropagation();
               if (performance.now() < suppressClickUntil) return;
               if (state.activeAccountId !== acc.account_id) selectAccount(acc.account_id);
-              else openAccountDetailsModal(acc.account_id);
+              switchMainTab("chats");
             });
             badges.appendChild(activePill);
             trow.appendChild(badges);
@@ -7017,14 +8131,13 @@
             metricsHost.appendChild(buildAccountMetricTiles(acc));
             slide.appendChild(metricsHost);
 
-            // Кнопки действий в карточке
+            // Ровно 3 кнопки действий в карточке: Перейти в аккаунт, Обновить, Детали
             const cardActs = document.createElement("div");
             cardActs.className = "acc-card-actions";
 
             const chatBtn = document.createElement("button");
             chatBtn.type = "button";
             chatBtn.className = "acc-card-act-btn primary";
-            chatBtn.textContent = acc.unread_total > 0 ? ("💬 Чаты (" + acc.unread_total + ")") : "💬 Чаты";
             chatBtn.addEventListener("click", (ev) => {
               ev.stopPropagation();
               if (performance.now() < suppressClickUntil) return;
@@ -7032,46 +8145,34 @@
               switchMainTab("chats");
             });
 
+            const refBtn = document.createElement("button");
+            refBtn.type = "button";
+            refBtn.className = "acc-card-act-btn";
+            refBtn.title = "Обновить статистику аккаунта и СпамБлок";
+            refBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              if (performance.now() < suppressClickUntil) return;
+              pulseIconEl(refBtn.querySelector("svg"), true);
+              refreshAccountStatsAndSpamblock(acc.account_id);
+            });
+
             const detBtn = document.createElement("button");
             detBtn.type = "button";
             detBtn.className = "acc-card-act-btn";
-            detBtn.textContent = "📊 Детали";
+            detBtn.title = "Подробная информация об аккаунте";
             detBtn.addEventListener("click", (ev) => {
               ev.stopPropagation();
               if (performance.now() < suppressClickUntil) return;
               openAccountDetailsModal(acc.account_id);
             });
 
-            const ctrlBtn = document.createElement("button");
-            ctrlBtn.type = "button";
-            ctrlBtn.className = "acc-card-act-btn";
-            ctrlBtn.textContent = "⚙️ Меню";
-            ctrlBtn.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              if (performance.now() < suppressClickUntil) return;
-              if (state.activeAccountId !== acc.account_id) selectAccount(acc.account_id);
-              state.accountSub = "hub";
-              switchMainTab("account");
-            });
-
-            const refBtn = document.createElement("button");
-            refBtn.type = "button";
-            refBtn.className = "acc-card-act-btn";
-            refBtn.textContent = state.metricsLoading.has(acc.account_id) ? "⏳" : "↻ Статы";
-            refBtn.title = "Обновить Stars, Premium, TON и Fragment";
-            refBtn.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              if (performance.now() < suppressClickUntil) return;
-              loadAccountMetrics(acc.account_id, true);
-            });
-
+            populateHomeCardButtons(chatBtn, refBtn, detBtn, acc);
             cardActs.appendChild(chatBtn);
-            cardActs.appendChild(detBtn);
-            cardActs.appendChild(ctrlBtn);
             cardActs.appendChild(refBtn);
+            cardActs.appendChild(detBtn);
             slide.appendChild(cardActs);
 
-            cardRefs.set(acc.account_id, { slide, activePill, sub, metricsHost, chatBtn, refBtn });
+            cardRefs.set(acc.account_id, { slide, activePill, sub, metricsHost, chatBtn, refBtn, detBtn });
             track.appendChild(slide);
             slides.push(slide);
           });
@@ -7142,7 +8243,7 @@
             snapRestoreTimer = setTimeout(finishProgrammaticScroll, 460);
           };
 
-          // Навигация тапом по боковым карточкам и открытие деталей по центральной
+          // Навигация тапом по боковым карточкам и переход в чаты по центральной
           slides.forEach((slide, idx) => {
             const acc = state.accounts[idx];
             slide.addEventListener("click", () => {
@@ -7154,7 +8255,7 @@
               if (state.activeAccountId !== acc.account_id) {
                 selectAccount(acc.account_id);
               }
-              openAccountDetailsModal(acc.account_id);
+              switchMainTab("chats");
             });
           });
 
@@ -7292,8 +8393,7 @@
                 ref.activePill.className = "acc-active-pill" + (isSelected ? " is-on" : "");
                 ref.activePill.textContent = isSelected ? "✓ Активен" : "Выбрать";
                 ref.sub.textContent = buildHomeSubLineText(acc);
-                ref.chatBtn.textContent = acc.unread_total > 0 ? ("💬 Чаты (" + acc.unread_total + ")") : "💬 Чаты";
-                ref.refBtn.textContent = state.metricsLoading.has(acc.account_id) ? "⏳" : "↻ Статы";
+                populateHomeCardButtons(ref.chatBtn, ref.refBtn, null, acc);
                 const accVip = getVipTierFromObj(acc);
                 if (acc.tag_color) applyCardTagStyle(ref.slide, acc.tag_color, isSelected);
                 else {
@@ -7473,11 +8573,25 @@
             chips.appendChild(cFrag);
             card.appendChild(chips);
 
-            card.addEventListener("click", () => {
+            const listMoreBtn = document.createElement("button");
+            listMoreBtn.type = "button";
+            listMoreBtn.className = "acc-row-more-btn";
+            listMoreBtn.style.width = "32px";
+            listMoreBtn.style.height = "32px";
+            listMoreBtn.style.borderRadius = "11px";
+            listMoreBtn.title = "Действия с аккаунтом";
+            listMoreBtn.appendChild(makeActionSvg("moreVert"));
+            listMoreBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              openAccountQuickActionModal(acc);
+            });
+            top.appendChild(listMoreBtn);
+
+            attachAccountLongPress(card, acc, () => {
               const targetIdx = state.accounts.findIndex((x) => x.account_id === acc.account_id);
               if (targetIdx >= 0) state.carouselIndex = targetIdx;
               selectAccount(acc.account_id);
-              openAccountDetailsModal(acc.account_id);
+              switchMainTab("chats");
             });
             itemsBox.appendChild(card);
           }
@@ -7946,11 +9060,26 @@
           body.appendChild(sub);
           btn.appendChild(av);
           btn.appendChild(body);
-          btn.addEventListener("click", () => {
+          const rowWrap = document.createElement("div");
+          rowWrap.className = "acc-modal-row-wrap";
+          attachAccountLongPress(btn, acc, () => {
             closeAllModals();
             selectAccount(acc.account_id);
           });
-          list.appendChild(btn);
+          const moreBtn = document.createElement("button");
+          moreBtn.type = "button";
+          moreBtn.className = "acc-row-more-btn";
+          moreBtn.title = "Действия с аккаунтом";
+          moreBtn.setAttribute("aria-label", "Действия с аккаунтом");
+          moreBtn.appendChild(makeActionSvg("moreVert"));
+          moreBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            triggerHaptic("light");
+            openAccountQuickActionModal(acc);
+          });
+          rowWrap.appendChild(btn);
+          rowWrap.appendChild(moreBtn);
+          list.appendChild(rowWrap);
         }
       }
 
@@ -8601,60 +9730,256 @@
             row.appendChild(avCol);
           }
 
+          const swipeInd = document.createElement("div");
+          swipeInd.className = "swipe-reply-ind";
+          swipeInd.setAttribute("aria-hidden", "true");
+          swipeInd.appendChild(makeActionSvg("swipeReply"));
+          row.appendChild(swipeInd);
+
           const bubble = document.createElement("div");
           bubble.className = "bubble";
           applyVipBorderClass(bubble, senderVip);
+          const interactiveSel = "a, img:not(.tg-emoji), audio, video, .reply-quote, .react-chip, .msg-mention, .sender-name.clickable, .fwd-label.clickable, button";
+          const SWIPE_THRESHOLD = 46;
+          const SWIPE_MAX = 74;
           let lastTapTs = 0;
-          let singleTapTimer = null;
-          let lastReplyTriggerTs = 0;
-          const triggerQuickReplyFromBubble = () => {
-            const tNow = Date.now();
-            if (tNow - lastReplyTriggerTs < 280) return;
-            lastReplyTriggerTs = tNow;
-            if (singleTapTimer) {
-              clearTimeout(singleTapTimer);
-              singleTapTimer = null;
-            }
-            closeAllModals();
-            bubble.classList.remove("reply-tap-flash");
-            void bubble.offsetWidth;
-            bubble.classList.add("reply-tap-flash");
-            setTimeout(() => bubble.classList.remove("reply-tap-flash"), 300);
-            try {
-              if (tg && tg.HapticFeedback && typeof tg.HapticFeedback.impactOccurred === "function") {
-                tg.HapticFeedback.impactOccurred("light");
-              }
-            } catch (_) {}
-            setReply(m);
+          let lastReactBurstTs = 0;
+          let suppressClickUntil = 0;
+          let pressStartTimer = null;
+          let longPressTimer = null;
+
+          const clearPressTimers = () => {
+            if (pressStartTimer) { clearTimeout(pressStartTimer); pressStartTimer = null; }
+            if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
+            bubble.classList.remove("is-pressing");
           };
-          bubble.addEventListener("click", (ev) => {
-            if (ev.target.closest("a, img:not(.tg-emoji), audio, video, .reply-quote, .react-chip, .msg-mention, .sender-name.clickable, .fwd-label.clickable")) return;
+
+          const updateSwipeVisual = (rawDx) => {
+            const clamped = Math.max(-SWIPE_MAX, Math.min(0, rawDx * 0.68));
+            bubble.style.transform = clamped ? ("translate3d(" + clamped.toFixed(1) + "px,0,0)") : "";
+            const prog = Math.min(1, Math.abs(clamped) / SWIPE_THRESHOLD);
+            swipeInd.style.opacity = prog > 0.06 ? String(Math.min(1, prog * 1.15)) : "0";
+            const sc = 0.6 + prog * 0.44;
+            const shiftX = (1 - prog) * 14;
+            swipeInd.style.transform = "translateY(-50%) translate3d(" + shiftX.toFixed(1) + "px,0,0) scale(" + sc.toFixed(3) + ")";
+            return prog >= 1;
+          };
+
+          const resetSwipeVisual = () => {
+            bubble.classList.remove("is-swiping");
+            bubble.style.transition = "transform .24s cubic-bezier(.22, 1, .36, 1)";
+            bubble.style.transform = "";
+            swipeInd.classList.remove("ready");
+            swipeInd.style.opacity = "0";
+            swipeInd.style.transform = "translateY(-50%) translate3d(14px,0,0) scale(0.6)";
+            setTimeout(() => {
+              if (!bubble.classList.contains("is-swiping")) bubble.style.transition = "";
+            }, 250);
+          };
+
+          const triggerQuickHeartReaction = () => {
             const now = Date.now();
-            if (ev.detail >= 2 || (now - lastTapTs) < 260) {
+            if (now - lastReactBurstTs < 260) return;
+            lastReactBurstTs = now;
+            clearPressTimers();
+            triggerHaptic("light");
+            const burst = document.createElement("span");
+            burst.className = "tg-dbl-heart-burst";
+            burst.appendChild(makeTgEmojiNode("❤️"));
+            bubble.appendChild(burst);
+            setTimeout(() => { if (burst.parentNode) burst.parentNode.removeChild(burst); }, 720);
+            toggleReaction(m, "❤️");
+          };
+
+          // Touch: press-and-hold -> Telegram action popup, swipe left -> reply
+          let tActive = false;
+          let tStartX = 0;
+          let tStartY = 0;
+          let tAxis = null;
+          let tSwiping = false;
+          let tReady = false;
+          let tLongFired = false;
+
+          bubble.addEventListener("touchstart", (ev) => {
+            if (ev.touches.length !== 1) { clearPressTimers(); tActive = false; return; }
+            if (ev.target.closest(interactiveSel)) return;
+            const t = ev.touches[0];
+            tActive = true;
+            tStartX = t.clientX;
+            tStartY = t.clientY;
+            tAxis = null;
+            tSwiping = false;
+            tReady = false;
+            tLongFired = false;
+            clearPressTimers();
+            pressStartTimer = setTimeout(() => {
+              if (tActive && !tSwiping) bubble.classList.add("is-pressing");
+            }, 95);
+            longPressTimer = setTimeout(() => {
+              if (!tActive || tSwiping) return;
+              tLongFired = true;
+              tActive = false;
+              bubble.classList.remove("is-pressing");
+              suppressClickUntil = Date.now() + 520;
+              triggerHaptic("heavy");
+              openMsgActionModal(m);
+            }, 390);
+          }, { passive: true });
+
+          bubble.addEventListener("touchmove", (ev) => {
+            if (!tActive || ev.touches.length !== 1) return;
+            const t = ev.touches[0];
+            const rawDx = t.clientX - tStartX;
+            const rawDy = t.clientY - tStartY;
+            if (Math.abs(rawDx) > 9 || Math.abs(rawDy) > 9) {
+              clearPressTimers();
+            }
+            if (!tAxis && (Math.abs(rawDx) > 10 || Math.abs(rawDy) > 10)) {
+              if (Math.abs(rawDy) > Math.abs(rawDx) * 0.9 || rawDx >= 0) {
+                tAxis = "y";
+              } else {
+                tAxis = "x";
+                tSwiping = true;
+                bubble.style.transition = "none";
+                bubble.classList.add("is-swiping");
+              }
+            }
+            if (tAxis === "x") {
+              if (ev.cancelable) ev.preventDefault();
+              const isReady = updateSwipeVisual(rawDx);
+              if (isReady && !tReady) {
+                tReady = true;
+                swipeInd.classList.add("ready");
+                triggerHaptic("medium");
+              } else if (!isReady && tReady) {
+                tReady = false;
+                swipeInd.classList.remove("ready");
+              }
+            }
+          }, { passive: false });
+
+          const finishTouch = (canceled) => {
+            clearPressTimers();
+            if (!tActive && !tSwiping) return;
+            const shouldReply = !canceled && tSwiping && tReady && !tLongFired;
+            if (tSwiping) {
+              suppressClickUntil = Date.now() + 360;
+              resetSwipeVisual();
+            }
+            tActive = false;
+            tSwiping = false;
+            tReady = false;
+            tAxis = null;
+            if (shouldReply) {
+              setReply(m);
+            }
+          };
+          bubble.addEventListener("touchend", () => finishTouch(false), { passive: true });
+          bubble.addEventListener("touchcancel", () => finishTouch(true), { passive: true });
+
+          // Desktop mouse: hold LMB -> Telegram action popup, drag left -> reply
+          bubble.addEventListener("mousedown", (ev) => {
+            if (ev.button !== 0) return;
+            if (ev.target.closest(interactiveSel)) return;
+            const mStartX = ev.clientX;
+            const mStartY = ev.clientY;
+            let mAxis = null;
+            let mSwiping = false;
+            let mReady = false;
+            let mLongFired = false;
+            clearPressTimers();
+            pressStartTimer = setTimeout(() => {
+              if (!mSwiping) bubble.classList.add("is-pressing");
+            }, 120);
+            longPressTimer = setTimeout(() => {
+              if (mSwiping) return;
+              mLongFired = true;
+              bubble.classList.remove("is-pressing");
+              suppressClickUntil = Date.now() + 500;
+              try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (_) {}
+              openMsgActionModal(m);
+              cleanupMouse();
+            }, 370);
+
+            const onMouseMove = (mev) => {
+              const rawDx = mev.clientX - mStartX;
+              const rawDy = mev.clientY - mStartY;
+              if (Math.abs(rawDx) > 8 || Math.abs(rawDy) > 8) {
+                clearPressTimers();
+              }
+              if (!mAxis && (Math.abs(rawDx) > 14 || Math.abs(rawDy) > 14)) {
+                if (Math.abs(rawDy) > Math.abs(rawDx) * 0.75 || rawDx >= 0) {
+                  mAxis = "y";
+                } else {
+                  mAxis = "x";
+                  mSwiping = true;
+                  bubble.style.transition = "none";
+                  bubble.classList.add("is-swiping");
+                  try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (_) {}
+                }
+              }
+              if (mAxis === "x") {
+                mev.preventDefault();
+                const isReady = updateSwipeVisual(rawDx);
+                if (isReady !== mReady) {
+                  mReady = isReady;
+                  swipeInd.classList.toggle("ready", mReady);
+                }
+              }
+            };
+            const cleanupMouse = () => {
+              window.removeEventListener("mousemove", onMouseMove);
+              window.removeEventListener("mouseup", onMouseUp);
+              window.removeEventListener("blur", onMouseCancel);
+            };
+            const onMouseUp = () => {
+              clearPressTimers();
+              cleanupMouse();
+              const shouldReply = mSwiping && mReady && !mLongFired;
+              if (mSwiping) {
+                suppressClickUntil = Date.now() + 340;
+                resetSwipeVisual();
+              }
+              if (shouldReply) setReply(m);
+            };
+            const onMouseCancel = () => {
+              clearPressTimers();
+              cleanupMouse();
+              if (mSwiping) resetSwipeVisual();
+            };
+            window.addEventListener("mousemove", onMouseMove);
+            window.addEventListener("mouseup", onMouseUp);
+            window.addEventListener("blur", onMouseCancel);
+          });
+
+          // Double-tap / double-click -> quick ❤️ reaction (Telegram style)
+          bubble.addEventListener("click", (ev) => {
+            if (Date.now() < suppressClickUntil) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              return;
+            }
+            if (ev.target.closest(interactiveSel)) return;
+            const now = Date.now();
+            if (ev.detail >= 2 || (now - lastTapTs) < 280) {
               lastTapTs = 0;
-              triggerQuickReplyFromBubble();
+              triggerQuickHeartReaction();
               return;
             }
             lastTapTs = now;
-            if (singleTapTimer) clearTimeout(singleTapTimer);
-            singleTapTimer = setTimeout(() => {
-              singleTapTimer = null;
-              openMsgActionModal(m);
-            }, 230);
           });
           bubble.addEventListener("dblclick", (ev) => {
-            if (ev.target.closest("a, img:not(.tg-emoji), audio, video, .reply-quote, .react-chip, .msg-mention, .sender-name.clickable, .fwd-label.clickable")) return;
+            if (Date.now() < suppressClickUntil) return;
+            if (ev.target.closest(interactiveSel)) return;
             ev.preventDefault();
             try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (_) {}
             lastTapTs = 0;
-            triggerQuickReplyFromBubble();
+            triggerQuickHeartReaction();
           });
           bubble.addEventListener("contextmenu", (ev) => {
             ev.preventDefault();
-            if (singleTapTimer) {
-              clearTimeout(singleTapTimer);
-              singleTapTimer = null;
-            }
+            clearPressTimers();
+            suppressClickUntil = Date.now() + 260;
             openMsgActionModal(m);
           });
 
@@ -9852,15 +11177,71 @@
 
       function openMsgActionModal(msg) {
         state.actionMsg = msg;
+        const stack = el("msgActionStack");
+        if (stack) stack.classList.toggle("is-out", !!msg.out);
         const pal = el("reactPalette");
         pal.textContent = "";
-        for (const emoji of QUICK_REACTIONS) {
+        const chosenSet = new Set((msg.reactions || []).filter((r) => r && r.chosen).map((r) => r.emoji));
+        const orderedReacts = QUICK_REACTIONS.includes("❤️")
+          ? ["❤️", ...QUICK_REACTIONS.filter((e) => e !== "❤️")]
+          : QUICK_REACTIONS.slice();
+        orderedReacts.forEach((emoji, idx) => {
           const b = document.createElement("button");
           b.type = "button";
-          b.className = "react-pick";
+          b.className = "react-pick" + (chosenSet.has(emoji) ? " is-chosen" : "");
+          b.style.animationDelay = (idx * 24) + "ms";
           b.appendChild(makeTgEmojiNode(emoji));
-          b.addEventListener("click", () => { closeAllModals(); toggleReaction(msg, emoji); });
+          b.addEventListener("click", () => {
+            triggerHaptic("light");
+            closeAllModals();
+            toggleReaction(msg, emoji);
+          });
           pal.appendChild(b);
+        });
+        const prev = el("msgActionPreview");
+        if (prev) {
+          prev.textContent = "";
+          const senderTitle = msg.out
+            ? "Вы"
+            : (msg.sender_name || (state.activePeerInfo && state.activePeerInfo.title) || "");
+          if (senderTitle) {
+            const sEl = document.createElement("div");
+            sEl.className = "tg-ctx-preview-sender";
+            sEl.textContent = senderTitle;
+            prev.appendChild(sEl);
+          }
+          const rawTxt = (msg.text || "").trim();
+          const mediaMap = {
+            photo: "Фотография",
+            video: "Видео",
+            voice: "Голосовое сообщение",
+            video_note: "Видеосообщение",
+            audio: "Аудиозапись",
+            sticker: "Стикер",
+            gif: "GIF",
+            document: "Файл",
+          };
+          const fallbackMedia = msg.media_type ? ("[" + (mediaMap[msg.media_type] || "Медиа") + "]") : "";
+          const previewStr = rawTxt
+            ? (rawTxt.length > 160 ? rawTxt.slice(0, 159) + "…" : rawTxt)
+            : fallbackMedia;
+          if (previewStr) {
+            const tEl = document.createElement("div");
+            tEl.className = "tg-ctx-preview-text";
+            if (typeof appendTextWithTgEmojis === "function") {
+              appendTextWithTgEmojis(tEl, previewStr);
+            } else {
+              tEl.textContent = previewStr;
+            }
+            prev.appendChild(tEl);
+          }
+          if (msg.date && typeof formatTime === "function") {
+            const tmEl = document.createElement("div");
+            tmEl.className = "tg-ctx-preview-time";
+            tmEl.textContent = formatTime(msg.date);
+            prev.appendChild(tmEl);
+          }
+          prev.style.display = prev.childElementCount ? "block" : "none";
         }
         const profBtn = el("actProfileBtn");
         if (profBtn) {
@@ -9887,7 +11268,10 @@
         }
         el("actEditBtn").style.display = msg.out && msg.text ? "flex" : "none";
         el("actCopyBtn").style.display = msg.text ? "flex" : "none";
-        el("actPinBtn").textContent = msg.pinned ? "📌 Открепить" : "📌 Закрепить";
+        const pinBtn = el("actPinBtn");
+        const pinLbl = pinBtn.querySelector(".act-lbl");
+        if (pinLbl) pinLbl.textContent = msg.pinned ? "Открепить" : "Закрепить";
+        else pinBtn.textContent = msg.pinned ? "Открепить" : "Закрепить";
         el("msgActionModal").classList.add("visible");
         updateBackButton();
       }
@@ -10567,33 +11951,42 @@
         return bar;
       }
 
-      function makeSavedPwdCheckbox(labelText) {
-        const wrap = document.createElement("label");
-        wrap.className = "toggle-row";
-        wrap.style.cursor = "pointer";
-        const txt = document.createElement("span");
-        txt.style.fontSize = "13px";
-        txt.textContent = labelText;
+      function makeSavedPwdCheckbox(labelText, iconKey) {
         const cb = document.createElement("input");
         cb.type = "checkbox";
         cb.checked = true;
-        cb.style.width = "18px";
-        cb.style.height = "18px";
-        cb.style.accentColor = "#FDA4AF";
-        wrap.appendChild(txt);
+        cb.style.display = "none";
+        const resolvedIcon = iconKey || (/прокси|proxy/i.test(String(labelText || "")) ? "serverPin" : "keyCheck");
+        const wrap = makeToggleRow(labelText, true, (next) => {
+          cb.checked = !!next;
+          cb.dispatchEvent(new Event("change"));
+        }, "", resolvedIcon);
         wrap.appendChild(cb);
         return { wrap, cb };
       }
 
-      function makeToggleRow(titleText, initialOn, onToggle, subText) {
+      function makeToggleRow(titleText, initialOn, onToggle, subText, iconKey) {
+        let isOn = !!initialOn;
+        let busy = false;
         const row = document.createElement("div");
-        row.className = "toggle-row";
+        row.className = "toggle-row" + (isOn ? " is-on" : "");
+        row.style.cursor = "pointer";
+
+        const main = document.createElement("div");
+        main.className = "toggle-row-main";
+        let icoBox = null;
+        if (iconKey) {
+          icoBox = makeAnimatedIconBox(iconKey, isOn, false);
+          main.appendChild(icoBox);
+        }
         const left = document.createElement("div");
         left.style.minWidth = "0";
         left.style.flex = "1";
+        left.style.textAlign = "left";
         const t = document.createElement("div");
         t.style.fontSize = "13px";
         t.style.fontWeight = "600";
+        t.style.lineHeight = "1.3";
         t.textContent = titleText;
         left.appendChild(t);
         if (subText) {
@@ -10601,28 +11994,68 @@
           s.style.fontSize = "11.5px";
           s.style.color = "var(--text-sec)";
           s.style.marginTop = "2px";
+          s.style.lineHeight = "1.3";
           s.textContent = subText;
           left.appendChild(s);
         }
+        main.appendChild(left);
+
+        const ctrl = document.createElement("div");
+        ctrl.className = "switch-ctrl";
+        const stateLbl = document.createElement("span");
+        stateLbl.className = "switch-state-lbl" + (isOn ? " on" : "");
+        stateLbl.textContent = isOn ? "Вкл" : "Выкл";
         const sw = document.createElement("button");
         sw.type = "button";
-        sw.className = "switch-btn" + (initialOn ? " on" : "");
-        let isOn = !!initialOn;
-        sw.addEventListener("click", async () => {
+        sw.className = "switch-btn" + (isOn ? " on" : "");
+        sw.setAttribute("role", "switch");
+        sw.setAttribute("aria-checked", isOn ? "true" : "false");
+        sw.setAttribute("aria-label", titleText);
+        ctrl.appendChild(stateLbl);
+        ctrl.appendChild(sw);
+
+        const syncVisual = (animate) => {
+          row.classList.toggle("is-on", isOn);
+          sw.classList.toggle("on", isOn);
+          sw.setAttribute("aria-checked", isOn ? "true" : "false");
+          stateLbl.textContent = isOn ? "Вкл" : "Выкл";
+          stateLbl.classList.toggle("on", isOn);
+          if (icoBox) icoBox.classList.toggle("is-active", isOn);
+          if (animate) {
+            sw.classList.remove("is-toggled-pop");
+            void sw.offsetWidth;
+            sw.classList.add("is-toggled-pop");
+            clearTimeout(sw._popT);
+            sw._popT = setTimeout(() => sw.classList.remove("is-toggled-pop"), 320);
+            if (icoBox) pulseIconEl(icoBox);
+          }
+        };
+
+        const doToggle = async () => {
+          if (busy || sw.disabled) return;
           const next = !isOn;
+          busy = true;
           sw.disabled = true;
           try {
             await onToggle(next);
             isOn = next;
-            sw.classList.toggle("on", isOn);
+            syncVisual(true);
+            triggerHaptic("light");
           } catch (err) {
             showToast(err && err.message ? err.message : "Ошибка сохранения");
           } finally {
+            busy = false;
             sw.disabled = false;
           }
+        };
+
+        row.addEventListener("click", (ev) => {
+          if (ev.target.closest("a, input:not([type=checkbox])")) return;
+          doToggle();
         });
-        row.appendChild(left);
-        row.appendChild(sw);
+
+        row.appendChild(main);
+        row.appendChild(ctrl);
         return row;
       }
 
@@ -11618,27 +13051,22 @@
             postT.textContent = "Пошагово после переавторизации (можно выключить):";
             postBox.appendChild(postT);
 
-            const mkOpt = (labelTxt, checkedVal, onChg) => {
-              const lbl = document.createElement("label");
-              lbl.className = "post-auth-opt";
-              const cbInp = document.createElement("input");
-              cbInp.type = "checkbox";
-              cbInp.checked = !!checkedVal;
-              cbInp.addEventListener("change", () => onChg(cbInp.checked));
-              const sp = document.createElement("span");
-              sp.textContent = labelTxt;
-              lbl.appendChild(cbInp);
-              lbl.appendChild(sp);
-              postBox.appendChild(lbl);
+            const mkOpt = (labelTxt, checkedVal, onChg, iconKey) => {
+              const optRow = makeToggleRow(labelTxt, !!checkedVal, (v) => onChg(!!v), "", iconKey);
+              optRow.classList.add("post-auth-opt");
+              postBox.appendChild(optRow);
             };
-            mkOpt("Привязка почты для входа", bindLoginEmail, (v) => { bindLoginEmail = v; });
-            mkOpt("Привязка почты для восстановления пароля", bindRecoveryEmail, (v) => { bindRecoveryEmail = v; });
+            mkOpt("Привязка почты для входа", bindLoginEmail, (v) => { bindLoginEmail = v; }, "mailLogin");
+            mkOpt("Привязка почты для восстановления пароля", bindRecoveryEmail, (v) => { bindRecoveryEmail = v; }, "mailShield");
             body.appendChild(postBox);
 
             const goBtn = document.createElement("button");
             goBtn.type = "button";
             goBtn.className = "btn-glass primary";
-            goBtn.textContent = "🔄 Переавторизовать сейчас";
+            goBtn.appendChild(makeActionSvg("refresh"));
+            const goBtnTxt = document.createElement("span");
+            goBtnTxt.textContent = "Переавторизовать сейчас";
+            goBtn.appendChild(goBtnTxt);
             goBtn.addEventListener("click", async () => {
               renderStep("loading", { text: "Запрашиваю код входа и создаю новую сессию..." });
               try {
@@ -15258,6 +16686,23 @@
       ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "reauthModal", "loginCodeModal", "attachChoiceModal", "trollModal"].forEach((id) => {
         el(id).addEventListener("click", (ev) => { if (ev.target === el(id)) closeAllModals(); });
       });
+      el("accQuickActionModal").addEventListener("click", (ev) => {
+        if (ev.target === el("accQuickActionModal") || ev.target === el("accQuickActionStack")) {
+          el("accQuickActionModal").classList.remove("visible");
+          updateBackButton();
+        }
+      });
+      document.addEventListener("click", (ev) => {
+        const btn = ev.target && ev.target.closest
+          ? ev.target.closest(".btn-glass, .acc-card-act-btn, .dock-item, .glass-icon-btn, .tg-ctx-item, .seg-btn, .top-mode-btn, .acc-row-more-btn")
+          : null;
+        if (!btn || btn.disabled) return;
+        const ico = btn.querySelector(".anim-ico-box, svg");
+        if (!ico) return;
+        const idStr = (btn.id || "").toLowerCase();
+        const isRefresh = idStr.includes("refresh") || btn.classList.contains("is-refresh-btn") || /обнов/i.test(btn.textContent || "");
+        pulseIconEl(ico, isRefresh);
+      }, { passive: true });
       el("announcementModal").addEventListener("click", (ev) => {
         if (ev.target === el("announcementModal")) {
           const aid = el("announcementModal").dataset.annId || "";
@@ -15811,7 +17256,10 @@
         }
         if (tg.BackButton && typeof tg.BackButton.onClick === "function") {
           tg.BackButton.onClick(() => {
-            if (getAllModalIds().some((id) => el(id).classList.contains("visible"))) {
+            if (el("accQuickActionModal").classList.contains("visible")) {
+              el("accQuickActionModal").classList.remove("visible");
+              updateBackButton();
+            } else if (getAllModalIds().some((id) => el(id).classList.contains("visible"))) {
               closeAllModals();
             } else if (window.innerWidth < 768 && el("app").classList.contains("chat-open")) {
               el("app").classList.remove("chat-open");
