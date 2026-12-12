@@ -803,6 +803,7 @@ class LocalStorage:
                 "mode": "sequential",
                 "mention_user": False,
                 "reply_on_reply": False,
+                "reply_on_any": False,
                 "duration_sec": 0,
             },
         }

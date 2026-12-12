@@ -8570,12 +8570,15 @@ class WebAppServer:
                 tc_upd["mention_user"] = bool(raw_tc.get("mention_user"))
             if "reply_on_reply" in raw_tc:
                 tc_upd["reply_on_reply"] = bool(raw_tc.get("reply_on_reply"))
+            if "reply_on_any" in raw_tc:
+                tc_upd["reply_on_any"] = bool(raw_tc.get("reply_on_any"))
             if "duration_sec" in raw_tc:
                 tc_upd["duration_sec"] = self._resolve_troll_duration_sec(uid, raw_tc.get("duration_sec"))
             updates["troll_config"] = tc_upd
 
         self.storage.update_user_settings(uid, updates)
         return await self.handle_settings_get(request)
+
 
     async def handle_account_autosetup(self, request: web.Request) -> web.Response:
         try:
@@ -8742,6 +8745,7 @@ class WebAppServer:
                 "mode": "sequential",
                 "mention_user": False,
                 "reply_on_reply": False,
+                "reply_on_any": False,
                 "templates_count": 0,
                 "sent_count": 0,
                 "started_at": None,
@@ -8770,6 +8774,7 @@ class WebAppServer:
             "mode": str(job.get("mode") or "sequential"),
             "mention_user": bool(job.get("mention_user")),
             "reply_on_reply": bool(job.get("reply_on_reply")),
+            "reply_on_any": bool(job.get("reply_on_any")),
             "templates_count": len(job.get("templates") or []),
             "sent_count": int(job.get("sent_count") or 0),
             "started_at": job.get("started_at"),
@@ -9021,7 +9026,7 @@ class WebAppServer:
                 await self._broadcast_troll_status(uid, acc_id, chat_id, job)
 
         if (
-            job.get("reply_on_reply")
+            (job.get("reply_on_reply") or job.get("reply_on_any"))
             and job.get("enabled")
             and job.get("status") == "running"
             and mid > 0
@@ -9029,45 +9034,52 @@ class WebAppServer:
             expires_at = job.get("expires_at")
             if expires_at and time.time() >= float(expires_at):
                 return
-            reply_to_id = getattr(msg, "reply_to_msg_id", None)
-            is_reply = bool(getattr(msg, "is_reply", False) or reply_to_id)
-            if not is_reply:
-                return
-            entry = self.pool._clients.get((int(uid), str(acc_id)))
-            if not entry:
-                return
-            me_id = getattr(entry, "me_id", None)
-            replied_to_me = False
-            if reply_to_id:
-                bucket = entry.msg_obj_cache.get(int(chat_id), {})
-                cached_replied = bucket.get(int(reply_to_id))
-                if cached_replied is not None:
-                    if getattr(cached_replied, "out", False):
-                        replied_to_me = True
-                    elif me_id is not None:
-                        r_uid = self._extract_msg_sender_uid(cached_replied, int(chat_id), allow_out=True)
-                        replied_to_me = r_uid is not None and int(r_uid) == int(me_id)
-                elif hasattr(msg, "get_reply_message"):
-                    try:
-                        replied_msg = await asyncio.wait_for(msg.get_reply_message(), timeout=3.0)
-                        if replied_msg is not None:
-                            if getattr(replied_msg, "out", False):
-                                replied_to_me = True
-                            elif me_id is not None:
-                                r_uid = self._extract_msg_sender_uid(replied_msg, int(chat_id), allow_out=True)
-                                replied_to_me = r_uid is not None and int(r_uid) == int(me_id)
-                    except Exception as exc:
-                        logger.warning(
-                            "[TROLL] Не удалось проверить ответ reply_to_msg_id=%s (account_id=%s chat_id=%s): %s",
-                            reply_to_id,
-                            acc_id,
-                            chat_id,
-                            exc,
-                        )
+
             is_target_sender = (
                 sender_uid is not None and int(sender_uid) == int(target_uid)
             )
-            if replied_to_me and is_target_sender:
+            if not is_target_sender:
+                return
+
+            should_trigger = False
+            if job.get("reply_on_any"):
+                # Реагируем на любое сообщение выбранного пользователя без реплая
+                should_trigger = True
+            elif job.get("reply_on_reply"):
+                # Реагируем только если выбранный пользователь ответил (Reply) на наше сообщение
+                reply_to_id = getattr(msg, "reply_to_msg_id", None)
+                is_reply = bool(getattr(msg, "is_reply", False) or reply_to_id)
+                if is_reply:
+                    entry = self.pool._clients.get((int(uid), str(acc_id)))
+                    me_id = getattr(entry, "me_id", None) if entry else None
+                    if reply_to_id and entry:
+                        bucket = entry.msg_obj_cache.get(int(chat_id), {})
+                        cached_replied = bucket.get(int(reply_to_id))
+                        if cached_replied is not None:
+                            if getattr(cached_replied, "out", False):
+                                should_trigger = True
+                            elif me_id is not None:
+                                r_uid = self._extract_msg_sender_uid(cached_replied, int(chat_id), allow_out=True)
+                                should_trigger = r_uid is not None and int(r_uid) == int(me_id)
+                        elif hasattr(msg, "get_reply_message"):
+                            try:
+                                replied_msg = await asyncio.wait_for(msg.get_reply_message(), timeout=3.0)
+                                if replied_msg is not None:
+                                    if getattr(replied_msg, "out", False):
+                                        should_trigger = True
+                                    elif me_id is not None:
+                                        r_uid = self._extract_msg_sender_uid(replied_msg, int(chat_id), allow_out=True)
+                                        should_trigger = r_uid is not None and int(r_uid) == int(me_id)
+                            except Exception as exc:
+                                logger.warning(
+                                    "[TROLL] Не удалось проверить ответ reply_to_msg_id=%s (account_id=%s chat_id=%s): %s",
+                                    reply_to_id,
+                                    acc_id,
+                                    chat_id,
+                                    exc,
+                                )
+
+            if should_trigger:
                 seen_ids = job.setdefault("_replied_trigger_ids", set())
                 if mid not in seen_ids:
                     if len(seen_ids) > 500:
@@ -9103,7 +9115,11 @@ class WebAppServer:
             async with lock:
                 if self._troll_jobs.get(key) is not job:
                     return
-                if not job.get("enabled") or not job.get("reply_on_reply") or job.get("status") != "running":
+                if (
+                    not job.get("enabled")
+                    or not (job.get("reply_on_reply") or job.get("reply_on_any"))
+                    or job.get("status") != "running"
+                ):
                     return
                 expires_at = job.get("expires_at")
                 if expires_at and time.time() >= float(expires_at):
@@ -9115,10 +9131,11 @@ class WebAppServer:
                     if (
                         self._troll_jobs.get(key) is not job
                         or not job.get("enabled")
-                        or not job.get("reply_on_reply")
+                        or not (job.get("reply_on_reply") or job.get("reply_on_any"))
                         or job.get("status") != "running"
                     ):
                         return
+
                 templates = list(job.get("templates") or [])
                 target_uid_val = job.get("target_user_id")
                 if not templates or target_uid_val is None:
@@ -9331,7 +9348,7 @@ class WebAppServer:
 
                 # Пассивный режим («Отправлять на ответ» = Вкл): таймер отключён,
                 # ждём только входящее сообщение/реплай от цели по ID
-                if job.get("reply_on_reply"):
+                if job.get("reply_on_reply") or job.get("reply_on_any"):
                     await asyncio.sleep(min(2.0, max(0.2, remaining)))
                     continue
 
@@ -9733,7 +9750,8 @@ class WebAppServer:
             delay_sec = 5.0
         mode = "random" if str(body.get("mode") or "") == "random" else "sequential"
         mention_user = bool(body.get("mention_user", False))
-        reply_on_reply = bool(body.get("reply_on_reply", False))
+        reply_on_any = bool(body.get("reply_on_any", False))
+        reply_on_reply = False if reply_on_any else bool(body.get("reply_on_reply", False))
         enabled = bool(body.get("enabled", False))
         raw_dur_sec = body.get("duration_sec")
         if raw_dur_sec is None and body.get("duration_min") is not None:
@@ -9752,6 +9770,7 @@ class WebAppServer:
             "mode": mode,
             "mention_user": mention_user,
             "reply_on_reply": reply_on_reply,
+            "reply_on_any": reply_on_any,
             "duration_sec": duration_sec,
         }
         self.storage.update_user_settings(
