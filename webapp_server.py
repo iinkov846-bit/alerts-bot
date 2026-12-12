@@ -8568,6 +8568,8 @@ class WebAppServer:
                 tc_upd["mode"] = raw_tc["mode"]
             if "mention_user" in raw_tc:
                 tc_upd["mention_user"] = bool(raw_tc.get("mention_user"))
+            if "reply_on_reply" in raw_tc:
+                tc_upd["reply_on_reply"] = bool(raw_tc.get("reply_on_reply"))
             if "duration_sec" in raw_tc:
                 tc_upd["duration_sec"] = self._resolve_troll_duration_sec(uid, raw_tc.get("duration_sec"))
             updates["troll_config"] = tc_upd
@@ -8739,6 +8741,7 @@ class WebAppServer:
                 "delay_sec": 5.0,
                 "mode": "sequential",
                 "mention_user": False,
+                "reply_on_reply": False,
                 "templates_count": 0,
                 "sent_count": 0,
                 "started_at": None,
@@ -8766,6 +8769,7 @@ class WebAppServer:
             "delay_sec": float(job.get("delay_sec") or 5.0),
             "mode": str(job.get("mode") or "sequential"),
             "mention_user": bool(job.get("mention_user")),
+            "reply_on_reply": bool(job.get("reply_on_reply")),
             "templates_count": len(job.get("templates") or []),
             "sent_count": int(job.get("sent_count") or 0),
             "started_at": job.get("started_at"),
@@ -9009,12 +9013,249 @@ class WebAppServer:
         if target_uid is None:
             return
         sender_uid = self._extract_msg_sender_uid(msg, int(chat_id), allow_out=False)
+        mid = int(getattr(msg, "id", 0) or 0)
         if sender_uid is not None and int(sender_uid) == int(target_uid):
-            mid = int(getattr(msg, "id", 0) or 0)
             if mid > int(job.get("latest_target_msg_id") or 0):
                 job["latest_target_msg_id"] = mid
                 job["_no_msg_warned"] = False
                 await self._broadcast_troll_status(uid, acc_id, chat_id, job)
+
+        if (
+            job.get("reply_on_reply")
+            and job.get("enabled")
+            and job.get("status") == "running"
+            and mid > 0
+        ):
+            expires_at = job.get("expires_at")
+            if expires_at and time.time() >= float(expires_at):
+                return
+            reply_to_id = getattr(msg, "reply_to_msg_id", None)
+            is_reply = bool(getattr(msg, "is_reply", False) or reply_to_id)
+            if not is_reply:
+                return
+            entry = self.pool._clients.get((int(uid), str(acc_id)))
+            if not entry:
+                return
+            me_id = getattr(entry, "me_id", None)
+            replied_to_me = False
+            if reply_to_id:
+                bucket = entry.msg_obj_cache.get(int(chat_id), {})
+                cached_replied = bucket.get(int(reply_to_id))
+                if cached_replied is not None:
+                    if getattr(cached_replied, "out", False):
+                        replied_to_me = True
+                    elif me_id is not None:
+                        r_uid = self._extract_msg_sender_uid(cached_replied, int(chat_id), allow_out=True)
+                        replied_to_me = r_uid is not None and int(r_uid) == int(me_id)
+                elif hasattr(msg, "get_reply_message"):
+                    try:
+                        replied_msg = await asyncio.wait_for(msg.get_reply_message(), timeout=3.0)
+                        if replied_msg is not None:
+                            if getattr(replied_msg, "out", False):
+                                replied_to_me = True
+                            elif me_id is not None:
+                                r_uid = self._extract_msg_sender_uid(replied_msg, int(chat_id), allow_out=True)
+                                replied_to_me = r_uid is not None and int(r_uid) == int(me_id)
+                    except Exception as exc:
+                        logger.warning(
+                            "[TROLL] Не удалось проверить ответ reply_to_msg_id=%s (account_id=%s chat_id=%s): %s",
+                            reply_to_id,
+                            acc_id,
+                            chat_id,
+                            exc,
+                        )
+            if replied_to_me:
+                seen_ids = job.setdefault("_replied_trigger_ids", set())
+                if mid not in seen_ids:
+                    if len(seen_ids) > 500:
+                        seen_ids.clear()
+                    seen_ids.add(mid)
+                    asyncio.create_task(
+                        self._send_troll_reply_on_reply(
+                            int(uid),
+                            str(acc_id),
+                            int(chat_id),
+                            job,
+                            trigger_sender_uid=sender_uid,
+                            trigger_msg_id=mid,
+                        )
+                    )
+
+    async def _send_troll_reply_on_reply(
+        self,
+        uid: int,
+        acc_id: str,
+        peer_id: int,
+        job: dict[str, Any],
+        *,
+        trigger_sender_uid: Optional[int] = None,
+        trigger_msg_id: Optional[int] = None,
+    ) -> None:
+        key = (int(uid), str(acc_id), int(peer_id))
+        lock = job.get("_send_lock")
+        if lock is None:
+            lock = asyncio.Lock()
+            job["_send_lock"] = lock
+        try:
+            async with lock:
+                if self._troll_jobs.get(key) is not job:
+                    return
+                if not job.get("enabled") or not job.get("reply_on_reply") or job.get("status") != "running":
+                    return
+                expires_at = job.get("expires_at")
+                if expires_at and time.time() >= float(expires_at):
+                    return
+                now_ts = time.time()
+                last_instant = float(job.get("_last_reply_trigger_ts") or 0.0)
+                if now_ts - last_instant < 0.8:
+                    await asyncio.sleep(0.8 - (now_ts - last_instant))
+                    if (
+                        self._troll_jobs.get(key) is not job
+                        or not job.get("enabled")
+                        or not job.get("reply_on_reply")
+                        or job.get("status") != "running"
+                    ):
+                        return
+                templates = list(job.get("templates") or [])
+                target_uid_val = job.get("target_user_id")
+                if not templates or target_uid_val is None:
+                    return
+                target_uid = int(target_uid_val)
+                entry = await self.pool.get_entry(uid, acc_id)
+                chat_entity = await self.pool.resolve_peer_entity(entry, peer_id)
+                target_ent = entry.entities.get(target_uid)
+
+                reply_target_id: Optional[int] = None
+                if trigger_sender_uid is not None and int(trigger_sender_uid) == target_uid and trigger_msg_id:
+                    reply_target_id = int(trigger_msg_id)
+                else:
+                    raw_id = job.get("latest_target_msg_id") or job.get("anchor_msg_id")
+                    if raw_id:
+                        reply_target_id = int(raw_id)
+                    else:
+                        found_id, _newer, found_name = await self._find_latest_target_message(
+                            entry,
+                            chat_entity,
+                            int(peer_id),
+                            target_uid,
+                            target_ent=target_ent,
+                            prev_latest_id=None,
+                        )
+                        if found_id:
+                            reply_target_id = int(found_id)
+                            job["latest_target_msg_id"] = reply_target_id
+                            job["_no_msg_warned"] = False
+                        if found_name and str(job.get("target_name") or "").startswith("ID "):
+                            job["target_name"] = found_name
+                if not reply_target_id:
+                    return
+
+                mode = str(job.get("mode") or "sequential")
+                if mode == "random":
+                    last_txt = str(job.get("last_text") or "")
+                    pool_choices = [t for t in templates if t != last_txt] if len(templates) > 1 else templates
+                    tpl_text = random.choice(pool_choices)
+                else:
+                    idx = int(job.get("next_index") or 0) % len(templates)
+                    tpl_text = templates[idx]
+                    job["next_index"] = (idx + 1) % len(templates)
+                job["last_text"] = tpl_text
+
+                send_text = tpl_text
+                if job.get("mention_user"):
+                    mention_ent = target_ent if target_ent is not None else entry.entities.get(target_uid)
+                    prefix = self._format_troll_mention_prefix(mention_ent)
+                    if prefix:
+                        send_text = f"{prefix} {tpl_text}"[:4096]
+
+                sent = await asyncio.wait_for(
+                    entry.client.send_message(
+                        chat_entity,
+                        send_text,
+                        reply_to=int(reply_target_id),
+                    ),
+                    timeout=15.0,
+                )
+                job["_last_reply_trigger_ts"] = time.time()
+                job["sent_count"] = int(job.get("sent_count") or 0) + 1
+                job["last_error"] = ""
+                self.pool.upsert_live_message(entry, int(peer_id), sent, update_dialog=True)
+                try:
+                    reply_lookup = await self.pool.resolve_reply_lookup(
+                        entry, chat_entity, int(peer_id), [sent]
+                    )
+                    ro = entry.read_outbox_cache.get(int(peer_id), 0)
+                    serialized = _serialize_message(
+                        sent,
+                        read_outbox_max_id=ro,
+                        reply_lookup=reply_lookup,
+                        entities_map=entry.entities,
+                        peer_entity=chat_entity,
+                        me_id=entry.me_id,
+                        vip_resolver=self.pool.resolve_vip_tier,
+                    )
+                    if entry.websockets:
+                        raw_msg = json.dumps(
+                            {
+                                "type": "new_message",
+                                "account_id": str(acc_id),
+                                "peer_id": int(peer_id),
+                                "message": serialized,
+                            },
+                            ensure_ascii=False,
+                        )
+                        for ws in list(entry.websockets):
+                            if not ws.closed:
+                                try:
+                                    await ws.send_str(raw_msg)
+                                except Exception as ws_exc:
+                                    logger.warning(
+                                        "[TROLL] Не удалось отправить new_message (reply_on_reply) в WS (account_id=%s chat_id=%s): %s",
+                                        acc_id,
+                                        peer_id,
+                                        ws_exc,
+                                    )
+                except Exception:
+                    logger.exception(
+                        "[TROLL] Ошибка рассылки reply_on_reply сообщения в WS (account_id=%s chat_id=%s)",
+                        acc_id,
+                        peer_id,
+                    )
+                await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+        except FloodWaitError as exc:
+            logger.warning(
+                "[TROLL] FloodWait %s сек. при ответе на реплай (account_id=%s chat_id=%s)",
+                exc.seconds,
+                acc_id,
+                peer_id,
+            )
+            job["last_error"] = f"FloodWait {exc.seconds} сек."
+            await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+        except RPCError as send_exc:
+            exc_up = str(send_exc).upper()
+            if "MESSAGE_ID_INVALID" in exc_up or "REPLY_MESSAGE_ID_INVALID" in exc_up:
+                logger.warning(
+                    "[TROLL] reply_on_reply: сообщение reply_to=%s недействительно (%s) — сброс ID цели",
+                    job.get("latest_target_msg_id"),
+                    send_exc,
+                )
+                job["latest_target_msg_id"] = None
+                job["anchor_msg_id"] = None
+                job["_no_msg_warned"] = False
+                await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+            else:
+                logger.warning(
+                    "[TROLL] RPCError при reply_on_reply (account_id=%s chat_id=%s): %s",
+                    acc_id,
+                    peer_id,
+                    send_exc,
+                )
+        except Exception:
+            logger.exception(
+                "[TROLL] Ошибка обработки reply_on_reply (account_id=%s chat_id=%s)",
+                acc_id,
+                peer_id,
+            )
 
     async def _maybe_trigger_troll_on_send(
         self, uid: int, acc_id: str, peer_id: int, reply_to: Optional[int]
@@ -9236,33 +9477,41 @@ class WebAppServer:
                     await asyncio.sleep(pause)
                     continue
 
-                mode = str(job.get("mode") or "sequential")
-                if mode == "random":
-                    last_txt = str(job.get("last_text") or "")
-                    pool_choices = [t for t in templates if t != last_txt] if len(templates) > 1 else templates
-                    tpl_text = random.choice(pool_choices)
-                else:
-                    idx = int(job.get("next_index") or 0) % len(templates)
-                    tpl_text = templates[idx]
-                    job["next_index"] = (idx + 1) % len(templates)
-                job["last_text"] = tpl_text
-
-                send_text = tpl_text
-                if job.get("mention_user"):
-                    mention_ent = target_ent if target_ent is not None else entry.entities.get(target_uid)
-                    prefix = self._format_troll_mention_prefix(mention_ent)
-                    if prefix:
-                        send_text = f"{prefix} {tpl_text}"[:4096]
+                send_lock = job.get("_send_lock")
+                if send_lock is None:
+                    send_lock = asyncio.Lock()
+                    job["_send_lock"] = send_lock
 
                 try:
-                    sent = await asyncio.wait_for(
-                        entry.client.send_message(
-                            chat_entity,
-                            send_text,
-                            reply_to=int(reply_target_id),
-                        ),
-                        timeout=15.0,
-                    )
+                    async with send_lock:
+                        if not job.get("enabled") or job.get("status") != "running":
+                            break
+                        mode = str(job.get("mode") or "sequential")
+                        if mode == "random":
+                            last_txt = str(job.get("last_text") or "")
+                            pool_choices = [t for t in templates if t != last_txt] if len(templates) > 1 else templates
+                            tpl_text = random.choice(pool_choices)
+                        else:
+                            idx = int(job.get("next_index") or 0) % len(templates)
+                            tpl_text = templates[idx]
+                            job["next_index"] = (idx + 1) % len(templates)
+                        job["last_text"] = tpl_text
+
+                        send_text = tpl_text
+                        if job.get("mention_user"):
+                            mention_ent = target_ent if target_ent is not None else entry.entities.get(target_uid)
+                            prefix = self._format_troll_mention_prefix(mention_ent)
+                            if prefix:
+                                send_text = f"{prefix} {tpl_text}"[:4096]
+
+                        sent = await asyncio.wait_for(
+                            entry.client.send_message(
+                                chat_entity,
+                                send_text,
+                                reply_to=int(reply_target_id),
+                            ),
+                            timeout=15.0,
+                        )
                 except FloodWaitError as exc:
                     logger.warning(
                         "[TROLL] FloodWait %s сек. при отправке сообщения (account_id=%s chat_id=%s) — ждём и продолжаем",
@@ -9474,6 +9723,7 @@ class WebAppServer:
             delay_sec = 5.0
         mode = "random" if str(body.get("mode") or "") == "random" else "sequential"
         mention_user = bool(body.get("mention_user", False))
+        reply_on_reply = bool(body.get("reply_on_reply", False))
         enabled = bool(body.get("enabled", False))
         raw_dur_sec = body.get("duration_sec")
         if raw_dur_sec is None and body.get("duration_min") is not None:
@@ -9491,6 +9741,7 @@ class WebAppServer:
             "delay_sec": delay_sec,
             "mode": mode,
             "mention_user": mention_user,
+            "reply_on_reply": reply_on_reply,
             "duration_sec": duration_sec,
         }
         self.storage.update_user_settings(
@@ -9580,6 +9831,7 @@ class WebAppServer:
             existing["delay_sec"] = delay_sec
             existing["mode"] = mode
             existing["mention_user"] = mention_user
+            existing["reply_on_reply"] = reply_on_reply
             existing["max_duration_sec"] = duration_sec
             existing["expires_at"] = float(existing.get("started_at") or time.time()) + float(duration_sec)
             existing["target_raw"] = clean_target_str
@@ -9618,6 +9870,7 @@ class WebAppServer:
             "delay_sec": delay_sec,
             "mode": mode,
             "mention_user": mention_user,
+            "reply_on_reply": reply_on_reply,
             "templates": templates,
             "sent_count": 0,
             "next_index": 0,
