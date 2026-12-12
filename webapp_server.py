@@ -9861,6 +9861,7 @@ class WebAppServer:
             existing["mode"] = mode
             existing["mention_user"] = mention_user
             existing["reply_on_reply"] = reply_on_reply
+            existing["reply_on_any"] = reply_on_any
             existing["max_duration_sec"] = duration_sec
             existing["expires_at"] = float(existing.get("started_at") or time.time()) + float(duration_sec)
             existing["target_raw"] = clean_target_str
@@ -9900,6 +9901,7 @@ class WebAppServer:
             "mode": mode,
             "mention_user": mention_user,
             "reply_on_reply": reply_on_reply,
+            "reply_on_any": reply_on_any,
             "templates": templates,
             "sent_count": 0,
             "next_index": 0,
