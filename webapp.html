@@ -1388,14 +1388,14 @@
       flex-shrink: 0;
       padding: 9px 14px;
       border-radius: 12px;
-      border: 1px solid rgba(167, 139, 250, 0.48);
-      background: linear-gradient(135deg, #F43F5E 0%, #8B5CF6 100%);
-      color: #FFFFFF;
+      border: 1px solid rgba(167, 139, 250, 0.56);
+      background: linear-gradient(135deg, #B8A0FC 0%, #8B5CF6 100%);
+      color: #06090B;
       font-size: 12.5px;
       font-weight: 700;
       letter-spacing: -0.01em;
       cursor: pointer;
-      box-shadow: 0 4px 16px rgba(139, 92, 246, 0.36);
+      box-shadow: 0 6px 20px -4px rgba(167, 139, 250, 0.52);
       transition: transform 0.14s ease, filter 0.14s ease;
     }
     .mgmt-reauth-btn:active {
@@ -1471,13 +1471,13 @@
     }
     .mgmt-quick-btn:hover {
       border-color: rgba(167, 139, 250, 0.48);
-      background: rgba(52, 14, 32, 0.92);
+      background: rgba(167, 139, 250, 0.12);
     }
     .mgmt-quick-btn:active {
       transform: scale(0.97);
     }
     .mgmt-quick-btn svg {
-      color: #FB7185;
+      color: #A78BFA;
       flex-shrink: 0;
     }
     .mgmt-quick-btn span {
@@ -3119,8 +3119,11 @@
     }
     .c-banner.visible { display: flex; }
     .c-banner.troll-banner {
-      background: linear-gradient(90deg, rgba(109, 40, 217, 0.36), rgba(32, 10, 21, 0.96));
-      border-top: 1px solid rgba(167, 139, 250, 0.45);
+      background: linear-gradient(90deg, rgba(109, 40, 217, 0.34), rgba(16, 14, 25, 0.96));
+      border-top: none;
+      border-bottom: 1px solid rgba(167, 139, 250, 0.42);
+      flex-shrink: 0;
+      z-index: 6;
     }
     .c-banner-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
     .picker-panel {
@@ -4764,7 +4767,48 @@
       animation: trollTplFlash 560ms ease-out;
     }
 
-    /* === Floating Capsule Bottom Dock + Expressive Switching Choreography === */
+    /* Hide native desktop/laptop scrollbars & prevent horizontal banding */
+    *, *::before, *::after {
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+    *::-webkit-scrollbar {
+      display: none;
+      width: 0;
+      height: 0;
+      background: transparent;
+    }
+    html, body, #app, .main-viewport, .tab-page {
+      overflow-x: hidden;
+    }
+
+    /* Symmetrical header sides once list icon is hidden */
+    .top-notch-left, .top-notch-right {
+      width: 34px;
+      justify-content: center;
+    }
+
+    /* Unified Obsidian Violet borders inside Управление (independent of account tag color) */
+    #tabAccount .menu-top-strip {
+      background: linear-gradient(135deg, rgba(167, 139, 250, 0.11), #100E19 64%);
+      border: 1px solid #231F36 !important;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 10px 26px rgba(0, 0, 0, 0.45) !important;
+    }
+    #tabAccount .mgmt-summary-card {
+      background: linear-gradient(155deg, rgba(139, 92, 246, 0.16) 0%, #100E19 52%, #0A0812 100%);
+      border: 1px solid rgba(167, 139, 250, 0.30) !important;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 14px 32px rgba(0, 0, 0, 0.58) !important;
+    }
+    #tabAccount .mgmt-quick-btn {
+      background: #100E19;
+      border-color: #231F36;
+    }
+    #tabAccount .mgmt-quick-btn:hover {
+      background: rgba(167, 139, 250, 0.11);
+      border-color: rgba(167, 139, 250, 0.42);
+    }
+
+    /* === Floating Capsule Bottom Dock + Liquid Aurora Switching Animation === */
     .bottom-dock {
       position: fixed;
       left: 0;
@@ -4772,13 +4816,13 @@
       bottom: 0;
       height: auto;
       min-height: calc(var(--dock-h) + env(safe-area-inset-bottom));
-      padding: 6px 12px max(7px, env(safe-area-inset-bottom));
+      padding: 8px 12px max(7px, env(safe-area-inset-bottom));
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: flex-end;
       gap: 6px;
-      background: linear-gradient(180deg, rgba(4, 3, 8, 0) 0%, rgba(4, 3, 8, 0.86) 34%, #040308 100%);
+      background: linear-gradient(180deg, rgba(4, 3, 8, 0) 0%, rgba(4, 3, 8, 0.90) 38%, #040308 100%);
       border-top: none;
       border-radius: 0;
       box-shadow: none;
@@ -4790,6 +4834,7 @@
     .bottom-dock-capsule {
       pointer-events: auto;
       position: relative;
+      isolation: isolate;
       width: 100%;
       max-width: 448px;
       display: grid;
@@ -4797,69 +4842,92 @@
       grid-auto-columns: minmax(0, 1fr);
       gap: 4px;
       padding: 5px;
-      border-radius: 20px;
-      background: rgba(16, 14, 26, 0.96);
-      border: 1px solid #231F36;
-      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.84), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-      backdrop-filter: blur(24px) saturate(150%);
-      -webkit-backdrop-filter: blur(24px) saturate(150%);
+      border-radius: 22px;
+      background: linear-gradient(180deg, #151224 0%, #0E0C18 100%);
+      border: 1px solid #28233E;
+      box-shadow:
+        0 16px 36px rgba(0, 0, 0, 0.88),
+        0 0 0 1px rgba(167, 139, 250, 0.08),
+        inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
       overflow: visible;
+    }
+    .dock-pill-track {
+      position: absolute;
+      inset: 5px;
+      border-radius: 17px;
+      overflow: hidden;
+      pointer-events: none;
+      z-index: 0;
     }
     .dock-sliding-pill {
       position: absolute;
-      top: 5px;
-      bottom: 5px;
+      top: 0;
+      bottom: 0;
       left: 0;
       width: 0;
-      border-radius: 15px;
-      background: linear-gradient(180deg, rgba(167, 139, 250, 0.21) 0%, rgba(167, 139, 250, 0.10) 100%);
-      border: 1px solid rgba(167, 139, 250, 0.45);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 8px 20px -8px rgba(167, 139, 250, 0.56);
+      border-radius: 16px;
+      background:
+        radial-gradient(ellipse 92% 88% at 50% 0%, rgba(167, 139, 250, 0.34) 0%, rgba(139, 92, 246, 0.14) 56%, rgba(167, 139, 250, 0.04) 100%);
+      border: 1px solid rgba(167, 139, 250, 0.52);
+      box-shadow:
+        inset 0 1px 0 rgba(237, 233, 254, 0.28),
+        inset 0 -10px 18px -12px rgba(139, 92, 246, 0.45);
       pointer-events: none;
-      z-index: 0;
       opacity: 0;
-      will-change: transform, width;
-      transition:
-        transform 440ms cubic-bezier(0.32, 1.28, 0.52, 1),
-        width 360ms cubic-bezier(0.32, 1.28, 0.52, 1),
-        opacity 180ms ease;
+      overflow: hidden;
+      box-sizing: border-box;
+      transition: opacity 160ms ease;
     }
     .dock-sliding-pill.is-ready {
       opacity: 1;
     }
-    .dock-sliding-pill.no-anim {
-      transition: none !important;
-    }
     .dock-sliding-pill::before {
       content: "";
       position: absolute;
-      top: -1px;
+      top: 0;
       left: 50%;
       transform: translateX(-50%);
-      width: 26px;
+      width: 30px;
       height: 2.5px;
       border-radius: 0 0 999px 999px;
-      background: #A78BFA;
-      box-shadow: 0 0 10px rgba(167, 139, 250, 0.95), 0 0 20px rgba(139, 92, 246, 0.62);
-      transition: width 220ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 220ms ease;
+      background: linear-gradient(90deg, rgba(167, 139, 250, 0.2), #EDE9FE 50%, rgba(167, 139, 250, 0.2));
+      box-shadow: 0 0 12px 1px rgba(167, 139, 250, 0.95);
+      transition: width 260ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 200ms ease;
     }
     .dock-sliding-pill.is-gliding::before {
-      width: 46px;
-      box-shadow: 0 0 14px rgba(196, 181, 253, 1), 0 0 26px rgba(139, 92, 246, 0.85);
+      width: 72%;
     }
+    .dock-sliding-pill::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(110deg, transparent 22%, rgba(237, 233, 254, 0.26) 50%, transparent 78%);
+      transform: translateX(-130%);
+      pointer-events: none;
+    }
+    @keyframes dockPillSheen {
+      0% { transform: translateX(-130%); }
+      100% { transform: translateX(130%); }
+    }
+    .dock-sliding-pill.is-gliding::after {
+      animation: dockPillSheen 480ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
     .dock-item {
       flex: unset;
       max-width: none;
       width: 100%;
-      height: 48px;
+      height: 50px;
       padding: 4px 2px;
-      border-radius: 15px;
+      border-radius: 16px;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 2.5px;
-      color: #A59EB8;
+      gap: 3px;
+      color: #8F86A8;
       background: transparent !important;
       border: 1px solid transparent !important;
       box-shadow: none !important;
@@ -4867,45 +4935,97 @@
       z-index: 1;
       overflow: visible;
       white-space: nowrap;
+      cursor: pointer;
       -webkit-tap-highlight-color: transparent;
-      transition: color 220ms ease, transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
+      transition: color 220ms ease, transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
-    .dock-item::before {
+    .dock-item::before,
+    .dock-item::after {
       display: none !important;
       content: none !important;
     }
+    .dock-item:hover:not(.active) {
+      color: #D2CAE8;
+    }
     .dock-item:active {
-      transform: scale(0.91);
+      transform: scale(0.89);
     }
     .dock-item.active {
-      color: #A78BFA;
+      color: #DDD6FE;
     }
     .dock-item-clip {
       position: absolute;
       inset: 0;
-      border-radius: 15px;
+      border-radius: 16px;
       overflow: hidden;
       pointer-events: none;
       z-index: 0;
     }
     @keyframes dockRippleBurst {
       0% {
-        transform: translate(-50%, -50%) scale(0.18);
-        opacity: 0.62;
+        transform: translate(-50%, -50%) scale(0.12);
+        opacity: 0.78;
       }
       100% {
-        transform: translate(-50%, -50%) scale(2.6);
+        transform: translate(-50%, -50%) scale(2.8);
+        opacity: 0;
+      }
+    }
+    @keyframes dockRingWave {
+      0% {
+        transform: translate(-50%, -50%) scale(0.22);
+        opacity: 0.92;
+        border-width: 2px;
+      }
+      100% {
+        transform: translate(-50%, -50%) scale(2.35);
+        opacity: 0;
+        border-width: 0.5px;
+      }
+    }
+    @keyframes dockSparkFly {
+      0% {
+        transform: translate(-50%, -50%) scale(0.3);
+        opacity: 0;
+      }
+      18% {
+        opacity: 1;
+        transform: translate(calc(-50% + var(--sx) * 0.25), calc(-50% + var(--sy) * 0.25)) scale(1.2);
+      }
+      100% {
+        transform: translate(calc(-50% + var(--sx)), calc(-50% + var(--sy))) scale(0);
         opacity: 0;
       }
     }
     .dock-ripple {
       position: absolute;
-      width: 48px;
-      height: 48px;
+      width: 46px;
+      height: 46px;
       border-radius: 999px;
-      background: radial-gradient(circle, rgba(196, 181, 253, 0.62) 0%, rgba(167, 139, 250, 0.24) 48%, transparent 72%);
+      background: radial-gradient(circle, rgba(237, 233, 254, 0.58) 0%, rgba(167, 139, 250, 0.28) 46%, transparent 74%);
       pointer-events: none;
-      animation: dockRippleBurst 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      animation: dockRippleBurst 540ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .dock-ring-wave {
+      position: absolute;
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      border: 1.8px solid rgba(221, 214, 254, 0.88);
+      box-shadow: 0 0 10px rgba(167, 139, 250, 0.65);
+      pointer-events: none;
+      animation: dockRingWave 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .dock-spark {
+      position: absolute;
+      width: 4px;
+      height: 4px;
+      border-radius: 999px;
+      background: #EDE9FE;
+      box-shadow: 0 0 8px 1px #A78BFA;
+      pointer-events: none;
+      z-index: 3;
+      animation: dockSparkFly 560ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
     .dock-ico-wrap {
       position: relative;
@@ -4915,21 +5035,25 @@
       justify-content: center;
       width: 22px;
       height: 22px;
+      transition: transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .dock-item.active .dock-ico-wrap {
+      transform: translateY(-2px) scale(1.10);
     }
     .dock-ico-wrap::after {
       content: "";
       position: absolute;
-      inset: -5px;
+      inset: -7px;
       border-radius: 999px;
-      background: radial-gradient(circle, rgba(167, 139, 250, 0.36) 0%, transparent 70%);
+      background: radial-gradient(circle, rgba(167, 139, 250, 0.46) 0%, rgba(139, 92, 246, 0.12) 48%, transparent 72%);
       opacity: 0;
-      transform: scale(0.5);
+      transform: scale(0.35);
       pointer-events: none;
-      transition: opacity 260ms ease, transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+      transition: opacity 280ms ease, transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
     .dock-item.active .dock-ico-wrap::after {
       opacity: 1;
-      transform: scale(1.1);
+      transform: scale(1.18);
     }
     .dock-item svg {
       width: 19px;
@@ -4937,71 +5061,83 @@
       position: relative;
       z-index: 1;
       transform-origin: center center;
-      transition: transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1), color 220ms ease, filter 220ms ease;
+      transition: color 220ms ease, filter 260ms ease, transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
     .dock-item.active svg {
-      color: #A78BFA;
-      filter: drop-shadow(0 0 8px rgba(167, 139, 250, 0.52));
+      color: #DDD6FE;
+      filter: drop-shadow(0 0 9px rgba(167, 139, 250, 0.85));
     }
     .dock-lbl {
       position: relative;
       z-index: 1;
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 600;
-      letter-spacing: 0.005em;
+      letter-spacing: 0.01em;
       line-height: 1.1;
-      transition: transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1), color 220ms ease;
+      transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1), color 220ms ease, text-shadow 260ms ease;
     }
     .dock-item.active .dock-lbl {
       color: #FAF8FF;
       font-weight: 700;
       transform: translateY(-0.5px);
+      text-shadow: 0 0 12px rgba(167, 139, 250, 0.62);
     }
 
-    @keyframes dockGridPop {
-      0% { transform: scale(0.76) rotate(-18deg); }
-      45% { transform: scale(1.24) rotate(12deg) translateY(-2.5px); }
-      72% { transform: scale(0.95) rotate(-4deg) translateY(0.5px); }
+    @keyframes dockGridOrbit {
+      0% { transform: scale(0.55) rotate(-90deg); }
+      46% { transform: scale(1.28) rotate(14deg) translateY(-3px); }
+      74% { transform: scale(0.92) rotate(-5deg) translateY(0.5px); }
       100% { transform: scale(1) rotate(0deg) translateY(0); }
     }
-    @keyframes dockChatPop {
-      0% { transform: scale(0.8, 0.78) translateY(1px); }
-      38% { transform: scale(1.22, 1.16) rotate(-11deg) translateY(-3px); }
-      68% { transform: scale(0.94, 1.04) rotate(6deg) translateY(0); }
-      100% { transform: scale(1, 1) rotate(0deg) translateY(0); }
+    @keyframes dockChatBounce {
+      0% { transform: scale(0.65, 0.6) translateY(4px) rotate(10deg); }
+      36% { transform: scale(1.28, 1.14) translateY(-4.5px) rotate(-14deg); }
+      62% { transform: scale(0.9, 1.08) translateY(0.5px) rotate(7deg); }
+      82% { transform: scale(1.06, 0.97) rotate(-2deg); }
+      100% { transform: scale(1, 1) translateY(0) rotate(0deg); }
     }
-    @keyframes dockUserPop {
-      0% { transform: scale(0.82) translateY(3px); }
-      44% { transform: scale(1.20) translateY(-3.5px); }
-      72% { transform: scale(0.95) translateY(0.8px); }
+    @keyframes dockUserSpring {
+      0% { transform: scale(0.62) translateY(6px); }
+      40% { transform: scale(1.26, 1.18) translateY(-5px); }
+      68% { transform: scale(0.92, 1.04) translateY(1px); }
+      86% { transform: scale(1.06) translateY(-1px); }
       100% { transform: scale(1) translateY(0); }
     }
-    @keyframes dockShieldPulse {
-      0% { transform: scale(0.76) rotate(-8deg); }
-      42% { transform: scale(1.25) rotate(6deg) translateY(-2.5px); }
-      70% { transform: scale(0.95) rotate(-3deg); }
-      100% { transform: scale(1) rotate(0deg); }
+    @keyframes dockShieldLock {
+      0% { transform: scale(0.58) rotateY(-65deg); }
+      46% { transform: scale(1.26) rotateY(18deg) translateY(-3px); }
+      74% { transform: scale(0.94) rotateY(-6deg); }
+      100% { transform: scale(1) rotateY(0deg) translateY(0); }
+    }
+    @keyframes dockLabelRise {
+      0% { opacity: 0.45; transform: translateY(4px) scale(0.92); }
+      55% { opacity: 1; transform: translateY(-1.5px) scale(1.05); }
+      100% { opacity: 1; transform: translateY(-0.5px) scale(1); }
     }
     @keyframes dockBadgePop {
-      0% { transform: scale(0.8); }
-      48% { transform: scale(1.22) translateY(-1.5px); }
+      0% { transform: scale(0.7); }
+      46% { transform: scale(1.28) translateY(-2.5px); }
+      76% { transform: scale(0.94); }
       100% { transform: scale(1) translateY(0); }
     }
     .dock-item.is-just-activated[data-tab="home"] .dock-ico-wrap svg {
-      animation: dockGridPop 520ms cubic-bezier(0.22, 1, 0.36, 1);
+      animation: dockGridOrbit 580ms cubic-bezier(0.22, 1, 0.36, 1);
     }
     .dock-item.is-just-activated[data-tab="chats"] .dock-ico-wrap svg {
-      animation: dockChatPop 520ms cubic-bezier(0.22, 1, 0.36, 1);
+      animation: dockChatBounce 580ms cubic-bezier(0.22, 1, 0.36, 1);
     }
     .dock-item.is-just-activated[data-tab="account"] .dock-ico-wrap svg {
-      animation: dockUserPop 500ms cubic-bezier(0.22, 1, 0.36, 1);
+      animation: dockUserSpring 560ms cubic-bezier(0.22, 1, 0.36, 1);
     }
     .dock-item.is-just-activated[data-tab="admin"] .dock-ico-wrap svg {
-      animation: dockShieldPulse 540ms cubic-bezier(0.22, 1, 0.36, 1);
+      animation: dockShieldLock 600ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .dock-item.is-just-activated .dock-lbl {
+      animation: dockLabelRise 420ms cubic-bezier(0.22, 1, 0.36, 1);
     }
     .dock-item.is-just-activated .dock-count-pill,
     .dock-item.is-just-activated .dock-badge {
-      animation: dockBadgePop 440ms cubic-bezier(0.34, 1.56, 0.64, 1);
+      animation: dockBadgePop 480ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
 
     /* Corner-pill Account Count on Главная tab */
@@ -5041,7 +5177,7 @@
       line-height: 15px;
     }
 
-    /* Centered Mint #4ADE80 Tracked-Mono Footer Account Caption */
+    /* Centered Obsidian Violet Accent Tracked-Mono Footer Account Caption */
     .dock-account-caption {
       pointer-events: none;
       width: 100%;
@@ -5053,12 +5189,12 @@
       font-weight: 500;
       letter-spacing: 0.025em;
       line-height: 1.25;
-      color: #4ADE80 !important;
+      color: #A78BFA !important;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      text-shadow: 0 0 12px rgba(74, 222, 128, 0.18);
+      text-shadow: 0 0 12px rgba(167, 139, 250, 0.28);
     }
 
     @keyframes tabPageEnter {
@@ -5159,13 +5295,12 @@
     <header class="top-shell">
       <div class="top-notch-left">
         <div class="brand-squircle" id="brandSquircle" aria-hidden="true"></div>
-        <button type="button" class="top-mode-btn top-circle-btn" id="toggleAllAccountsBtn" title="Все аккаунты" aria-label="Переключить: карусель / все аккаунты"></button>
       </div>
 
       <div class="dynamic-island-wrap">
         <div class="dynamic-island-pill" id="dynamicIslandPill">
           <div id="islandTrollRow" style="display:none;align-items:center;gap:5px;width:100%;min-width:0;padding:0 2px">
-            <button type="button" class="island-troll-btn" id="islandTrollInfoBtn" title="Открыть чат с активным троллингом">
+            <button type="button" class="island-troll-btn" id="islandTrollInfoBtn" title="Открыть чат">
               <span class="global-troll-dot" id="islandTrollDot"></span>
               <span class="island-troll-txt" id="islandTrollText">Троллинг работает</span>
             </button>
@@ -5192,8 +5327,9 @@
         <button type="button" class="glass-icon-btn" id="globalRefreshBtn" title="Обновить" aria-label="Обновить"></button>
       </div>
 
-      <!-- Legacy screen-reader/compatibility mirrors (role text intentionally omitted from visual header) -->
+      <!-- Legacy screen-reader/compatibility mirrors -->
       <div class="sr-only-legacy" aria-hidden="true">
+        <button type="button" class="top-mode-btn top-circle-btn" id="toggleAllAccountsBtn" tabindex="-1"></button>
         <span id="roleTitleText">Лицензия</span>
         <span id="roleAccCounter"><span class="cnt-long">Аккаунтов: 0</span><span class="cnt-short">0 акк.</span></span>
         <span id="roleSubText">TG Account Manager</span>
@@ -5250,6 +5386,14 @@
                 <button type="button" class="glass-icon-btn" id="chatActionsBtn" title="Действия">⋮</button>
               </div>
 
+              <div class="c-banner troll-banner" id="trollBanner">
+                <span id="trollBannerText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1"></span>
+                <div class="c-banner-actions">
+                  <button type="button" class="btn-glass sm" id="trollBannerConfigBtn" style="padding:4px 8px;font-size:11.5px">Настроить</button>
+                  <button type="button" class="btn-glass danger sm" id="trollBannerStopBtn" style="padding:4px 8px;font-size:11.5px">Стоп</button>
+                </div>
+              </div>
+
               <div class="inchat-search-bar" id="inChatSearchBar">
                 <input class="field-inp" id="inChatSearchInput" placeholder="Найти в сообщениях..." />
                 <button type="button" class="btn-glass primary sm" id="inChatSearchGo">Найти</button>
@@ -5265,13 +5409,6 @@
               </div>
 
               <div class="composer-banners">
-                <div class="c-banner troll-banner" id="trollBanner">
-                  <span id="trollBannerText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1"></span>
-                  <div class="c-banner-actions">
-                    <button type="button" class="btn-glass sm" id="trollBannerConfigBtn" style="padding:4px 8px;font-size:11.5px">Настроить</button>
-                    <button type="button" class="btn-glass danger sm" id="trollBannerStopBtn" style="padding:4px 8px;font-size:11.5px">Стоп</button>
-                  </div>
-                </div>
                 <div class="c-banner" id="replyBanner">
                   <span id="replyBannerText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer"></span>
                   <button type="button" id="cancelReplyBtn">✕</button>
@@ -7793,23 +7930,61 @@
       let _dockGlideTimer = null;
       let _dockResizeBound = false;
 
+      let _dockPillRect = null;
+      let _dockPillAnim = null;
+
       function spawnDockRipple(btn, ev) {
         if (!btn) return;
+        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (reduced) return;
         const clip = btn.querySelector(".dock-item-clip");
-        if (!clip) return;
         const rect = btn.getBoundingClientRect();
         let x = rect.width / 2;
-        let y = rect.height / 2;
+        let y = rect.height * 0.42;
         if (ev && typeof ev.clientX === "number" && (ev.clientX !== 0 || ev.clientY !== 0)) {
-          x = Math.max(6, Math.min(rect.width - 6, ev.clientX - rect.left));
+          x = Math.max(8, Math.min(rect.width - 8, ev.clientX - rect.left));
           y = Math.max(6, Math.min(rect.height - 6, ev.clientY - rect.top));
         }
-        const r = document.createElement("span");
-        r.className = "dock-ripple";
-        r.style.left = x + "px";
-        r.style.top = y + "px";
-        clip.appendChild(r);
-        setTimeout(() => r.remove(), 560);
+        if (clip) {
+          const r = document.createElement("span");
+          r.className = "dock-ripple";
+          r.style.left = x + "px";
+          r.style.top = y + "px";
+          clip.appendChild(r);
+
+          const ring = document.createElement("span");
+          ring.className = "dock-ring-wave";
+          ring.style.left = (rect.width / 2) + "px";
+          ring.style.top = (rect.height * 0.40) + "px";
+          clip.appendChild(ring);
+
+          setTimeout(() => {
+            r.remove();
+            ring.remove();
+          }, 580);
+        }
+        const vectors = [
+          [-22, -20],
+          [-10, -28],
+          [0, -30],
+          [11, -27],
+          [23, -19],
+        ];
+        const cx = rect.width / 2;
+        const cy = rect.height * 0.36;
+        for (let i = 0; i < vectors.length; i++) {
+          const sp = document.createElement("span");
+          sp.className = "dock-spark";
+          const jx = (Math.random() - 0.5) * 6;
+          const jy = (Math.random() - 0.5) * 5;
+          sp.style.left = cx + "px";
+          sp.style.top = cy + "px";
+          sp.style.setProperty("--sx", (vectors[i][0] + jx).toFixed(1) + "px");
+          sp.style.setProperty("--sy", (vectors[i][1] + jy).toFixed(1) + "px");
+          sp.style.animationDelay = (i * 22) + "ms";
+          btn.appendChild(sp);
+          setTimeout(() => sp.remove(), 650);
+        }
       }
 
       function syncDockSlidingPill(immediate, attempt) {
@@ -7821,7 +7996,7 @@
           pill.classList.remove("is-ready");
           return;
         }
-        const left = activeBtn.offsetLeft;
+        const left = activeBtn.offsetLeft - 5;
         const width = activeBtn.offsetWidth;
         if (width <= 0) {
           const tries = Number(attempt || 0);
@@ -7830,22 +8005,71 @@
           }
           return;
         }
-        if (immediate || !pill.classList.contains("is-ready")) {
-          pill.classList.add("no-anim");
+        const prev = _dockPillRect;
+        _dockPillRect = { left, width };
+
+        if (_dockPillAnim) {
+          try { _dockPillAnim.cancel(); } catch (_) {}
+          _dockPillAnim = null;
+        }
+
+        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (immediate || reduced || !prev || !pill.classList.contains("is-ready")) {
+          pill.style.left = left + "px";
           pill.style.width = width + "px";
-          pill.style.transform = "translate3d(" + left + "px, 0, 0)";
           pill.classList.add("is-ready");
-          void pill.offsetWidth;
-          pill.classList.remove("no-anim");
           return;
         }
-        pill.classList.add("is-gliding");
+
+        const dx = left - prev.left;
+        if (Math.abs(dx) < 1 && Math.abs(width - prev.width) < 1) {
+          if (typeof pill.animate === "function") {
+            _dockPillAnim = pill.animate(
+              [
+                { left: left + "px", width: width + "px", transform: "scale(1, 1)" },
+                { left: (left - 3) + "px", width: (width + 6) + "px", transform: "scale(1, 0.90)", offset: 0.36 },
+                { left: left + "px", width: width + "px", transform: "scale(1, 1.03)", offset: 0.72 },
+                { left: left + "px", width: width + "px", transform: "scale(1, 1)" },
+              ],
+              { duration: 380, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+            );
+          }
+          return;
+        }
+
+        const goingRight = dx > 0;
+        const span = Math.abs(dx);
+        const stretch = Math.min(span * 0.62, width * 0.88);
+        const midLeft = goingRight ? (prev.left + dx * 0.22) : (left - stretch * 0.08);
+        const midWidth = width + stretch;
+        const overLeft = goingRight ? (left + Math.min(6, span * 0.06)) : (left - Math.min(6, span * 0.06));
+        const overWidth = Math.max(width - 4, width * 0.94);
+
+        pill.style.left = left + "px";
         pill.style.width = width + "px";
-        pill.style.transform = "translate3d(" + left + "px, 0, 0)";
+        pill.classList.remove("is-gliding");
+        void pill.offsetWidth;
+        pill.classList.add("is-gliding");
+
+        if (typeof pill.animate === "function") {
+          _dockPillAnim = pill.animate(
+            [
+              { left: prev.left + "px", width: prev.width + "px", transform: "scaleY(1)" },
+              { left: midLeft + "px", width: midWidth + "px", transform: "scaleY(0.84)", offset: 0.38 },
+              { left: overLeft + "px", width: overWidth + "px", transform: "scaleY(1.04)", offset: 0.76 },
+              { left: left + "px", width: width + "px", transform: "scaleY(1)" },
+            ],
+            { duration: 500, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+          );
+          _dockPillAnim.onfinish = () => {
+            _dockPillAnim = null;
+          };
+        }
+
         clearTimeout(_dockGlideTimer);
         _dockGlideTimer = setTimeout(() => {
           pill.classList.remove("is-gliding");
-        }, 290);
+        }, 510);
       }
 
       function renderBottomDock(opts) {
@@ -7865,16 +8089,22 @@
 
         if (rebuilt) {
           _dockTabsSignature = sig;
+          _dockPillRect = null;
           dock.textContent = "";
           const capsule = document.createElement("div");
           capsule.className = "bottom-dock-capsule";
           capsule.id = "bottomDockCapsule";
 
+          const track = document.createElement("div");
+          track.className = "dock-pill-track";
+          track.setAttribute("aria-hidden", "true");
+
           const pill = document.createElement("div");
           pill.className = "dock-sliding-pill";
           pill.id = "dockSlidingPill";
           pill.setAttribute("aria-hidden", "true");
-          capsule.appendChild(pill);
+          track.appendChild(pill);
+          capsule.appendChild(track);
 
           for (const t of tabs) {
             const btn = document.createElement("button");
@@ -14686,11 +14916,8 @@
           // 1. Компактная плашка активного профиля сверху
           const topStrip = document.createElement("div");
           topStrip.className = "menu-top-strip";
-          if (acc.tag_color) {
-            applyCardTagStyle(topStrip, acc.tag_color, true);
-          } else {
-            applyVipBorderClass(topStrip, accVip);
-          }
+          applyCardTagStyle(topStrip, "", false);
+          applyVipBorderClass(topStrip, "");
 
           const topProf = document.createElement("div");
           topProf.className = "menu-top-profile";
@@ -14759,9 +14986,7 @@
           const sumCard = document.createElement("div");
           sumCard.className = "mgmt-summary-card";
           sumCard.dataset.accId = accId;
-          if (acc.tag_color) {
-            applyCardTagStyle(sumCard, acc.tag_color, true);
-          }
+          applyCardTagStyle(sumCard, "", false);
 
           const sumTop = document.createElement("div");
           sumTop.className = "mgmt-sum-top";
@@ -18009,7 +18234,7 @@
       });
       document.addEventListener("click", (ev) => {
         const btn = ev.target && ev.target.closest
-          ? ev.target.closest(".btn-glass, .acc-card-act-btn, .dock-item, .glass-icon-btn, .tg-ctx-item, .seg-btn, .top-mode-btn, .acc-row-more-btn")
+          ? ev.target.closest(".btn-glass, .acc-card-act-btn, .glass-icon-btn, .tg-ctx-item, .seg-btn, .top-mode-btn, .acc-row-more-btn")
           : null;
         if (!btn || btn.disabled) return;
         const ico = btn.querySelector(".anim-ico-box, svg");
@@ -18600,8 +18825,31 @@
           }
         }
       });
+      let _leftShiftDown = false;
+      window.addEventListener("keydown", (ev) => {
+        if (ev.code === "ShiftLeft") _leftShiftDown = true;
+      }, { passive: true });
+      window.addEventListener("keyup", (ev) => {
+        if (ev.code === "ShiftLeft") _leftShiftDown = false;
+      }, { passive: true });
+      window.addEventListener("blur", () => { _leftShiftDown = false; });
+
+      function isDesktopEnterSend() {
+        const plat = String((tg && tg.platform) || "").toLowerCase();
+        if (plat === "android" || plat === "android_x" || plat === "ios") return false;
+        if (plat === "tdesktop" || plat === "macos" || plat === "weba" || plat === "webk" || plat === "web" || plat === "unigram") return true;
+        try {
+          if (window.matchMedia && window.matchMedia("(pointer: fine)").matches) return true;
+        } catch (_) {}
+        return !("ontouchstart" in window) || window.innerWidth >= 768;
+      }
+
       el("msgInput").addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" && !ev.shiftKey && window.innerWidth >= 768) {
+        if (ev.isComposing || ev.keyCode === 229) return;
+        const isEnter = ev.key === "Enter" || ev.code === "Enter" || ev.code === "NumpadEnter";
+        if (!isEnter || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+        if (ev.shiftKey || _leftShiftDown) return;
+        if (isDesktopEnterSend()) {
           ev.preventDefault();
           sendMessage();
         }
