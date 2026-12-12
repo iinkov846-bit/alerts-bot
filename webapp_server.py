@@ -9064,7 +9064,10 @@ class WebAppServer:
                             chat_id,
                             exc,
                         )
-            if replied_to_me:
+            is_target_sender = (
+                sender_uid is not None and int(sender_uid) == int(target_uid)
+            )
+            if replied_to_me and is_target_sender:
                 seen_ids = job.setdefault("_replied_trigger_ids", set())
                 if mid not in seen_ids:
                     if len(seen_ids) > 500:
@@ -9326,7 +9329,14 @@ class WebAppServer:
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
+                # Пассивный режим («Отправлять на ответ» = Вкл): таймер отключён,
+                # ждём только входящее сообщение/реплай от цели по ID
+                if job.get("reply_on_reply"):
+                    await asyncio.sleep(min(2.0, max(0.2, remaining)))
+                    continue
+
                 templates: list[str] = list(job.get("templates") or [])
+
                 if not templates:
                     job["enabled"] = False
                     job["status"] = "stopped"
