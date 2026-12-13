@@ -2870,6 +2870,56 @@
       justify-content: center;
     }
     .scroll-bottom-badge.visible { display: inline-flex; }
+    .float-scroll-stack {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      z-index: 25;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .float-scroll-stack.above-dock {
+      bottom: calc(var(--dock-h) + env(safe-area-inset-bottom) + 14px);
+    }
+    .float-scroll-btn {
+      pointer-events: auto;
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      background: rgba(16, 14, 25, 0.94);
+      border: 1px solid rgba(167, 139, 250, 0.42);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      color: #FFFFFF;
+      font-size: 16px;
+      font-weight: 750;
+      line-height: 1;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    .float-scroll-btn.visible {
+      display: inline-flex;
+      animation: floatScrollPop 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .float-scroll-btn:hover {
+      border-color: rgba(167, 139, 250, 0.74);
+      background: rgba(24, 20, 38, 0.96);
+    }
+    .float-scroll-btn:active { transform: scale(0.91); }
+    @keyframes floatScrollPop {
+      from { opacity: 0; transform: scale(0.84) translateY(4px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    #accModalList { padding-bottom: 62px; }
+    .acc-list-view { padding-bottom: 60px; }
+    .dialog-list { padding-bottom: 62px; }
     .date-divider, .service-row {
       align-self: center;
       margin: 6px 0;
@@ -5730,7 +5780,7 @@
       }
     }
   </style>
-<script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
+<script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
 <body>
   <div class="ambient-bg"></div>
 
@@ -5800,6 +5850,10 @@
     <main class="main-viewport">
       <!-- TAB 0: HOME (SWIPEABLE ACCOUNT CAROUSEL + FULL LIST) -->
       <section class="tab-page home-page active" id="tabHome"></section>
+      <div class="float-scroll-stack above-dock" id="homeScrollNav" aria-label="Навигация по списку аккаунтов">
+        <button type="button" class="float-scroll-btn" id="homeScrollUpBtn" title="Наверх списка" aria-label="Наверх списка">↑</button>
+        <button type="button" class="float-scroll-btn" id="homeScrollDownBtn" title="Вниз списка" aria-label="Вниз списка">↓</button>
+      </div>
 
       <!-- TAB 1: CHATS -->
       <section class="tab-page chats-page" id="tabChats">
@@ -5822,6 +5876,10 @@
               <button type="button" class="seg-btn" data-filter="archive" id="archiveTabBtn" style="display:none">Архив</button>
             </div>
             <div class="dialog-list" id="dialogList"></div>
+            <div class="float-scroll-stack" id="dialogScrollNav" aria-label="Навигация по списку чатов">
+              <button type="button" class="float-scroll-btn" id="dialogScrollUpBtn" title="Наверх к свежим чатам" aria-label="Наверх к свежим чатам">↑</button>
+              <button type="button" class="float-scroll-btn" id="dialogScrollDownBtn" title="Вниз списка чатов" aria-label="Вниз списка чатов">↓</button>
+            </div>
           </div>
 
           <div class="chat-pane">
@@ -5934,6 +5992,10 @@
         </div>
       </div>
       <div class="modal-body" id="accModalList"></div>
+      <div class="float-scroll-stack" id="accModalScrollNav" aria-label="Навигация по выбору аккаунта">
+        <button type="button" class="float-scroll-btn" id="accModalScrollUpBtn" title="Наверх" aria-label="Наверх">↑</button>
+        <button type="button" class="float-scroll-btn" id="accModalScrollDownBtn" title="Вниз" aria-label="Вниз">↓</button>
+      </div>
     </div>
   </div>
 
@@ -6841,6 +6903,7 @@
         const massRow = el("islandMassRow");
         const idleRow = el("islandIdleRow");
         const trollRow = el("islandTrollRow");
+        const noticeRow = el("islandNoticeRow");
         const txtEl = el("islandMassText");
         const cntEl = el("islandMassCount");
         const barEl = el("islandMassBarFill");
@@ -6851,9 +6914,10 @@
 
         if (!running) {
           pill.classList.remove("is-mass-progress", "is-danger");
-          if (massRow) massRow.style.display = "none";
+          massRow.style.display = "none";
           if (!isShowingToast) {
             pill.onclick = null;
+            if (noticeRow) noticeRow.style.display = "none";
             if (typeof syncDynamicIslandTroll === "function") {
               syncDynamicIslandTroll(state.activeTrollJobs || []);
             } else if (idleRow) {
@@ -6863,19 +6927,23 @@
           return;
         }
 
-        const prog = state.accModalMassProgress || { done: 0, total: 1, label: "", action: "clear_all" };
+        const prog = state.accModalMassProgress || { done: 0, current: 1, total: 1, label: "", action: "clear_all" };
         const action = prog.action || state.accModalMassAction || "clear_all";
         const actionShort = action === "delete" ? "Удаление" : (action === "spamblock" ? "Спамблок" : "Очистка");
         const total = Math.max(1, Number(prog.total || 1));
         const done = Math.max(0, Math.min(total, Number(prog.done || 0)));
-        const pct = Math.round((done / total) * 100);
+        const current = Math.max(done, Math.min(total, Number(prog.current !== undefined ? prog.current : done)));
+        const stepBadge = (action === "delete") ? (done + "/" + total) : (current + "/" + total);
+        const pct = prog.pct !== undefined
+          ? Math.max(6, Math.min(100, Number(prog.pct)))
+          : Math.max(8, Math.round(((done >= total ? total : (done + 0.35)) / total) * 100));
 
         if (txtEl) {
           txtEl.textContent = prog.label
             ? (actionShort + " · " + prog.label)
-            : (actionShort + " аккаунтов...");
+            : (actionShort + " — " + stepBadge);
         }
-        if (cntEl) cntEl.textContent = done + "/" + total;
+        if (cntEl) cntEl.textContent = stepBadge;
         if (barEl) barEl.style.width = pct + "%";
 
         if (isShowingToast) {
@@ -6883,14 +6951,14 @@
           return;
         }
 
+        if (noticeRow) noticeRow.style.display = "none";
         if (idleRow) idleRow.style.display = "none";
         if (trollRow) trollRow.style.display = "none";
+        pill.classList.remove("is-trolling", "is-troll-armed");
         pill.classList.add("is-mass-progress");
         pill.classList.toggle("is-danger", action === "delete");
         massRow.style.display = "flex";
-        pill.onclick = () => {
-          if (typeof openAccountModal === "function") openAccountModal();
-        };
+        pill.onclick = () => openAccountModal();
       }
 
       function hideToast() {
@@ -8194,6 +8262,74 @@
         }
       }
 
+      function closeModal(id) {
+        if (!id) return;
+        if (id === "reauthModal") cancelPendingReauthFlow();
+        const m = el(id);
+        if (m) m.classList.remove("visible");
+        if (id === "infoModal" && m) {
+          const infoSheet = m.querySelector(".modal-sheet");
+          if (infoSheet) infoSheet.classList.remove("vip-owner-sheet", "vip-queen-sheet", "vip-lic-sheet");
+        }
+        updateBackButton();
+        if (id === "accModal") updateAccModalScrollNav();
+      }
+
+      function openAccountModal() {
+        renderAccountModal();
+        const modal = el("accModal");
+        if (modal) modal.classList.add("visible");
+        updateBackButton();
+        requestAnimationFrame(updateAccModalScrollNav);
+        refreshAccountsList({ skipDialogs: true });
+      }
+
+      function updateTwoWayScrollNav(scrollEl, upBtn, downBtn, opts) {
+        if (!upBtn || !downBtn) return;
+        if (!scrollEl || (opts && opts.enabled === false)) {
+          upBtn.classList.remove("visible");
+          downBtn.classList.remove("visible");
+          return;
+        }
+        const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+        if (maxScroll <= 36) {
+          upBtn.classList.remove("visible");
+          downBtn.classList.remove("visible");
+          return;
+        }
+        const threshold = (opts && opts.threshold) || 64;
+        upBtn.classList.toggle("visible", scrollEl.scrollTop > threshold);
+        downBtn.classList.toggle("visible", (maxScroll - scrollEl.scrollTop) > threshold);
+      }
+
+      function updateHomeScrollNav() {
+        updateTwoWayScrollNav(
+          el("tabHome"),
+          el("homeScrollUpBtn"),
+          el("homeScrollDownBtn"),
+          { enabled: state.mainTab === "home" && state.homeViewMode === "list" && state.accounts.length > 0 }
+        );
+      }
+
+      function updateDialogScrollNav() {
+        updateTwoWayScrollNav(
+          el("dialogList"),
+          el("dialogScrollUpBtn"),
+          el("dialogScrollDownBtn"),
+          { enabled: state.mainTab === "chats" }
+        );
+      }
+
+      function updateAccModalScrollNav() {
+        const modal = el("accModal");
+        updateTwoWayScrollNav(
+          el("accModalList"),
+          el("accModalScrollUpBtn"),
+          el("accModalScrollDownBtn"),
+          { enabled: !!(modal && modal.classList.contains("visible")) }
+        );
+      }
+
       function closeAllModals() {
         cancelPendingReauthFlow();
         getAllModalIds().forEach((id) => el(id).classList.remove("visible"));
@@ -8202,6 +8338,7 @@
         const rt = el("reauthModalTitle");
         if (rt) rt.textContent = "🔄 Переавторизация аккаунта";
         updateBackButton();
+        updateAccModalScrollNav();
       }
 
       function openConfirm(text, okLabel, onConfirm) {
@@ -9277,6 +9414,10 @@
         if (tabId === "home") renderHomeTab();
         else if (tabId === "account") renderAccountTab();
         else if (tabId === "admin" && state.isOwner === true) renderAdminTab();
+        requestAnimationFrame(() => {
+          updateHomeScrollNav();
+          updateDialogScrollNav();
+        });
       }
 
       function acknowledgeAnnouncement(annId) {
@@ -10547,6 +10688,7 @@
               isAlive: () => state.mainTab === "home" && state.homeSub === "autosetup",
             });
           }
+          requestAnimationFrame(updateHomeScrollNav);
           return;
         }
 
@@ -10626,6 +10768,7 @@
           emptyBox.appendChild(goAuto);
           root.appendChild(emptyBox);
           root._homeMeta = { mode: state.homeViewMode, idsSig: "" };
+          requestAnimationFrame(updateHomeScrollNav);
           return;
         }
 
@@ -11027,6 +11170,7 @@
 
           requestAnimationFrame(() => {
             scrollToSlide(initialIdx, true);
+            updateHomeScrollNav();
           });
           return;
         }
@@ -11225,6 +11369,7 @@
             });
             itemsBox.appendChild(card);
           }
+          requestAnimationFrame(updateHomeScrollNav);
         };
         renderFilteredListItems();
         root._homeMeta = {
@@ -11232,6 +11377,7 @@
           idsSig: getHomeOrderedIdsSig(),
           refreshInPlace: () => renderFilteredListItems(),
         };
+        requestAnimationFrame(updateHomeScrollNav);
       }
 
       function renderAccountDetailsModalBody(accId) {
@@ -11671,8 +11817,24 @@
         const action = state.accModalMassAction || "clear_all";
 
         const execBatch = async () => {
+          clearTimeout(state.toastTimer);
+          const pillEl = el("dynamicIslandPill");
+          const noticeEl = el("islandNoticeRow");
+          if (pillEl) pillEl.classList.remove("is-toast", "is-toast--info", "is-toast--success", "is-toast--warning", "is-toast--error");
+          if (noticeEl) {
+            noticeEl.style.display = "none";
+            noticeEl.textContent = "";
+          }
+
           state.accModalMassRunning = true;
-          state.accModalMassProgress = { done: 0, total: ids.length, label: "Запуск...", action };
+          state.accModalMassProgress = {
+            done: 0,
+            current: action === "delete" ? 0 : 1,
+            total: ids.length,
+            pct: action === "delete" ? 28 : Math.round((0.35 / ids.length) * 100),
+            label: action === "delete" ? ("аккаунтов (" + ids.length + ")") : "Запуск...",
+            action,
+          };
           closeModal("accModal");
           syncDynamicIslandMass();
 
@@ -11682,7 +11844,14 @@
 
           try {
             if (action === "delete") {
-              state.accModalMassProgress = { done: 0, total: ids.length, label: "Удаление аккаунтов...", action };
+              state.accModalMassProgress = {
+                done: 0,
+                current: 0,
+                total: ids.length,
+                pct: 38,
+                label: ids.length + " акк.",
+                action,
+              };
               syncDynamicIslandMass();
               if (el("accModal").classList.contains("visible")) renderAccountModal();
               const res = await apiFetch("/api/accounts/batch_delete", {
@@ -11713,7 +11882,7 @@
                   state.allDialogsCache = [];
                 }
               }
-              state.accModalMassProgress = { done: ids.length, total: ids.length, label: "Готово", action };
+              state.accModalMassProgress = { done: ids.length, current: ids.length, total: ids.length, pct: 100, label: "Готово", action };
               state.accModalMassRunning = false;
               syncDynamicIslandMass();
               showToast("Удалено аккаунтов: " + okCount + (failCount ? (" · Ошибок: " + failCount) : ""), okCount > 0 ? "success" : "warning");
@@ -11722,7 +11891,14 @@
                 const aid = ids[idx];
                 const accObj = state.accounts.find((a) => a.account_id === aid);
                 const accName = accObj ? ((accObj.first_name + " " + (accObj.last_name || "")).trim() || aid) : aid;
-                state.accModalMassProgress = { done: idx, total: ids.length, label: accName, action };
+                state.accModalMassProgress = {
+                  done: idx,
+                  current: idx + 1,
+                  total: ids.length,
+                  pct: Math.round(((idx + 0.35) / ids.length) * 100),
+                  label: accName,
+                  action,
+                };
                 syncDynamicIslandMass();
                 if (el("accModal").classList.contains("visible")) renderAccountModal();
 
@@ -11752,7 +11928,14 @@
                   failCount += 1;
                   if (err && err.isAccountInvalid) invalidCount += 1;
                 }
-                state.accModalMassProgress = { done: idx + 1, total: ids.length, label: accName, action };
+                state.accModalMassProgress = {
+                  done: idx + 1,
+                  current: idx + 1,
+                  total: ids.length,
+                  pct: Math.round(((idx + 1) / ids.length) * 100),
+                  label: accName,
+                  action,
+                };
                 syncDynamicIslandMass();
                 if (el("accModal").classList.contains("visible")) renderAccountModal();
               }
@@ -11842,6 +12025,7 @@
           empty.className = "status-note";
           empty.textContent = "В боте пока нет добавленных аккаунтов. Добавьте существующий или обратитесь в поддержку.";
           list.appendChild(empty);
+          requestAnimationFrame(updateAccModalScrollNav);
           return;
         }
 
@@ -12107,6 +12291,7 @@
           }
           list.appendChild(rowWrap);
         }
+        requestAnimationFrame(updateAccModalScrollNav);
       }
 
       // ===== MESSENGER =====
@@ -12305,6 +12490,7 @@
           bSup.addEventListener("click", () => openAccountAction("support"));
           acts.appendChild(bAdd); acts.appendChild(bSup);
           container.appendChild(acts);
+          requestAnimationFrame(updateDialogScrollNav);
           return;
         }
         const proxyErrObj = state.proxyErrors.get(state.activeAccountId);
@@ -12349,11 +12535,15 @@
         });
 
         if (!filtered.length && !state.searchResults.length) {
-          if (proxyErrObj) return;
+          if (proxyErrObj) {
+            requestAnimationFrame(updateDialogScrollNav);
+            return;
+          }
           const note = document.createElement("div");
           note.className = "status-note";
           note.textContent = q ? "Ничего не найдено." : (state.filter === "archive" ? "Архив пуст." : "Диалогов пока нет.");
           container.appendChild(note);
+          requestAnimationFrame(updateDialogScrollNav);
           return;
         }
 
@@ -12371,6 +12561,7 @@
             for (const item of extra) container.appendChild(buildDialogRow(item, true));
           }
         }
+        requestAnimationFrame(updateDialogScrollNav);
       }
 
       async function loadDialogs(forceRefresh, retryProxy) {
@@ -12641,7 +12832,7 @@
         const box = el("messagesScroll");
         if (!btn || !box) return;
         const distFromBottom = box.scrollHeight - box.scrollTop - box.clientHeight;
-        const visible = state.messages.length > 0 && (distFromBottom > 220 || state.hasNewer);
+        const visible = state.messages.length > 0 && (distFromBottom > 120 || state.hasNewer);
         btn.classList.toggle("visible", visible);
         if (!visible) state.pendingScrollUnread = 0;
         if (badge) {
@@ -13374,16 +13565,24 @@
         if (!list.length) {
           pill.classList.remove("is-trolling", "is-troll-armed");
           trollRow.style.display = "none";
-          idleRow.style.display = (isShowingToast || isMassRunning) ? "none" : "flex";
+          if (isMassRunning && !isShowingToast && typeof syncDynamicIslandMass === "function") {
+            syncDynamicIslandMass();
+          } else {
+            idleRow.style.display = (isShowingToast || isMassRunning) ? "none" : "flex";
+          }
           return;
         }
         const primary = list[0];
         pill.classList.toggle("is-trolling", primary.status === "running");
         pill.classList.toggle("is-troll-armed", primary.status === "armed");
         if (txt) txt.textContent = formatIslandTrollLine(primary);
-        if (isShowingToast || isMassRunning) {
+        if (isShowingToast) {
           idleRow.style.display = "none";
           trollRow.style.display = "none";
+        } else if (isMassRunning) {
+          idleRow.style.display = "none";
+          trollRow.style.display = "none";
+          if (typeof syncDynamicIslandMass === "function") syncDynamicIslandMass();
         } else {
           idleRow.style.display = "none";
           trollRow.style.display = "flex";
@@ -19663,12 +19862,7 @@
         state.accountSub = "proxy";
         switchMainTab("account");
       });
-      el("accSwitchBtn").addEventListener("click", () => {
-        renderAccountModal();
-        el("accModal").classList.add("visible");
-        updateBackButton();
-        refreshAccountsList({ skipDialogs: true });
-      });
+      el("accSwitchBtn").addEventListener("click", openAccountModal);
       if (el("islandTrollInfoBtn")) {
         el("islandTrollInfoBtn").addEventListener("click", () => {
           const primary = (state.activeTrollJobs || []).find((j) => j && j.enabled && (j.status === "armed" || j.status === "running"));
@@ -19777,6 +19971,41 @@
             }
           });
         });
+        box.addEventListener("load", () => {
+          requestAnimationFrame(updateScrollBottomBtn);
+        }, true);
+      })();
+      (function () {
+        const bindScrollNav = (scrollEl, upBtn, downBtn, updater) => {
+          if (!scrollEl || !upBtn || !downBtn) return;
+          let rafId = 0;
+          scrollEl.addEventListener("scroll", () => {
+            if (rafId) return;
+            rafId = requestAnimationFrame(() => {
+              rafId = 0;
+              updater();
+            });
+          }, { passive: true });
+          upBtn.addEventListener("click", () => {
+            triggerHaptic("light");
+            scrollEl.scrollTo({ top: 0, behavior: "smooth" });
+          });
+          downBtn.addEventListener("click", () => {
+            triggerHaptic("light");
+            scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: "smooth" });
+          });
+        };
+        bindScrollNav(el("tabHome"), el("homeScrollUpBtn"), el("homeScrollDownBtn"), updateHomeScrollNav);
+        bindScrollNav(el("dialogList"), el("dialogScrollUpBtn"), el("dialogScrollDownBtn"), updateDialogScrollNav);
+        bindScrollNav(el("accModalList"), el("accModalScrollUpBtn"), el("accModalScrollDownBtn"), updateAccModalScrollNav);
+        window.addEventListener("resize", () => {
+          requestAnimationFrame(() => {
+            updateHomeScrollNav();
+            updateDialogScrollNav();
+            updateAccModalScrollNav();
+            updateScrollBottomBtn();
+          });
+        }, { passive: true });
       })();
       el("replyBannerText").addEventListener("click", () => {
         if (state.replyTo && state.replyTo.id) scrollToMessage(state.replyTo.id);
