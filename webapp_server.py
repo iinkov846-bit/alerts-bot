@@ -125,8 +125,12 @@ GetDefaultHistoryTTLRequest = _opt_tl("telethon.tl.functions.messages", "GetDefa
 SetDefaultHistoryTTLRequest = _opt_tl("telethon.tl.functions.messages", "SetDefaultHistoryTTLRequest")
 UpdateStatusRequest = _opt_tl("telethon.tl.functions.account", "UpdateStatusRequest")
 GetMessagesViewsRequest = _opt_tl("telethon.tl.functions.messages", "GetMessagesViewsRequest")
+GetDiscussionMessageRequest = _opt_tl("telethon.tl.functions.messages", "GetDiscussionMessageRequest")
+GetRepliesRequest = _opt_tl("telethon.tl.functions.messages", "GetRepliesRequest")
+GetParticipantRequest = _opt_tl("telethon.tl.functions.channels", "GetParticipantRequest")
 
 AccountDaysTTL = _opt_tl("telethon.tl.types", "AccountDaysTTL")
+ChannelForbidden = _opt_tl("telethon.tl.types", "ChannelForbidden")
 InputDialogPeer = _opt_tl("telethon.tl.types", "InputDialogPeer")
 InputFolderPeer = _opt_tl("telethon.tl.types", "InputFolderPeer")
 InputNotifyPeer = _opt_tl("telethon.tl.types", "InputNotifyPeer")
@@ -183,6 +187,9 @@ PhoneNumberBannedError = _opt_tl("telethon.errors", "PhoneNumberBannedError")
 SessionPasswordNeededError = _opt_tl("telethon.errors", "SessionPasswordNeededError")
 InviteRequestSentError = _opt_tl("telethon.errors", "InviteRequestSentError")
 UserAlreadyParticipantError = _opt_tl("telethon.errors", "UserAlreadyParticipantError")
+UserNotParticipantError = _opt_tl("telethon.errors", "UserNotParticipantError")
+ChatGuestSendForbiddenError = _opt_tl("telethon.errors", "ChatGuestSendForbiddenError")
+ChatWriteForbiddenError = _opt_tl("telethon.errors", "ChatWriteForbiddenError")
 AuthKeyUnregisteredError = _opt_tl("telethon.errors", "AuthKeyUnregisteredError")
 SessionRevokedError = _opt_tl("telethon.errors", "SessionRevokedError")
 SessionExpiredError = _opt_tl("telethon.errors", "SessionExpiredError")
@@ -736,6 +743,7 @@ def humanize_telegram_error(exc_or_msg: Any) -> str:
         (("USERNAME_NOT_MODIFIED",), "Этот @username уже установлен."),
         (("PEER_FLOOD",), "Аккаунт временно ограничен Telegram за частые действия (PeerFlood). Попробуйте позже."),
         (("CHAT_WRITE_FORBIDDEN", "can't write in this chat"), "В этом чате запрещено отправлять сообщения."),
+        (("CHAT_GUEST_SEND_FORBIDDEN", "chat guest send forbidden"), "Чтобы комментировать, нужно сначала вступить в группу обсуждения."),
         (("CHAT_SEND_MEDIA_FORBIDDEN", "CHAT_SEND_GIFS_FORBIDDEN", "CHAT_SEND_STICKERS_FORBIDDEN", "CHAT_SEND_VOICES_FORBIDDEN", "CHAT_SEND_VIDEOS_FORBIDDEN", "CHAT_SEND_PHOTOS_FORBIDDEN"), "В этом чате запрещена отправка данного типа вложений."),
         (("CHAT_ADMIN_REQUIRED",), "Для этого действия требуются права администратора."),
         (("USER_BANNED_IN_CHANNEL", "banned from sending messages"), "Аккаунт заблокирован в этом чате или канале."),
@@ -1234,6 +1242,7 @@ def _serialize_message(
     peer_entity: Any = None,
     me_id: Optional[int] = None,
     vip_resolver: Any = None,
+    suppress_root_reply_id: Optional[int] = None,
 ) -> dict[str, Any]:
     media_info = _describe_media(msg)
     service_text = _describe_service_action(msg)
@@ -1297,14 +1306,29 @@ def _serialize_message(
                 if nm and nm != "Неизвестно":
                     reply_from_name = nm
 
+    reply_top_id = (
+        getattr(reply_hdr, "reply_to_top_id", None) if reply_hdr is not None else None
+    )
     forum_topic_only = bool(
         reply_hdr is not None
         and getattr(reply_hdr, "forum_topic", False)
-        and not getattr(reply_hdr, "reply_to_top_id", None)
+        and not reply_top_id
+        and not quote_text
+    )
+    root_post_reply_only = bool(
+        suppress_root_reply_id
+        and reply_to_id
+        and int(reply_to_id) == int(suppress_root_reply_id)
         and not quote_text
     )
 
-    if reply_to_id and reply_lookup and int(reply_to_id) in reply_lookup and not forum_topic_only:
+    if (
+        reply_to_id
+        and reply_lookup
+        and int(reply_to_id) in reply_lookup
+        and not forum_topic_only
+        and not root_post_reply_only
+    ):
         rmsg = reply_lookup[int(reply_to_id)]
         r_media = _describe_media(rmsg)
         r_text = (
@@ -1366,7 +1390,7 @@ def _serialize_message(
             "text": qt,
             "is_quote": True,
         }
-    elif reply_to_id and not forum_topic_only:
+    elif reply_to_id and not forum_topic_only and not root_post_reply_only:
         rf_vip = (
             vip_resolver(reply_from_pid if (reply_from_pid and reply_from_pid > 0) else None, reply_from_uname)
             if vip_resolver is not None and ((reply_from_pid and reply_from_pid > 0) or reply_from_uname)
@@ -1409,6 +1433,16 @@ def _serialize_message(
     date_obj = getattr(msg, "date", None)
     ts = int(date_obj.timestamp()) if date_obj is not None else int(time.time())
 
+    comments_info = None
+    replies_obj = getattr(msg, "replies", None)
+    if replies_obj is not None and bool(getattr(replies_obj, "comments", False)):
+        disc_cid = getattr(replies_obj, "channel_id", None)
+        comments_info = {
+            "enabled": True,
+            "count": int(getattr(replies_obj, "replies", 0) or 0),
+            "discussion_channel_id": int(f"-100{disc_cid}") if disc_cid else None,
+        }
+
     return {
         "id": int(msg.id),
         "date": ts,
@@ -1420,11 +1454,13 @@ def _serialize_message(
         "fwd_peer_id": fwd_peer_id,
         "text": text,
         "sender_id": sender_id,
-        "sender_name": sender_name,
         "sender_username": sender_username,
+        "sender_name": sender_name,
         "sender_vip_tier": sender_vip_tier,
         "media": media_info,
         "reply": reply_obj,
+        "reply_top_id": int(reply_top_id) if reply_top_id else None,
+        "comments": comments_info,
         "reactions": reactions,
         "service_text": service_text,
     }
@@ -2556,6 +2592,8 @@ class WebAppServer:
         app.router.add_get("/api/accounts/{account_id}/search", self.handle_search)
         app.router.add_get("/api/accounts/{account_id}/search_messages", self.handle_search_messages)
         app.router.add_get("/api/accounts/{account_id}/messages", self.handle_messages)
+        app.router.add_get("/api/accounts/{account_id}/comments", self.handle_comments)
+        app.router.add_post("/api/accounts/{account_id}/comments/join", self.handle_comments_join)
         app.router.add_get("/api/accounts/{account_id}/peer_profile", self.handle_peer_profile)
         app.router.add_post("/api/accounts/{account_id}/messages/send", self.handle_send)
         app.router.add_post("/api/accounts/{account_id}/messages/edit", self.handle_edit)
@@ -4000,7 +4038,19 @@ class WebAppServer:
                 status=429,
             )
         except RPCError as exc:
-            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
+            err_up = str(exc).upper()
+            err_cls = type(exc).__name__
+            is_join_req = bool(
+                (ChatGuestSendForbiddenError is not None and isinstance(exc, ChatGuestSendForbiddenError))
+                or (UserNotParticipantError is not None and isinstance(exc, UserNotParticipantError))
+                or err_cls in ("ChatGuestSendForbiddenError", "UserNotParticipantError")
+                or "CHAT_GUEST_SEND_FORBIDDEN" in err_up
+                or "USER_NOT_PARTICIPANT" in err_up
+            )
+            payload: dict[str, Any] = {"ok": False, "error": humanize_telegram_error(exc)}
+            if is_join_req:
+                payload["join_required"] = True
+            return web.json_response(payload, status=400)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
@@ -4780,6 +4830,369 @@ class WebAppServer:
                 )
             return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response({"ok": True, "peer": peer_obj})
+
+    @staticmethod
+    def _cache_tl_chats_users(entry: _ManagedClient, res_obj: Any) -> None:
+        if res_obj is None:
+            return
+        for u_obj in getattr(res_obj, "users", None) or []:
+            u_id = int(getattr(u_obj, "id", 0) or 0)
+            if u_id:
+                prev = entry.entities.get(u_id)
+                if prev is None or (getattr(prev, "min", False) and not getattr(u_obj, "min", False)):
+                    entry.entities[u_id] = u_obj
+        for c_obj in getattr(res_obj, "chats", None) or []:
+            raw_cid = int(getattr(c_obj, "id", 0) or 0)
+            if not raw_cid:
+                continue
+            cname = type(c_obj).__name__
+            if isinstance(c_obj, Channel) or cname == "ChannelForbidden":
+                pid = int(f"-100{raw_cid}")
+            elif isinstance(c_obj, Chat) or cname == "ChatForbidden":
+                pid = -raw_cid
+            else:
+                pid = raw_cid
+            prev = entry.entities.get(pid)
+            is_prev_forbidden = prev is not None and type(prev).__name__ in ("ChannelForbidden", "ChatForbidden")
+            is_new_forbidden = cname in ("ChannelForbidden", "ChatForbidden")
+            if (
+                prev is None
+                or (is_prev_forbidden and not is_new_forbidden)
+                or (getattr(prev, "min", False) and not getattr(c_obj, "min", False) and not is_new_forbidden)
+            ):
+                entry.entities[pid] = c_obj
+
+    async def handle_comments(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        if GetDiscussionMessageRequest is None:
+            return web.json_response({"ok": False, "error": "Комментарии не поддерживаются текущей версией Telethon."}, status=400)
+
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            channel_peer_id = int(request.query["channel_peer_id"])
+            post_id = int(request.query["post_id"])
+        except Exception:
+            return web.json_response({"ok": False, "error": "Укажите channel_peer_id и post_id."}, status=400)
+
+        limit = min(80, max(10, int(request.query.get("limit", "35") or 35)))
+        offset_id = max(0, int(request.query.get("offset_id", "0") or 0))
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            entry.last_used = time.monotonic()
+            channel_entity = await self.pool.resolve_peer_entity(entry, channel_peer_id)
+
+            disc = await asyncio.wait_for(
+                entry.client(GetDiscussionMessageRequest(peer=channel_entity, msg_id=post_id)),
+                timeout=12,
+            )
+            self._cache_tl_chats_users(entry, disc)
+
+            disc_msgs = list(getattr(disc, "messages", None) or [])
+            if not disc_msgs:
+                return web.json_response({"ok": False, "error": "Комментарии для этого поста отключены или недоступны."}, status=404)
+
+            root_msg = disc_msgs[0]
+            disc_msg_id = int(getattr(root_msg, "id", 0) or 0)
+            disc_peer_id = _peer_id_from_peer_obj(getattr(root_msg, "peer_id", None))
+            if not disc_peer_id:
+                for c_obj in getattr(disc, "chats", None) or []:
+                    if isinstance(c_obj, Channel) or type(c_obj).__name__ == "ChannelForbidden":
+                        cid = int(f"-100{c_obj.id}")
+                        if cid != channel_peer_id:
+                            disc_peer_id = cid
+                            break
+            if not disc_peer_id or not disc_msg_id:
+                return web.json_response({"ok": False, "error": "Не удалось определить группу обсуждения."}, status=404)
+
+            disc_entity = entry.entities.get(disc_peer_id)
+            if disc_entity is None:
+                disc_entity = await self.pool.resolve_peer_entity(entry, disc_peer_id)
+
+            self.pool.cache_msg_objs(entry, disc_peer_id, [root_msg])
+
+            read_outbox_max = int(
+                getattr(disc, "read_outbox_max_id", 0)
+                or entry.read_outbox_cache.get(disc_peer_id, 0)
+                or 0
+            )
+            if read_outbox_max:
+                entry.read_outbox_cache[disc_peer_id] = read_outbox_max
+
+            participants_count: Optional[int] = None
+            is_member = True
+            join_required = False
+            join_request_flag = False
+            can_read = True
+
+            is_forbidden = (
+                (ChannelForbidden is not None and isinstance(disc_entity, ChannelForbidden))
+                or type(disc_entity).__name__ == "ChannelForbidden"
+            )
+            if is_forbidden:
+                is_member = False
+                join_required = True
+                can_read = False
+            elif isinstance(disc_entity, Channel):
+                try:
+                    full = await asyncio.wait_for(
+                        entry.client(GetFullChannelRequest(disc_entity)), timeout=4.0
+                    )
+                    self._cache_tl_chats_users(entry, full)
+                    disc_entity = entry.entities.get(disc_peer_id, disc_entity)
+                    fc = getattr(full, "full_chat", None)
+                    if fc is not None:
+                        participants_count = getattr(fc, "participants_count", None)
+                        ro_fc = int(getattr(fc, "read_outbox_max_id", 0) or 0)
+                        if ro_fc:
+                            read_outbox_max = ro_fc
+                            entry.read_outbox_cache[disc_peer_id] = ro_fc
+                except Exception as exc:
+                    logger.debug("Comments full discussion fetch skipped: %s", exc)
+
+                if GetParticipantRequest is not None:
+                    try:
+                        await asyncio.wait_for(
+                            entry.client(GetParticipantRequest(channel=disc_entity, participant="me")),
+                            timeout=4.0,
+                        )
+                        is_member = True
+                    except Exception as exc:
+                        err_up = str(exc).upper()
+                        err_cls = type(exc).__name__
+                        if (
+                            (UserNotParticipantError is not None and isinstance(exc, UserNotParticipantError))
+                            or err_cls == "UserNotParticipantError"
+                            or "USER_NOT_PARTICIPANT" in err_up
+                        ):
+                            is_member = False
+                        else:
+                            left_attr = getattr(disc_entity, "left", None)
+                            if left_attr is not None:
+                                is_member = not bool(left_attr)
+                else:
+                    left_attr = getattr(disc_entity, "left", None)
+                    if left_attr is not None:
+                        is_member = not bool(left_attr)
+
+                join_to_send = bool(getattr(disc_entity, "join_to_send", False))
+                join_request_flag = bool(getattr(disc_entity, "join_request", False))
+                def_rights = getattr(disc_entity, "default_banned_rights", None)
+                send_blocked = bool(getattr(def_rights, "send_messages", False)) if def_rights is not None else False
+                join_required = (not is_member) and (join_to_send or join_request_flag or send_blocked)
+
+            msgs_list: list[Any] = []
+            has_more = False
+            reply_lookup: dict[int, Any] = {disc_msg_id: root_msg}
+            if can_read:
+                try:
+                    raw_msgs = await asyncio.wait_for(
+                        entry.client.get_messages(
+                            disc_entity,
+                            limit=limit,
+                            offset_id=offset_id,
+                            reply_to=disc_msg_id,
+                        ),
+                        timeout=14,
+                    )
+                    msgs_list = [
+                        m for m in list(raw_msgs)
+                        if int(getattr(m, "id", 0) or 0) != disc_msg_id
+                    ]
+                    for m_obj in msgs_list:
+                        snd_obj = getattr(m_obj, "sender", None)
+                        snd_id = int(getattr(snd_obj, "id", 0) or 0) if snd_obj is not None else 0
+                        if snd_id and snd_id not in entry.entities:
+                            entry.entities[snd_id] = snd_obj
+                    self.pool.cache_msg_objs(entry, disc_peer_id, msgs_list)
+                    has_more = len(list(raw_msgs)) >= limit
+                    rl = await self.pool.resolve_reply_lookup(entry, disc_entity, disc_peer_id, msgs_list)
+                    reply_lookup.update(rl)
+                except Exception as exc:
+                    err_up = str(exc).upper()
+                    if "CHANNEL_PRIVATE" in err_up or "USER_NOT_PARTICIPANT" in err_up:
+                        can_read = False
+                        is_member = False
+                        join_required = True
+                    else:
+                        raise
+
+            root_serialized = _serialize_message(
+                root_msg,
+                read_outbox_max_id=read_outbox_max,
+                reply_lookup=reply_lookup,
+                entities_map=entry.entities,
+                peer_entity=disc_entity,
+                me_id=entry.me_id,
+                vip_resolver=self.pool.resolve_vip_tier,
+            )
+            serialized = [
+                _serialize_message(
+                    m,
+                    read_outbox_max_id=read_outbox_max,
+                    reply_lookup=reply_lookup,
+                    entities_map=entry.entities,
+                    peer_entity=disc_entity,
+                    me_id=entry.me_id,
+                    vip_resolver=self.pool.resolve_vip_tier,
+                    suppress_root_reply_id=disc_msg_id,
+                )
+                for m in reversed(msgs_list)
+            ]
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+
+        disc_title = _entity_display_name(disc_entity)
+        disc_username = getattr(disc_entity, "username", None)
+        return web.json_response(
+            {
+                "ok": True,
+                "channel": {
+                    "peer_id": channel_peer_id,
+                    "title": _entity_display_name(channel_entity),
+                    "username": getattr(channel_entity, "username", None),
+                },
+                "discussion": {
+                    "peer_id": disc_peer_id,
+                    "msg_id": disc_msg_id,
+                    "title": disc_title,
+                    "username": disc_username,
+                    "type": "group",
+                    "participants_count": participants_count,
+                    "is_member": is_member,
+                    "join_required": join_required,
+                    "join_request": join_request_flag,
+                    "can_read": can_read,
+                    "pending_approval": False,
+                },
+                "root_post": root_serialized,
+                "messages": serialized,
+                "has_more": has_more,
+            }
+        )
+
+    async def handle_comments_join(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        disc_peer_id = body.get("discussion_peer_id")
+        channel_peer_id = body.get("channel_peer_id")
+        post_id = body.get("post_id")
+        if disc_peer_id is None and (channel_peer_id is None or post_id is None):
+            return web.json_response({"ok": False, "error": "Укажите discussion_peer_id."}, status=400)
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            entry.last_used = time.monotonic()
+
+            disc_entity: Any = None
+            target_pid: Optional[int] = int(disc_peer_id) if disc_peer_id is not None else None
+
+            if channel_peer_id is not None and post_id is not None and GetDiscussionMessageRequest is not None:
+                try:
+                    ch_ent = await self.pool.resolve_peer_entity(entry, int(channel_peer_id))
+                    disc = await asyncio.wait_for(
+                        entry.client(GetDiscussionMessageRequest(peer=ch_ent, msg_id=int(post_id))),
+                        timeout=10,
+                    )
+                    self._cache_tl_chats_users(entry, disc)
+                    disc_msgs = list(getattr(disc, "messages", None) or [])
+                    if disc_msgs and not target_pid:
+                        target_pid = _peer_id_from_peer_obj(getattr(disc_msgs[0], "peer_id", None))
+                except Exception as exc:
+                    logger.debug("Comments join discussion resolve fallback: %s", exc)
+
+            if target_pid is not None:
+                disc_entity = entry.entities.get(target_pid)
+                if disc_entity is None:
+                    disc_entity = await self.pool.resolve_peer_entity(entry, target_pid)
+
+            if disc_entity is None:
+                raise ValueError("Не удалось найти группу обсуждения.")
+
+            if JoinChannelRequest is None:
+                raise ValueError("Вступление в группу не поддерживается.")
+
+            await asyncio.wait_for(
+                entry.client(JoinChannelRequest(channel=disc_entity)),
+                timeout=12,
+            )
+            entry.dialogs_cache = None
+            if target_pid is not None and isinstance(disc_entity, Channel):
+                try:
+                    full = await asyncio.wait_for(entry.client(GetFullChannelRequest(disc_entity)), timeout=4.0)
+                    self._cache_tl_chats_users(entry, full)
+                except Exception:
+                    pass
+        except FloodWaitError as exc:
+            return web.json_response(
+                {"ok": False, "error": f"Ограничение Telegram: подождите {exc.seconds} сек."},
+                status=429,
+            )
+        except Exception as exc:
+            err_up = str(exc).upper()
+            err_cls = type(exc).__name__
+            if (
+                (InviteRequestSentError is not None and isinstance(exc, InviteRequestSentError))
+                or err_cls == "InviteRequestSentError"
+                or "INVITE_REQUEST_SENT" in err_up
+                or "successfully requested to join" in str(exc).lower()
+            ):
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "pending_approval": True,
+                        "is_member": False,
+                        "join_required": True,
+                        "message": "Заявка на вступление отправлена. Ожидайте одобрения администратора.",
+                    }
+                )
+            if (
+                (UserAlreadyParticipantError is not None and isinstance(exc, UserAlreadyParticipantError))
+                or err_cls == "UserAlreadyParticipantError"
+                or "USER_ALREADY_PARTICIPANT" in err_up
+                or "already a participant" in str(exc).lower()
+            ):
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "already_member": True,
+                        "is_member": True,
+                        "join_required": False,
+                        "can_read": True,
+                        "message": "Вы уже состоите в группе обсуждения.",
+                    }
+                )
+            return self._rpc_error_response(exc, uid, acc_id)
+
+        return web.json_response(
+            {
+                "ok": True,
+                "joined": True,
+                "is_member": True,
+                "join_required": False,
+                "can_read": True,
+                "message": "Вы вступили в группу обсуждения.",
+            }
+        )
 
     async def handle_login_code(self, request: web.Request) -> web.Response:
         try:

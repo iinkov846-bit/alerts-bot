@@ -3156,6 +3156,138 @@
       font-variant-numeric: tabular-nums;
     }
 
+    /* Channel Post Comments & Comments-Only Join Bar */
+    .chat-active.is-comments-view #mobileBackBtn {
+      display: inline-flex !important;
+    }
+    .chat-active.is-comments-view #inChatSearchToggle {
+      display: none;
+    }
+    .msg-comments-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: calc(100% + 16px);
+      margin: 7px -8px -4px;
+      padding: 8px 11px 5px;
+      border-top: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 0 0 12px 12px;
+      color: #C4B5FD;
+      font-size: 12.5px;
+      font-weight: 600;
+      text-align: left;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .msg-comments-btn:hover {
+      background: rgba(167, 139, 250, 0.14);
+      color: #FFFFFF;
+    }
+    .msg-comments-btn:active {
+      background: rgba(167, 139, 250, 0.22);
+    }
+    .msg-comments-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .msg-comments-arrow {
+      font-size: 15px;
+      line-height: 1;
+      opacity: 0.85;
+      flex-shrink: 0;
+    }
+    .comments-post-bar {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 12px;
+      background: rgba(16, 14, 25, 0.96);
+      border-bottom: 1px solid rgba(167, 139, 250, 0.22);
+      flex-shrink: 0;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .comments-post-bar:hover {
+      background: rgba(28, 24, 42, 0.96);
+    }
+    .comments-post-bar.visible {
+      display: flex;
+    }
+    .comments-post-accent {
+      width: 3px;
+      height: 28px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, #A78BFA, #7C3AED);
+      flex-shrink: 0;
+    }
+    .comments-post-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .comments-post-kicker {
+      font-size: 11px;
+      font-weight: 650;
+      color: #C4B5FD;
+    }
+    .comments-post-snippet {
+      font-size: 12px;
+      color: var(--text-sec);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .comments-post-back {
+      font-size: 12px;
+      font-weight: 600;
+      color: #C4B5FD;
+      flex-shrink: 0;
+    }
+    .comments-join-bar {
+      display: none;
+      flex-shrink: 0;
+      padding: 10px 12px max(12px, env(safe-area-inset-bottom));
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: rgba(14, 5, 9, 0.97);
+      border-top: 1px solid rgba(167, 139, 250, 0.28);
+      backdrop-filter: blur(20px);
+    }
+    .comments-join-bar.visible {
+      display: flex;
+    }
+    .comments-join-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .comments-join-title {
+      font-size: 13px;
+      font-weight: 650;
+      color: #FFFFFF;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .comments-join-sub {
+      font-size: 11.5px;
+      color: var(--text-sec);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
     /* Composer */
     .composer-banners { display: flex; flex-direction: column; }
     .c-banner {
@@ -5910,6 +6042,15 @@
                 </div>
               </div>
 
+              <div class="comments-post-bar" id="commentsPostBar" title="Вернуться к посту в канале">
+                <div class="comments-post-accent"></div>
+                <div class="comments-post-meta">
+                  <div class="comments-post-kicker" id="commentsPostKicker">Пост в канале</div>
+                  <div class="comments-post-snippet" id="commentsPostSnippet"></div>
+                </div>
+                <span class="comments-post-back">К посту ›</span>
+              </div>
+
               <div class="inchat-search-bar" id="inChatSearchBar">
                 <input class="field-inp" id="inChatSearchInput" placeholder="Найти в сообщениях..." />
                 <button type="button" class="btn-glass primary sm" id="inChatSearchGo">Найти</button>
@@ -5958,7 +6099,15 @@
                 </div>
               </div>
 
-              <div class="composer">
+              <div class="comments-join-bar" id="commentsJoinBar">
+                <div class="comments-join-info">
+                  <div class="comments-join-title" id="commentsJoinTitle">Группа обсуждения</div>
+                  <div class="comments-join-sub" id="commentsJoinSub">Чтобы оставлять комментарии, вступите в группу</div>
+                </div>
+                <button type="button" class="btn-glass primary sm" id="commentsJoinBtn" style="flex-shrink:0">Вступить в группу</button>
+              </div>
+
+              <div class="composer" id="chatComposer">
                 <button type="button" class="glass-icon-btn" id="pickerToggleBtn" title="Эмодзи и шаблоны">😊</button>
                 <button type="button" class="glass-icon-btn" id="attachBtn" title="Прикрепить файл">📎</button>
                 <input type="file" id="fileInput" hidden />
@@ -6715,6 +6864,7 @@
         accAbortController: null,
         activePeerId: null,
         activePeerInfo: null,
+        commentsThread: null,
         messages: [],
         hasMore: false,
         hasNewer: false,
@@ -8139,6 +8289,8 @@
           err.isProxyError = err.code === "proxy_error";
           err.isAccountInvalid = !!(data && data.account_invalid) || err.code === "account_invalid";
           err.proxyDisplay = (data && data.proxy_display) || "";
+          err.joinRequired = !!(data && data.join_required);
+          err.data = data;
           if (err.isProxyError) {
             const m = String(path || "").match(/^\/api\/accounts\/([^/?#]+)\//);
             if (m && m[1] !== "add") {
@@ -8241,10 +8393,11 @@
       function updateBackButton() {
         if (!tg || !tg.BackButton) return;
         const anyModal = getAllModalIds().some((id) => el(id).classList.contains("visible"));
+        const inComments = !!state.commentsThread;
         const chatOpenMobile = window.innerWidth < 768 && el("app").classList.contains("chat-open");
         const subHome = state.mainTab === "home" && state.homeSub !== "main";
         const subAccount = state.mainTab === "account" && state.accountSub !== "hub";
-        if (anyModal || chatOpenMobile || subHome || subAccount) tg.BackButton.show();
+        if (anyModal || inComments || chatOpenMobile || subHome || subAccount) tg.BackButton.show();
         else tg.BackButton.hide();
       }
 
@@ -12741,8 +12894,114 @@
         }
       }
 
+      function formatCommentsCountLabel(cnt) {
+        const n = Math.max(0, Number(cnt) || 0);
+        if (!n) return "Прокомментировать";
+        const mod100 = n % 100;
+        const mod10 = n % 10;
+        if (mod100 >= 11 && mod100 <= 14) return n + " комментариев";
+        if (mod10 === 1) return n + " комментарий";
+        if (mod10 >= 2 && mod10 <= 4) return n + " комментария";
+        return n + " комментариев";
+      }
+
+      function syncCommentsUiState() {
+        const ct = state.commentsThread;
+        const inComments = !!ct;
+        const chatActiveEl = el("chatActive");
+        if (chatActiveEl) chatActiveEl.classList.toggle("is-comments-view", inComments);
+
+        const postBar = el("commentsPostBar");
+        if (postBar) {
+          if (inComments) {
+            const kicker = el("commentsPostKicker");
+            const snip = el("commentsPostSnippet");
+            if (kicker) kicker.textContent = "Пост в канале «" + (ct.channelTitle || "Канал") + "»";
+            const rp = ct.rootPost;
+            const postPreview = rp
+              ? ((rp.text || "").replace(/\s+/g, " ").trim() || (rp.media ? (rp.media.label || rp.media.file_name || "Медиа") : "Пост #" + ct.postId))
+              : ("Пост #" + ct.postId);
+            if (snip) snip.textContent = postPreview;
+            postBar.classList.add("visible");
+          } else {
+            postBar.classList.remove("visible");
+          }
+        }
+
+        // Важно: кнопка «Вступить в группу» отображается ТОЛЬКО в Комментариях, если это требуется!
+        // В обычных чатах, группах и каналах joinBar всегда скрыт.
+        const joinBar = el("commentsJoinBar");
+        const composerEl = el("chatComposer");
+        const showJoinBar = !!(inComments && ct.joinRequired);
+        if (joinBar) {
+          joinBar.classList.toggle("visible", showJoinBar);
+          if (showJoinBar) {
+            const jTitle = el("commentsJoinTitle");
+            const jSub = el("commentsJoinSub");
+            const jBtn = el("commentsJoinBtn");
+            if (jTitle) jTitle.textContent = ct.discussionTitle || "Группа обсуждения";
+            if (jSub) {
+              jSub.textContent = ct.pendingApproval
+                ? "Заявка на вступление отправлена. Ожидайте одобрения администратора."
+                : (ct.joinRequest
+                    ? "Для комментирования подайте заявку в группу обсуждения"
+                    : "Чтобы оставлять комментарии, вступите в группу обсуждения");
+            }
+            if (jBtn) {
+              jBtn.disabled = !!ct.pendingApproval || !!ct.joining;
+              jBtn.textContent = ct.joining
+                ? "Вступаем..."
+                : (ct.pendingApproval ? "Заявка отправлена" : "Вступить в группу");
+            }
+          }
+        }
+        if (composerEl) {
+          composerEl.style.display = showJoinBar ? "none" : "flex";
+        }
+        if (showJoinBar) {
+          const pp = el("pickerPanel");
+          if (pp) pp.classList.remove("visible");
+        }
+        const msgInp = el("msgInput");
+        if (msgInp) {
+          msgInp.placeholder = inComments ? "Написать комментарий..." : "Сообщение...";
+        }
+        updateBackButton();
+      }
+
       function renderChatHeader(peer, typingAction) {
         if (!peer) return;
+        const ct = state.commentsThread;
+        if (ct) {
+          const headerEl = el("chatActive") && el("chatActive").querySelector(".chat-header");
+          if (headerEl) {
+            headerEl.classList.remove("vip-head-owner", "vip-head-queen", "vip-head-lic");
+          }
+          const titleBox = el("chatHeadTitle");
+          titleBox.textContent = "";
+          const tSpan = document.createElement("span");
+          tSpan.className = "chat-head-title-txt";
+          tSpan.textContent = "Комментарии";
+          titleBox.appendChild(tSpan);
+
+          const sub = el("chatHeadSub");
+          sub.textContent = "";
+          if (typingAction) {
+            sub.textContent = typingAction === "record_audio" ? "записывает голосовое..." : "печатает...";
+            sub.classList.add("online");
+          } else {
+            sub.classList.remove("online");
+            let subTxt = ct.discussionTitle || ("к посту в «" + (ct.channelTitle || "Канал") + "»");
+            if (ct.participantsCount) subTxt += " • " + ct.participantsCount + " участн.";
+            sub.textContent = subTxt;
+          }
+          const avEl = el("chatHeadAvatar");
+          const avId = ct.discussionPeerId || peer.peer_id;
+          const avTitle = ct.discussionTitle || ct.channelTitle || "К";
+          renderAvatar(avEl, avId, avTitle, false, false);
+          applyVipAvatarRing(avEl, "");
+          return;
+        }
         const vipTier = peer.is_self ? "" : getVipTierFromObj(peer);
         const headerEl = el("chatActive") && el("chatActive").querySelector(".chat-header");
         if (headerEl) {
@@ -12782,9 +13041,11 @@
       }
 
       function computeChatSignature(messages, hasMore, loadingMore, hasNewer) {
+        const ct = state.commentsThread;
         const parts = [
           String(state.activeAccountId || ""),
           String(state.activePeerId || ""),
+          ct ? (ct.channelPeerId + ":" + ct.postId + ":" + (ct.joinRequired ? 1 : 0)) : "",
           getVipTierFromObj(state.activePeerInfo),
           hasMore ? "1" : "0",
           loadingMore ? "1" : "0",
@@ -12793,9 +13054,10 @@
         for (const m of messages || []) {
           const r = m.reply ? (m.reply.id + ":" + (m.reply.sender || "") + ":" + (m.reply.sender_vip_tier || "") + ":" + (m.reply.text || "")) : "";
           const rx = (m.reactions || []).map((x) => x.emoji + x.count + (x.chosen ? "!" : "")).join(",");
+          const cm = m.comments && m.comments.enabled ? ("c" + (m.comments.count || 0)) : "";
           parts.push(
             m.id + "|" + (m.edited ? 1 : 0) + "|" + (m.pinned ? 1 : 0) + "|" +
-            (m.is_read ? 1 : 0) + "|" + (m.sender_vip_tier || "") + "|" + (m.text || "") + "|" + r + "|" + rx
+            (m.is_read ? 1 : 0) + "|" + (m.sender_vip_tier || "") + "|" + (m.text || "") + "|" + r + "|" + rx + "|" + cm
           );
         }
         return parts.join("\n");
@@ -12878,7 +13140,13 @@
         if (!state.messages.length) {
           const note = document.createElement("div");
           note.className = "status-note";
-          note.textContent = "Сообщений пока нет.";
+          if (state.commentsThread) {
+            note.textContent = state.commentsThread.canRead === false
+              ? "Чтобы читать и писать комментарии, вступите в группу обсуждения."
+              : "Комментариев пока нет. Будьте первым!";
+          } else {
+            note.textContent = "Сообщений пока нет.";
+          }
           box.appendChild(note);
           updateScrollBottomBtn();
           return;
@@ -12971,7 +13239,7 @@
           const bubble = document.createElement("div");
           bubble.className = "bubble";
           applyVipBorderClass(bubble, senderVip);
-          const interactiveSel = "a, img:not(.tg-emoji), audio, video, .reply-quote, .react-chip, .msg-mention, .sender-name.clickable, .fwd-label.clickable, button";
+          const interactiveSel = "a, img:not(.tg-emoji), audio, video, .reply-quote, .react-chip, .msg-mention, .msg-comments-btn, .sender-name.clickable, .fwd-label.clickable, button";
           const SWIPE_THRESHOLD = 46;
           const SWIPE_MAX = 74;
           let lastTapTs = 0;
@@ -13237,7 +13505,14 @@
             }
             bubble.appendChild(sn);
           }
-          if (m.reply) {
+          const hideThreadRootReply = !!(
+            state.commentsThread &&
+            m.reply &&
+            state.commentsThread.discussionMsgId &&
+            m.reply.id === state.commentsThread.discussionMsgId &&
+            !m.reply.is_quote
+          );
+          if (m.reply && !hideThreadRootReply) {
             const replyVip = m.reply.sender_vip_tier ||
               (m.reply.sender_id && state.activePeerInfo && m.reply.sender_id === state.activePeerInfo.peer_id ? peerVip : "") || "";
             const rq = document.createElement("div");
@@ -13412,6 +13687,31 @@
             foot.appendChild(ck);
           }
           bubble.appendChild(foot);
+          if (
+            !state.commentsThread &&
+            state.activePeerInfo &&
+            state.activePeerInfo.type === "channel" &&
+            m.comments &&
+            m.comments.enabled
+          ) {
+            const cBtn = document.createElement("button");
+            cBtn.type = "button";
+            cBtn.className = "msg-comments-btn";
+            const cLeft = document.createElement("span");
+            cLeft.className = "msg-comments-left";
+            cLeft.textContent = "💬 " + formatCommentsCountLabel(m.comments.count || 0);
+            const cArrow = document.createElement("span");
+            cArrow.className = "msg-comments-arrow";
+            cArrow.textContent = "›";
+            cBtn.appendChild(cLeft);
+            cBtn.appendChild(cArrow);
+            const capturedChannel = state.activePeerInfo;
+            cBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              openCommentsThread(capturedChannel, m, false);
+            });
+            bubble.appendChild(cBtn);
+          }
           row.appendChild(bubble);
           box.appendChild(row);
         }
@@ -13775,6 +14075,7 @@
       async function openChat(peer, forceReload) {
         const accSnap = state.activeAccountId;
         const reqSeq = ++state.chatOpenSeq;
+        state.commentsThread = null;
         state.activePeerId = peer.peer_id;
         state.activePeerInfo = peer;
         state.hasNewer = false;
@@ -13792,7 +14093,7 @@
         el("chatEmpty").style.display = "none";
         el("chatActive").style.display = "flex";
         el("app").classList.add("chat-open");
-        updateBackButton();
+        syncCommentsUiState();
         renderDialogs();
         renderChatHeader(peer);
         syncChatTrollState(accSnap, peer.peer_id);
@@ -13871,27 +14172,223 @@
         }
       }
 
+      async function openCommentsThread(channelPeer, postMsg, forceReload) {
+        if (!state.activeAccountId || !channelPeer || !postMsg) return;
+        const accSnap = state.activeAccountId;
+        const reqSeq = ++state.chatOpenSeq;
+        const postId = postMsg.id;
+        const discHintId = (postMsg.comments && postMsg.comments.discussion_channel_id) || null;
+
+        state.commentsThread = {
+          channelPeerId: channelPeer.peer_id,
+          channelPeerInfo: channelPeer,
+          channelTitle: channelPeer.title || "Канал",
+          postId,
+          discussionPeerId: discHintId,
+          discussionMsgId: null,
+          discussionTitle: "",
+          participantsCount: null,
+          isMember: true,
+          joinRequired: false,
+          joinRequest: false,
+          canRead: true,
+          pendingApproval: false,
+          joining: false,
+          rootPost: postMsg,
+        };
+        state.activePeerId = discHintId || channelPeer.peer_id;
+        state.activePeerInfo = {
+          peer_id: state.activePeerId,
+          title: "Комментарии",
+          type: "group",
+        };
+        state.hasNewer = false;
+        state.hasMore = false;
+        state.pendingScrollUnread = 0;
+        state.lastRenderedChatSig = "";
+        state.trollJob = null;
+        renderTrollBanner();
+        setReply(null);
+        setEdit(null);
+        setPendingFile(null);
+        el("inChatSearchBar").classList.remove("visible");
+        el("inChatSearchResults").classList.remove("visible");
+        el("pickerPanel").classList.remove("visible");
+
+        el("chatEmpty").style.display = "none";
+        el("chatActive").style.display = "flex";
+        el("app").classList.add("chat-open");
+        syncCommentsUiState();
+        renderChatHeader(state.activePeerInfo);
+
+        const box = el("messagesScroll");
+        state.messages = [];
+        box.textContent = "";
+        const loading = document.createElement("div");
+        loading.className = "status-note";
+        loading.textContent = "Загрузка комментариев...";
+        box.appendChild(loading);
+        updateScrollBottomBtn();
+
+        const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
+        try {
+          const res = await apiFetch(
+            "/api/accounts/" + encodeURIComponent(accSnap) +
+            "/comments?channel_peer_id=" + encodeURIComponent(channelPeer.peer_id) +
+            "&post_id=" + encodeURIComponent(postId) +
+            "&limit=35" + (forceReload ? "&refresh=1" : ""),
+            { signal: accSignal }
+          );
+          state.connectedAccounts.add(accSnap);
+          clearAccountProxyError(accSnap);
+          if (
+            reqSeq !== state.chatOpenSeq ||
+            state.activeAccountId !== accSnap ||
+            !state.commentsThread ||
+            state.commentsThread.channelPeerId !== channelPeer.peer_id ||
+            state.commentsThread.postId !== postId
+          ) {
+            return;
+          }
+          const d = res.discussion || {};
+          const ch = res.channel || {};
+          state.commentsThread = {
+            channelPeerId: channelPeer.peer_id,
+            channelPeerInfo: Object.assign({}, channelPeer, ch.title ? { title: ch.title, username: ch.username } : {}),
+            channelTitle: ch.title || channelPeer.title || "Канал",
+            postId,
+            discussionPeerId: d.peer_id || discHintId,
+            discussionMsgId: d.msg_id || null,
+            discussionTitle: d.title || "",
+            participantsCount: d.participants_count || null,
+            isMember: d.is_member !== false,
+            joinRequired: !!d.join_required,
+            joinRequest: !!d.join_request,
+            canRead: d.can_read !== false,
+            pendingApproval: !!d.pending_approval,
+            joining: false,
+            rootPost: res.root_post || postMsg,
+          };
+          state.activePeerId = d.peer_id || channelPeer.peer_id;
+          state.activePeerInfo = {
+            peer_id: state.activePeerId,
+            title: d.title || "Комментарии",
+            username: d.username || null,
+            type: "group",
+            participants_count: d.participants_count || null,
+          };
+          state.messages = res.messages || [];
+          state.hasMore = !!res.has_more;
+          state.hasNewer = false;
+          state.lastRenderedChatSig = "";
+          syncCommentsUiState();
+          renderChatHeader(state.activePeerInfo);
+          renderMessages(false, { force: true });
+          syncChatTrollState(accSnap, state.activePeerId);
+        } catch (err) {
+          if (err && (err.isAbort || err.name === "AbortError")) return;
+          if (reqSeq !== state.chatOpenSeq || state.activeAccountId !== accSnap) return;
+          if (err && err.isProxyError) {
+            markAccountProxyError(accSnap, err.message);
+            box.textContent = "";
+            box.appendChild(buildProxyAlertCard(accSnap, err.message));
+            return;
+          }
+          box.textContent = "";
+          const note = document.createElement("div");
+          note.className = "status-note";
+          note.textContent = (err && err.message) || "Не удалось загрузить комментарии.";
+          box.appendChild(note);
+        }
+      }
+
+      function exitCommentsThread() {
+        const ct = state.commentsThread;
+        if (!ct) return;
+        const chPeer = ct.channelPeerInfo;
+        state.commentsThread = null;
+        syncCommentsUiState();
+        if (chPeer) {
+          openChat(chPeer, false);
+        }
+      }
+
+      async function joinDiscussionFromComments() {
+        const ct = state.commentsThread;
+        if (!ct || !state.activeAccountId || ct.joining || ct.pendingApproval) return;
+        ct.joining = true;
+        syncCommentsUiState();
+        const accSnap = state.activeAccountId;
+        try {
+          const res = await apiFetch(
+            "/api/accounts/" + encodeURIComponent(accSnap) + "/comments/join",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                discussion_peer_id: ct.discussionPeerId,
+                channel_peer_id: ct.channelPeerId,
+                post_id: ct.postId,
+              }),
+            }
+          );
+          if (!state.commentsThread || state.activeAccountId !== accSnap) return;
+          state.commentsThread.joining = false;
+          if (res && res.pending_approval) {
+            state.commentsThread.pendingApproval = true;
+            state.commentsThread.isMember = false;
+            state.commentsThread.joinRequired = true;
+            syncCommentsUiState();
+            showToast(res.message || "Заявка на вступление отправлена.", "info");
+            return;
+          }
+          state.commentsThread.isMember = true;
+          state.commentsThread.joinRequired = false;
+          state.commentsThread.canRead = true;
+          syncCommentsUiState();
+          showToast((res && res.message) || "Вы вступили в группу обсуждения.", "success");
+          await openCommentsThread(
+            state.commentsThread.channelPeerInfo,
+            state.commentsThread.rootPost || { id: state.commentsThread.postId },
+            true
+          );
+          const inp = el("msgInput");
+          if (inp && !state.commentsThread.joinRequired) inp.focus();
+        } catch (err) {
+          if (state.commentsThread) {
+            state.commentsThread.joining = false;
+            syncCommentsUiState();
+          }
+          showToast((err && err.message) || "Не удалось вступить в группу.", "error");
+        }
+      }
+
       async function loadOlderMessages() {
         if (!state.activePeerId || !state.messages.length || state.loadingMore) return;
         const accSnap = state.activeAccountId;
         const peerSnap = state.activePeerId;
+        const ctSnap = state.commentsThread;
         const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
         state.loadingMore = true;
         renderMessages(true);
         const oldestId = state.messages[0].id;
         try {
-          const res = await apiFetch(
-            "/api/accounts/" + encodeURIComponent(accSnap) +
-            "/messages?peer_id=" + encodeURIComponent(peerSnap) +
-            "&limit=35&offset_id=" + encodeURIComponent(oldestId),
-            { signal: accSignal }
-          );
+          const url = ctSnap
+            ? ("/api/accounts/" + encodeURIComponent(accSnap) +
+              "/comments?channel_peer_id=" + encodeURIComponent(ctSnap.channelPeerId) +
+              "&post_id=" + encodeURIComponent(ctSnap.postId) +
+              "&limit=35&offset_id=" + encodeURIComponent(oldestId))
+            : ("/api/accounts/" + encodeURIComponent(accSnap) +
+              "/messages?peer_id=" + encodeURIComponent(peerSnap) +
+              "&limit=35&offset_id=" + encodeURIComponent(oldestId));
+          const res = await apiFetch(url, { signal: accSignal });
           if (state.activeAccountId !== accSnap || state.activePeerId !== peerSnap) return;
+          if (!!ctSnap !== !!state.commentsThread) return;
           const older = res.messages || [];
           const existing = new Set(state.messages.map((m) => m.id));
           state.messages = older.filter((m) => !existing.has(m.id)).concat(state.messages);
           state.hasMore = !!res.has_more;
-          if (!state.hasNewer) {
+          if (!state.hasNewer && !ctSnap) {
             const cKey = accSnap + ":" + peerSnap;
             const cached = state.chatCache.get(cKey);
             if (cached) {
@@ -14302,13 +14799,18 @@
 
         state.sending = true;
         el("sendBtn").disabled = true;
+        const effectiveReplyTo = state.replyTo
+          ? state.replyTo.id
+          : (state.commentsThread && state.commentsThread.discussionMsgId
+              ? state.commentsThread.discussionMsgId
+              : null);
         try {
           let res;
           if (file) {
             const fd = new FormData();
             fd.append("peer_id", String(state.activePeerId));
             if (text) fd.append("text", text);
-            if (state.replyTo) fd.append("reply_to", String(state.replyTo.id));
+            if (effectiveReplyTo) fd.append("reply_to", String(effectiveReplyTo));
             fd.append("file", file, file.name);
             res = await apiFetch(
               "/api/accounts/" + encodeURIComponent(state.activeAccountId) + "/messages/send",
@@ -14323,7 +14825,7 @@
                 body: JSON.stringify({
                   peer_id: state.activePeerId,
                   text,
-                  reply_to: state.replyTo ? state.replyTo.id : null,
+                  reply_to: effectiveReplyTo,
                 }),
               }
             );
@@ -14342,11 +14844,32 @@
           }
           if (res && res.message) {
             const wasViewingOlder = state.hasNewer;
+            if (state.commentsThread) {
+              const chKey = state.activeAccountId + ":" + state.commentsThread.channelPeerId;
+              const chCached = state.chatCache.get(chKey);
+              if (chCached && Array.isArray(chCached.messages)) {
+                const postIt = chCached.messages.find((x) => x.id === state.commentsThread.postId);
+                if (postIt && postIt.comments) {
+                  postIt.comments.count = (postIt.comments.count || 0) + 1;
+                }
+              }
+            }
             appendOrUpdateMessage(state.activePeerId, res.message, false);
-            if (wasViewingOlder && state.activePeerInfo) openChat(state.activePeerInfo, false);
+            if (wasViewingOlder && state.activePeerInfo) {
+              if (state.commentsThread) {
+                openCommentsThread(state.commentsThread.channelPeerInfo, state.commentsThread.rootPost || { id: state.commentsThread.postId }, false);
+              } else {
+                openChat(state.activePeerInfo, false);
+              }
+            }
           }
         } catch (err) {
-          showToast(err.message || "Ошибка отправки");
+          if (err && err.joinRequired && state.commentsThread) {
+            state.commentsThread.joinRequired = true;
+            state.commentsThread.isMember = false;
+            syncCommentsUiState();
+          }
+          showToast((err && err.message) || "Ошибка отправки");
         } finally {
           state.sending = false;
           el("sendBtn").disabled = false;
@@ -14382,7 +14905,7 @@
           }
           const cKey = state.activeAccountId + ":" + peerId;
           const cached = state.chatCache.get(cKey);
-          if (cached) {
+          if (cached && !state.commentsThread) {
             if (state.hasNewer) {
               const cIdx = cached.messages.findIndex((x) => x.id === msg.id);
               if (cIdx >= 0) cached.messages[cIdx] = msg;
@@ -15064,7 +15587,20 @@
             return;
           }
           if (data.type === "new_message" && data.message) {
-            appendOrUpdateMessage(data.peer_id, data.message, true);
+            if (state.commentsThread && data.peer_id === state.commentsThread.discussionPeerId) {
+              const tid = state.commentsThread.discussionMsgId;
+              const nm = data.message;
+              const belongsToThread =
+                !tid ||
+                nm.id === tid ||
+                nm.reply_top_id === tid ||
+                (nm.reply && nm.reply.id === tid);
+              if (belongsToThread) {
+                appendOrUpdateMessage(data.peer_id, nm, true);
+              }
+            } else {
+              appendOrUpdateMessage(data.peer_id, data.message, true);
+            }
           } else if (data.type === "edit_message" && data.message) {
             const cKey = accSnapshot + ":" + data.peer_id;
             const cached = state.chatCache.get(cKey);
@@ -15120,6 +15656,8 @@
         if (selIdx >= 0) state.carouselIndex = selIdx;
         state.activePeerId = null;
         state.activePeerInfo = null;
+        state.commentsThread = null;
+        syncCommentsUiState();
         state.dialogs = [];
         state.allDialogsCache = [];
         state.archivedCount = 0;
@@ -19941,11 +20479,29 @@
       });
 
       el("refreshDialogsBtn").addEventListener("click", () => loadDialogs(true, true));
-      el("refreshChatBtn").addEventListener("click", () => { if (state.activePeerInfo) openChat(state.activePeerInfo, true); });
+      el("refreshChatBtn").addEventListener("click", () => {
+        if (state.commentsThread) {
+          openCommentsThread(
+            state.commentsThread.channelPeerInfo,
+            state.commentsThread.rootPost || { id: state.commentsThread.postId },
+            true
+          );
+          return;
+        }
+        if (state.activePeerInfo) openChat(state.activePeerInfo, true);
+      });
       el("scrollBottomBtn").addEventListener("click", () => {
         state.pendingScrollUnread = 0;
         if (state.hasNewer && state.activePeerInfo) {
-          openChat(state.activePeerInfo, false);
+          if (state.commentsThread) {
+            openCommentsThread(
+              state.commentsThread.channelPeerInfo,
+              state.commentsThread.rootPost || { id: state.commentsThread.postId },
+              false
+            );
+          } else {
+            openChat(state.activePeerInfo, false);
+          }
           return;
         }
         const box = el("messagesScroll");
@@ -20011,11 +20567,21 @@
         if (state.replyTo && state.replyTo.id) scrollToMessage(state.replyTo.id);
       });
       el("mobileBackBtn").addEventListener("click", () => {
+        if (state.commentsThread) {
+          exitCommentsThread();
+          return;
+        }
         el("app").classList.remove("chat-open");
         state.activePeerId = null;
         renderDialogs();
         updateBackButton();
       });
+      if (el("commentsPostBar")) {
+        el("commentsPostBar").addEventListener("click", exitCommentsThread);
+      }
+      if (el("commentsJoinBtn")) {
+        el("commentsJoinBtn").addEventListener("click", joinDiscussionFromComments);
+      }
       el("chatHeadAvatar").addEventListener("click", () => openPeerProfile(state.activePeerInfo));
       el("chatHeadInfo").addEventListener("click", () => openPeerProfile(state.activePeerInfo));
       el("chatActionsBtn").addEventListener("click", () => openPeerProfile(state.activePeerInfo));
@@ -20651,6 +21217,8 @@
               updateBackButton();
             } else if (getAllModalIds().some((id) => el(id).classList.contains("visible"))) {
               closeAllModals();
+            } else if (state.commentsThread) {
+              exitCommentsThread();
             } else if (window.innerWidth < 768 && el("app").classList.contains("chat-open")) {
               el("app").classList.remove("chat-open");
               state.activePeerId = null;
