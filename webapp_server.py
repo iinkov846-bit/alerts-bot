@@ -143,6 +143,10 @@ GetNearestDcRequest = _opt_tl("telethon.tl.functions.help", "GetNearestDcRequest
 GetWebAuthorizationsRequest = _opt_tl("telethon.tl.functions.account", "GetWebAuthorizationsRequest")
 GetSavedStarGiftsRequest = _opt_tl("telethon.tl.functions.payments", "GetSavedStarGiftsRequest")
 GetUserStarGiftsRequest = _opt_tl("telethon.tl.functions.payments", "GetUserStarGiftsRequest")
+GetBlockedRequest = _opt_tl("telethon.tl.functions.contacts", "GetBlockedRequest")
+InputPeerUser = _opt_tl("telethon.tl.types", "InputPeerUser")
+InputPeerChat = _opt_tl("telethon.tl.types", "InputPeerChat")
+InputPeerChannel = _opt_tl("telethon.tl.types", "InputPeerChannel")
 _TELETHON_LAYER = int(getattr(_opt_tl("telethon.tl", "alltlobjects"), "LAYER", 0) or 0)
 SendVerifyEmailCodeRequest = _opt_tl("telethon.tl.functions.account", "SendVerifyEmailCodeRequest")
 VerifyEmailRequest = _opt_tl("telethon.tl.functions.account", "VerifyEmailRequest")
@@ -179,6 +183,16 @@ PhoneNumberBannedError = _opt_tl("telethon.errors", "PhoneNumberBannedError")
 SessionPasswordNeededError = _opt_tl("telethon.errors", "SessionPasswordNeededError")
 InviteRequestSentError = _opt_tl("telethon.errors", "InviteRequestSentError")
 UserAlreadyParticipantError = _opt_tl("telethon.errors", "UserAlreadyParticipantError")
+AuthKeyUnregisteredError = _opt_tl("telethon.errors", "AuthKeyUnregisteredError")
+SessionRevokedError = _opt_tl("telethon.errors", "SessionRevokedError")
+SessionExpiredError = _opt_tl("telethon.errors", "SessionExpiredError")
+AuthKeyInvalidError = _opt_tl("telethon.errors", "AuthKeyInvalidError")
+AuthKeyDuplicatedError = _opt_tl("telethon.errors", "AuthKeyDuplicatedError")
+AuthKeyPermEmptyError = _opt_tl("telethon.errors", "AuthKeyPermEmptyError")
+UserDeactivatedError = _opt_tl("telethon.errors", "UserDeactivatedError")
+UserDeactivatedBanError = _opt_tl("telethon.errors", "UserDeactivatedBanError")
+UnauthorizedError = _opt_tl("telethon.errors", "UnauthorizedError")
+TypeNotFoundError = _opt_tl("telethon.errors", "TypeNotFoundError")
 OpenTeleAPI = _opt_tl("opentele.api", "API")
 
 from tg_manager import (
@@ -250,7 +264,7 @@ GRAM_JETTON_MASTER = "EQC47093oX5Xhb0xuk2lCr2RhS8rj-vul61u4W2UH5ORmG_O"
 _TON_ADDR_RE = re.compile(r"(?<![A-Za-z0-9_-])([EU]Q[A-Za-z0-9_-]{46})(?![A-Za-z0-9_-])")
 _TON_RAW_RE = re.compile(r"^-?\d+:[0-9a-fA-F]{64}$")
 _WALLET_METRICS_TTL_SECONDS = 300
-_WALLET_METRICS_SCHEMA_VERSION = 4
+_WALLET_METRICS_SCHEMA_VERSION = 5
 
 _INPUT_PEER_SELF_BYTES = b"\xc9\x7e\xa0\x7d"  # inputPeerSelf#7da07ec9
 _INPUT_USER_SELF_BYTES = b"\x3f\xb1\xc1\xf7"  # inputUserSelf#f7c1b13f
@@ -269,6 +283,32 @@ class _RawInvokeWithLayerRequest(TLRequest):
 
     def _bytes(self) -> bytes:
         return struct.pack("<Ii", 0xDA9B0D0D, self.layer) + self.query._bytes()
+
+    def read_result(self, reader: Any) -> Any:
+        return self.query.read_result(reader)
+
+
+class _RawInvokeWithLayerInitRequest(TLRequest):
+    """Оборачивает raw TLRequest в invokeWithLayer#da9b0d0d(initConnection#c1cd5ea9(...))."""
+
+    def __init__(self, layer: int, params: dict[str, Any], query: TLRequest) -> None:
+        self.layer = int(layer)
+        self.params = dict(params or {})
+        self.query = query
+
+    def _bytes(self) -> bytes:
+        p = extract_api_params(self.params)
+        init_bytes = (
+            struct.pack("<IIi", 0xC1CD5EA9, 0, int(p["app_id"]))
+            + TLObject.serialize_bytes(str(p.get("device") or "Desktop").encode("utf-8"))
+            + TLObject.serialize_bytes(str(p.get("sdk") or "Windows 10").encode("utf-8"))
+            + TLObject.serialize_bytes(str(p.get("app_version") or "4.16.6 x64").encode("utf-8"))
+            + TLObject.serialize_bytes(str(p.get("system_lang_code") or "en-US").encode("utf-8"))
+            + TLObject.serialize_bytes(b"")
+            + TLObject.serialize_bytes(str(p.get("lang_code") or "en").encode("utf-8"))
+            + self.query._bytes()
+        )
+        return struct.pack("<Ii", 0xDA9B0D0D, self.layer) + init_bytes
 
     def read_result(self, reader: Any) -> Any:
         return self.query.read_result(reader)
@@ -326,6 +366,27 @@ class _RawGetStarsStatusRequest(TLRequest):
         except Exception:
             pass
         return {"kind": kind, "value": val}
+
+
+class _RawGetStarsTransactionsRequest(TLRequest):
+    """Layer-independent MTProto fallback via payments.getStarsTransactions#69da4557."""
+
+    def __init__(self, use_ton: bool = False, limit: int = 1) -> None:
+        self.use_ton = bool(use_ton)
+        self.limit = max(1, int(limit))
+
+    def _bytes(self) -> bytes:
+        flags = 16 if self.use_ton else 0
+        return (
+            struct.pack("<II", 0x69DA4557, flags)
+            + _INPUT_PEER_SELF_BYTES
+            + TLObject.serialize_bytes(b"")
+            + struct.pack("<i", self.limit)
+        )
+
+    @staticmethod
+    def read_result(reader: Any) -> dict[str, Any]:
+        return _RawGetStarsStatusRequest.read_result(reader)
 
 
 class _RawGetSavedStarGiftsRequest(TLRequest):
@@ -535,6 +596,73 @@ def _is_proxy_exception(exc: BaseException, has_proxy: bool = False) -> bool:
             return True
         cur = cur.__cause__ or cur.__context__
     return False
+
+
+_SESSION_INVALID_ERROR_CLASSES = tuple(
+    cls
+    for cls in (
+        AuthKeyUnregisteredError,
+        SessionRevokedError,
+        SessionExpiredError,
+        AuthKeyInvalidError,
+        AuthKeyDuplicatedError,
+        AuthKeyPermEmptyError,
+        UserDeactivatedError,
+        UserDeactivatedBanError,
+        UnauthorizedError,
+    )
+    if cls is not None
+)
+
+
+def _is_session_invalid_exception(
+    exc: BaseException, has_proxy: bool = False
+) -> tuple[bool, str]:
+    if _is_proxy_exception(exc, has_proxy=has_proxy):
+        return False, ""
+    cur: Optional[BaseException] = exc
+    visited: set[int] = set()
+    while cur is not None and id(cur) not in visited:
+        visited.add(id(cur))
+        if _SESSION_INVALID_ERROR_CLASSES and isinstance(cur, _SESSION_INVALID_ERROR_CLASSES):
+            c_up = type(cur).__name__.upper()
+            if "DEACTIVATED" in c_up:
+                return True, "Аккаунт удалён или заблокирован Telegram."
+            return True, "Сессия аккаунта завершена или отозвана."
+        raw = str(cur or "")
+        up = raw.upper()
+        low = raw.lower()
+        if any(
+            tok in up
+            for tok in (
+                "AUTH_KEY_UNREGISTERED",
+                "SESSION_REVOKED",
+                "SESSION_EXPIRED",
+                "AUTH_KEY_INVALID",
+                "AUTH_KEY_DUPLICATED",
+                "AUTH_KEY_PERM_EMPTY",
+                "UNAUTHORIZED",
+            )
+        ):
+            return True, "Сессия аккаунта завершена или недействительна."
+        if any(tok in up for tok in ("USER_DEACTIVATED", "USER_DEACTIVATED_BAN", "INPUT_USER_DEACTIVATED")):
+            return True, "Аккаунт удалён или заблокирован Telegram."
+        if any(
+            phrase in low
+            for phrase in (
+                "сессия не авторизована",
+                "сессия аккаунта неактивна",
+                "файл сессии не найден",
+                "authkeyunregistered",
+                "sessionrevoked",
+                "sessionexpired",
+                "authkeyinvalid",
+                "authkeyduplicated",
+            )
+        ):
+            return True, raw or "Сессия аккаунта недействительна."
+        cur = cur.__cause__ or cur.__context__
+    return False, ""
 
 
 def _strip_caused_by(raw: str) -> str:
@@ -1310,12 +1438,15 @@ class _ManagedClient:
         meta: dict[str, Any],
     ) -> None:
         self.key = key
+        self.user_id = int(key[0])
+        self.account_id = str(key[1])
         self.client = client
         self.meta = dict(meta)
         # Отдельные примитивы: не блокируем чтение сообщений/диалогов загрузкой аватарок/медиа
         self.op_lock = asyncio.Lock()
         self.dialogs_lock = asyncio.Lock()
         self.prefetch_lock = asyncio.Lock()
+        self.layer_lock = asyncio.Lock()
         self.avatar_sem = asyncio.Semaphore(5)
         self.media_sem = asyncio.Semaphore(4)
         self.last_used = time.monotonic()
@@ -1928,6 +2059,14 @@ class WebAppClientPool:
             raise ValueError("Аккаунт не найден.")
         session_path, _ = self.storage.get_account_paths(user_id, account_id)
         if not session_path.exists():
+            try:
+                self.storage.update_account_metadata(
+                    user_id,
+                    account_id,
+                    {"session_active": False, "invalid_reason": "Файл сессии не найден."},
+                )
+            except Exception:
+                pass
             raise ValueError("Файл сессии не найден.")
 
         key = (int(user_id), str(account_id))
@@ -2039,6 +2178,15 @@ class WebAppClientPool:
                 me = await asyncio.wait_for(client.get_me(), timeout=8)
                 if me is None:
                     raise ValueError("Сессия аккаунта неактивна или разлогинена.")
+                if acc_meta.get("session_active") is False or acc_meta.get("invalid_reason"):
+                    try:
+                        self.storage.update_account_metadata(
+                            user_id,
+                            account_id,
+                            {"session_active": True, "invalid_reason": ""},
+                        )
+                    except Exception:
+                        pass
                 entry.me_id = int(me.id)
                 entry.entities[int(me.id)] = me
                 self.clear_proxy_error(user_id, account_id)
@@ -2060,6 +2208,16 @@ class WebAppClientPool:
                         detail=detail,
                         proxy_display=format_proxy_display(proxy_uri),
                     ) from exc
+                is_inv, inv_reason = _is_session_invalid_exception(exc, has_proxy=bool(proxy_uri))
+                if is_inv:
+                    try:
+                        self.storage.update_account_metadata(
+                            user_id,
+                            account_id,
+                            {"session_active": False, "invalid_reason": inv_reason},
+                        )
+                    except Exception:
+                        pass
                 raise
 
             async with self._pool_lock:
@@ -2430,7 +2588,12 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/warmup", self.handle_warmup)
         app.router.add_post("/api/accounts/{account_id}/clear", self.handle_clear_chats)
         app.router.add_post("/api/accounts/{account_id}/clear_contacts", self.handle_clear_contacts)
+        app.router.add_post("/api/accounts/{account_id}/clear_blacklist", self.handle_clear_blacklist)
+        app.router.add_post("/api/accounts/{account_id}/clear_all", self.handle_clear_all)
         app.router.add_get("/api/accounts/{account_id}/clear/status", self.handle_clear_status)
+        app.router.add_delete("/api/accounts/{account_id}", self.handle_account_delete)
+        app.router.add_post("/api/accounts/{account_id}/delete", self.handle_account_delete)
+        app.router.add_post("/api/accounts/batch_delete", self.handle_accounts_batch_delete)
         app.router.add_get("/api/accounts/{account_id}/authkey", self.handle_auth_key)
         app.router.add_get("/api/accounts/{account_id}/proxy", self.handle_account_proxy_get)
         app.router.add_post("/api/accounts/{account_id}/proxy", self.handle_account_proxy_post)
@@ -2949,6 +3112,7 @@ class WebAppServer:
                     "phone_country": phone_cc,
                     "phone_flag": phone_flag,
                     "session_active": bool(a.get("session_active", True)),
+                    "invalid_reason": str(a.get("invalid_reason") or ""),
                     "has_proxy": bool(p_uri),
                     "proxy_country": str(p_geo) if p_geo else None,
                     "proxy_display": format_proxy_display(p_uri) if p_uri else None,
@@ -2998,6 +3162,23 @@ class WebAppServer:
             )
         return out
 
+    def _mark_account_invalid_sync(self, uid: int, acc_id: str, reason: str) -> None:
+        try:
+            self.storage.update_account_metadata(
+                int(uid),
+                str(acc_id),
+                {
+                    "session_active": False,
+                    "invalid_reason": str(reason or "Сессия недействительна."),
+                },
+            )
+        except Exception:
+            pass
+        try:
+            asyncio.create_task(self.pool.evict(int(uid), str(acc_id)))
+        except Exception:
+            pass
+
     def _rpc_error_response(
         self,
         exc: Exception,
@@ -3026,6 +3207,20 @@ class WebAppServer:
                     "proxy_display": getattr(exc, "proxy_display", "") or proxy_display,
                 },
                 status=502,
+            )
+        is_inv, inv_reason = _is_session_invalid_exception(exc, has_proxy=has_proxy)
+        if is_inv and uid is not None and acc_id:
+            self._mark_account_invalid_sync(uid, acc_id, inv_reason)
+            return web.json_response(
+                {
+                    "ok": False,
+                    "code": "account_invalid",
+                    "account_invalid": True,
+                    "account_id": acc_id,
+                    "invalid_reason": inv_reason,
+                    "error": f"Аккаунт невалиден: {inv_reason}",
+                },
+                status=400,
             )
         return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
@@ -5742,6 +5937,27 @@ class WebAppServer:
         except FloodWaitError as exc:
             spb_status = f"⚠️ FloodWait ({exc.seconds} сек.)"
         except Exception as exc:
+            acc_meta_local = self.storage.get_account(uid, acc_id) or {}
+            has_proxy = bool(str(acc_meta_local.get("proxy") or "").strip())
+            is_inv, inv_reason = _is_session_invalid_exception(exc, has_proxy=has_proxy)
+            if is_inv:
+                self._mark_account_invalid_sync(uid, acc_id, inv_reason)
+                return web.json_response(
+                    {
+                        "ok": False,
+                        "code": "account_invalid",
+                        "account_invalid": True,
+                        "account_id": acc_id,
+                        "session_active": False,
+                        "invalid_reason": inv_reason,
+                        "spamblock": "❌ Невалиден",
+                        "spamblock_state": "invalid",
+                        "proxy_ok": proxy_ok,
+                        "proxy_msg": proxy_msg,
+                        "error": f"Аккаунт невалиден: {inv_reason}",
+                    },
+                    status=400,
+                )
             if "FROZEN" in str(exc).upper():
                 spb_status = "❄️ Аккаунт заморожен"
             else:
@@ -5752,6 +5968,8 @@ class WebAppServer:
             uid,
             acc_id,
             {
+                "session_active": True,
+                "invalid_reason": "",
                 "spamblock_status": spb_status,
                 "spamblock_state": spb_cls,
                 "spamblock_has": True if spb_cls in ("temp", "perm") else (False if spb_cls == "clean" else None),
@@ -5760,6 +5978,7 @@ class WebAppServer:
         return web.json_response(
             {
                 "ok": True,
+                "session_active": True,
                 "spamblock": spb_status,
                 "spamblock_state": spb_cls,
                 "proxy_ok": proxy_ok,
@@ -6407,6 +6626,250 @@ class WebAppServer:
             {"ok": True, "total": len(input_users), "deleted": deleted, "failed": failed}
         )
 
+    async def _delete_single_account(self, uid: int, acc_id: str) -> bool:
+        acc_meta = self.storage.get_account(uid, acc_id)
+        if acc_meta is None:
+            return False
+        for (j_uid, j_acc, j_peer), job in list(self._troll_jobs.items()):
+            if int(j_uid) == uid and str(j_acc) == acc_id:
+                job["enabled"] = False
+                job["status"] = "stopped"
+                self._cancel_troll_task((int(j_uid), str(j_acc), int(j_peer)))
+                self._troll_jobs.pop((int(j_uid), str(j_acc), int(j_peer)), None)
+        await self.pool.evict(uid, acc_id)
+        return bool(self.storage.delete_account(uid, acc_id))
+
+    async def handle_account_delete(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        ok = await self._delete_single_account(uid, acc_id)
+        if not ok:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+        return web.json_response(
+            {
+                "ok": True,
+                "deleted_id": acc_id,
+                "accounts": self._serialize_user_accounts(uid),
+            }
+        )
+
+    async def handle_accounts_batch_delete(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        raw_ids = body.get("account_ids")
+        if not isinstance(raw_ids, list) or not raw_ids:
+            return web.json_response({"ok": False, "error": "Выберите хотя бы один аккаунт."}, status=400)
+        deleted_ids: list[str] = []
+        failed_ids: list[str] = []
+        seen: set[str] = set()
+        for raw_id in raw_ids:
+            aid = str(raw_id or "").strip()
+            if not aid or aid in seen:
+                continue
+            seen.add(aid)
+            if await self._delete_single_account(uid, aid):
+                deleted_ids.append(aid)
+            else:
+                failed_ids.append(aid)
+        return web.json_response(
+            {
+                "ok": True,
+                "deleted_ids": deleted_ids,
+                "failed_ids": failed_ids,
+                "accounts": self._serialize_user_accounts(uid),
+            }
+        )
+
+    async def _clear_account_blacklist(self, entry: _ManagedClient) -> tuple[int, int]:
+        if GetBlockedRequest is None:
+            return 0, 0
+        unblocked = 0
+        failed = 0
+        seen_pids: set[int] = set()
+        for _ in range(25):
+            res = await asyncio.wait_for(
+                entry.client(GetBlockedRequest(offset=0, limit=100)), timeout=15
+            )
+            blocked_items = list(getattr(res, "blocked", None) or [])
+            if not blocked_items:
+                break
+            users_map = {
+                int(u_obj.id): u_obj
+                for u_obj in (getattr(res, "users", None) or [])
+                if getattr(u_obj, "id", None) is not None
+            }
+            chats_map = {
+                int(c_obj.id): c_obj
+                for c_obj in (getattr(res, "chats", None) or [])
+                if getattr(c_obj, "id", None) is not None
+            }
+            progressed = False
+            for blk in blocked_items:
+                peer_obj = getattr(blk, "peer_id", None)
+                pid = _peer_id_from_peer_obj(peer_obj)
+                if pid is None or pid in seen_pids:
+                    continue
+                seen_pids.add(pid)
+                progressed = True
+                try:
+                    inp: Any = None
+                    ent = users_map.get(abs(pid)) or chats_map.get(abs(pid))
+                    if ent is not None and InputPeerUser is not None and isinstance(ent, User):
+                        inp = InputPeerUser(
+                            user_id=int(ent.id),
+                            access_hash=int(getattr(ent, "access_hash", 0) or 0),
+                        )
+                    elif ent is not None and InputPeerChannel is not None and isinstance(ent, Channel):
+                        inp = InputPeerChannel(
+                            channel_id=int(ent.id),
+                            access_hash=int(getattr(ent, "access_hash", 0) or 0),
+                        )
+                    elif ent is not None and InputPeerChat is not None and isinstance(ent, Chat):
+                        inp = InputPeerChat(chat_id=int(ent.id))
+                    else:
+                        inp = await asyncio.wait_for(
+                            entry.client.get_input_entity(peer_obj), timeout=8
+                        )
+                    await asyncio.wait_for(entry.client(UnblockRequest(id=inp)), timeout=8)
+                    unblocked += 1
+                except Exception as exc:
+                    logger.debug("Unblock peer %s skipped: %s", pid, exc)
+                    failed += 1
+            if not progressed or len(blocked_items) < 100:
+                break
+        return unblocked, failed
+
+    async def handle_clear_blacklist(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.op_lock:
+                entry.last_used = time.monotonic()
+                unblocked, failed = await self._clear_account_blacklist(entry)
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+        return web.json_response(
+            {"ok": True, "unblocked": unblocked, "failed": failed}
+        )
+
+    async def handle_clear_all(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+
+        dialogs_deleted = 0
+        dialogs_failed = 0
+        contacts_deleted = 0
+        contacts_failed = 0
+        blacklist_unblocked = 0
+        blacklist_failed = 0
+        kept_notifications = False
+
+        try:
+            async with entry.op_lock:
+                entry.last_used = time.monotonic()
+                # 1. Диалоги (кроме Telegram 777000)
+                dialogs = await asyncio.wait_for(entry.client.get_dialogs(limit=250), timeout=25)
+                for dialog in dialogs:
+                    ent = getattr(dialog, "entity", None)
+                    if ent is None:
+                        continue
+                    ent_id = getattr(ent, "id", None)
+                    if ent_id == 777000 or int(dialog.id) == 777000:
+                        kept_notifications = True
+                        continue
+                    is_user = isinstance(ent, User)
+                    try:
+                        await self._delete_single_dialog(entry, dialog, is_user)
+                        dialogs_deleted += 1
+                    except Exception:
+                        dialogs_failed += 1
+
+                # 2. Контакты
+                c_res = await asyncio.wait_for(entry.client(GetContactsRequest(hash=0)), timeout=15)
+                contacts = list(getattr(c_res, "contacts", []) or [])
+                users = list(getattr(c_res, "users", []) or [])
+                users_by_id = {int(cu.id): cu for cu in users if getattr(cu, "id", None) is not None}
+                seen_ids: set[int] = set()
+                input_users: list[Any] = []
+                for c in contacts:
+                    cuid = getattr(c, "user_id", None)
+                    if cuid is None or int(cuid) in seen_ids:
+                        continue
+                    seen_ids.add(int(cuid))
+                    cu = users_by_id.get(int(cuid))
+                    if cu is not None:
+                        input_users.append(
+                            InputUser(
+                                user_id=int(cu.id),
+                                access_hash=int(getattr(cu, "access_hash", 0) or 0),
+                            )
+                        )
+                for start in range(0, len(input_users), 50):
+                    batch = input_users[start : start + 50]
+                    try:
+                        await asyncio.wait_for(
+                            entry.client(DeleteContactsRequest(id=batch)), timeout=12
+                        )
+                        contacts_deleted += len(batch)
+                    except Exception:
+                        contacts_failed += len(batch)
+                try:
+                    await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
+                except Exception:
+                    pass
+
+                # 3. Чёрный список
+                blacklist_unblocked, blacklist_failed = await self._clear_account_blacklist(entry)
+
+            await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+
+        return web.json_response(
+            {
+                "ok": True,
+                "dialogs_deleted": dialogs_deleted,
+                "dialogs_failed": dialogs_failed,
+                "contacts_deleted": contacts_deleted,
+                "contacts_failed": contacts_failed,
+                "blacklist_unblocked": blacklist_unblocked,
+                "blacklist_failed": blacklist_failed,
+                "kept_notifications": kept_notifications,
+            }
+        )
+
     async def handle_auth_key(self, request: web.Request) -> web.Response:
         try:
             u = await self._require_user(request)
@@ -6854,65 +7317,90 @@ class WebAppServer:
         self,
         entry: _ManagedClient,
         raw_req: TLRequest,
-        layers: tuple[int, ...] = (236, 230, 225, 219),
+        layers: tuple[int, ...] = (225, 224, 219, 214, 209, 204, 200, 196, 191, 236, 230),
         timeout: float = 8.0,
+        allow_downgrade: bool = False,
     ) -> Any:
-        """Выполняет raw MTProto-запрос; при устаревшем слое Telethon использует invokeWithLayer и восстанавливает слой."""
-        try:
-            return await asyncio.wait_for(entry.client(raw_req), timeout=timeout)
-        except Exception as exc_direct:
-            msg_low = str(exc_direct).lower()
-            # Если ошибка не связана со схемой/слоем (например, таймаут/прокси), дальше не повторяем
-            if _is_proxy_exception(exc_direct, has_proxy=bool(entry.meta.get("proxy"))):
-                raise
-            last_exc: Exception = exc_direct
-            used_layer = False
+        """Выполняет raw MTProto-запрос; сериализует invokeWithLayer через entry.layer_lock и восстанавливает слой Telethon."""
+        async with entry.layer_lock:
             try:
-                for target_layer in layers:
-                    if _TELETHON_LAYER and target_layer <= _TELETHON_LAYER:
-                        continue
-                    try:
-                        used_layer = True
-                        res = await asyncio.wait_for(
-                            entry.client(_RawInvokeWithLayerRequest(target_layer, raw_req)),
-                            timeout=timeout,
-                        )
-                        return res
-                    except Exception as exc_l:
-                        last_exc = exc_l
-                        l_msg = str(exc_l).lower()
-                        if "layer_invalid" in l_msg or "constructor_invalid" in l_msg or "method_invalid" in l_msg:
+                return await asyncio.wait_for(entry.client(raw_req), timeout=timeout)
+            except Exception as exc_direct:
+                if _is_proxy_exception(exc_direct, has_proxy=bool(entry.meta.get("proxy"))):
+                    raise
+                if _is_session_invalid_exception(exc_direct, has_proxy=bool(entry.meta.get("proxy")))[0]:
+                    raise
+                last_exc: Exception = exc_direct
+                used_layer = False
+                try:
+                    for target_layer in layers:
+                        if not allow_downgrade and _TELETHON_LAYER and target_layer <= _TELETHON_LAYER:
                             continue
-                        break
-            finally:
-                if used_layer and _TELETHON_LAYER > 0:
-                    try:
-                        await asyncio.wait_for(
-                            entry.client(_RawRestoreLayerRequest(_TELETHON_LAYER)),
-                            timeout=4.0,
-                        )
-                    except Exception:
-                        pass
-            if "direct" not in msg_low:
+                        used_layer = True
+                        try:
+                            return await asyncio.wait_for(
+                                entry.client(_RawInvokeWithLayerRequest(target_layer, raw_req)),
+                                timeout=timeout,
+                            )
+                        except Exception as exc_l:
+                            last_exc = exc_l
+                            l_msg = str(exc_l).lower()
+                            if "not_inited" in l_msg or "layer_invalid" in l_msg:
+                                try:
+                                    return await asyncio.wait_for(
+                                        entry.client(_RawInvokeWithLayerInitRequest(target_layer, entry.meta, raw_req)),
+                                        timeout=timeout,
+                                    )
+                                except Exception as exc_init:
+                                    last_exc = exc_init
+                                    l_msg = str(exc_init).lower()
+                            if (
+                                (TypeNotFoundError is not None and isinstance(last_exc, TypeNotFoundError))
+                                or isinstance(last_exc, ValueError)
+                                or any(
+                                    k in l_msg
+                                    for k in (
+                                        "layer_invalid",
+                                        "constructor_invalid",
+                                        "method_invalid",
+                                        "type not found",
+                                        "not_inited",
+                                        "input_constructor_invalid",
+                                    )
+                                )
+                            ):
+                                continue
+                            break
+                finally:
+                    if used_layer and _TELETHON_LAYER > 0:
+                        try:
+                            await asyncio.wait_for(
+                                entry.client(_RawRestoreLayerRequest(_TELETHON_LAYER)),
+                                timeout=4.0,
+                            )
+                        except Exception:
+                            pass
                 raise last_exc
-            raise last_exc
 
     async def _fetch_account_stars_mtproto(
         self, entry: _ManagedClient
     ) -> tuple[Optional[float], Optional[float]]:
         """
         Получение актуального баланса Telegram Stars и внутреннего баланса TON в Telegram.
-        Использует Telethon TL при наличии и layer-safe invokeWithLayer MTProto fallback при старом слое.
+        Использует Telethon TL при наличии и layer-safe invokeWithLayer MTProto fallback (getStarsStatus + getStarsTransactions).
         """
         stars_bal: Optional[float] = None
         tg_ton_bal: Optional[float] = None
+        last_stars_err: str = ""
 
         req_cls = None
+        tx_req_cls = None
         sig_params: Any = {}
         try:
             from telethon.tl.functions import payments as tl_payments  # type: ignore
 
             req_cls = getattr(tl_payments, "GetStarsStatusRequest", None)
+            tx_req_cls = getattr(tl_payments, "GetStarsTransactionsRequest", None)
             if req_cls is not None:
                 try:
                     sig_params = inspect.signature(req_cls.__init__).parameters
@@ -6920,6 +7408,7 @@ class WebAppServer:
                     sig_params = {}
         except Exception:
             req_cls = None
+            tx_req_cls = None
 
         # 1. Получаем баланс Stars
         if req_cls is not None:
@@ -6929,27 +7418,52 @@ class WebAppServer:
                 )
                 stars_bal = self._parse_stars_amount_obj(getattr(st_res, "balance", None), force_ton=False)
             except Exception as exc:
-                logger.debug("Telethon GetStarsStatusRequest stars fallback (%s): %s", entry.account_id, exc)
+                last_stars_err = f"Telethon GetStarsStatus: {exc}"
+                logger.debug("Telethon GetStarsStatusRequest stars fallback (%s): %s", entry.key[1], exc)
 
+        if stars_bal is None and tx_req_cls is not None:
+            try:
+                tx_res = await asyncio.wait_for(
+                    entry.client(tx_req_cls(peer=InputPeerSelf(), offset="", limit=1)),
+                    timeout=8,
+                )
+                stars_bal = self._parse_stars_amount_obj(getattr(tx_res, "balance", None), force_ton=False)
+            except Exception as exc_tx:
+                last_stars_err = f"Telethon GetStarsTransactions: {exc_tx}"
+                logger.debug("Telethon GetStarsTransactionsRequest fallback (%s): %s", entry.key[1], exc_tx)
+
+        stars_layers = (225, 224, 219, 214, 209, 204, 200, 196, 191, 185, 236, 230)
         if stars_bal is None:
-            for legacy_mode in (False, True):
+            for req_factory, req_layers in (
+                (lambda: _RawGetStarsStatusRequest(use_ton=False, legacy=False), stars_layers),
+                (lambda: _RawGetStarsTransactionsRequest(use_ton=False, limit=1), stars_layers),
+                (lambda: _RawGetStarsStatusRequest(use_ton=False, legacy=True), (194, 191, 189, 185, 181)),
+            ):
                 try:
                     raw_res = await self._invoke_raw_with_layer(
                         entry,
-                        _RawGetStarsStatusRequest(use_ton=False, legacy=legacy_mode),
-                        layers=(236, 225, 219),
+                        req_factory(),
+                        layers=req_layers,
                         timeout=8.0,
+                        allow_downgrade=True,
                     )
                     if isinstance(raw_res, dict) and raw_res.get("value") is not None:
                         stars_bal = float(raw_res["value"])
                         break
                 except Exception as exc_raw:
+                    last_stars_err = f"{type(exc_raw).__name__}: {exc_raw}"
                     logger.debug(
-                        "Raw GetStarsStatus(stars, legacy=%s) skipped (%s): %s",
-                        legacy_mode,
-                        entry.account_id,
-                        exc_raw,
+                        "Raw Stars fallback failed (%s): %s",
+                        entry.key[1],
+                        last_stars_err,
                     )
+
+        if stars_bal is None:
+            logger.warning(
+                "Could not fetch Telegram Stars balance for account %s (%s)",
+                entry.key[1],
+                last_stars_err or "empty balance",
+            )
 
         # 2. Получаем внутренний баланс TON в Telegram (ton=True)
         if req_cls is not None and "ton" in sig_params:
@@ -6959,20 +7473,26 @@ class WebAppServer:
                 )
                 tg_ton_bal = self._parse_stars_amount_obj(getattr(ton_res, "balance", None), force_ton=True)
             except Exception as exc_ton:
-                logger.debug("Telethon GetStarsStatus(ton=True) fallback (%s): %s", entry.account_id, exc_ton)
+                logger.debug("Telethon GetStarsStatus(ton=True) fallback (%s): %s", entry.key[1], exc_ton)
 
         if tg_ton_bal is None:
-            try:
-                raw_ton = await self._invoke_raw_with_layer(
-                    entry,
-                    _RawGetStarsStatusRequest(use_ton=True, legacy=False),
-                    layers=(236, 225, 219),
-                    timeout=7.0,
-                )
-                if isinstance(raw_ton, dict) and raw_ton.get("value") is not None:
-                    tg_ton_bal = float(raw_ton["value"])
-            except Exception as exc_raw_ton:
-                logger.debug("Raw GetStarsStatus(ton=True) skipped (%s): %s", entry.account_id, exc_raw_ton)
+            for req_factory in (
+                lambda: _RawGetStarsStatusRequest(use_ton=True, legacy=False),
+                lambda: _RawGetStarsTransactionsRequest(use_ton=True, limit=1),
+            ):
+                try:
+                    raw_ton = await self._invoke_raw_with_layer(
+                        entry,
+                        req_factory(),
+                        layers=(225, 224, 219, 214, 209, 204, 236, 230),
+                        timeout=7.0,
+                        allow_downgrade=True,
+                    )
+                    if isinstance(raw_ton, dict) and raw_ton.get("value") is not None:
+                        tg_ton_bal = float(raw_ton["value"])
+                        break
+                except Exception as exc_raw_ton:
+                    logger.debug("Raw GetStarsStatus(ton=True) skipped (%s): %s", entry.key[1], exc_raw_ton)
 
         return stars_bal, tg_ton_bal
 
@@ -7553,23 +8073,18 @@ class WebAppServer:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                me, full_u, stars_tuple, money_wallet = await asyncio.gather(
+                me, full_u = await asyncio.gather(
                     asyncio.wait_for(entry.client.get_me(), timeout=10),
                     asyncio.wait_for(entry.client(GetFullUserRequest(InputUserSelf())), timeout=10),
-                    self._fetch_account_stars_mtproto(entry),
-                    self._fetch_money_wallet_mtproto(entry),
                 )
-                stars_bal, tg_ton_bal = stars_tuple
+                stars_bal, tg_ton_bal = await self._fetch_account_stars_mtproto(entry)
+                money_wallet = await self._fetch_money_wallet_mtproto(entry)
                 bio = str(getattr(getattr(full_u, "full_user", None), "about", "") or "")
                 money_addr = str(money_wallet.get("address") or "").strip()
-                (
-                    (gifts_cnt, nft_gifts_cnt),
-                    (is_prem, prem_until, prem_status_txt),
-                    (ton_addr, ton_src),
-                ) = await asyncio.gather(
-                    self._fetch_account_gifts_mtproto(entry, full_u),
-                    self._fetch_premium_details_mtproto(entry, me),
-                    self._discover_ton_address(entry, acc_meta, bio=bio, money_addr=money_addr),
+                gifts_cnt, nft_gifts_cnt = await self._fetch_account_gifts_mtproto(entry, full_u)
+                is_prem, prem_until, prem_status_txt = await self._fetch_premium_details_mtproto(entry, me)
+                ton_addr, ton_src = await self._discover_ton_address(
+                    entry, acc_meta, bio=bio, money_addr=money_addr
                 )
                 web_auth_active = False
                 if GetWebAuthorizationsRequest is not None:
@@ -7582,7 +8097,7 @@ class WebAppServer:
                                 web_auth_active = True
                                 break
                     except Exception as exc:
-                        logger.debug("Batch GetWebAuthorizationsRequest skipped (%s): %s", entry.account_id, exc)
+                        logger.debug("Batch GetWebAuthorizationsRequest skipped (%s): %s", entry.key[1], exc)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 

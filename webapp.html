@@ -698,17 +698,17 @@
     }
     .acc-carousel-track::-webkit-scrollbar { display: none; }
     .acc-carousel-slide {
-      flex: 0 0 min(calc(100% - 40px), 420px);
+      flex: 0 0 min(calc(100% - 54px), 372px);
       scroll-snap-align: center;
       scroll-snap-stop: always;
-      border-radius: 26px;
-      padding: 16px;
+      border-radius: 22px;
+      padding: 12px 13px;
       background: var(--glass-card);
       border: 1px solid var(--glass-border);
-      box-shadow: inset 0 1px 0 var(--glass-specular), 0 16px 40px rgba(0, 0, 0, 0.72);
+      box-shadow: inset 0 1px 0 var(--glass-specular), 0 14px 34px rgba(0, 0, 0, 0.72);
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 9px;
       position: relative;
       overflow: hidden;
       transform: scale(0.94);
@@ -718,14 +718,14 @@
       cursor: pointer;
     }
     @media (min-width: 768px) {
-      .acc-carousel-slide { flex: 0 0 420px; }
+      .acc-carousel-slide { flex: 0 0 376px; }
     }
     .acc-carousel-slide.is-center {
       transform: scale(1);
       opacity: 1;
       background: var(--glass-card-active);
       border-color: var(--glass-active-border);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 18px 44px rgba(109, 40, 217, 0.34), 0 0 28px rgba(167, 139, 250, 0.156);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 16px 38px rgba(109, 40, 217, 0.34), 0 0 24px rgba(167, 139, 250, 0.156);
     }
     .acc-card-head {
       display: flex;
@@ -787,16 +787,16 @@
     .acc-metrics-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
+      gap: 6px;
     }
     .metric-tile {
-      padding: 9px 10px;
-      border-radius: 14px;
+      padding: 7px 9px;
+      border-radius: 12px;
       background: rgba(15, 13, 24, 0.82);
       border: 1px solid rgba(255, 255, 255, 0.094);
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 2px;
       min-width: 0;
       transition: border-color 0.2s ease, background 0.2s ease;
     }
@@ -810,7 +810,7 @@
       background: linear-gradient(155deg, rgba(167, 139, 250, 0.172), rgba(16, 14, 25, 0.88));
     }
     .metric-k {
-      font-size: 10.5px;
+      font-size: 9.8px;
       font-weight: 650;
       color: var(--text-sec);
       display: flex;
@@ -821,7 +821,7 @@
       letter-spacing: 0.03em;
     }
     .metric-v {
-      font-size: 13.5px;
+      font-size: 12.6px;
       font-weight: 750;
       color: var(--text);
       font-variant-numeric: tabular-nums;
@@ -830,7 +830,7 @@
       text-overflow: ellipsis;
     }
     .metric-s {
-      font-size: 11px;
+      font-size: 10.2px;
       color: var(--text-muted);
       white-space: nowrap;
       overflow: hidden;
@@ -868,22 +868,22 @@
     .acc-card-actions {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-      margin-top: 2px;
+      gap: 6px;
+      margin-top: 1px;
     }
     .acc-card-act-btn {
-      min-height: 42px;
-      padding: 8px 14px;
+      min-height: 38px;
+      padding: 6px 12px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.055);
       border: 1px solid rgba(255, 255, 255, 0.125);
       color: var(--text);
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 650;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 7px;
+      gap: 6px;
       transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
       white-space: nowrap;
     }
@@ -894,8 +894,8 @@
     .acc-card-act-btn:active { transform: scale(0.96); }
     .acc-card-act-btn.primary {
       grid-column: 1 / -1;
-      min-height: 44px;
-      font-size: 13.5px;
+      min-height: 40px;
+      font-size: 13px;
       font-weight: 700;
       background: linear-gradient(145deg, rgba(139, 92, 246, 0.62), rgba(109, 40, 217, 0.44));
       border-color: rgba(167, 139, 250, 0.64);
@@ -1002,13 +1002,13 @@
       gap: 9px;
     }
     .acc-list-card {
-      padding: 12px 13px;
-      border-radius: 18px;
+      padding: 10px 11px;
+      border-radius: 16px;
       background: var(--glass-card);
       border: 1px solid var(--glass-border);
       display: flex;
       flex-direction: column;
-      gap: 9px;
+      gap: 7px;
       cursor: pointer;
       transition: border-color 0.2s ease, transform 0.16s ease, background 0.2s ease;
     }
@@ -4067,30 +4067,30 @@
       position: fixed;
       left: 50%;
       top: max(10px, calc(env(safe-area-inset-top) + 6px));
-      width: min(392px, calc(100vw - 24px));
-      padding: 10px 13px 11px;
-      border-radius: 16px;
-      background: rgba(18, 15, 30, 0.94);
-      border: 1px solid rgba(167, 139, 250, 0.34);
+      width: min(380px, calc(100vw - 24px));
+      padding: 9px 13px 10px;
+      border-radius: 22px;
+      background: #000000;
+      border: 1px solid rgba(167, 139, 250, 0.46);
       box-shadow:
-        0 18px 42px rgba(0, 0, 0, 0.78),
+        0 16px 38px rgba(0, 0, 0, 0.88),
         0 0 0 1px rgba(255, 255, 255, 0.05),
-        inset 0 1px 0 rgba(255, 255, 255, 0.10);
+        inset 0 1px 0 rgba(255, 255, 255, 0.08);
       backdrop-filter: blur(22px) saturate(160%);
       -webkit-backdrop-filter: blur(22px) saturate(160%);
       color: var(--text);
-      font-size: 13px;
-      line-height: 1.38;
+      font-size: 12.5px;
+      line-height: 1.34;
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 9px;
       overflow: hidden;
       opacity: 0;
       pointer-events: none;
-      transform: translateX(-50%) translateY(-20px) scale(0.96);
+      transform: translateX(-50%) translateY(-18px) scale(0.94);
       transition:
-        opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
-        transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
         border-color 200ms ease;
       z-index: 120;
       text-align: left;
@@ -4102,20 +4102,20 @@
       transform: translateX(-50%) translateY(0) scale(1);
     }
     .toast.toast--success {
-      border-color: rgba(74, 222, 128, 0.40);
-      background: linear-gradient(155deg, rgba(16, 36, 26, 0.94), rgba(16, 14, 25, 0.95));
+      border-color: rgba(74, 222, 128, 0.50);
+      background: linear-gradient(155deg, rgba(10, 26, 18, 0.98), #000000 72%);
     }
     .toast.toast--info {
-      border-color: rgba(167, 139, 250, 0.42);
-      background: linear-gradient(155deg, rgba(28, 22, 48, 0.94), rgba(16, 14, 25, 0.95));
+      border-color: rgba(167, 139, 250, 0.50);
+      background: linear-gradient(155deg, rgba(20, 14, 38, 0.98), #000000 72%);
     }
     .toast.toast--warning {
-      border-color: rgba(251, 191, 36, 0.42);
-      background: linear-gradient(155deg, rgba(38, 28, 14, 0.94), rgba(16, 14, 25, 0.95));
+      border-color: rgba(251, 191, 36, 0.52);
+      background: linear-gradient(155deg, rgba(32, 22, 8, 0.98), #000000 72%);
     }
     .toast.toast--error {
-      border-color: rgba(251, 113, 133, 0.44);
-      background: linear-gradient(155deg, rgba(42, 16, 26, 0.94), rgba(16, 14, 25, 0.95));
+      border-color: rgba(251, 113, 133, 0.56);
+      background: linear-gradient(155deg, rgba(34, 10, 18, 0.98), #000000 72%);
     }
     .toast-ico {
       width: 28px;
@@ -4294,6 +4294,8 @@
       margin: 0;
     }
     .dynamic-island-pill {
+      position: relative;
+      overflow: hidden;
       width: 100%;
       max-width: 268px;
       min-width: 0;
@@ -4307,10 +4309,14 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: max-width 280ms cubic-bezier(0.32, 1.2, 0.52, 1), border-color 220ms ease, box-shadow 240ms ease;
+      transition: max-width 280ms cubic-bezier(0.32, 1.2, 0.52, 1), min-height 240ms ease, border-radius 220ms ease, padding 220ms ease, border-color 220ms ease, box-shadow 240ms ease, background 220ms ease;
     }
     @media (min-width: 480px) {
       .dynamic-island-pill { max-width: 340px; }
+    }
+    .dynamic-island-pill.is-invalid-acc {
+      border-color: rgba(161, 161, 170, 0.72);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.84), 0 0 14px rgba(161, 161, 170, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08);
     }
     .dynamic-island-pill.is-trolling {
       max-width: 360px;
@@ -4324,6 +4330,100 @@
       border-color: rgba(251, 191, 36, 0.62);
       box-shadow: 0 10px 26px -6px rgba(251, 191, 36, 0.36);
     }
+    .dynamic-island-pill.is-toast {
+      max-width: min(370px, 100%);
+      height: auto;
+      min-height: 40px;
+      padding: 6px 10px 7px;
+      border-radius: 20px;
+      cursor: pointer;
+    }
+    .dynamic-island-pill.is-toast--info {
+      border-color: rgba(167, 139, 250, 0.66);
+      background: linear-gradient(155deg, rgba(24, 16, 46, 0.98), #000000 72%);
+      box-shadow: 0 12px 30px -6px rgba(139, 92, 246, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    }
+    .dynamic-island-pill.is-toast--success {
+      border-color: rgba(74, 222, 128, 0.60);
+      background: linear-gradient(155deg, rgba(10, 28, 18, 0.98), #000000 72%);
+      box-shadow: 0 12px 30px -6px rgba(74, 222, 128, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    }
+    .dynamic-island-pill.is-toast--warning {
+      border-color: rgba(251, 191, 36, 0.62);
+      background: linear-gradient(155deg, rgba(34, 24, 8, 0.98), #000000 72%);
+      box-shadow: 0 12px 30px -6px rgba(251, 191, 36, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    }
+    .dynamic-island-pill.is-toast--error {
+      border-color: rgba(251, 113, 133, 0.66);
+      background: linear-gradient(155deg, rgba(38, 11, 20, 0.98), #000000 72%);
+      box-shadow: 0 12px 30px -6px rgba(251, 113, 133, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    }
+    .island-notice-row {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      min-width: 0;
+      animation: islandNoticeEnter 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes islandNoticeEnter {
+      from { opacity: 0; transform: translateY(-4px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .island-notice-ico {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(167, 139, 250, 0.18);
+      color: #C4B5FD;
+    }
+    .is-toast--success .island-notice-ico { background: rgba(74, 222, 128, 0.18); color: #4ADE80; }
+    .is-toast--warning .island-notice-ico { background: rgba(251, 191, 36, 0.18); color: #FBBF24; }
+    .is-toast--error .island-notice-ico { background: rgba(251, 113, 133, 0.18); color: #FB7185; }
+    .island-notice-ico svg { width: 14px; height: 14px; }
+    .island-notice-text {
+      flex: 1;
+      min-width: 0;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.28;
+      color: #FAF8FF;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+    .island-notice-close {
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      color: var(--text-sec);
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .island-notice-progress {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 0;
+      height: 2px;
+      border-radius: 999px;
+      background: rgba(167, 139, 250, 0.85);
+      transform-origin: left center;
+      animation: toastProgressShrink var(--toast-dur, 3200ms) linear forwards;
+    }
+    .is-toast--success .island-notice-progress { background: rgba(74, 222, 128, 0.88); }
+    .is-toast--warning .island-notice-progress { background: rgba(251, 191, 36, 0.88); }
+    .is-toast--error .island-notice-progress { background: rgba(251, 113, 133, 0.92); }
     .dynamic-island-pill .capsule-row {
       display: flex;
       align-items: center;
@@ -4604,18 +4704,18 @@
       box-shadow: 0 4px 18px rgba(167, 139, 250, 0.34);
     }
 
-    /* === Accent-Rim 26px Account Carousel Cards (07. Obsidian Violet) === */
+    /* === Accent-Rim Compact Account Carousel Cards (07. Obsidian Violet) === */
     .acc-carousel-slide {
-      border-radius: 26px;
-      padding: 16px;
+      border-radius: 22px;
+      padding: 12px 13px;
       background: #100E19;
       border: 1px solid #231F36;
-      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.84);
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.82);
     }
     .acc-carousel-slide.is-center {
       background: #100E19;
       border-color: rgba(167, 139, 250, 0.45);
-      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.90), 0 0 0 1px rgba(167, 139, 250, 0.14), 0 0 36px -12px rgba(167, 139, 250, 0.30);
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(167, 139, 250, 0.14), 0 0 28px -10px rgba(167, 139, 250, 0.28);
     }
     .acc-active-pill {
       background: rgba(255, 255, 255, 0.055);
@@ -4629,8 +4729,8 @@
       box-shadow: none;
     }
     .metric-tile {
-      border-radius: 14px;
-      padding: 10px 11px;
+      border-radius: 12px;
+      padding: 7px 9px;
       background: rgba(255, 255, 255, 0.032);
       border: 1px solid rgba(255, 255, 255, 0.075);
     }
@@ -4660,7 +4760,7 @@
 
     /* High-Contrast Violet Primary Pill + Matte Obsidian Secondary Pills */
     .acc-card-act-btn {
-      min-height: 44px;
+      min-height: 38px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.048);
       border: 1px solid #231F36;
@@ -4673,7 +4773,7 @@
       border-color: rgba(167, 139, 250, 0.34);
     }
     .acc-card-act-btn.primary {
-      min-height: 46px;
+      min-height: 41px;
       background: #A78BFA;
       border-color: #A78BFA;
       color: #06090B;
@@ -4683,6 +4783,134 @@
     .acc-card-act-btn.primary:hover {
       background: #B8A0FC;
       border-color: #B8A0FC;
+    }
+
+    /* Invalid Account Grey Neon Outline & Badge + Account Picker Mass Actions */
+    .acc-invalid-card {
+      border-color: rgba(161, 161, 170, 0.82) !important;
+      background: linear-gradient(160deg, rgba(63, 63, 70, 0.24), #100E19 64%) !important;
+      box-shadow:
+        inset 0 1px 0 rgba(244, 244, 245, 0.22),
+        0 0 0 1px rgba(161, 161, 170, 0.30),
+        0 0 18px rgba(161, 161, 170, 0.24),
+        0 12px 28px rgba(0, 0, 0, 0.72) !important;
+    }
+    .acc-invalid-card .avatar {
+      filter: grayscale(0.72);
+      opacity: 0.86;
+    }
+    .acc-invalid-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: #E4E4E7;
+      background: rgba(113, 113, 122, 0.32);
+      border: 1px solid rgba(161, 161, 170, 0.68);
+      box-shadow: 0 0 10px rgba(161, 161, 170, 0.22);
+      flex-shrink: 0;
+    }
+    .acc-mass-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 11px;
+      margin-bottom: 10px;
+      border-radius: 16px;
+      background: rgba(167, 139, 250, 0.07);
+      border: 1px solid rgba(167, 139, 250, 0.30);
+    }
+    .acc-mass-actions-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .acc-mass-act-chip {
+      width: 100%;
+      min-height: 40px;
+      padding: 8px 11px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      transition: background 0.16s ease, border-color 0.16s ease;
+    }
+    .acc-mass-act-chip.active {
+      background: rgba(167, 139, 250, 0.18);
+      border-color: rgba(167, 139, 250, 0.62);
+      color: #FFFFFF;
+    }
+    .acc-mass-act-chip.is-danger.active {
+      background: rgba(244, 63, 94, 0.20);
+      border-color: rgba(251, 113, 133, 0.68);
+      color: #FECDD3;
+    }
+    .acc-mass-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .acc-mass-check-btn {
+      width: 44px;
+      min-height: 44px;
+      flex-shrink: 0;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+    }
+    .acc-mass-check-btn:active { transform: scale(0.92); }
+    .acc-mass-check-btn.checked {
+      background: rgba(167, 139, 250, 0.24);
+      border-color: rgba(167, 139, 250, 0.78);
+    }
+    .acc-mass-check-box {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      border: 2px solid rgba(255, 255, 255, 0.36);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 800;
+      color: #06090B;
+      background: transparent;
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+    .acc-mass-check-btn.checked .acc-mass-check-box {
+      background: #A78BFA;
+      border-color: #A78BFA;
+    }
+    .acc-mass-progress {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.10);
+      overflow: hidden;
+    }
+    .acc-mass-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #8B5CF6, #C4B5FD);
+      border-radius: 999px;
+      transition: width 0.2s ease;
     }
     .acc-card-unread-cnt {
       background: rgba(6, 9, 11, 0.18);
@@ -5441,6 +5669,7 @@
 
       <div class="dynamic-island-wrap">
         <div class="dynamic-island-pill" id="dynamicIslandPill">
+          <div class="island-notice-row" id="islandNoticeRow" style="display:none" role="status" aria-live="polite"></div>
           <div id="islandTrollRow" style="display:none;align-items:center;gap:5px;width:100%;min-width:0;padding:0 2px">
             <button type="button" class="island-troll-btn" id="islandTrollInfoBtn" title="Открыть чат">
               <span class="global-troll-dot" id="islandTrollDot"></span>
@@ -6363,6 +6592,11 @@
         toastTimer: null,
         reauthFlowId: "",
         reauthAccId: "",
+        accModalMassMode: false,
+        accModalMassAction: "clear_all",
+        accModalSelectedIds: new Set(),
+        accModalMassRunning: false,
+        accModalMassProgress: { done: 0, total: 0, label: "" },
       };
 
       function translateUserMessage(raw) {
@@ -6516,33 +6750,111 @@
 
       function hideToast() {
         const t = el("toast");
-        if (!t) return;
+        const pill = el("dynamicIslandPill");
+        const noticeRow = el("islandNoticeRow");
         clearTimeout(state.toastTimer);
-        t.classList.remove("visible");
+        if (t) t.classList.remove("visible");
+        if (pill && noticeRow) {
+          pill.classList.remove("is-toast", "is-toast--info", "is-toast--success", "is-toast--warning", "is-toast--error");
+          pill.onclick = null;
+          noticeRow.style.display = "none";
+          noticeRow.textContent = "";
+          if (typeof syncDynamicIslandTroll === "function") {
+            syncDynamicIslandTroll(state.activeTrollJobs || []);
+          } else {
+            const idleRow = el("islandIdleRow");
+            if (idleRow) idleRow.style.display = "flex";
+          }
+        }
       }
 
-      function showToast(msg, explicitTone) {
-        const t = el("toast");
-        if (!t) return;
-        const text = translateUserMessage(msg);
-        if (!text) return;
-        const tone = inferToastTone(text, explicitTone);
-        const dur = Math.min(5400, Math.max(3000, 2300 + text.length * 28));
-
-        clearTimeout(state.toastTimer);
-        t.className = "toast toast--" + tone;
-        t.style.setProperty("--toast-dur", dur + "ms");
-        t.textContent = "";
-
-        const icoWrap = document.createElement("span");
-        icoWrap.className = "toast-ico";
+      function _buildNoticeSvg(tone) {
         const svgPaths = {
           success: [{ d: "M20 6L9 17l-5-5" }],
           warning: [{ d: "M12 9v4" }, { d: "M12 17h.01" }, { d: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" }],
           error: [{ tag: "circle", cx: 12, cy: 12, r: 9 }, { d: "M15 9l-6 6M9 9l6 6" }],
           info: [{ tag: "circle", cx: 12, cy: 12, r: 9 }, { d: "M12 16v-4M12 8h.01" }],
         };
-        icoWrap.appendChild(makeSvg(svgPaths[tone] || svgPaths.info, 16));
+        return makeSvg(svgPaths[tone] || svgPaths.info, 15);
+      }
+
+      function showToast(msg, explicitTone) {
+        const text = translateUserMessage(msg);
+        if (!text) return;
+        const tone = inferToastTone(text, explicitTone);
+        const dur = Math.min(5400, Math.max(3000, 2300 + text.length * 28));
+        clearTimeout(state.toastTimer);
+
+        const appEl = el("app");
+        const topShell = document.querySelector(".top-shell");
+        const pill = el("dynamicIslandPill");
+        const noticeRow = el("islandNoticeRow");
+        const idleRow = el("islandIdleRow");
+        const trollRow = el("islandTrollRow");
+        const anyModalOpen = typeof getAllModalIds === "function" && getAllModalIds().some((id) => {
+          const m = el(id);
+          return m && m.classList.contains("visible");
+        });
+        const canUseIsland = Boolean(
+          pill &&
+          noticeRow &&
+          appEl &&
+          appEl.style.display !== "none" &&
+          topShell &&
+          window.getComputedStyle(topShell).display !== "none" &&
+          !anyModalOpen
+        );
+
+        if (canUseIsland) {
+          const t = el("toast");
+          if (t) t.classList.remove("visible");
+
+          if (idleRow) idleRow.style.display = "none";
+          if (trollRow) trollRow.style.display = "none";
+
+          pill.classList.remove("is-toast", "is-toast--info", "is-toast--success", "is-toast--warning", "is-toast--error");
+          pill.style.setProperty("--toast-dur", dur + "ms");
+          noticeRow.textContent = "";
+
+          const icoWrap = document.createElement("span");
+          icoWrap.className = "island-notice-ico";
+          icoWrap.appendChild(_buildNoticeSvg(tone));
+
+          const bodyEl = document.createElement("span");
+          bodyEl.className = "island-notice-text";
+          bodyEl.textContent = text;
+
+          const closeEl = document.createElement("span");
+          closeEl.className = "island-notice-close";
+          closeEl.setAttribute("aria-hidden", "true");
+          closeEl.textContent = "✕";
+
+          const progEl = document.createElement("span");
+          progEl.className = "island-notice-progress";
+
+          noticeRow.appendChild(icoWrap);
+          noticeRow.appendChild(bodyEl);
+          noticeRow.appendChild(closeEl);
+          noticeRow.appendChild(progEl);
+          noticeRow.style.display = "flex";
+
+          void pill.offsetWidth;
+          pill.classList.add("is-toast", "is-toast--" + tone);
+          pill.onclick = hideToast;
+
+          state.toastTimer = setTimeout(hideToast, dur);
+          return;
+        }
+
+        const t = el("toast");
+        if (!t) return;
+        t.className = "toast toast--" + tone;
+        t.style.setProperty("--toast-dur", dur + "ms");
+        t.textContent = "";
+
+        const icoWrap = document.createElement("span");
+        icoWrap.className = "toast-ico";
+        icoWrap.appendChild(_buildNoticeSvg(tone));
 
         const bodyEl = document.createElement("span");
         bodyEl.className = "toast-text";
@@ -6564,9 +6876,7 @@
 
         void t.offsetWidth;
         t.classList.add("visible");
-        state.toastTimer = setTimeout(() => {
-          t.classList.remove("visible");
-        }, dur);
+        state.toastTimer = setTimeout(hideToast, dur);
       }
 
       function showGate(title, sub) {
@@ -7554,6 +7864,7 @@
           err.status = resp.status;
           err.code = (data && data.code) || "";
           err.isProxyError = err.code === "proxy_error";
+          err.isAccountInvalid = !!(data && data.account_invalid) || err.code === "account_invalid";
           err.proxyDisplay = (data && data.proxy_display) || "";
           if (err.isProxyError) {
             const m = String(path || "").match(/^\/api\/accounts\/([^/?#]+)\//);
@@ -7562,6 +7873,18 @@
               if (state.accounts.some((a) => a.account_id === targetId)) {
                 markAccountProxyError(targetId, msg);
               }
+            }
+          }
+          if (err.isAccountInvalid) {
+            const m = String(path || "").match(/^\/api\/accounts\/([^/?#]+)\//);
+            const targetId = (data && data.account_id) || (m && m[1] !== "add" ? decodeURIComponent(m[1]) : "");
+            const invAcc = targetId ? state.accounts.find((a) => a.account_id === targetId) : null;
+            if (invAcc) {
+              invAcc.session_active = false;
+              invAcc.invalid_reason = (data && data.invalid_reason) || msg;
+              renderHeaderAndCapsules();
+              if (state.mainTab === "home") refreshHomeCardsInPlace(targetId);
+              if (el("accModal").classList.contains("visible")) renderAccountModal();
             }
           }
           throw err;
@@ -7993,6 +8316,67 @@
           if (state.activeAccountId !== acc.account_id) selectAccount(acc.account_id);
           openAccountAction("warmup");
         }));
+        bodyHost.appendChild(mkItem("Удалить аккаунт", "trash", () => {
+          el("accQuickActionModal").classList.remove("visible");
+          updateBackButton();
+          confirmAndDeleteSingleAccount(acc);
+        }, true));
+      }
+
+      function applyInvalidAccountState(cardEl, isInvalid) {
+        if (!cardEl) return;
+        cardEl.classList.toggle("acc-invalid-card", !!isInvalid);
+      }
+
+      async function deleteAccountById(accId) {
+        const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId), { method: "DELETE" });
+        if (res && Array.isArray(res.accounts)) {
+          state.accounts = res.accounts;
+        } else {
+          state.accounts = state.accounts.filter((a) => a.account_id !== accId);
+        }
+        state.proxyErrors.delete(accId);
+        state.metricsLoading.delete(accId);
+        state.metricsFetchedOnce.delete(accId);
+        state.spbChecking.delete(accId);
+        if (state.accModalSelectedIds) state.accModalSelectedIds.delete(accId);
+        if (state.activeAccountId === accId) {
+          const nextAcc = state.accounts.find((a) => a.session_active !== false) || state.accounts[0] || null;
+          if (nextAcc) {
+            selectAccount(nextAcc.account_id);
+          } else {
+            closeWs();
+            state.activeAccountId = null;
+            state.dialogs = [];
+            state.allDialogsCache = [];
+            renderHeaderAndCapsules();
+            renderBottomDock();
+            if (state.mainTab === "chats") renderDialogList();
+            if (state.mainTab === "account") renderAccountTab();
+          }
+        } else {
+          renderHeaderAndCapsules();
+          renderBottomDock();
+        }
+        if (state.mainTab === "home") renderHomeTab();
+        if (el("accModal").classList.contains("visible")) renderAccountModal();
+      }
+
+      function confirmAndDeleteSingleAccount(acc) {
+        if (!acc) return;
+        const full = (acc.first_name + " " + (acc.last_name || "")).trim() || ("ID " + acc.account_id);
+        openConfirm(
+          "Удалить аккаунт «" + full + "» из бота? Файлы сессии и настройки будут удалены без возможности восстановления.",
+          "Удалить аккаунт",
+          async () => {
+            try {
+              await deleteAccountById(acc.account_id);
+              showToast("Аккаунт «" + full + "» удалён", "success");
+            } catch (err) {
+              showToast((err && err.message) || "Не удалось удалить аккаунт", "error");
+            }
+          }
+        );
       }
 
       function openAccountQuickActionModal(acc) {
@@ -8237,7 +8621,10 @@
             applyCardTagStyle(accCapBtn, "", false);
             applyVipBorderClass(accCapBtn, "");
           }
-          if (islandPill) islandPill.style.removeProperty("border-color");
+          if (islandPill) {
+            islandPill.classList.remove("is-invalid-acc");
+            islandPill.style.removeProperty("border-color");
+          }
           el("otherUnreadBadge").style.display = "none";
           syncDockBadgesAndCaption();
           return;
@@ -8245,17 +8632,21 @@
 
         const accVip = getVipTierFromObj(acc);
         const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
+        const isAccInvalid = acc.session_active === false;
         activeNameEl.textContent = "";
-        appendVipInlineName(activeNameEl, full, accVip);
+        appendVipInlineName(activeNameEl, isAccInvalid ? (full + " · Невалиден") : full, accVip);
         if (accCapBtn) {
           applyCardTagStyle(accCapBtn, "", false);
           applyVipBorderClass(accCapBtn, "");
-          accCapBtn.title = acc.tag_label ? (full + " · " + acc.tag_label) : full;
+          accCapBtn.title = isAccInvalid ? (full + " · Невалиден") : (acc.tag_label ? (full + " · " + acc.tag_label) : full);
         }
         renderAvatar(el("activeAccAvatar"), acc.account_id, full, false, acc.session_active);
         applyVipAvatarRing(el("activeAccAvatar"), accVip);
         if (islandDot) {
-          islandDot.classList.toggle("is-offline", acc.session_active === false);
+          islandDot.classList.toggle("is-offline", isAccInvalid);
+        }
+        if (islandPill) {
+          islandPill.classList.toggle("is-invalid-acc", isAccInvalid);
         }
 
         const phoneStr = formatPhoneWithFlag(acc);
@@ -8915,7 +9306,7 @@
             if ("money_wallet_nfts_count" in res) target.money_wallet_nfts_count = res.money_wallet_nfts_count || 0;
             if ("fragment_status" in res) target.fragment_status = res.fragment_status || {};
             if ("metrics_updated_at" in res) target.metrics_updated_at = res.metrics_updated_at || 0;
-            if ("metrics_schema_v" in res) target.metrics_schema_v = res.metrics_schema_v || 4;
+            if ("metrics_schema_v" in res) target.metrics_schema_v = res.metrics_schema_v || 5;
           }
           state.metricsFetchedOnce.add(accId);
           state.connectedAccounts.add(accId);
@@ -9056,7 +9447,7 @@
           } else if (acc.ton_address) {
             v3.textContent = "— TON";
           } else {
-            v3.textContent = "Привязать";
+            v3.textContent = "Неактивирован";
           }
           const s3 = document.createElement("div");
           const hasTgTon = acc.tg_ton_balance !== null && acc.tg_ton_balance !== undefined && Number(acc.tg_ton_balance) > 0;
@@ -9088,7 +9479,7 @@
           } else if (hasTgTon) {
             s3.textContent = "TG TON: " + formatTonAmount(acc.tg_ton_balance) + " · + кошелёк";
           } else {
-            s3.textContent = "Укажите адрес EQ/UQ или .ton";
+            s3.textContent = "Кошелёк «Деньги» выкл.";
           }
           tTon.appendChild(v3); tTon.appendChild(s3);
         }
@@ -9191,6 +9582,7 @@
         const subArr = [];
         if (pTxt) subArr.push(pTxt);
         if (acc.username) subArr.push("@" + acc.username);
+        if (acc.session_active === false) subArr.push("Невалиден");
         subArr.push(hasProxyErr ? "⚠️ прокси завис" : formatVpnCountryLabel(acc));
         subArr.push(getSpamblockDotEmoji(acc));
         return subArr.join(" • ");
@@ -9257,7 +9649,7 @@
             !state.proxyErrors.has(curAcc.account_id) &&
             !state.metricsLoading.has(curAcc.account_id) &&
             !state.metricsFetchedOnce.has(curAcc.account_id) &&
-            ((curAcc.metrics_schema_v || 0) < 4 || !curAcc.metrics_updated_at)
+            ((curAcc.metrics_schema_v || 0) < 5 || !curAcc.metrics_updated_at)
           ) {
             loadAccountMetrics(curAcc.account_id, false);
           }
@@ -10047,15 +10439,22 @@
 
           state.accounts.forEach((acc, idx) => {
             const isSelected = acc.account_id === state.activeAccountId;
+            const isInvalid = acc.session_active === false;
             const accVip = getVipTierFromObj(acc);
             const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
 
             const slide = document.createElement("div");
             slide.className = "acc-carousel-slide" + (idx === initialIdx ? " is-center" : "");
             slide.dataset.accCard = acc.account_id;
-            if (acc.tag_color) {
+            if (isInvalid) {
+              applyCardTagStyle(slide, "", isSelected);
+              applyVipBorderClass(slide, "");
+              applyInvalidAccountState(slide, true);
+            } else if (acc.tag_color) {
+              applyInvalidAccountState(slide, false);
               applyCardTagStyle(slide, acc.tag_color, isSelected);
             } else {
+              applyInvalidAccountState(slide, false);
               applyCardTagStyle(slide, "", isSelected);
               applyVipBorderClass(slide, accVip);
             }
@@ -10079,6 +10478,11 @@
 
             const badges = document.createElement("div");
             badges.className = "lg-card-badges";
+            const invBadge = document.createElement("span");
+            invBadge.className = "acc-invalid-badge";
+            invBadge.textContent = "Невалиден";
+            invBadge.style.display = isInvalid ? "inline-flex" : "none";
+            badges.appendChild(invBadge);
             const tchip = buildTagChip(acc.tag_label, acc.tag_color);
             if (tchip) badges.appendChild(tchip);
 
@@ -10152,7 +10556,7 @@
             cardActs.appendChild(detBtn);
             slide.appendChild(cardActs);
 
-            cardRefs.set(acc.account_id, { slide, activePill, sub, metricsHost, chatBtn, refBtn, detBtn });
+            cardRefs.set(acc.account_id, { slide, activePill, invBadge, sub, metricsHost, chatBtn, refBtn, detBtn });
             track.appendChild(slide);
             slides.push(slide);
           });
@@ -10370,13 +10774,22 @@
                 const ref = cardRefs.get(acc.account_id);
                 if (!ref) return;
                 const isSelected = acc.account_id === state.activeAccountId;
+                const isInvalid = acc.session_active === false;
                 ref.activePill.className = "acc-active-pill" + (isSelected ? " is-on" : "");
                 ref.activePill.textContent = isSelected ? "✓ Активен" : "Выбрать";
+                if (ref.invBadge) ref.invBadge.style.display = isInvalid ? "inline-flex" : "none";
                 ref.sub.textContent = buildHomeSubLineText(acc);
                 populateHomeCardButtons(ref.chatBtn, ref.refBtn, null, acc);
                 const accVip = getVipTierFromObj(acc);
-                if (acc.tag_color) applyCardTagStyle(ref.slide, acc.tag_color, isSelected);
-                else {
+                if (isInvalid) {
+                  applyCardTagStyle(ref.slide, "", isSelected);
+                  applyVipBorderClass(ref.slide, "");
+                  applyInvalidAccountState(ref.slide, true);
+                } else if (acc.tag_color) {
+                  applyInvalidAccountState(ref.slide, false);
+                  applyCardTagStyle(ref.slide, acc.tag_color, isSelected);
+                } else {
+                  applyInvalidAccountState(ref.slide, false);
                   applyCardTagStyle(ref.slide, "", isSelected);
                   applyVipBorderClass(ref.slide, accVip);
                 }
@@ -10478,13 +10891,21 @@
 
           for (const acc of filtered) {
             const selected = acc.account_id === state.activeAccountId;
+            const isInvalid = acc.session_active === false;
             const accVip = getVipTierFromObj(acc);
             const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
 
             const card = document.createElement("div");
             card.className = "acc-list-card" + (selected ? " selected" : "");
-            if (acc.tag_color) applyCardTagStyle(card, acc.tag_color, selected);
-            else {
+            if (isInvalid) {
+              applyCardTagStyle(card, "", selected);
+              applyVipBorderClass(card, "");
+              applyInvalidAccountState(card, true);
+            } else if (acc.tag_color) {
+              applyInvalidAccountState(card, false);
+              applyCardTagStyle(card, acc.tag_color, selected);
+            } else {
+              applyInvalidAccountState(card, false);
               applyCardTagStyle(card, "", selected);
               applyVipBorderClass(card, accVip);
             }
@@ -10507,6 +10928,12 @@
 
             const bdg = document.createElement("div");
             bdg.className = "lg-card-badges";
+            if (isInvalid) {
+              const invB = document.createElement("span");
+              invB.className = "acc-invalid-badge";
+              invB.textContent = "Невалиден";
+              bdg.appendChild(invB);
+            }
             const tc = buildTagChip(acc.tag_label, acc.tag_color);
             if (tc) bdg.appendChild(tc);
             if (selected) {
@@ -10839,7 +11266,7 @@
         modal.classList.add("visible");
         updateBackButton();
         const acc = state.accounts.find((a) => a.account_id === accId);
-        if (acc && ((acc.metrics_schema_v || 0) < 4 || !acc.metrics_updated_at) && !state.metricsLoading.has(accId)) {
+        if (acc && ((acc.metrics_schema_v || 0) < 5 || !acc.metrics_updated_at) && !state.metricsLoading.has(accId)) {
           loadAccountMetrics(accId, false);
         }
       }
@@ -11021,6 +11448,129 @@
         }
       }
 
+      async function runAccountModalMassAction() {
+        const ids = Array.from(state.accModalSelectedIds || []).filter((id) =>
+          state.accounts.some((a) => a.account_id === id)
+        );
+        if (!ids.length || state.accModalMassRunning) return;
+        const action = state.accModalMassAction || "clear_all";
+
+        const execBatch = async () => {
+          state.accModalMassRunning = true;
+          state.accModalMassProgress = { done: 0, total: ids.length, label: "Запуск..." };
+          if (el("accModal").classList.contains("visible")) renderAccountModal();
+
+          let okCount = 0;
+          let failCount = 0;
+          let invalidCount = 0;
+
+          try {
+            if (action === "delete") {
+              state.accModalMassProgress = { done: 0, total: ids.length, label: "Удаляю выбранные аккаунты..." };
+              if (el("accModal").classList.contains("visible")) renderAccountModal();
+              const res = await apiFetch("/api/accounts/batch_delete", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ account_ids: ids }),
+                timeoutMs: 30000,
+              });
+              const delIds = Array.isArray(res.deleted_ids) ? res.deleted_ids : ids;
+              okCount = delIds.length;
+              failCount = Array.isArray(res.failed_ids) ? res.failed_ids.length : 0;
+              if (Array.isArray(res.accounts)) state.accounts = res.accounts;
+              else state.accounts = state.accounts.filter((a) => !delIds.includes(a.account_id));
+              delIds.forEach((id) => {
+                state.proxyErrors.delete(id);
+                state.metricsLoading.delete(id);
+                state.metricsFetchedOnce.delete(id);
+                state.spbChecking.delete(id);
+                state.accModalSelectedIds.delete(id);
+              });
+              if (delIds.includes(state.activeAccountId)) {
+                const nextAcc = state.accounts.find((a) => a.session_active !== false) || state.accounts[0] || null;
+                if (nextAcc) selectAccount(nextAcc.account_id);
+                else {
+                  closeWs();
+                  state.activeAccountId = null;
+                  state.dialogs = [];
+                  state.allDialogsCache = [];
+                }
+              }
+              state.accModalMassProgress = { done: ids.length, total: ids.length, label: "Готово" };
+              showToast("Удалено аккаунтов: " + okCount + (failCount ? (" · Ошибок: " + failCount) : ""), okCount > 0 ? "success" : "warning");
+            } else {
+              for (let idx = 0; idx < ids.length; idx++) {
+                const aid = ids[idx];
+                const accObj = state.accounts.find((a) => a.account_id === aid);
+                const accName = accObj ? ((accObj.first_name + " " + (accObj.last_name || "")).trim() || aid) : aid;
+                state.accModalMassProgress = { done: idx, total: ids.length, label: accName };
+                if (el("accModal").classList.contains("visible")) renderAccountModal();
+
+                try {
+                  if (action === "clear_all") {
+                    await apiFetch("/api/accounts/" + encodeURIComponent(aid) + "/clear_all", {
+                      method: "POST",
+                      timeoutMs: 65000,
+                    });
+                    okCount += 1;
+                  } else if (action === "spamblock") {
+                    const res = await apiFetch("/api/accounts/" + encodeURIComponent(aid) + "/check", {
+                      method: "POST",
+                      timeoutMs: 30000,
+                    });
+                    if (accObj && res) {
+                      accObj.session_active = res.session_active !== false;
+                      accObj.spamblock_status = res.spamblock || "";
+                      accObj.spamblock_state = res.spamblock_state || "unknown";
+                      accObj.spamblock_has = res.spamblock_state === "clean"
+                        ? false
+                        : ((res.spamblock_state === "temp" || res.spamblock_state === "perm") ? true : null);
+                    }
+                    okCount += 1;
+                  }
+                } catch (err) {
+                  failCount += 1;
+                  if (err && err.isAccountInvalid) invalidCount += 1;
+                }
+                state.accModalMassProgress = { done: idx + 1, total: ids.length, label: accName };
+                if (el("accModal").classList.contains("visible")) renderAccountModal();
+              }
+              const verb = action === "clear_all" ? "Очищено" : "Проверено";
+              const extraInv = invalidCount ? (" · Невалидных: " + invalidCount) : "";
+              const extraErr = (failCount - invalidCount) > 0 ? (" · Ошибок: " + (failCount - invalidCount)) : "";
+              showToast(verb + ": " + okCount + " из " + ids.length + extraInv + extraErr, failCount ? "warning" : "success");
+            }
+          } catch (err) {
+            showToast((err && err.message) || "Ошибка массового действия", "error");
+          } finally {
+            state.accModalMassRunning = false;
+            state.accModalSelectedIds.clear();
+            renderHeaderAndCapsules();
+            renderBottomDock();
+            if (state.mainTab === "home") renderHomeTab();
+            if (el("accModal").classList.contains("visible")) renderAccountModal();
+          }
+        };
+
+        if (action === "delete") {
+          openConfirm(
+            "Удалить выбранные аккаунты (" + ids.length + " шт.) из бота безвозвратно?",
+            "Удалить (" + ids.length + ")",
+            execBatch
+          );
+          return;
+        }
+        if (action === "clear_all") {
+          openConfirm(
+            "Очистить чаты, контакты и чёрный список на выбранных аккаунтах (" + ids.length + " шт.)? Системный чат Telegram сохранится.",
+            "Очистить (" + ids.length + ")",
+            execBatch
+          );
+          return;
+        }
+        await execBatch();
+      }
+
       function renderAccountModal() {
         const list = el("accModalList");
         list.textContent = "";
@@ -11032,14 +11582,33 @@
         addQuickBtn.type = "button";
         addQuickBtn.className = "btn-glass primary sm";
         addQuickBtn.textContent = "＋ Добавить аккаунт";
+        addQuickBtn.disabled = !!state.accModalMassRunning;
         addQuickBtn.addEventListener("click", () => openAccountAction("add"));
+
         const supQuickBtn = document.createElement("button");
         supQuickBtn.type = "button";
         supQuickBtn.className = "btn-glass sm";
         supQuickBtn.textContent = "💬 Поддержка";
+        supQuickBtn.disabled = !!state.accModalMassRunning;
         supQuickBtn.addEventListener("click", () => openAccountAction("support"));
+
+        const massToggleBtn = document.createElement("button");
+        massToggleBtn.type = "button";
+        massToggleBtn.className = "btn-glass sm" + (state.accModalMassMode ? " primary" : "");
+        massToggleBtn.style.gridColumn = "1 / -1";
+        massToggleBtn.disabled = !!state.accModalMassRunning || !state.accounts.length;
+        massToggleBtn.textContent = state.accModalMassMode
+          ? "✕ Закрыть массовые действия"
+          : "⚡ Массовые действия";
+        massToggleBtn.addEventListener("click", () => {
+          state.accModalMassMode = !state.accModalMassMode;
+          if (!state.accModalMassMode) state.accModalSelectedIds.clear();
+          renderAccountModal();
+        });
+
         quickBar.appendChild(addQuickBtn);
         quickBar.appendChild(supQuickBtn);
+        quickBar.appendChild(massToggleBtn);
         list.appendChild(quickBar);
 
         if (!state.accounts.length) {
@@ -11049,16 +11618,148 @@
           list.appendChild(empty);
           return;
         }
+
+        if (state.accModalMassMode) {
+          const validIdsSet = new Set(state.accounts.map((a) => a.account_id));
+          for (const oldId of Array.from(state.accModalSelectedIds || [])) {
+            if (!validIdsSet.has(oldId)) state.accModalSelectedIds.delete(oldId);
+          }
+          const selCount = state.accModalSelectedIds.size;
+          const invalidList = state.accounts.filter((a) => a.session_active === false);
+
+          const mPanel = document.createElement("div");
+          mPanel.className = "acc-mass-panel";
+
+          const mTitle = document.createElement("div");
+          mTitle.style.fontSize = "12px";
+          mTitle.style.fontWeight = "700";
+          mTitle.style.color = "#EDE9FE";
+          mTitle.textContent = "Выберите действие, затем отметьте нужные аккаунты справа:";
+          mPanel.appendChild(mTitle);
+
+          const mActs = document.createElement("div");
+          mActs.className = "acc-mass-actions-grid";
+          const actionDefs = [
+            { id: "clear_all", title: "🧹 Очистка чатов, контактов и чёрного списка", danger: false },
+            { id: "spamblock", title: "🛡 Проверка спамблока", danger: false },
+            { id: "delete", title: "🗑 Удаление аккаунтов", danger: true },
+          ];
+          actionDefs.forEach((def) => {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            const isAct = (state.accModalMassAction || "clear_all") === def.id;
+            chip.className = "acc-mass-act-chip" + (isAct ? " active" : "") + (def.danger ? " is-danger" : "");
+            chip.disabled = !!state.accModalMassRunning;
+            const lSpan = document.createElement("span");
+            lSpan.textContent = def.title;
+            const rSpan = document.createElement("span");
+            rSpan.textContent = isAct ? "✓" : "";
+            chip.appendChild(lSpan);
+            chip.appendChild(rSpan);
+            chip.addEventListener("click", () => {
+              state.accModalMassAction = def.id;
+              renderAccountModal();
+            });
+            mActs.appendChild(chip);
+          });
+          mPanel.appendChild(mActs);
+
+          const tBar = document.createElement("div");
+          tBar.className = "acc-mass-toolbar";
+          const helperBtns = document.createElement("div");
+          helperBtns.style.display = "flex";
+          helperBtns.style.gap = "6px";
+          helperBtns.style.flexWrap = "wrap";
+
+          const selAllBtn = document.createElement("button");
+          selAllBtn.type = "button";
+          selAllBtn.className = "btn-glass sm";
+          selAllBtn.disabled = !!state.accModalMassRunning;
+          selAllBtn.textContent = selCount === state.accounts.length ? "Снять все" : "Выбрать все";
+          selAllBtn.addEventListener("click", () => {
+            if (state.accModalSelectedIds.size === state.accounts.length) {
+              state.accModalSelectedIds.clear();
+            } else {
+              state.accounts.forEach((a) => state.accModalSelectedIds.add(a.account_id));
+            }
+            renderAccountModal();
+          });
+          helperBtns.appendChild(selAllBtn);
+
+          if (invalidList.length > 0) {
+            const selInvBtn = document.createElement("button");
+            selInvBtn.type = "button";
+            selInvBtn.className = "btn-glass sm";
+            selInvBtn.disabled = !!state.accModalMassRunning;
+            selInvBtn.textContent = "Невалидные (" + invalidList.length + ")";
+            selInvBtn.addEventListener("click", () => {
+              state.accModalSelectedIds.clear();
+              invalidList.forEach((a) => state.accModalSelectedIds.add(a.account_id));
+              renderAccountModal();
+            });
+            helperBtns.appendChild(selInvBtn);
+          }
+
+          const cntBadge = document.createElement("span");
+          cntBadge.style.fontSize = "11.5px";
+          cntBadge.style.fontWeight = "700";
+          cntBadge.style.color = "var(--accent)";
+          cntBadge.textContent = "Выбрано: " + selCount;
+
+          tBar.appendChild(helperBtns);
+          tBar.appendChild(cntBadge);
+          mPanel.appendChild(tBar);
+
+          if (state.accModalMassRunning) {
+            const prog = state.accModalMassProgress || { done: 0, total: 1, label: "" };
+            const pct = prog.total > 0 ? Math.round((prog.done / prog.total) * 100) : 0;
+            const pTxt = document.createElement("div");
+            pTxt.style.fontSize = "11.5px";
+            pTxt.style.color = "#DDD6FE";
+            pTxt.textContent = "Выполняю (" + prog.done + "/" + prog.total + "): " + (prog.label || "...");
+            const pTrack = document.createElement("div");
+            pTrack.className = "acc-mass-progress";
+            const pFill = document.createElement("div");
+            pFill.className = "acc-mass-progress-fill";
+            pFill.style.width = pct + "%";
+            pTrack.appendChild(pFill);
+            mPanel.appendChild(pTxt);
+            mPanel.appendChild(pTrack);
+          }
+
+          const runBtn = document.createElement("button");
+          runBtn.type = "button";
+          const isDangerRun = state.accModalMassAction === "delete";
+          runBtn.className = "btn-glass sm " + (isDangerRun ? "danger" : "primary");
+          runBtn.disabled = !!state.accModalMassRunning || selCount === 0;
+          runBtn.textContent = state.accModalMassRunning
+            ? "⏳ Выполняется..."
+            : ("Выполнить для " + selCount + " акк.");
+          runBtn.addEventListener("click", () => runAccountModalMassAction());
+          mPanel.appendChild(runBtn);
+
+          list.appendChild(mPanel);
+        }
+
         for (const acc of state.accounts) {
-          const selected = acc.account_id === state.activeAccountId;
+          const selected = state.accModalMassMode
+            ? state.accModalSelectedIds.has(acc.account_id)
+            : acc.account_id === state.activeAccountId;
+          const isInvalid = acc.session_active === false;
           const accVip = getVipTierFromObj(acc);
           const hasProxyErr = !!(state.proxyErrors.has(acc.account_id) || acc.proxy_status === "error");
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "lg-card" + (selected ? " selected" : "");
-          if (acc.tag_color) {
+          if (isInvalid) {
+            applyCardTagStyle(btn, "", selected);
+            applyVipBorderClass(btn, "");
+            applyInvalidAccountState(btn, true);
+          } else if (acc.tag_color) {
+            applyInvalidAccountState(btn, false);
             applyCardTagStyle(btn, acc.tag_color, selected);
           } else {
+            applyInvalidAccountState(btn, false);
             applyCardTagStyle(btn, "", selected);
             applyVipBorderClass(btn, accVip);
           }
@@ -11079,6 +11780,12 @@
 
           const badges = document.createElement("div");
           badges.className = "lg-card-badges";
+          if (isInvalid) {
+            const invB = document.createElement("span");
+            invB.className = "acc-invalid-badge";
+            invB.textContent = "Невалиден";
+            badges.appendChild(invB);
+          }
           if (hasProxyErr) {
             const pe = document.createElement("span");
             pe.className = "proxy-err-pill";
@@ -11087,16 +11794,18 @@
           }
           const tagChip = buildTagChip(acc.tag_label, acc.tag_color);
           if (tagChip) badges.appendChild(tagChip);
-          if (selected) {
-            const tag = document.createElement("span");
-            tag.className = "lg-selected-tag";
-            tag.textContent = "ВЫБРАНО";
-            badges.appendChild(tag);
-          } else if (acc.unread_total > 0) {
-            const b = document.createElement("span");
-            b.className = "unread-badge";
-            b.textContent = acc.unread_total > 99 ? "99+" : String(acc.unread_total);
-            badges.appendChild(b);
+          if (!state.accModalMassMode) {
+            if (selected) {
+              const tag = document.createElement("span");
+              tag.className = "lg-selected-tag";
+              tag.textContent = "ВЫБРАНО";
+              badges.appendChild(tag);
+            } else if (acc.unread_total > 0) {
+              const b = document.createElement("span");
+              b.className = "unread-badge";
+              b.textContent = acc.unread_total > 99 ? "99+" : String(acc.unread_total);
+              badges.appendChild(b);
+            }
           }
           if (badges.childElementCount > 0) head.appendChild(badges);
 
@@ -11107,7 +11816,7 @@
           if (phoneWithFlag) subParts.push({ txt: phoneWithFlag, vip: "" });
           if (acc.username) subParts.push({ txt: "@" + acc.username, vip: accVip });
           subParts.push({ txt: hasProxyErr ? "⚠️ прокси не отвечает" : (acc.proxy_country ? acc.proxy_country : (acc.has_proxy ? "🌐 VPN" : "Без VPN")), vip: "" });
-          if (!acc.session_active) subParts.push({ txt: "неактивен", vip: "" });
+          if (isInvalid) subParts.push({ txt: "Невалиден", vip: "" });
           subParts.push({ txt: getSpamblockDotEmoji(acc), vip: "" });
           subParts.forEach((sp, idx) => {
             if (idx > 0) sub.appendChild(document.createTextNode(" · "));
@@ -11121,23 +11830,55 @@
           btn.appendChild(body);
           const rowWrap = document.createElement("div");
           rowWrap.className = "acc-modal-row-wrap";
-          attachAccountLongPress(btn, acc, () => {
-            closeAllModals();
-            selectAccount(acc.account_id);
-          });
-          const moreBtn = document.createElement("button");
-          moreBtn.type = "button";
-          moreBtn.className = "acc-row-more-btn";
-          moreBtn.title = "Действия с аккаунтом";
-          moreBtn.setAttribute("aria-label", "Действия с аккаунтом");
-          moreBtn.appendChild(makeActionSvg("moreVert"));
-          moreBtn.addEventListener("click", (ev) => {
-            ev.stopPropagation();
+
+          const toggleSelectForMass = () => {
+            if (state.accModalMassRunning) return;
+            if (state.accModalSelectedIds.has(acc.account_id)) {
+              state.accModalSelectedIds.delete(acc.account_id);
+            } else {
+              state.accModalSelectedIds.add(acc.account_id);
+            }
             triggerHaptic("light");
-            openAccountQuickActionModal(acc);
-          });
-          rowWrap.appendChild(btn);
-          rowWrap.appendChild(moreBtn);
+            renderAccountModal();
+          };
+
+          if (state.accModalMassMode) {
+            btn.addEventListener("click", toggleSelectForMass);
+            const chkBtn = document.createElement("button");
+            chkBtn.type = "button";
+            chkBtn.className = "acc-mass-check-btn" + (selected ? " checked" : "");
+            chkBtn.disabled = !!state.accModalMassRunning;
+            chkBtn.title = selected ? "Снять отметку" : "Отметить аккаунт";
+            chkBtn.setAttribute("aria-label", chkBtn.title);
+            const box = document.createElement("span");
+            box.className = "acc-mass-check-box";
+            box.textContent = selected ? "✓" : "";
+            chkBtn.appendChild(box);
+            chkBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              toggleSelectForMass();
+            });
+            rowWrap.appendChild(btn);
+            rowWrap.appendChild(chkBtn);
+          } else {
+            attachAccountLongPress(btn, acc, () => {
+              closeAllModals();
+              selectAccount(acc.account_id);
+            });
+            const moreBtn = document.createElement("button");
+            moreBtn.type = "button";
+            moreBtn.className = "acc-row-more-btn";
+            moreBtn.title = "Действия с аккаунтом";
+            moreBtn.setAttribute("aria-label", "Действия с аккаунтом");
+            moreBtn.appendChild(makeActionSvg("moreVert"));
+            moreBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              triggerHaptic("light");
+              openAccountQuickActionModal(acc);
+            });
+            rowWrap.appendChild(btn);
+            rowWrap.appendChild(moreBtn);
+          }
           list.appendChild(rowWrap);
         }
       }
@@ -12419,18 +13160,24 @@
         const txt = el("islandTrollText");
         if (!pill || !trollRow || !idleRow) return;
         const list = Array.isArray(jobs) ? jobs : [];
+        const isShowingToast = pill.classList.contains("is-toast");
         if (!list.length) {
           pill.classList.remove("is-trolling", "is-troll-armed");
           trollRow.style.display = "none";
-          idleRow.style.display = "flex";
+          idleRow.style.display = isShowingToast ? "none" : "flex";
           return;
         }
         const primary = list[0];
         pill.classList.toggle("is-trolling", primary.status === "running");
         pill.classList.toggle("is-troll-armed", primary.status === "armed");
-        idleRow.style.display = "none";
-        trollRow.style.display = "flex";
         if (txt) txt.textContent = formatIslandTrollLine(primary);
+        if (isShowingToast) {
+          idleRow.style.display = "none";
+          trollRow.style.display = "none";
+        } else {
+          idleRow.style.display = "none";
+          trollRow.style.display = "flex";
+        }
       }
 
       async function openTrollJobChat(j) {
@@ -14000,7 +14747,7 @@
           if (
             accObj &&
             !state.metricsFetchedOnce.has(accountId) &&
-            ((accObj.metrics_schema_v || 0) < 4 || !accObj.metrics_updated_at)
+            ((accObj.metrics_schema_v || 0) < 5 || !accObj.metrics_updated_at)
           ) {
             loadAccountMetrics(accountId, false);
           }
