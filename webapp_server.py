@@ -14,6 +14,7 @@ import os
 import random
 import re
 import shutil
+import struct
 import tempfile
 import time
 import uuid
@@ -36,6 +37,7 @@ from telethon.errors import (
 )
 from telethon.password import compute_check
 from telethon.sessions import SQLiteSession, StringSession
+from telethon.tl.tlobject import TLObject, TLRequest
 from telethon.tl.functions.account import (
     CancelPasswordEmailRequest,
     ConfirmPasswordEmailRequest,
@@ -137,9 +139,11 @@ PhotoCachedSize = _opt_tl("telethon.tl.types", "PhotoCachedSize")
 PhotoSize = _opt_tl("telethon.tl.types", "PhotoSize")
 PhotoSizeProgressive = _opt_tl("telethon.tl.types", "PhotoSizeProgressive")
 GetPremiumPromoRequest = _opt_tl("telethon.tl.functions.help", "GetPremiumPromoRequest")
+GetNearestDcRequest = _opt_tl("telethon.tl.functions.help", "GetNearestDcRequest")
 GetWebAuthorizationsRequest = _opt_tl("telethon.tl.functions.account", "GetWebAuthorizationsRequest")
 GetSavedStarGiftsRequest = _opt_tl("telethon.tl.functions.payments", "GetSavedStarGiftsRequest")
 GetUserStarGiftsRequest = _opt_tl("telethon.tl.functions.payments", "GetUserStarGiftsRequest")
+_TELETHON_LAYER = int(getattr(_opt_tl("telethon.tl", "alltlobjects"), "LAYER", 0) or 0)
 SendVerifyEmailCodeRequest = _opt_tl("telethon.tl.functions.account", "SendVerifyEmailCodeRequest")
 VerifyEmailRequest = _opt_tl("telethon.tl.functions.account", "VerifyEmailRequest")
 EmailVerifyPurposeLoginChange = _opt_tl("telethon.tl.types", "EmailVerifyPurposeLoginChange")
@@ -173,6 +177,8 @@ _PRIVACY_VAL_DISALLOW_ALL = _opt_tl("telethon.tl.types", "PrivacyValueDisallowAl
 PhoneNumberInvalidError = _opt_tl("telethon.errors", "PhoneNumberInvalidError")
 PhoneNumberBannedError = _opt_tl("telethon.errors", "PhoneNumberBannedError")
 SessionPasswordNeededError = _opt_tl("telethon.errors", "SessionPasswordNeededError")
+InviteRequestSentError = _opt_tl("telethon.errors", "InviteRequestSentError")
+UserAlreadyParticipantError = _opt_tl("telethon.errors", "UserAlreadyParticipantError")
 OpenTeleAPI = _opt_tl("opentele.api", "API")
 
 from tg_manager import (
@@ -244,6 +250,265 @@ GRAM_JETTON_MASTER = "EQC47093oX5Xhb0xuk2lCr2RhS8rj-vul61u4W2UH5ORmG_O"
 _TON_ADDR_RE = re.compile(r"(?<![A-Za-z0-9_-])([EU]Q[A-Za-z0-9_-]{46})(?![A-Za-z0-9_-])")
 _TON_RAW_RE = re.compile(r"^-?\d+:[0-9a-fA-F]{64}$")
 _WALLET_METRICS_TTL_SECONDS = 300
+_WALLET_METRICS_SCHEMA_VERSION = 4
+
+_INPUT_PEER_SELF_BYTES = b"\xc9\x7e\xa0\x7d"  # inputPeerSelf#7da07ec9
+_INPUT_USER_SELF_BYTES = b"\x3f\xb1\xc1\xf7"  # inputUserSelf#f7c1b13f
+_STARS_AMOUNT_CTOR = 0xBBB6B4A3
+_STARS_TON_AMOUNT_CTOR = 0x74AEE3E0
+_UNIQUE_STAR_GIFT_CTORS = frozenset((0x85F0A9CD, 0xB0BF741B, 0x6411DB89, 0x5C62D151))
+_SAVED_STAR_GIFT_CTORS = frozenset((0x41DF43FC, 0x9C89BB0C, 0x67E724F1, 0xDFDA0499))
+
+
+class _RawInvokeWithLayerRequest(TLRequest):
+    """Оборачивает raw TLRequest в invokeWithLayer#da9b0d0d и передаёт ответ парсеру внутреннего запроса."""
+
+    def __init__(self, layer: int, query: TLRequest) -> None:
+        self.layer = int(layer)
+        self.query = query
+
+    def _bytes(self) -> bytes:
+        return struct.pack("<Ii", 0xDA9B0D0D, self.layer) + self.query._bytes()
+
+    def read_result(self, reader: Any) -> Any:
+        return self.query.read_result(reader)
+
+
+class _RawRestoreLayerRequest(TLRequest):
+    """Сбрасывает активный слой соединения обратно на слой Telethon через help.getNearestDc#1fb33026."""
+
+    def __init__(self, layer: int) -> None:
+        self.layer = int(layer)
+
+    def _bytes(self) -> bytes:
+        return struct.pack("<IiI", 0xDA9B0D0D, self.layer, 0x1FB33026)
+
+    @staticmethod
+    def read_result(reader: Any) -> None:
+        try:
+            reader.read()
+        except Exception:
+            pass
+        return None
+
+
+class _RawGetStarsStatusRequest(TLRequest):
+    """Layer-independent MTProto fallback for payments.getStarsStatus (Stars & TON)."""
+
+    def __init__(self, use_ton: bool = False, legacy: bool = False) -> None:
+        self.use_ton = bool(use_ton)
+        self.legacy = bool(legacy)
+
+    def _bytes(self) -> bytes:
+        if self.legacy and not self.use_ton:
+            return struct.pack("<I", 0x104FCFA7) + _INPUT_PEER_SELF_BYTES
+        flags = 1 if self.use_ton else 0
+        return struct.pack("<II", 0x4EA9B3BF, flags) + _INPUT_PEER_SELF_BYTES
+
+    @staticmethod
+    def read_result(reader: Any) -> dict[str, Any]:
+        _ctor = reader.read_int(signed=False)
+        _flags = reader.read_int(signed=False)
+        bal_ctor = reader.read_int(signed=False)
+        kind = "unknown"
+        val: Optional[float] = None
+        if bal_ctor == _STARS_AMOUNT_CTOR:
+            amount = reader.read_long()
+            nanos = reader.read_int()
+            kind = "stars"
+            val = round(amount + nanos / 1_000_000_000.0, 2) if nanos else float(amount)
+        elif bal_ctor == _STARS_TON_AMOUNT_CTOR:
+            amount = reader.read_long()
+            kind = "ton"
+            val = round(amount / 1_000_000_000.0, 6)
+        try:
+            reader.read()
+        except Exception:
+            pass
+        return {"kind": kind, "value": val}
+
+
+class _RawGetSavedStarGiftsRequest(TLRequest):
+    """Layer-independent MTProto fallback for payments.getSavedStarGifts#a319e569."""
+
+    def __init__(self, limit: int = 100) -> None:
+        self.limit = int(limit)
+
+    def _bytes(self) -> bytes:
+        return (
+            struct.pack("<II", 0xA319E569, 0)
+            + _INPUT_PEER_SELF_BYTES
+            + TLObject.serialize_bytes(b"")
+            + struct.pack("<i", self.limit)
+        )
+
+    @staticmethod
+    def read_result(reader: Any) -> dict[str, int]:
+        _ctor = reader.read_int(signed=False)
+        flags = reader.read_int(signed=False)
+        count = int(reader.read_int())
+        rest = b""
+        try:
+            rest = reader.read() or b""
+        except Exception:
+            rest = b""
+        vec_len = 0
+        pos = 4 if (flags & 2) else 0
+        if len(rest) >= pos + 8:
+            vec_ctor, v_len = struct.unpack_from("<Ii", rest, pos)
+            if vec_ctor == 0x1CB5C415 and 0 <= v_len <= 100000:
+                vec_len = v_len
+        nft_cnt = 0
+        saved_item_hits = 0
+        for off in range(0, max(0, len(rest) - 3), 4):
+            word = struct.unpack_from("<I", rest, off)[0]
+            if word in _UNIQUE_STAR_GIFT_CTORS:
+                nft_cnt += 1
+            elif word in _SAVED_STAR_GIFT_CTORS:
+                saved_item_hits += 1
+        total = max(0, count, vec_len, saved_item_hits if vec_len == 0 else 0)
+        if vec_len > 0 and nft_cnt > vec_len:
+            nft_cnt = vec_len
+        elif total > 0 and nft_cnt > total:
+            nft_cnt = total
+        return {"count": total, "nft_count": nft_cnt}
+
+
+class _RawGetUserStarGiftsRequest(TLRequest):
+    """Layer-independent MTProto fallback for payments.getUserStarGifts#5e72c7e1."""
+
+    def __init__(self, limit: int = 100) -> None:
+        self.limit = int(limit)
+
+    def _bytes(self) -> bytes:
+        return (
+            struct.pack("<I", 0x5E72C7E1)
+            + _INPUT_USER_SELF_BYTES
+            + TLObject.serialize_bytes(b"")
+            + struct.pack("<i", self.limit)
+        )
+
+    @staticmethod
+    def read_result(reader: Any) -> dict[str, int]:
+        _ctor = reader.read_int(signed=False)
+        _flags = reader.read_int(signed=False)
+        count = int(reader.read_int())
+        rest = b""
+        try:
+            rest = reader.read() or b""
+        except Exception:
+            rest = b""
+        vec_len = 0
+        if len(rest) >= 8:
+            vec_ctor, v_len = struct.unpack_from("<Ii", rest, 0)
+            if vec_ctor == 0x1CB5C415 and 0 <= v_len <= 100000:
+                vec_len = v_len
+        nft_cnt = 0
+        for off in range(0, max(0, len(rest) - 3), 4):
+            word = struct.unpack_from("<I", rest, off)[0]
+            if word in _UNIQUE_STAR_GIFT_CTORS:
+                nft_cnt += 1
+        total = max(0, count, vec_len)
+        if vec_len > 0 and nft_cnt > vec_len:
+            nft_cnt = vec_len
+        return {"count": total, "nft_count": nft_cnt}
+
+
+class _RawWalletGetStateRequest(TLRequest):
+    """Запрос состояния внутреннего кошелька Telegram «Деньги» (wallet.getState#ab83b33a)."""
+
+    def _bytes(self) -> bytes:
+        return struct.pack("<I", 0xAB83B33A)
+
+    @staticmethod
+    def read_result(reader: Any) -> dict[str, Any]:
+        ctor = reader.read_int(signed=False)
+        flags = reader.read_int(signed=False)
+        if ctor == 0x9CB9B2EC:  # walletStateEmpty
+            try:
+                reader.read()
+            except Exception:
+                pass
+            return {
+                "active": False,
+                "creating": bool(flags & 1),
+                "address": "",
+                "balance": None,
+                "backup_enabled": False,
+                "can_export_phrase": False,
+            }
+        if ctor == 0x95C5346B:  # walletState
+            address = str(reader.tgread_string() or "").strip()
+            _pub = reader.tgread_bytes()
+            balance_raw = int(reader.read_long())
+            try:
+                reader.read()
+            except Exception:
+                pass
+            return {
+                "active": bool(address) or balance_raw >= 0,
+                "creating": False,
+                "address": address,
+                "balance": round(float(balance_raw) / 1_000_000_000.0, 6),
+                "balance_raw": balance_raw,
+                "backup_enabled": bool(flags & 1),
+                "can_export_phrase": bool(flags & 2),
+            }
+        try:
+            reader.read()
+        except Exception:
+            pass
+        return {"active": False, "creating": False, "address": "", "balance": None, "backup_enabled": False}
+
+
+class _RawWalletGetExistingBalanceRequest(TLRequest):
+    """wallet.getExistingWaltBalance#691f4360 -> wallet.existingBalance#bde90a8d."""
+
+    def _bytes(self) -> bytes:
+        return struct.pack("<I", 0x691F4360)
+
+    @staticmethod
+    def read_result(reader: Any) -> dict[str, Any]:
+        ctor = reader.read_int(signed=False)
+        flags = reader.read_int(signed=False)
+        url = ""
+        if ctor == 0xBDE90A8D:
+            try:
+                url = str(reader.tgread_string() or "").strip()
+            except Exception:
+                url = ""
+        try:
+            reader.read()
+        except Exception:
+            pass
+        return {"has_balance": bool(flags & 1), "url": url}
+
+
+class _RawWalletGetNftsRequest(TLRequest):
+    """wallet.getNfts#8c12f3a4 -> wallet.nftItems#794d486f."""
+
+    def __init__(self, limit: int = 50) -> None:
+        self.limit = int(limit)
+
+    def _bytes(self) -> bytes:
+        return struct.pack("<I", 0x8C12F3A4) + TLObject.serialize_bytes(b"") + struct.pack("<i", self.limit)
+
+    @staticmethod
+    def read_result(reader: Any) -> int:
+        ctor = reader.read_int(signed=False)
+        _flags = reader.read_int(signed=False)
+        cnt = 0
+        if ctor == 0x794D486F:
+            vec_ctor = reader.read_int(signed=False)
+            if vec_ctor == 0x1CB5C415:
+                v_len = int(reader.read_int())
+                if 0 <= v_len <= 100000:
+                    cnt = v_len
+        try:
+            reader.read()
+        except Exception:
+            pass
+        return cnt
 
 
 class ProxyUnavailableError(RuntimeError):
@@ -270,6 +535,138 @@ def _is_proxy_exception(exc: BaseException, has_proxy: bool = False) -> bool:
             return True
         cur = cur.__cause__ or cur.__context__
     return False
+
+
+def _strip_caused_by(raw: str) -> str:
+    txt = str(raw or "").strip()
+    txt = re.sub(r"\s*\(caused by [^)]+\)\s*$", "", txt, flags=re.IGNORECASE).strip()
+    txt = re.sub(r"^RPCError\s+\d+\s*:\s*", "", txt, flags=re.IGNORECASE).strip()
+    return txt
+
+
+def humanize_telegram_error(exc_or_msg: Any) -> str:
+    if exc_or_msg is None:
+        return "Произошла неизвестная ошибка."
+    if isinstance(exc_or_msg, ProxyUnavailableError):
+        return str(exc_or_msg)
+
+    raw_orig = str(exc_or_msg).strip()
+    if not raw_orig:
+        raw_orig = type(exc_or_msg).__name__ if isinstance(exc_or_msg, BaseException) else "Неизвестная ошибка"
+
+    cls_name = type(exc_or_msg).__name__ if isinstance(exc_or_msg, BaseException) else ""
+    upper = raw_orig.upper()
+    cleaned = _strip_caused_by(raw_orig)
+    low = cleaned.lower()
+
+    if isinstance(exc_or_msg, FloodWaitError) or "FLOOD_WAIT" in upper:
+        secs = getattr(exc_or_msg, "seconds", None)
+        if secs is None:
+            m = re.search(r"FLOOD_WAIT_(\d+)|wait of (\d+) seconds", raw_orig, re.IGNORECASE)
+            if m:
+                secs = int(m.group(1) or m.group(2))
+        if secs:
+            return f"Слишком много запросов к Telegram. Подождите {secs} сек."
+        return "Слишком много запросов к Telegram. Попробуйте немного позже."
+
+    if "SLOWMODE_WAIT" in upper or cls_name == "SlowModeWaitError":
+        secs = getattr(exc_or_msg, "seconds", None)
+        if secs is None:
+            m = re.search(r"SLOWMODE_WAIT_(\d+)|wait of (\d+) seconds", raw_orig, re.IGNORECASE)
+            if m:
+                secs = int(m.group(1) or m.group(2))
+        if secs:
+            return f"В этом чате включён медленный режим. Подождите {secs} сек."
+        return "В этом чате включён медленный режим. Попробуйте позже."
+
+    if (
+        (InviteRequestSentError is not None and isinstance(exc_or_msg, InviteRequestSentError))
+        or cls_name == "InviteRequestSentError"
+        or "INVITE_REQUEST_SENT" in upper
+        or "successfully requested to join" in low
+    ):
+        return "Заявка на вступление отправлена. Ожидайте одобрения администратора."
+
+    if (
+        (UserAlreadyParticipantError is not None and isinstance(exc_or_msg, UserAlreadyParticipantError))
+        or cls_name == "UserAlreadyParticipantError"
+        or "USER_ALREADY_PARTICIPANT" in upper
+        or "already a participant" in low
+    ):
+        return "Вы уже состоите в этом чате или канале."
+
+    exact_map: tuple[tuple[tuple[str, ...], str], ...] = (
+        (("CHANNELS_TOO_MUCH", "joined too many channels"), "Достигнут лимит подписок на каналы и группы на этом аккаунте."),
+        (("CHANNEL_PRIVATE", "channel specified is private", "channel_private"), "Этот канал или чат приватный, либо у аккаунта нет к нему доступа."),
+        (("CHANNEL_INVALID",), "Канал или группа не найдены или ссылка устарела."),
+        (("CHAT_ID_INVALID", "PEER_ID_INVALID", "CHANNEL_ID_INVALID"), "Чат или пользователь не найден."),
+        (("INVITE_HASH_EXPIRED", "invite link has expired"), "Срок действия ссылки-приглашения истёк."),
+        (("INVITE_HASH_INVALID", "INVITE_HASH_EMPTY", "invite link is invalid"), "Недействительная или устаревшая ссылка-приглашение."),
+        (("USERNAME_INVALID", "nobody is using this username"), "Некорректный @username."),
+        (("USERNAME_NOT_OCCUPIED", "no user has", "cannot find any entity corresponding to"), "Пользователь или чат с таким @username не найден."),
+        (("USERNAME_OCCUPIED", "username is already taken"), "Этот @username уже занят."),
+        (("USERNAME_NOT_MODIFIED",), "Этот @username уже установлен."),
+        (("PEER_FLOOD",), "Аккаунт временно ограничен Telegram за частые действия (PeerFlood). Попробуйте позже."),
+        (("CHAT_WRITE_FORBIDDEN", "can't write in this chat"), "В этом чате запрещено отправлять сообщения."),
+        (("CHAT_SEND_MEDIA_FORBIDDEN", "CHAT_SEND_GIFS_FORBIDDEN", "CHAT_SEND_STICKERS_FORBIDDEN", "CHAT_SEND_VOICES_FORBIDDEN", "CHAT_SEND_VIDEOS_FORBIDDEN", "CHAT_SEND_PHOTOS_FORBIDDEN"), "В этом чате запрещена отправка данного типа вложений."),
+        (("CHAT_ADMIN_REQUIRED",), "Для этого действия требуются права администратора."),
+        (("USER_BANNED_IN_CHANNEL", "banned from sending messages"), "Аккаунт заблокирован в этом чате или канале."),
+        (("USER_NOT_PARTICIPANT",), "Аккаунт не состоит в этом чате или канале."),
+        (("USER_PRIVACY_RESTRICTED",), "Действие запрещено настройками приватности пользователя."),
+        (("YOU_BLOCKED_USER", "you blocked this user"), "Вы заблокировали этого пользователя."),
+        (("USER_IS_BLOCKED",), "Вы заблокированы этим пользователем."),
+        (("INPUT_USER_DEACTIVATED", "USER_DEACTIVATED_BAN", "USER_DEACTIVATED"), "Аккаунт удалён или заблокирован в Telegram."),
+        (("FROZEN_METHOD_INVALID", "FROZEN_PARTICIPANT_MISSING", "account is frozen"), "Аккаунт заморожен Telegram — действие временно недоступно."),
+        (("MSG_ID_INVALID", "MESSAGE_ID_INVALID", "REPLY_MESSAGE_ID_INVALID"), "Сообщение не найдено или уже удалено."),
+        (("MESSAGE_NOT_MODIFIED",), "Текст сообщения не изменился."),
+        (("MESSAGE_DELETE_FORBIDDEN",), "Нет прав на удаление этого сообщения."),
+        (("MESSAGE_AUTHOR_REQUIRED",), "Можно редактировать только собственные сообщения."),
+        (("MESSAGE_TOO_LONG",), "Сообщение слишком длинное (превышен лимит Telegram)."),
+        (("MESSAGE_EMPTY",), "Нельзя отправить пустое сообщение."),
+        (("MEDIA_CAPTION_TOO_LONG",), "Подпись к файлу слишком длинная."),
+        (("REACTION_INVALID", "REACTIONS_TOO_MANY"), "Эту реакцию нельзя поставить в этом чате."),
+        (("AUTH_KEY_UNREGISTERED", "SESSION_REVOKED", "SESSION_EXPIRED", "AUTH_KEY_INVALID", "AUTH_KEY_DUPLICATED"), "Сессия аккаунта завершена или сброшена. Выполните переавторизацию."),
+        (("PHONE_NUMBER_INVALID",), "Некорректный номер телефона."),
+        (("PHONE_NUMBER_BANNED",), "Этот номер телефона заблокирован в Telegram."),
+        (("PHONE_NUMBER_FLOOD",), "Слишком много попыток входа на этот номер. Попробуйте позже."),
+        (("PHONE_CODE_INVALID",), "Неверный код подтверждения."),
+        (("PHONE_CODE_EXPIRED", "PHONE_CODE_HASH_EXPIRED"), "Срок действия кода истёк. Запросите новый код."),
+        (("SESSION_PASSWORD_NEEDED",), "На аккаунте включена двухфакторная аутентификация (2FA). Введите облачный пароль."),
+        (("PASSWORD_HASH_INVALID",), "Неверный облачный пароль (2FA)."),
+        (("FRESH_RESET_AUTHOR_FORBIDDEN", "TOO NEW"), "Сессия слишком новая — сброс других сессий станет доступен через 24 часа."),
+        (("FRESH_CHANGE_PHONE_FORBIDDEN",), "Сессия слишком новая для этого действия (ограничение безопасности 24 часа)."),
+        (("EMAIL_INVALID",), "Некорректный email-адрес."),
+        (("EMAIL_NOT_ALLOWED",), "Этот почтовый сервис не поддерживается Telegram."),
+        (("EMAIL_TOO_MANY",), "Слишком много попыток отправки кода на почту. Попробуйте позже."),
+        (("EMAIL_UNCONFIRMED",), "Почта ещё не подтверждена. Введите код из письма."),
+        (("EMAIL_HASH_EXPIRED", "EMAIL_VERIFY_EXPIRED", "CODE_EXPIRED"), "Срок действия кода истёк. Запросите новый."),
+        (("CODE_INVALID",), "Неверный код подтверждения."),
+        (("FIRSTNAME_INVALID",), "Некорректное имя профиля."),
+        (("ABOUT_TOO_LONG",), "Описание профиля (Bio) слишком длинное."),
+        (("TAKEOUT_INIT_DELAY",), "Telegram временно отложил экспорт в целях безопасности. Повторите позже."),
+    )
+
+    for tokens, ru_text in exact_map:
+        for tok in tokens:
+            if tok in upper or tok.lower() in low or tok == cls_name:
+                return ru_text
+
+    if isinstance(exc_or_msg, (asyncio.TimeoutError, TimeoutError)) or "timed out" in low or "timeout" in low:
+        return "Превышено время ожидания ответа от Telegram или прокси."
+    if isinstance(exc_or_msg, (ConnectionError, OSError)) or any(
+        w in low for w in ("connection reset", "cannot connect", "network is unreachable", "broken pipe", "eof occurred")
+    ):
+        return "Сбой сетевого соединения с Telegram. Проверьте интернет или прокси."
+
+    # Если текст уже содержит кириллицу — возвращаем очищенным от технических хвостов
+    if re.search(r"[А-Яа-яЁё]", cleaned):
+        return cleaned
+
+    # Убираем сырые английские сообщения Telethon вроде "... (caused by ...)"
+    short_code = re.sub(r"[^A-Za-z0-9_ ]+", " ", cleaned).strip()
+    if len(short_code) > 90:
+        short_code = short_code[:87].rstrip() + "..."
+    return f"Ошибка Telegram: {short_code}" if short_code else "Не удалось выполнить операцию в Telegram."
 
 
 def get_webapp_url(account_id: Optional[str] = None) -> Optional[str]:
@@ -2543,6 +2940,7 @@ class WebAppServer:
             out.append(
                 {
                     "account_id": acc_id,
+                    "user_id": acc_uid,
                     "first_name": str(a.get("first_name") or "Без имени"),
                     "last_name": str(a.get("last_name") or ""),
                     "username": a.get("username") or None,
@@ -2579,6 +2977,12 @@ class WebAppServer:
                     "ton_source": str(a.get("ton_source") or ""),
                     "ton_balance": a.get("ton_balance") if a.get("ton_balance") is not None else None,
                     "gram_balance": a.get("gram_balance") if a.get("gram_balance") is not None else None,
+                    "money_wallet_active": bool(a.get("money_wallet_active", False)),
+                    "money_wallet_address": str(a.get("money_wallet_address") or ""),
+                    "money_wallet_balance": a.get("money_wallet_balance") if a.get("money_wallet_balance") is not None else None,
+                    "money_wallet_gram": a.get("money_wallet_gram") if a.get("money_wallet_gram") is not None else None,
+                    "money_wallet_backup": bool(a.get("money_wallet_backup", False)),
+                    "money_wallet_nfts_count": int(a.get("money_wallet_nfts_count") or 0),
                     "fragment_status": dict(a.get("fragment_status") or {}) if isinstance(a.get("fragment_status"), dict) else {
                         "linked": bool(re.sub(r"\D+", "", phone_str).startswith("888")),
                         "is_anon_888": bool(re.sub(r"\D+", "", phone_str).startswith("888")),
@@ -2612,7 +3016,7 @@ class WebAppServer:
             msg = (
                 str(exc)
                 if isinstance(exc, ProxyUnavailableError)
-                else f"Ваш прокси завис или не отвечает ({exc}). Смените прокси или отключите его."
+                else f"Ваш прокси завис или не отвечает ({humanize_telegram_error(exc)}). Смените прокси или отключите его."
             )
             return web.json_response(
                 {
@@ -2623,7 +3027,7 @@ class WebAppServer:
                 },
                 status=502,
             )
-        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
     async def handle_health(self, request: web.Request) -> web.Response:
         return web.json_response({"ok": True})
@@ -3400,7 +3804,7 @@ class WebAppServer:
                 status=429,
             )
         except RPCError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
@@ -4150,6 +4554,34 @@ class WebAppServer:
                 status=429,
             )
         except Exception as exc:
+            err_up = str(exc).upper()
+            err_cls = type(exc).__name__
+            if (
+                (InviteRequestSentError is not None and isinstance(exc, InviteRequestSentError))
+                or err_cls == "InviteRequestSentError"
+                or "INVITE_REQUEST_SENT" in err_up
+                or "successfully requested to join" in str(exc).lower()
+            ):
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "pending_approval": True,
+                        "message": "Заявка на вступление отправлена. Ожидайте одобрения администратора.",
+                    }
+                )
+            if (
+                (UserAlreadyParticipantError is not None and isinstance(exc, UserAlreadyParticipantError))
+                or err_cls == "UserAlreadyParticipantError"
+                or "USER_ALREADY_PARTICIPANT" in err_up
+                or "already a participant" in str(exc).lower()
+            ):
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "already_member": True,
+                        "message": "Вы уже состоите в этом чате или канале.",
+                    }
+                )
             return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response({"ok": True, "peer": peer_obj})
 
@@ -4691,7 +5123,7 @@ class WebAppServer:
                     {"ok": False, "error": "Сессия слишком свежая для сброса (подождите ~24ч)."},
                     status=400,
                 )
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response({"ok": True})
@@ -4973,7 +5405,7 @@ class WebAppServer:
                     {"ok": False, "error": f"Слишком много попыток входа. Повторите через {exc.seconds} сек."},
                     status=429,
                 )
-            return web.json_response({"ok": False, "error": f"Не удалось запросить код переавторизации: {exc}"}, status=400)
+            return web.json_response({"ok": False, "error": f"Не удалось запросить код переавторизации: {humanize_telegram_error(exc)}"}, status=400)
         finally:
             await self.tg_manager._safe_disconnect(client)
 
@@ -5044,7 +5476,7 @@ class WebAppServer:
                     "status": "code_required",
                     "flow_id": flow_id,
                     "phone": phone,
-                    "warning": str(exc),
+                    "warning": humanize_telegram_error(exc),
                     **sent_info,
                 }
             )
@@ -5099,7 +5531,7 @@ class WebAppServer:
             )
         except Exception as exc:
             self._discard_flow(flow_id)
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
         self._discard_flow(flow_id)
         return web.json_response({"ok": True, "status": "ok", **result})
@@ -5155,9 +5587,9 @@ class WebAppServer:
                 )
                 password_used = password
             except ValueError as exc:
-                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+                return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
             except Exception as exc:
-                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+                return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
         else:
             raw_code = str(body.get("code") or "").strip()
             try:
@@ -5170,9 +5602,9 @@ class WebAppServer:
                     flow["phone_code_hash"],
                 )
             except ValueError as exc:
-                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+                return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
             except Exception as exc:
-                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+                return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
             if res.get("status") == "2fa_required":
                 saved_2fa = str(
@@ -5215,7 +5647,7 @@ class WebAppServer:
             )
         except Exception as exc:
             self._discard_flow(flow_id)
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
         self._discard_flow(flow_id)
         return web.json_response({"ok": True, "status": "ok", **result})
@@ -5788,9 +6220,9 @@ class WebAppServer:
                         str(exc)
                         if isinstance(exc, ProxyUnavailableError)
                         else (
-                            f"Ваш прокси завис или не отвечает ({exc})."
+                            f"Ваш прокси завис или не отвечает ({humanize_telegram_error(exc)})."
                             if is_p_err
-                            else str(exc)
+                            else humanize_telegram_error(exc)
                         )
                     )
                     job["updated_at"] = time.monotonic()
@@ -5938,9 +6370,9 @@ class WebAppServer:
                         str(exc)
                         if isinstance(exc, ProxyUnavailableError)
                         else (
-                            f"Ваш прокси завис или не отвечает ({exc})."
+                            f"Ваш прокси завис или не отвечает ({humanize_telegram_error(exc)})."
                             if is_p_err
-                            else str(exc)
+                            else humanize_telegram_error(exc)
                         )
                     )
                     job["updated_at"] = time.monotonic()
@@ -6284,18 +6716,10 @@ class WebAppServer:
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
 
-                async def _get_stars() -> Optional[int]:
+                async def _get_stars() -> Optional[float]:
                     try:
-                        from telethon.tl.functions import payments as tl_payments  # type: ignore
-
-                        req_cls = getattr(tl_payments, "GetStarsStatusRequest", None)
-                        if req_cls is not None:
-                            st_res = await asyncio.wait_for(
-                                entry.client(req_cls(peer=InputPeerSelf())), timeout=6
-                            )
-                            bal = getattr(st_res, "balance", None)
-                            if bal is not None:
-                                return int(getattr(bal, "amount", 0))
+                        s_val, _ = await self._fetch_account_stars_mtproto(entry)
+                        return s_val
                     except Exception as exc:
                         logger.debug("Audit stars fetch skipped (%s): %s", acc_id, exc)
                     return None
@@ -6413,55 +6837,143 @@ class WebAppServer:
                 return m.group(1).strip().rstrip(".")
         return None
 
+    @staticmethod
+    def _parse_stars_amount_obj(bal: Any, force_ton: bool = False) -> Optional[float]:
+        if bal is None:
+            return None
+        b_name = type(bal).__name__.lower()
+        t_nanos = getattr(bal, "nanos", None)
+        t_amount = float(getattr(bal, "amount", 0) or 0)
+        if "ton" in b_name or (force_ton and t_nanos is None):
+            return round(t_amount / 1_000_000_000.0, 6)
+        if t_nanos is not None:
+            return round(t_amount + float(t_nanos) / 1_000_000_000.0, 2) if t_nanos else float(int(t_amount))
+        return float(t_amount)
+
+    async def _invoke_raw_with_layer(
+        self,
+        entry: _ManagedClient,
+        raw_req: TLRequest,
+        layers: tuple[int, ...] = (236, 230, 225, 219),
+        timeout: float = 8.0,
+    ) -> Any:
+        """Выполняет raw MTProto-запрос; при устаревшем слое Telethon использует invokeWithLayer и восстанавливает слой."""
+        try:
+            return await asyncio.wait_for(entry.client(raw_req), timeout=timeout)
+        except Exception as exc_direct:
+            msg_low = str(exc_direct).lower()
+            # Если ошибка не связана со схемой/слоем (например, таймаут/прокси), дальше не повторяем
+            if _is_proxy_exception(exc_direct, has_proxy=bool(entry.meta.get("proxy"))):
+                raise
+            last_exc: Exception = exc_direct
+            used_layer = False
+            try:
+                for target_layer in layers:
+                    if _TELETHON_LAYER and target_layer <= _TELETHON_LAYER:
+                        continue
+                    try:
+                        used_layer = True
+                        res = await asyncio.wait_for(
+                            entry.client(_RawInvokeWithLayerRequest(target_layer, raw_req)),
+                            timeout=timeout,
+                        )
+                        return res
+                    except Exception as exc_l:
+                        last_exc = exc_l
+                        l_msg = str(exc_l).lower()
+                        if "layer_invalid" in l_msg or "constructor_invalid" in l_msg or "method_invalid" in l_msg:
+                            continue
+                        break
+            finally:
+                if used_layer and _TELETHON_LAYER > 0:
+                    try:
+                        await asyncio.wait_for(
+                            entry.client(_RawRestoreLayerRequest(_TELETHON_LAYER)),
+                            timeout=4.0,
+                        )
+                    except Exception:
+                        pass
+            if "direct" not in msg_low:
+                raise last_exc
+            raise last_exc
+
     async def _fetch_account_stars_mtproto(
         self, entry: _ManagedClient
     ) -> tuple[Optional[float], Optional[float]]:
         """
-        Получение актуального баланса Telegram Stars (и внутреннего баланса TON в Telegram,
-        если поддерживается текущей версией Telethon) через payments.GetStarsStatus(peer=InputPeerSelf()).
+        Получение актуального баланса Telegram Stars и внутреннего баланса TON в Telegram.
+        Использует Telethon TL при наличии и layer-safe invokeWithLayer MTProto fallback при старом слое.
         """
         stars_bal: Optional[float] = None
         tg_ton_bal: Optional[float] = None
+
+        req_cls = None
+        sig_params: Any = {}
         try:
             from telethon.tl.functions import payments as tl_payments  # type: ignore
 
             req_cls = getattr(tl_payments, "GetStarsStatusRequest", None)
-            if req_cls is None:
-                logger.warning("GetStarsStatusRequest is missing in installed Telethon version")
-                return None, None
-
-            st_res = await asyncio.wait_for(
-                entry.client(req_cls(peer=InputPeerSelf())), timeout=8
-            )
-            bal = getattr(st_res, "balance", None)
-            if bal is not None:
-                amount = int(getattr(bal, "amount", 0) or 0)
-                nanos = int(getattr(bal, "nanos", 0) or 0)
-                stars_bal = round(amount + nanos / 1_000_000_000.0, 2) if nanos else float(amount)
-
-            # Пробуем также получить внутренний баланс TON в Telegram (параметр ton=True в новых слоях)
-            try:
-                sig_params = inspect.signature(req_cls.__init__).parameters
-            except Exception:
-                sig_params = {}
-            if "ton" in sig_params:
+            if req_cls is not None:
                 try:
-                    ton_res = await asyncio.wait_for(
-                        entry.client(req_cls(peer=InputPeerSelf(), ton=True)), timeout=6
+                    sig_params = inspect.signature(req_cls.__init__).parameters
+                except Exception:
+                    sig_params = {}
+        except Exception:
+            req_cls = None
+
+        # 1. Получаем баланс Stars
+        if req_cls is not None:
+            try:
+                st_res = await asyncio.wait_for(
+                    entry.client(req_cls(peer=InputPeerSelf())), timeout=8
+                )
+                stars_bal = self._parse_stars_amount_obj(getattr(st_res, "balance", None), force_ton=False)
+            except Exception as exc:
+                logger.debug("Telethon GetStarsStatusRequest stars fallback (%s): %s", entry.account_id, exc)
+
+        if stars_bal is None:
+            for legacy_mode in (False, True):
+                try:
+                    raw_res = await self._invoke_raw_with_layer(
+                        entry,
+                        _RawGetStarsStatusRequest(use_ton=False, legacy=legacy_mode),
+                        layers=(236, 225, 219),
+                        timeout=8.0,
                     )
-                    t_bal = getattr(ton_res, "balance", None)
-                    if t_bal is not None:
-                        t_nanos = getattr(t_bal, "nanos", None)
-                        t_amount = float(getattr(t_bal, "amount", 0) or 0)
-                        if t_nanos is not None:
-                            tg_ton_bal = round(t_amount + float(t_nanos) / 1_000_000_000.0, 4)
-                        else:
-                            # StarsTonAmount хранит amount в нанотонах
-                            tg_ton_bal = round(t_amount / 1_000_000_000.0, 4)
-                except Exception as exc_ton:
-                    logger.debug("Stars TON balance fetch skipped: %s", exc_ton)
-        except Exception as exc:
-            logger.warning("Stars MTProto fetch failed for %s: %s", entry.account_id, exc)
+                    if isinstance(raw_res, dict) and raw_res.get("value") is not None:
+                        stars_bal = float(raw_res["value"])
+                        break
+                except Exception as exc_raw:
+                    logger.debug(
+                        "Raw GetStarsStatus(stars, legacy=%s) skipped (%s): %s",
+                        legacy_mode,
+                        entry.account_id,
+                        exc_raw,
+                    )
+
+        # 2. Получаем внутренний баланс TON в Telegram (ton=True)
+        if req_cls is not None and "ton" in sig_params:
+            try:
+                ton_res = await asyncio.wait_for(
+                    entry.client(req_cls(peer=InputPeerSelf(), ton=True)), timeout=6
+                )
+                tg_ton_bal = self._parse_stars_amount_obj(getattr(ton_res, "balance", None), force_ton=True)
+            except Exception as exc_ton:
+                logger.debug("Telethon GetStarsStatus(ton=True) fallback (%s): %s", entry.account_id, exc_ton)
+
+        if tg_ton_bal is None:
+            try:
+                raw_ton = await self._invoke_raw_with_layer(
+                    entry,
+                    _RawGetStarsStatusRequest(use_ton=True, legacy=False),
+                    layers=(236, 225, 219),
+                    timeout=7.0,
+                )
+                if isinstance(raw_ton, dict) and raw_ton.get("value") is not None:
+                    tg_ton_bal = float(raw_ton["value"])
+            except Exception as exc_raw_ton:
+                logger.debug("Raw GetStarsStatus(ton=True) skipped (%s): %s", entry.account_id, exc_raw_ton)
+
         return stars_bal, tg_ton_bal
 
     async def _fetch_account_gifts_mtproto(
@@ -6472,32 +6984,27 @@ class WebAppServer:
         base_cnt = getattr(full_obj, "stargifts_count", None)
         total_cnt: Optional[int] = int(base_cnt) if base_cnt is not None else None
         nft_cnt = 0
+        got_gifts_rpc = False
 
         res = None
         if GetSavedStarGiftsRequest is not None:
             try:
                 res = await asyncio.wait_for(
                     entry.client(GetSavedStarGiftsRequest(peer=InputPeerSelf(), offset="", limit=100)),
-                    timeout=7,
+                    timeout=8,
                 )
-            except Exception:
-                res = None
-        if res is None and GetUserStarGiftsRequest is not None:
-            try:
-                res = await asyncio.wait_for(
-                    entry.client(GetUserStarGiftsRequest(user_id=InputUserSelf(), offset="", limit=100)),
-                    timeout=7,
-                )
-            except Exception:
+            except Exception as exc:
+                logger.debug("GetSavedStarGiftsRequest fallback (%s): %s", entry.account_id, exc)
                 res = None
 
         if res is not None:
+            got_gifts_rpc = True
             api_cnt = getattr(res, "count", None)
             gifts_list = getattr(res, "gifts", None) or []
             if api_cnt is not None:
-                total_cnt = int(api_cnt)
-            elif total_cnt is None:
-                total_cnt = len(gifts_list)
+                total_cnt = max(int(api_cnt), len(gifts_list), total_cnt or 0)
+            else:
+                total_cnt = max(len(gifts_list), total_cnt or 0)
             for item in gifts_list:
                 gift_obj = getattr(item, "gift", item)
                 g_name = type(gift_obj).__name__
@@ -6507,10 +7014,117 @@ class WebAppServer:
                     or getattr(gift_obj, "slug", None) is not None
                 ):
                     nft_cnt += 1
-        elif total_cnt is None:
-            total_cnt = 0
+
+        if not got_gifts_rpc:
+            try:
+                raw_saved = await self._invoke_raw_with_layer(
+                    entry,
+                    _RawGetSavedStarGiftsRequest(limit=100),
+                    layers=(236, 225, 219, 209),
+                    timeout=8.0,
+                )
+                if isinstance(raw_saved, dict):
+                    got_gifts_rpc = True
+                    total_cnt = max(int(raw_saved.get("count") or 0), total_cnt or 0)
+                    nft_cnt = int(raw_saved.get("nft_count") or 0)
+            except Exception as exc_raw_g:
+                logger.debug("Raw GetSavedStarGiftsRequest skipped (%s): %s", entry.account_id, exc_raw_g)
+
+        if not got_gifts_rpc and GetUserStarGiftsRequest is not None:
+            try:
+                res_u = await asyncio.wait_for(
+                    entry.client(GetUserStarGiftsRequest(user_id=InputUserSelf(), offset="", limit=100)),
+                    timeout=8,
+                )
+                got_gifts_rpc = True
+                api_cnt = getattr(res_u, "count", None)
+                gifts_list = getattr(res_u, "gifts", None) or []
+                total_cnt = max(
+                    int(api_cnt) if api_cnt is not None else len(gifts_list),
+                    len(gifts_list),
+                    total_cnt or 0,
+                )
+                for item in gifts_list:
+                    gift_obj = getattr(item, "gift", item)
+                    g_name = type(gift_obj).__name__
+                    if (
+                        "Unique" in g_name
+                        or getattr(gift_obj, "num", None) is not None
+                        or getattr(gift_obj, "slug", None) is not None
+                    ):
+                        nft_cnt += 1
+            except Exception:
+                pass
+
+        if not got_gifts_rpc:
+            try:
+                raw_user_g = await self._invoke_raw_with_layer(
+                    entry,
+                    _RawGetUserStarGiftsRequest(limit=100),
+                    layers=(236, 225, 209, 195),
+                    timeout=8.0,
+                )
+                if isinstance(raw_user_g, dict):
+                    got_gifts_rpc = True
+                    total_cnt = max(int(raw_user_g.get("count") or 0), total_cnt or 0)
+                    nft_cnt = int(raw_user_g.get("nft_count") or 0)
+            except Exception as exc_raw_ug:
+                logger.debug("Raw GetUserStarGiftsRequest skipped (%s): %s", entry.account_id, exc_raw_ug)
 
         return total_cnt, nft_cnt
+
+    async def _fetch_money_wallet_mtproto(self, entry: _ManagedClient) -> dict[str, Any]:
+        """
+        Проверяет активацию и состояние встроенного некастодиального кошелька Telegram («Деньги»)
+        через wallet.getState#ab83b33a (tdesktop 7.5.2+ / Layer 230+).
+        """
+        state: dict[str, Any] = {
+            "active": False,
+            "address": "",
+            "balance": None,
+            "backup_enabled": False,
+            "nfts_count": 0,
+        }
+        try:
+            res = await self._invoke_raw_with_layer(
+                entry,
+                _RawWalletGetStateRequest(),
+                layers=(236, 234, 232, 230),
+                timeout=7.0,
+            )
+            if isinstance(res, dict) and res.get("active"):
+                state["active"] = True
+                state["address"] = str(res.get("address") or "").strip()
+                state["balance"] = res.get("balance")
+                state["backup_enabled"] = bool(res.get("backup_enabled"))
+                try:
+                    nfts_cnt = await self._invoke_raw_with_layer(
+                        entry,
+                        _RawWalletGetNftsRequest(limit=50),
+                        layers=(236, 234, 232, 230),
+                        timeout=5.0,
+                    )
+                    if isinstance(nfts_cnt, int) and nfts_cnt >= 0:
+                        state["nfts_count"] = nfts_cnt
+                except Exception:
+                    pass
+                return state
+        except Exception as exc_w:
+            logger.debug("wallet.getState skipped (%s): %s", entry.account_id, exc_w)
+
+        # Доп. проверка на наличие существующего баланса (wallet.getExistingWaltBalance)
+        try:
+            ex_res = await self._invoke_raw_with_layer(
+                entry,
+                _RawWalletGetExistingBalanceRequest(),
+                layers=(236, 234, 232, 230),
+                timeout=5.0,
+            )
+            if isinstance(ex_res, dict) and ex_res.get("has_balance"):
+                state["active"] = True
+        except Exception:
+            pass
+        return state
 
     async def _fetch_premium_details_mtproto(
         self, entry: _ManagedClient, me: Any
@@ -6574,18 +7188,65 @@ class WebAppServer:
                 return found
         return None
 
+    @classmethod
+    def _extract_own_ton_address_from_msg(cls, msg: Any, require_owner_hint: bool = False) -> Optional[str]:
+        txt = str(getattr(msg, "message", "") or "")
+        low = txt.lower()
+        # Исключаем чужие адреса (исходящие переводы, счета на оплату, адреса получателей)
+        if any(
+            bad in low
+            for bad in (
+                "вы отправили",
+                "отправлено на",
+                "получатель",
+                "recipient",
+                "destination",
+                "you sent",
+                "transfer to",
+                "оплатите счёт",
+                "pay invoice",
+            )
+        ):
+            return None
+        owner_hints = (
+            "ваш адрес",
+            "адрес кошелька",
+            "адрес для пополнения",
+            "мой кошелёк",
+            "мой адрес",
+            "your address",
+            "your ton address",
+            "wallet address",
+            "deposit address",
+            "ton space",
+        )
+        if require_owner_hint and not any(h in low for h in owner_hints):
+            return None
+        return cls._extract_ton_address_from_msg(msg)
+
     async def _discover_ton_address(
-        self, entry: _ManagedClient, acc_meta: dict[str, Any], bio: str = ""
+        self,
+        entry: _ManagedClient,
+        acc_meta: dict[str, Any],
+        bio: str = "",
+        money_addr: str = "",
     ) -> tuple[str, str]:
         """
         Определение TON-кошелька:
         1) Привязанный вручную адрес (acc_meta["ton_address"])
-        2) Автопоиск адреса EQ.../UQ... или name.ton в Bio профиля
-        3) Автопоиск в текстах, ссылках и кнопках Избранного ("me"), @wallet, @CryptoBot, @xrocket, @tonrocketbot
+        2) Встроенный кошелёк Telegram «Деньги» (wallet.getState)
+        3) Автопоиск адреса EQ.../UQ... или name.ton в Bio профиля
+        4) Аккуратный автопоиск собственного адреса пополнения в @wallet и Избранном
         """
         saved_addr = str(acc_meta.get("ton_address") or "").strip()
-        if saved_addr:
-            return saved_addr, str(acc_meta.get("ton_source") or "manual")
+        saved_src = str(acc_meta.get("ton_source") or "").strip()
+        schema_v = int(acc_meta.get("metrics_schema_v") or 0)
+        if saved_addr and saved_src == "manual":
+            return saved_addr, "manual"
+        if money_addr:
+            return money_addr, "tg_money"
+        if saved_addr and (saved_src in ("bio", "tg_money") or schema_v >= _WALLET_METRICS_SCHEMA_VERSION):
+            return saved_addr, saved_src or "manual"
 
         if bio:
             found_bio = self._extract_ton_address_from_text(bio)
@@ -6595,49 +7256,20 @@ class WebAppServer:
             if m_dom:
                 return m_dom.group(1).lower(), "bio"
 
-        checked_ids: set[int] = set()
         peer_targets = (
-            ("me", "saved_messages"),
-            ("wallet", "wallet_bot"),
-            ("CryptoBot", "cryptobot"),
-            ("xrocket", "xrocket"),
-            ("tonrocketbot", "tonrocket"),
+            ("wallet", "wallet_bot", True),
+            ("me", "saved_messages", True),
         )
-        for target_peer, src_name in peer_targets:
+        for target_peer, src_name, need_hint in peer_targets:
             try:
                 ent = await asyncio.wait_for(entry.client.get_entity(target_peer), timeout=4)
-                eid = int(getattr(ent, "id", 0) or 0)
-                if eid:
-                    checked_ids.add(eid)
                 msgs = await asyncio.wait_for(entry.client.get_messages(ent, limit=15), timeout=5)
                 for m in msgs:
-                    found = self._extract_ton_address_from_msg(m)
+                    found = self._extract_own_ton_address_from_msg(m, require_owner_hint=need_hint)
                     if found:
                         return found, src_name
             except Exception:
                 continue
-
-        # Дополнительно проверяем открытые бот-диалоги кошельков (Tonkeeper / Fragment / Wallet)
-        try:
-            dlgs = await asyncio.wait_for(entry.client.get_dialogs(limit=40), timeout=6)
-            for dlg in dlgs:
-                ent = getattr(dlg, "entity", None)
-                eid = int(getattr(ent, "id", 0) or 0)
-                if not ent or eid in checked_ids:
-                    continue
-                uname = str(getattr(ent, "username", "") or "").lower()
-                title = str(getattr(dlg, "name", "") or "").lower()
-                if any(kw in uname or kw in title for kw in ("wallet", "tonkeeper", "fragment", "mytonwallet")):
-                    try:
-                        msgs = await asyncio.wait_for(entry.client.get_messages(ent, limit=10), timeout=4)
-                        for m in msgs:
-                            found = self._extract_ton_address_from_msg(m)
-                            if found:
-                                return found, f"bot:{uname or eid}"
-                    except Exception:
-                        continue
-        except Exception as exc:
-            logger.debug("Wallet dialogs scan skipped (%s): %s", entry.account_id, exc)
 
         return "", ""
 
@@ -6687,10 +7319,13 @@ class WebAppServer:
                         d1 = await r1.json()
                         raw_nano = d1.get("balance")
                         if raw_nano is not None:
-                            ton_bal = round(float(raw_nano) / 1_000_000_000.0, 4)
+                            ton_bal = round(float(raw_nano) / 1_000_000_000.0, 6)
                         wallet_status = str(d1.get("status") or "active")
                     elif r1.status >= 400:
                         last_err = f"TonAPI HTTP {r1.status}"
+
+                if not TONAPI_KEY:
+                    await asyncio.sleep(0.18)
 
                 async with sess.get(
                     f"{TONAPI_BASE}/accounts/{q_addr}/jettons", headers=headers_tonapi
@@ -6882,7 +7517,7 @@ class WebAppServer:
         now_ts = int(time.time())
         last_ts = int(acc_meta.get("metrics_updated_at") or 0)
         schema_ok = (
-            int(acc_meta.get("metrics_schema_v") or 0) >= 2
+            int(acc_meta.get("metrics_schema_v") or 0) >= _WALLET_METRICS_SCHEMA_VERSION
             and acc_meta.get("stars_balance") is not None
             and acc_meta.get("gifts_count") is not None
         )
@@ -6902,9 +7537,15 @@ class WebAppServer:
                     "ton_source": str(acc_meta.get("ton_source") or ""),
                     "ton_balance": acc_meta.get("ton_balance"),
                     "gram_balance": acc_meta.get("gram_balance"),
+                    "money_wallet_active": bool(acc_meta.get("money_wallet_active", False)),
+                    "money_wallet_address": str(acc_meta.get("money_wallet_address") or ""),
+                    "money_wallet_balance": acc_meta.get("money_wallet_balance"),
+                    "money_wallet_gram": acc_meta.get("money_wallet_gram"),
+                    "money_wallet_backup": bool(acc_meta.get("money_wallet_backup", False)),
+                    "money_wallet_nfts_count": int(acc_meta.get("money_wallet_nfts_count") or 0),
                     "fragment_status": acc_meta.get("fragment_status") or {},
                     "metrics_updated_at": last_ts,
-                    "metrics_schema_v": 2,
+                    "metrics_schema_v": _WALLET_METRICS_SCHEMA_VERSION,
                 }
             )
 
@@ -6912,13 +7553,15 @@ class WebAppServer:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                me, full_u, stars_tuple = await asyncio.gather(
+                me, full_u, stars_tuple, money_wallet = await asyncio.gather(
                     asyncio.wait_for(entry.client.get_me(), timeout=10),
                     asyncio.wait_for(entry.client(GetFullUserRequest(InputUserSelf())), timeout=10),
                     self._fetch_account_stars_mtproto(entry),
+                    self._fetch_money_wallet_mtproto(entry),
                 )
                 stars_bal, tg_ton_bal = stars_tuple
                 bio = str(getattr(getattr(full_u, "full_user", None), "about", "") or "")
+                money_addr = str(money_wallet.get("address") or "").strip()
                 (
                     (gifts_cnt, nft_gifts_cnt),
                     (is_prem, prem_until, prem_status_txt),
@@ -6926,7 +7569,7 @@ class WebAppServer:
                 ) = await asyncio.gather(
                     self._fetch_account_gifts_mtproto(entry, full_u),
                     self._fetch_premium_details_mtproto(entry, me),
-                    self._discover_ton_address(entry, acc_meta, bio=bio),
+                    self._discover_ton_address(entry, acc_meta, bio=bio, money_addr=money_addr),
                 )
                 web_auth_active = False
                 if GetWebAuthorizationsRequest is not None:
@@ -6944,6 +7587,25 @@ class WebAppServer:
             return self._rpc_error_response(exc, uid, acc_id)
 
         ton_res = await self._fetch_ton_and_gram_balances(ton_addr)
+        money_active = bool(money_wallet.get("active"))
+        money_bal = money_wallet.get("balance")
+        money_gram: Optional[float] = None
+        money_nfts_cnt = int(money_wallet.get("nfts_count") or 0)
+        if money_active and money_addr:
+            if money_addr == ton_addr:
+                if ton_res.get("ton_balance") is None and money_bal is not None:
+                    ton_res["ton_balance"] = money_bal
+                elif ton_res.get("ton_balance") is not None:
+                    money_bal = ton_res.get("ton_balance")
+                money_gram = ton_res.get("gram_balance")
+            else:
+                mw_res = await self._fetch_ton_and_gram_balances(money_addr)
+                if mw_res.get("ton_balance") is not None:
+                    money_bal = mw_res.get("ton_balance")
+                money_gram = mw_res.get("gram_balance")
+        elif tg_ton_bal is not None and float(tg_ton_bal or 0) > 0:
+            money_active = True
+
         frag_info = await self._fetch_fragment_status(
             entry,
             me,
@@ -6956,28 +7618,40 @@ class WebAppServer:
             "is_premium": is_prem,
             "premium_until": prem_until,
             "premium_status_text": prem_status_txt,
-            "gifts_count": gifts_cnt if gifts_cnt is not None else 0,
             "nft_gifts_count": nft_gifts_cnt,
             "ton_address": ton_addr,
             "ton_source": ton_src,
             "ton_balance": ton_res.get("ton_balance"),
             "gram_balance": ton_res.get("gram_balance"),
-            "tg_ton_balance": tg_ton_bal,
+            "money_wallet_active": money_active,
+            "money_wallet_address": money_addr,
+            "money_wallet_balance": money_bal,
+            "money_wallet_gram": money_gram,
+            "money_wallet_backup": bool(money_wallet.get("backup_enabled")),
+            "money_wallet_nfts_count": money_nfts_cnt,
             "fragment_status": frag_info,
             "metrics_updated_at": now_ts,
-            "metrics_schema_v": 2,
+            "metrics_schema_v": _WALLET_METRICS_SCHEMA_VERSION,
         }
         if stars_bal is not None:
             updates["stars_balance"] = stars_bal
+        if tg_ton_bal is not None:
+            updates["tg_ton_balance"] = tg_ton_bal
+        if gifts_cnt is not None:
+            updates["gifts_count"] = gifts_cnt
         self.storage.update_account_metadata(uid, acc_id, updates)
+
+        final_stars = updates.get("stars_balance", acc_meta.get("stars_balance"))
+        final_tg_ton = updates.get("tg_ton_balance", acc_meta.get("tg_ton_balance"))
+        final_gifts = updates.get("gifts_count", acc_meta.get("gifts_count"))
 
         return web.json_response(
             {
                 "ok": True,
                 "cached": False,
-                "stars_balance": updates.get("stars_balance", acc_meta.get("stars_balance")),
-                "tg_ton_balance": tg_ton_bal,
-                "gifts_count": updates["gifts_count"],
+                "stars_balance": final_stars,
+                "tg_ton_balance": final_tg_ton,
+                "gifts_count": final_gifts,
                 "nft_gifts_count": nft_gifts_cnt,
                 "is_premium": is_prem,
                 "premium_until": prem_until,
@@ -6987,9 +7661,15 @@ class WebAppServer:
                 "ton_balance": ton_res.get("ton_balance"),
                 "gram_balance": ton_res.get("gram_balance"),
                 "ton_error": ton_res.get("error") or "",
+                "money_wallet_active": money_active,
+                "money_wallet_address": money_addr,
+                "money_wallet_balance": money_bal,
+                "money_wallet_gram": money_gram,
+                "money_wallet_backup": bool(money_wallet.get("backup_enabled")),
+                "money_wallet_nfts_count": money_nfts_cnt,
                 "fragment_status": frag_info,
                 "metrics_updated_at": now_ts,
-                "metrics_schema_v": 2,
+                "metrics_schema_v": _WALLET_METRICS_SCHEMA_VERSION,
             }
         )
 
@@ -7617,13 +8297,18 @@ class WebAppServer:
                 has_proxy = bool(str(acc_meta_local.get("proxy") or "").strip())
                 is_px = _is_proxy_exception(exc, has_proxy=has_proxy)
                 if is_px:
-                    self.pool.mark_proxy_error(uid, acc_id, exc)
+                    self.pool.mark_proxy_error(
+                        uid,
+                        acc_id,
+                        str(acc_meta_local.get("proxy") or ""),
+                        humanize_telegram_error(exc),
+                    )
                 job["status"] = "error"
                 job["is_proxy_error"] = is_px
                 job["error"] = (
                     "Ваш прокси завис или недоступен. Смените его или отключите, чтобы выгрузить данные."
                     if is_px
-                    else f"Ошибка экспорта: {exc}"
+                    else f"Ошибка экспорта: {humanize_telegram_error(exc)}"
                 )
                 job["updated_at"] = time.monotonic()
 
@@ -8079,7 +8764,7 @@ class WebAppServer:
                                     {
                                         "ok": True,
                                         "has_password": True,
-                                        "recovery_error": f"Пароль установлен, но почту восстановления не удалось привязать: {exc}",
+                                        "recovery_error": f"Пароль установлен, но почту восстановления не удалось привязать: {humanize_telegram_error(exc)}",
                                     }
                                 )
                     return web.json_response(
@@ -8094,7 +8779,7 @@ class WebAppServer:
         except RPCError as exc:
             if "PASSWORD_HASH_INVALID" in str(exc).upper():
                 return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
@@ -8440,7 +9125,7 @@ class WebAppServer:
 
                 return web.json_response({"ok": False, "error": "Неизвестное действие."}, status=400)
         except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
         except PasswordHashInvalidError:
             return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)
         except FloodWaitError as exc:
@@ -8459,7 +9144,7 @@ class WebAppServer:
                 return web.json_response({"ok": False, "error": "Код истёк, запросите заново."}, status=400)
             if "PASSWORD_HASH_INVALID" in mup:
                 return web.json_response({"ok": False, "error": "Неверный текущий пароль 2FA."}, status=400)
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
@@ -8611,7 +9296,7 @@ class WebAppServer:
             if updates:
                 self.storage.update_account_metadata(uid, acc_id, updates)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
         return web.json_response(
             {
@@ -9375,7 +10060,7 @@ class WebAppServer:
                     stop_reason = f"ошибка подключения/чата: {exc}"
                     job["enabled"] = False
                     job["status"] = "error"
-                    job["last_error"] = str(exc)
+                    job["last_error"] = humanize_telegram_error(exc)
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
@@ -9426,7 +10111,7 @@ class WebAppServer:
                             stop_reason = f"не удалось найти цель: {exc}"
                             job["enabled"] = False
                             job["status"] = "error"
-                            job["last_error"] = str(exc)
+                            job["last_error"] = humanize_telegram_error(exc)
                             await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                             break
 
@@ -9476,7 +10161,7 @@ class WebAppServer:
                     stop_reason = f"ошибка чтения сообщений чата: {exc}"
                     job["enabled"] = False
                     job["status"] = "error"
-                    job["last_error"] = str(exc)
+                    job["last_error"] = humanize_telegram_error(exc)
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
@@ -9575,7 +10260,7 @@ class WebAppServer:
                     stop_reason = f"RPCError при отправке: {send_exc}"
                     job["enabled"] = False
                     job["status"] = "error"
-                    job["last_error"] = str(send_exc)
+                    job["last_error"] = humanize_telegram_error(send_exc)
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
                 except Exception as exc:
@@ -9588,7 +10273,7 @@ class WebAppServer:
                     stop_reason = f"ошибка отправки: {exc}"
                     job["enabled"] = False
                     job["status"] = "error"
-                    job["last_error"] = str(exc)
+                    job["last_error"] = humanize_telegram_error(exc)
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
@@ -9662,7 +10347,7 @@ class WebAppServer:
             )
             job["enabled"] = False
             job["status"] = "error"
-            job["last_error"] = str(exc)
+            job["last_error"] = humanize_telegram_error(exc)
             try:
                 await self._broadcast_troll_status(uid, acc_id, peer_id, job)
             except Exception:
@@ -9838,7 +10523,7 @@ class WebAppServer:
                 clean_target_str,
             )
             return web.json_response(
-                {"ok": False, "error": f"Не удалось подготовить троллинг: {exc}"},
+                {"ok": False, "error": f"Не удалось подготовить троллинг: {humanize_telegram_error(exc)}"},
                 status=400,
             )
 
@@ -10748,9 +11433,9 @@ class WebAppServer:
                 await self.pool.evict_all()
                 await self.storage.restore_backup_zip(src_zip, staging)
         except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": f"Ошибка восстановления: {exc}"}, status=500)
+            return web.json_response({"ok": False, "error": f"Ошибка восстановления: {humanize_telegram_error(exc)}"}, status=500)
 
         return web.json_response({"ok": True})
 
@@ -11628,7 +12313,7 @@ class WebAppServer:
                     {"ok": False, "error": f"Слишком много попыток. Повторите через {exc.seconds} сек."},
                     status=429,
                 )
-            return web.json_response({"ok": False, "error": f"Ошибка отправки кода: {exc}"}, status=400)
+            return web.json_response({"ok": False, "error": f"Ошибка отправки кода: {humanize_telegram_error(exc)}"}, status=400)
         finally:
             await self.tg_manager._safe_disconnect(client)
 
@@ -11713,9 +12398,9 @@ class WebAppServer:
                 flow["phone_code_hash"],
             )
         except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
         if res.get("status") == "2fa_required":
             flow["needs_2fa"] = True
@@ -11766,9 +12451,9 @@ class WebAppServer:
                 flow["temp_session"], flow["api_meta"], password
             )
         except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
         profile = dict(res["profile"])
         if flow.get("platform"):
@@ -11871,7 +12556,7 @@ class WebAppServer:
             try:
                 flow["qr_png"] = await asyncio.to_thread(generate_qr_png_bytes, url)
             except Exception as exc:
-                flow["error"] = str(exc)
+                flow["error"] = humanize_telegram_error(exc)
             ready_event.set()
 
         async def _runner() -> None:
@@ -11912,7 +12597,7 @@ class WebAppServer:
                 return
             except Exception as exc:
                 flow["status"] = "error"
-                flow["error"] = str(exc)
+                flow["error"] = humanize_telegram_error(exc)
                 ready_event.set()
 
         flow["qr_task"] = asyncio.create_task(_runner())

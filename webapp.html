@@ -34,7 +34,7 @@
       --bubble-out: linear-gradient(135deg, rgba(139, 92, 246, 0.34), rgba(255, 255, 255, 0.083));
       --bubble-in: #100E19;
       --app-h: 100dvh;
-      --dock-h: 90px;
+      --dock-h: 98px;
     }
 
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -4066,23 +4066,127 @@
     .toast {
       position: fixed;
       left: 50%;
-      bottom: calc(var(--dock-h) + 14px + env(safe-area-inset-bottom));
-      transform: translateX(-50%) translateY(18px);
-      padding: 9px 16px;
-      border-radius: 999px;
-      background: rgba(16, 14, 25, 0.97);
-      border: 1px solid rgba(167, 139, 250, 0.48);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.88), 0 0 18px rgba(139, 92, 246, 0.26);
+      top: max(10px, calc(env(safe-area-inset-top) + 6px));
+      width: min(392px, calc(100vw - 24px));
+      padding: 10px 13px 11px;
+      border-radius: 16px;
+      background: rgba(18, 15, 30, 0.94);
+      border: 1px solid rgba(167, 139, 250, 0.34);
+      box-shadow:
+        0 18px 42px rgba(0, 0, 0, 0.78),
+        0 0 0 1px rgba(255, 255, 255, 0.05),
+        inset 0 1px 0 rgba(255, 255, 255, 0.10);
+      backdrop-filter: blur(22px) saturate(160%);
+      -webkit-backdrop-filter: blur(22px) saturate(160%);
       color: var(--text);
       font-size: 13px;
+      line-height: 1.38;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      overflow: hidden;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.2s ease, transform 0.2s ease;
-      z-index: 95;
-      max-width: 90%;
-      text-align: center;
+      transform: translateX(-50%) translateY(-20px) scale(0.96);
+      transition:
+        opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+        transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+        border-color 200ms ease;
+      z-index: 120;
+      text-align: left;
+      cursor: pointer;
     }
-    .toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .toast.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+    .toast.toast--success {
+      border-color: rgba(74, 222, 128, 0.40);
+      background: linear-gradient(155deg, rgba(16, 36, 26, 0.94), rgba(16, 14, 25, 0.95));
+    }
+    .toast.toast--info {
+      border-color: rgba(167, 139, 250, 0.42);
+      background: linear-gradient(155deg, rgba(28, 22, 48, 0.94), rgba(16, 14, 25, 0.95));
+    }
+    .toast.toast--warning {
+      border-color: rgba(251, 191, 36, 0.42);
+      background: linear-gradient(155deg, rgba(38, 28, 14, 0.94), rgba(16, 14, 25, 0.95));
+    }
+    .toast.toast--error {
+      border-color: rgba(251, 113, 133, 0.44);
+      background: linear-gradient(155deg, rgba(42, 16, 26, 0.94), rgba(16, 14, 25, 0.95));
+    }
+    .toast-ico {
+      width: 28px;
+      height: 28px;
+      border-radius: 10px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(167, 139, 250, 0.16);
+      color: #C4B5FD;
+    }
+    .toast--success .toast-ico {
+      background: rgba(74, 222, 128, 0.16);
+      color: #4ADE80;
+    }
+    .toast--warning .toast-ico {
+      background: rgba(251, 191, 36, 0.16);
+      color: #FBBF24;
+    }
+    .toast--error .toast-ico {
+      background: rgba(251, 113, 133, 0.16);
+      color: #FB7185;
+    }
+    .toast-ico svg {
+      width: 16px;
+      height: 16px;
+    }
+    .toast-text {
+      flex: 1;
+      min-width: 0;
+      font-weight: 550;
+      color: #FAF8FF;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+    .toast-close {
+      width: 22px;
+      height: 22px;
+      border-radius: 8px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-sec);
+      background: rgba(255, 255, 255, 0.05);
+      font-size: 11px;
+      line-height: 1;
+      transition: background 0.16s ease, color 0.16s ease;
+    }
+    .toast:hover .toast-close {
+      background: rgba(255, 255, 255, 0.11);
+      color: #FFFFFF;
+    }
+    .toast-progress {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      background: rgba(167, 139, 250, 0.85);
+      transform-origin: left center;
+      animation: toastProgressShrink var(--toast-dur, 3200ms) linear forwards;
+    }
+    .toast--success .toast-progress { background: rgba(74, 222, 128, 0.88); }
+    .toast--warning .toast-progress { background: rgba(251, 191, 36, 0.88); }
+    .toast--error .toast-progress { background: rgba(251, 113, 133, 0.90); }
+    @keyframes toastProgressShrink {
+      from { transform: scaleX(1); }
+      to { transform: scaleX(0); }
+    }
   
     /* === 07. OBSIDIAN VIOLET SIGNATURE THEME === */
     :root {
@@ -4115,7 +4219,7 @@
       --ok: #4ADE80;
       --online: #4ADE80;
       --warning: #FBBF24;
-      --dock-h: 90px;
+      --dock-h: 98px;
       --bubble-out: linear-gradient(155deg, rgba(139, 92, 246, 0.28), rgba(76, 29, 149, 0.38));
       --bubble-in: #100E19;
     }
@@ -4811,7 +4915,7 @@
       border-color: rgba(167, 139, 250, 0.42);
     }
 
-    /* === Floating Capsule Bottom Dock + Liquid Aurora Switching Animation === */
+    /* === Unified Obsidian Glass Dock (Nav Tabs + Integrated Account Strip) === */
     .bottom-dock {
       position: fixed;
       left: 0;
@@ -4819,13 +4923,12 @@
       bottom: 0;
       height: auto;
       min-height: calc(var(--dock-h) + env(safe-area-inset-bottom));
-      padding: 8px 12px max(7px, env(safe-area-inset-bottom));
+      padding: 8px 12px max(8px, env(safe-area-inset-bottom));
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: flex-end;
-      gap: 6px;
-      background: #040308;
+      background: linear-gradient(180deg, rgba(4, 3, 8, 0) 0%, rgba(4, 3, 8, 0.90) 36%, #040308 100%);
       border-top: none;
       border-radius: 0;
       box-shadow: none;
@@ -4840,26 +4943,31 @@
       isolation: isolate;
       width: 100%;
       max-width: 448px;
+      display: flex;
+      flex-direction: column;
+      padding: 0;
+      border-radius: 22px;
+      background: linear-gradient(180deg, rgba(20, 17, 34, 0.95) 0%, rgba(11, 9, 20, 0.98) 100%);
+      border: 1px solid rgba(167, 139, 250, 0.16);
+      box-shadow:
+        0 18px 40px rgba(0, 0, 0, 0.88),
+        inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      backdrop-filter: blur(24px) saturate(150%);
+      -webkit-backdrop-filter: blur(24px) saturate(150%);
+      overflow: visible;
+    }
+    .dock-nav-row {
+      position: relative;
       display: grid;
       grid-auto-flow: column;
       grid-auto-columns: minmax(0, 1fr);
       gap: 4px;
-      padding: 5px;
-      border-radius: 22px;
-      background: linear-gradient(180deg, #151224 0%, #0E0C18 100%);
-      border: 1px solid #28233E;
-      box-shadow:
-        0 16px 36px rgba(0, 0, 0, 0.88),
-        0 0 0 1px rgba(167, 139, 250, 0.08),
-        inset 0 1px 0 rgba(255, 255, 255, 0.08);
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
-      overflow: visible;
+      padding: 5px 6px 4px;
     }
     .dock-pill-track {
       position: absolute;
-      inset: 5px;
-      border-radius: 17px;
+      inset: 5px 6px 4px;
+      border-radius: 16px;
       overflow: hidden;
       pointer-events: none;
       z-index: 0;
@@ -4871,12 +4979,9 @@
       left: 0;
       width: 0;
       border-radius: 16px;
-      background:
-        radial-gradient(ellipse 92% 88% at 50% 0%, rgba(167, 139, 250, 0.34) 0%, rgba(139, 92, 246, 0.14) 56%, rgba(167, 139, 250, 0.04) 100%);
-      border: 1px solid rgba(167, 139, 250, 0.52);
-      box-shadow:
-        inset 0 1px 0 rgba(237, 233, 254, 0.28),
-        inset 0 -10px 18px -12px rgba(139, 92, 246, 0.45);
+      background: radial-gradient(ellipse at 50% 38%, rgba(167, 139, 250, 0.16) 0%, rgba(139, 92, 246, 0.05) 76%, transparent 100%);
+      border: none;
+      box-shadow: none;
       pointer-events: none;
       opacity: 0;
       overflow: hidden;
@@ -4889,24 +4994,24 @@
     .dock-sliding-pill::before {
       content: "";
       position: absolute;
-      top: 0;
+      bottom: 2.5px;
       left: 50%;
       transform: translateX(-50%);
-      width: 30px;
+      width: 18px;
       height: 2.5px;
-      border-radius: 0 0 999px 999px;
-      background: linear-gradient(90deg, rgba(167, 139, 250, 0.2), #EDE9FE 50%, rgba(167, 139, 250, 0.2));
-      box-shadow: 0 0 12px 1px rgba(167, 139, 250, 0.95);
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(167, 139, 250, 0.65), #EDE9FE 50%, rgba(167, 139, 250, 0.65));
+      box-shadow: 0 0 8px rgba(167, 139, 250, 0.72);
       transition: width 260ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 200ms ease;
     }
     .dock-sliding-pill.is-gliding::before {
-      width: 72%;
+      width: 44%;
     }
     .dock-sliding-pill::after {
       content: "";
       position: absolute;
       inset: 0;
-      background: linear-gradient(110deg, transparent 22%, rgba(237, 233, 254, 0.26) 50%, transparent 78%);
+      background: linear-gradient(110deg, transparent 26%, rgba(237, 233, 254, 0.14) 50%, transparent 74%);
       transform: translateX(-130%);
       pointer-events: none;
     }
@@ -4915,7 +5020,7 @@
       100% { transform: translateX(130%); }
     }
     .dock-sliding-pill.is-gliding::after {
-      animation: dockPillSheen 480ms cubic-bezier(0.22, 1, 0.36, 1);
+      animation: dockPillSheen 460ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .dock-item {
@@ -4923,16 +5028,17 @@
       max-width: none;
       width: 100%;
       height: 50px;
-      padding: 4px 2px;
+      padding: 4px 2px 8px;
       border-radius: 16px;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       gap: 3px;
-      color: #8F86A8;
+      color: #938AB0;
       background: transparent !important;
-      border: 1px solid transparent !important;
+      border: none !important;
+      outline: none !important;
       box-shadow: none !important;
       position: relative;
       z-index: 1;
@@ -4948,18 +5054,18 @@
       content: none !important;
     }
     .dock-item:hover:not(.active) {
-      color: #D2CAE8;
+      color: #DCD6F0;
     }
     .dock-item:active {
-      transform: scale(0.89);
+      transform: scale(0.93);
     }
     .dock-item.active {
-      color: #DDD6FE;
+      color: #FFFFFF;
     }
     .dock-item-clip {
       position: absolute;
       inset: 0;
-      border-radius: 16px;
+      border-radius: 18px;
       overflow: hidden;
       pointer-events: none;
       z-index: 0;
@@ -5002,33 +5108,33 @@
     }
     .dock-ripple {
       position: absolute;
-      width: 46px;
-      height: 46px;
+      width: 44px;
+      height: 44px;
       border-radius: 999px;
-      background: radial-gradient(circle, rgba(237, 233, 254, 0.58) 0%, rgba(167, 139, 250, 0.28) 46%, transparent 74%);
+      background: radial-gradient(circle, rgba(237, 233, 254, 0.44) 0%, rgba(167, 139, 250, 0.20) 48%, transparent 74%);
       pointer-events: none;
-      animation: dockRippleBurst 540ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      animation: dockRippleBurst 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
     .dock-ring-wave {
       position: absolute;
-      width: 34px;
-      height: 34px;
+      width: 32px;
+      height: 32px;
       border-radius: 999px;
-      border: 1.8px solid rgba(221, 214, 254, 0.88);
-      box-shadow: 0 0 10px rgba(167, 139, 250, 0.65);
+      border: 1.5px solid rgba(221, 214, 254, 0.72);
+      box-shadow: 0 0 8px rgba(167, 139, 250, 0.48);
       pointer-events: none;
-      animation: dockRingWave 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      animation: dockRingWave 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
     .dock-spark {
       position: absolute;
-      width: 4px;
-      height: 4px;
+      width: 3.5px;
+      height: 3.5px;
       border-radius: 999px;
       background: #EDE9FE;
-      box-shadow: 0 0 8px 1px #A78BFA;
+      box-shadow: 0 0 6px 1px #A78BFA;
       pointer-events: none;
       z-index: 3;
-      animation: dockSparkFly 560ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      animation: dockSparkFly 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
     .dock-ico-wrap {
       position: relative;
@@ -5038,25 +5144,25 @@
       justify-content: center;
       width: 22px;
       height: 22px;
-      transition: transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1);
+      transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
     .dock-item.active .dock-ico-wrap {
-      transform: translateY(-2px) scale(1.10);
+      transform: translateY(-1px) scale(1.06);
     }
     .dock-ico-wrap::after {
       content: "";
       position: absolute;
-      inset: -7px;
+      inset: -6px;
       border-radius: 999px;
-      background: radial-gradient(circle, rgba(167, 139, 250, 0.46) 0%, rgba(139, 92, 246, 0.12) 48%, transparent 72%);
+      background: radial-gradient(circle, rgba(167, 139, 250, 0.34) 0%, rgba(139, 92, 246, 0.08) 52%, transparent 74%);
       opacity: 0;
       transform: scale(0.35);
       pointer-events: none;
-      transition: opacity 280ms ease, transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+      transition: opacity 260ms ease, transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
     .dock-item.active .dock-ico-wrap::after {
       opacity: 1;
-      transform: scale(1.18);
+      transform: scale(1.12);
     }
     .dock-item svg {
       width: 19px;
@@ -5067,23 +5173,22 @@
       transition: color 220ms ease, filter 260ms ease, transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
     .dock-item.active svg {
-      color: #DDD6FE;
-      filter: drop-shadow(0 0 9px rgba(167, 139, 250, 0.85));
+      color: #EDE9FE;
+      filter: drop-shadow(0 0 7px rgba(167, 139, 250, 0.62));
     }
     .dock-lbl {
       position: relative;
       z-index: 1;
-      font-size: 10px;
-      font-weight: 600;
-      letter-spacing: 0.01em;
+      font-size: 10.5px;
+      font-weight: 560;
+      letter-spacing: 0.005em;
       line-height: 1.1;
-      transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1), color 220ms ease, text-shadow 260ms ease;
+      transition: transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1), color 220ms ease;
     }
     .dock-item.active .dock-lbl {
       color: #FAF8FF;
       font-weight: 700;
       transform: translateY(-0.5px);
-      text-shadow: 0 0 12px rgba(167, 139, 250, 0.62);
     }
 
     @keyframes dockGridOrbit {
@@ -5119,7 +5224,7 @@
     }
     @keyframes dockBadgePop {
       0% { transform: scale(0.7); }
-      46% { transform: scale(1.28) translateY(-2.5px); }
+      46% { transform: scale(1.22) translateY(-1.5px); }
       76% { transform: scale(0.94); }
       100% { transform: scale(1) translateY(0); }
     }
@@ -5143,61 +5248,95 @@
       animation: dockBadgePop 480ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
 
-    /* Corner-pill Account Count on Главная tab */
+    /* Icon-anchored crisp badges (never clip border or collide with capsule corners) */
     .dock-count-pill {
       position: absolute;
-      top: 3px;
-      right: 6px;
+      top: -6px;
+      right: -13px;
       z-index: 2;
-      min-width: 18px;
+      min-width: 17px;
       height: 15px;
-      padding: 0 5px;
+      padding: 0 4.5px;
       border-radius: 999px;
-      background: #A78BFA;
-      color: #06090B;
+      background: rgba(167, 139, 250, 0.24);
+      border: 1.5px solid #161325;
+      color: #EDE9FE;
       font-size: 9px;
-      font-weight: 800;
-      line-height: 15px;
+      font-weight: 750;
+      line-height: 12px;
       text-align: center;
       font-variant-numeric: tabular-nums;
-      box-shadow: 0 0 10px rgba(167, 139, 250, 0.50);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
       pointer-events: none;
+    }
+    .dock-item.active .dock-count-pill {
+      background: linear-gradient(135deg, #C4B5FD, #A78BFA);
+      color: #090612;
+      border-color: #201A36;
     }
     .dock-badge, .unread-badge {
-      background: #A78BFA;
-      color: #06090B;
+      background: linear-gradient(135deg, #A78BFA, #8B5CF6);
+      color: #FAF8FF;
       font-weight: 800;
-      box-shadow: 0 0 10px rgba(167, 139, 250, 0.48);
+      box-shadow: 0 2px 10px rgba(139, 92, 246, 0.48);
     }
     .bottom-dock-capsule .dock-badge {
-      top: 3px;
-      right: 6px;
+      position: absolute;
+      top: -6px;
+      right: -14px;
       z-index: 2;
-      min-width: 18px;
+      min-width: 17px;
       height: 15px;
-      padding: 0 5px;
+      padding: 0 4.5px;
+      border: 1.5px solid #161325;
       font-size: 9px;
-      line-height: 15px;
+      line-height: 12px;
     }
 
-    /* Centered Obsidian Violet Accent Tracked-Mono Footer Account Caption */
+    /* Integrated Footer Account Strip (Centered Phone & ID inside unified dock) */
     .dock-account-caption {
-      pointer-events: none;
+      pointer-events: auto;
       width: 100%;
-      max-width: 448px;
-      padding: 0 10px;
+      padding: 6px 14px 7px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
       text-align: center;
-      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 10.5px;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      background: rgba(7, 5, 14, 0.48);
+      border-radius: 0 0 21px 21px;
+      font-size: 11px;
       font-weight: 500;
-      letter-spacing: 0.025em;
       line-height: 1.25;
-      color: #A78BFA !important;
+      color: #B4ACD0 !important;
       font-variant-numeric: tabular-nums;
+      cursor: pointer;
+      transition: background 180ms ease;
+    }
+    .dock-account-caption:hover {
+      background: rgba(16, 13, 28, 0.72);
+    }
+    .dock-cap-main {
+      min-width: 0;
+      max-width: 68%;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      text-shadow: 0 0 12px rgba(167, 139, 250, 0.28);
+      color: #D2CCE6;
+    }
+    .dock-cap-sep {
+      flex-shrink: 0;
+      color: rgba(180, 172, 208, 0.45);
+      font-weight: 700;
+    }
+    .dock-cap-id {
+      flex-shrink: 0;
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: #A78BFA;
     }
 
     @keyframes tabPageEnter {
@@ -5282,7 +5421,7 @@
       }
     }
   </style>
-<script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
+<script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
 <body>
   <div class="ambient-bg"></div>
 
@@ -5839,7 +5978,7 @@
     <img id="lightboxImg" alt="" />
     <div class="lightbox-status" id="lightboxStatus">Загрузка оригинала...</div>
   </div>
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script>
     (() => {
       "use strict";
@@ -6226,12 +6365,208 @@
         reauthAccId: "",
       };
 
-      function showToast(msg) {
+      function translateUserMessage(raw) {
+        let s = String(raw || "").trim();
+        if (!s) return "";
+        s = s.replace(/\s*\(caused by [^)]+\)\s*$/i, "").replace(/^RPCError\s+\d+\s*:\s*/i, "").trim();
+        const low = s.toLowerCase();
+        const up = s.toUpperCase();
+
+        const fwMatch = s.match(/FLOOD_WAIT_(\d+)|wait of (\d+) seconds/i);
+        if (fwMatch || up.includes("FLOOD_WAIT")) {
+          const sec = fwMatch ? (fwMatch[1] || fwMatch[2]) : "";
+          return sec ? ("Слишком много запросов к Telegram. Подождите " + sec + " сек.") : "Слишком много запросов к Telegram. Попробуйте позже.";
+        }
+        const smMatch = s.match(/SLOWMODE_WAIT_(\d+)/i);
+        if (smMatch || up.includes("SLOWMODE_WAIT")) {
+          const sec = smMatch ? smMatch[1] : "";
+          return sec ? ("В чате включён медленный режим. Подождите " + sec + " сек.") : "В чате включён медленный режим. Попробуйте позже.";
+        }
+
+        const rules = [
+          [["INVITE_REQUEST_SENT", "successfully requested to join"], "Заявка на вступление отправлена. Ожидайте одобрения администратора."],
+          [["USER_ALREADY_PARTICIPANT", "already a participant"], "Вы уже состоите в этом чате или канале."],
+          [["CHANNELS_TOO_MUCH", "joined too many channels"], "Достигнут лимит подписок на каналы и группы на этом аккаунте."],
+          [["CHANNEL_PRIVATE", "channel specified is private"], "Этот канал или чат приватный, либо доступ к нему закрыт."],
+          [["CHANNEL_INVALID"], "Канал или группа не найдены, либо ссылка устарела."],
+          [["CHAT_ID_INVALID", "PEER_ID_INVALID", "CHANNEL_ID_INVALID"], "Чат или пользователь не найден."],
+          [["INVITE_HASH_EXPIRED", "invite link has expired"], "Срок действия ссылки-приглашения истёк."],
+          [["INVITE_HASH_INVALID", "INVITE_HASH_EMPTY", "invite link is invalid"], "Недействительная ссылка-приглашение."],
+          [["USERNAME_INVALID", "nobody is using this username"], "Некорректный @username."],
+          [["USERNAME_NOT_OCCUPIED", "cannot find any entity corresponding to", "no user has"], "Пользователь или чат с таким @username не найден."],
+          [["USERNAME_OCCUPIED", "username is already taken"], "Этот @username уже занят."],
+          [["PEER_FLOOD"], "Аккаунт временно ограничен Telegram за частые действия. Попробуйте позже."],
+          [["CHAT_WRITE_FORBIDDEN", "can't write in this chat"], "В этом чате запрещено отправлять сообщения."],
+          [["CHAT_SEND_MEDIA_FORBIDDEN", "CHAT_SEND_GIFS_FORBIDDEN", "CHAT_SEND_STICKERS_FORBIDDEN", "CHAT_SEND_VOICES_FORBIDDEN"], "В этом чате запрещена отправка данного типа вложений."],
+          [["CHAT_ADMIN_REQUIRED"], "Для этого действия нужны права администратора."],
+          [["USER_BANNED_IN_CHANNEL", "banned from sending messages"], "Аккаунт заблокирован в этом чате или канале."],
+          [["USER_NOT_PARTICIPANT"], "Аккаунт не состоит в этом чате или канале."],
+          [["USER_PRIVACY_RESTRICTED"], "Действие запрещено настройками приватности пользователя."],
+          [["YOU_BLOCKED_USER", "you blocked this user"], "Вы заблокировали этого пользователя."],
+          [["USER_DEACTIVATED_BAN", "USER_DEACTIVATED", "INPUT_USER_DEACTIVATED"], "Аккаунт заблокирован или удалён Telegram."],
+          [["FROZEN_METHOD_INVALID", "FROZEN_PARTICIPANT_MISSING", "account is frozen"], "Аккаунт заморожен Telegram — действие временно недоступно."],
+          [["MSG_ID_INVALID", "MESSAGE_ID_INVALID", "REPLY_MESSAGE_ID_INVALID"], "Сообщение не найдено или уже удалено."],
+          [["MESSAGE_NOT_MODIFIED"], "Текст сообщения не изменился."],
+          [["MESSAGE_DELETE_FORBIDDEN"], "Нет прав на удаление этого сообщения."],
+          [["MESSAGE_AUTHOR_REQUIRED"], "Можно редактировать только собственные сообщения."],
+          [["MESSAGE_TOO_LONG"], "Сообщение слишком длинное (превышен лимит Telegram)."],
+          [["MESSAGE_EMPTY"], "Нельзя отправить пустое сообщение."],
+          [["AUTH_KEY_UNREGISTERED", "SESSION_REVOKED", "SESSION_EXPIRED", "AUTH_KEY_INVALID"], "Сессия аккаунта завершена. Выполните переавторизацию."],
+          [["PHONE_NUMBER_INVALID"], "Некорректный номер телефона."],
+          [["PHONE_NUMBER_BANNED"], "Этот номер заблокирован в Telegram."],
+          [["PHONE_CODE_INVALID"], "Неверный код подтверждения."],
+          [["PHONE_CODE_EXPIRED", "PHONE_CODE_HASH_EXPIRED"], "Срок действия кода истёк. Запросите новый."],
+          [["SESSION_PASSWORD_NEEDED"], "Требуется облачный пароль (2FA)."],
+          [["PASSWORD_HASH_INVALID"], "Неверный облачный пароль (2FA)."],
+          [["FRESH_RESET_AUTHOR_FORBIDDEN"], "Сессия слишком новая — сброс будет доступен через 24 часа."],
+          [["EMAIL_INVALID"], "Некорректный email-адрес."],
+          [["EMAIL_NOT_ALLOWED"], "Этот почтовый сервис не поддерживается Telegram."],
+          [["EMAIL_TOO_MANY"], "Слишком много попыток отправки на почту. Попробуйте позже."],
+          [["EMAIL_UNCONFIRMED"], "Почта ожидает подтверждения по коду из письма."],
+          [["failed to fetch", "networkerror", "load failed", "network request failed"], "Нет связи с сервером. Проверьте подключение к интернету."],
+          [["timed out", "timeout", "gateway timeout", "504"], "Превышено время ожидания ответа от сервера."],
+          [["bad gateway", "502"], "Сервер или прокси временно недоступны. Попробуйте ещё раз."],
+          [["too many requests", "429"], "Слишком много запросов. Подождите несколько секунд."],
+          [["internal server error", "500"], "Внутренняя ошибка сервера. Попробуйте позже."],
+        ];
+        for (const [tokens, ru] of rules) {
+          for (const tok of tokens) {
+            if (up.includes(tok.toUpperCase()) || low.includes(tok.toLowerCase())) {
+              return ru;
+            }
+          }
+        }
+        return s;
+      }
+
+      function inferToastTone(text, explicitTone) {
+        if (explicitTone) return explicitTone;
+        const low = String(text || "").toLowerCase();
+        if (
+          low.includes("заявка на вступление") ||
+          low.includes("уже состоите") ||
+          low.includes("подключаюсь") ||
+          low.includes("загружаю") ||
+          low.includes("подготовка") ||
+          low.includes("обновляю") ||
+          low.includes("ожидайте") ||
+          low.includes("провер")
+        ) {
+          return "info";
+        }
+        if (
+          low.includes("ошиб") ||
+          low.includes("не удал") ||
+          low.includes("неверн") ||
+          low.includes("не найд") ||
+          low.includes("запрещ") ||
+          low.includes("заблок") ||
+          low.includes("заморож") ||
+          low.includes("истёк") ||
+          low.includes("истек") ||
+          low.includes("прокси завис") ||
+          low.includes("нет связи") ||
+          low.includes("превышен") ||
+          low.includes("достигнут лимит")
+        ) {
+          return "error";
+        }
+        if (
+          low.includes("подожд") ||
+          low.includes("огранич") ||
+          low.includes("медленный режим") ||
+          low.includes("укажите") ||
+          low.includes("введите") ||
+          low.includes("выберите") ||
+          low.includes("добавьте") ||
+          low.includes("откройте") ||
+          low.includes("максимум") ||
+          low.includes("минимум") ||
+          low.includes("слишком") ||
+          low.includes("пауз")
+        ) {
+          return "warning";
+        }
+        if (
+          low.includes("готов") ||
+          low.includes("успеш") ||
+          low.includes("сохран") ||
+          low.includes("удален") ||
+          low.includes("удалён") ||
+          low.includes("подключ") ||
+          low.includes("скопир") ||
+          low.includes("отправ") ||
+          low.includes("установлен") ||
+          low.includes("добавлен") ||
+          low.includes("очищен") ||
+          low.includes("замен") ||
+          low.includes("отключ") ||
+          low.includes("примен") ||
+          low.includes("закреп") ||
+          low.includes("откреп") ||
+          low.includes("перемеш") ||
+          low.includes("выдана") ||
+          low.includes("останов") ||
+          low.includes("снято")
+        ) {
+          return "success";
+        }
+        return "info";
+      }
+
+      function hideToast() {
         const t = el("toast");
-        t.textContent = String(msg || "");
-        t.classList.add("visible");
+        if (!t) return;
         clearTimeout(state.toastTimer);
-        state.toastTimer = setTimeout(() => t.classList.remove("visible"), 2600);
+        t.classList.remove("visible");
+      }
+
+      function showToast(msg, explicitTone) {
+        const t = el("toast");
+        if (!t) return;
+        const text = translateUserMessage(msg);
+        if (!text) return;
+        const tone = inferToastTone(text, explicitTone);
+        const dur = Math.min(5400, Math.max(3000, 2300 + text.length * 28));
+
+        clearTimeout(state.toastTimer);
+        t.className = "toast toast--" + tone;
+        t.style.setProperty("--toast-dur", dur + "ms");
+        t.textContent = "";
+
+        const icoWrap = document.createElement("span");
+        icoWrap.className = "toast-ico";
+        const svgPaths = {
+          success: [{ d: "M20 6L9 17l-5-5" }],
+          warning: [{ d: "M12 9v4" }, { d: "M12 17h.01" }, { d: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" }],
+          error: [{ tag: "circle", cx: 12, cy: 12, r: 9 }, { d: "M15 9l-6 6M9 9l6 6" }],
+          info: [{ tag: "circle", cx: 12, cy: 12, r: 9 }, { d: "M12 16v-4M12 8h.01" }],
+        };
+        icoWrap.appendChild(makeSvg(svgPaths[tone] || svgPaths.info, 16));
+
+        const bodyEl = document.createElement("span");
+        bodyEl.className = "toast-text";
+        bodyEl.textContent = text;
+
+        const closeEl = document.createElement("span");
+        closeEl.className = "toast-close";
+        closeEl.setAttribute("aria-hidden", "true");
+        closeEl.textContent = "✕";
+
+        const progEl = document.createElement("span");
+        progEl.className = "toast-progress";
+
+        t.appendChild(icoWrap);
+        t.appendChild(bodyEl);
+        t.appendChild(closeEl);
+        t.appendChild(progEl);
+        t.onclick = hideToast;
+
+        void t.offsetWidth;
+        t.classList.add("visible");
+        state.toastTimer = setTimeout(() => {
+          t.classList.remove("visible");
+        }, dur);
       }
 
       function showGate(title, sub) {
@@ -7213,7 +7548,7 @@
         let data = null;
         try { data = await resp.json(); } catch (_) {}
         if (!resp.ok || (data && data.ok === false)) {
-          const msg = (data && data.error) || "Ошибка (" + resp.status + ")";
+          const msg = translateUserMessage((data && data.error) || ("Ошибка сервера (" + resp.status + ")"));
           if (resp.status === 401) showGate("Доступ ограничен", msg);
           const err = new Error(msg);
           err.status = resp.status;
@@ -7798,20 +8133,44 @@
         }
         const caption = el("dockAccountCaption");
         if (caption) {
+          caption.textContent = "";
+          const mainEl = document.createElement("span");
+          mainEl.className = "dock-cap-main";
+          const idEl = document.createElement("span");
+          idEl.className = "dock-cap-id";
+
           const acc = state.accounts.find((a) => a.account_id === state.activeAccountId);
           if (!acc) {
             if (state.user && state.user.username) {
-              caption.textContent = "@" + state.user.username;
+              mainEl.textContent = "@" + state.user.username;
             } else {
-              caption.textContent = "Нет активных аккаунтов";
+              mainEl.textContent = "Нет активных аккаунтов";
+            }
+            if (state.user && state.user.user_id) {
+              idEl.textContent = "ID " + state.user.user_id;
             }
           } else {
             const parts = [];
             const phoneStr = formatPhoneWithFlag(acc);
             if (phoneStr) parts.push(phoneStr);
             if (acc.username) parts.push("@" + acc.username);
-            if (!parts.length) parts.push("ID " + acc.account_id);
-            caption.textContent = parts.join(" • ");
+            if (!parts.length) {
+              const nm = ((acc.first_name || "") + " " + (acc.last_name || "")).trim();
+              parts.push(nm || "Аккаунт");
+            }
+            mainEl.textContent = parts.join(" · ");
+            const uidDisplay = acc.user_id !== null && acc.user_id !== undefined ? acc.user_id : acc.account_id;
+            if (uidDisplay !== null && uidDisplay !== undefined && String(uidDisplay).trim() !== "") {
+              idEl.textContent = "ID " + uidDisplay;
+            }
+          }
+          caption.appendChild(mainEl);
+          if (idEl.textContent) {
+            const sepEl = document.createElement("span");
+            sepEl.className = "dock-cap-sep";
+            sepEl.textContent = "·";
+            caption.appendChild(sepEl);
+            caption.appendChild(idEl);
           }
         }
       }
@@ -8008,7 +8367,7 @@
           pill.classList.remove("is-ready");
           return;
         }
-        const left = activeBtn.offsetLeft - 5;
+        const left = activeBtn.offsetLeft - 6;
         const width = activeBtn.offsetWidth;
         if (width <= 0) {
           const tries = Number(attempt || 0);
@@ -8107,6 +8466,9 @@
           capsule.className = "bottom-dock-capsule";
           capsule.id = "bottomDockCapsule";
 
+          const navRow = document.createElement("div");
+          navRow.className = "dock-nav-row";
+
           const track = document.createElement("div");
           track.className = "dock-pill-track";
           track.setAttribute("aria-hidden", "true");
@@ -8116,7 +8478,7 @@
           pill.id = "dockSlidingPill";
           pill.setAttribute("aria-hidden", "true");
           track.appendChild(pill);
-          capsule.appendChild(track);
+          navRow.appendChild(track);
 
           for (const t of tabs) {
             const btn = document.createElement("button");
@@ -8132,27 +8494,27 @@
             const icoWrap = document.createElement("span");
             icoWrap.className = "dock-ico-wrap";
             icoWrap.appendChild(t.icon());
-            btn.appendChild(icoWrap);
-
-            const lbl = document.createElement("span");
-            lbl.className = "dock-lbl";
-            lbl.textContent = t.label;
-            btn.appendChild(lbl);
 
             if (t.id === "home") {
               const cnt = document.createElement("span");
               cnt.className = "dock-count-pill";
               cnt.id = "homeAccCountBadge";
               cnt.textContent = String(state.accounts.length);
-              btn.appendChild(cnt);
+              icoWrap.appendChild(cnt);
             } else if (t.id === "chats") {
               const b = document.createElement("span");
               b.className = "dock-badge visible";
               b.id = "chatsUnreadDockBadge";
               b.style.display = "none";
               b.textContent = "0";
-              btn.appendChild(b);
+              icoWrap.appendChild(b);
             }
+            btn.appendChild(icoWrap);
+
+            const lbl = document.createElement("span");
+            lbl.className = "dock-lbl";
+            lbl.textContent = t.label;
+            btn.appendChild(lbl);
 
             btn.addEventListener("click", (ev) => {
               spawnDockRipple(btn, ev);
@@ -8174,14 +8536,21 @@
               }
               switchMainTab(t.id, { fromTap: true });
             });
-            capsule.appendChild(btn);
+            navRow.appendChild(btn);
           }
 
           const caption = document.createElement("div");
           caption.className = "dock-account-caption";
           caption.id = "dockAccountCaption";
+          caption.title = "Открыть детали активного аккаунта";
+          caption.addEventListener("click", () => {
+            if (state.activeAccountId) {
+              openAccountDetailsModal(state.activeAccountId);
+            }
+          });
+          capsule.appendChild(navRow);
+          capsule.appendChild(caption);
           dock.appendChild(capsule);
-          dock.appendChild(caption);
 
           if (!_dockResizeBound) {
             _dockResizeBound = true;
@@ -8430,6 +8799,15 @@
         return num.toLocaleString("ru-RU", { maximumFractionDigits: maxDec !== undefined ? maxDec : 2 });
       }
 
+      function formatTonAmount(n) {
+        if (n === null || n === undefined || Number.isNaN(Number(n))) return "—";
+        const num = Number(n);
+        if (num === 0) return "0";
+        const abs = Math.abs(num);
+        const dec = abs < 0.01 ? 6 : (abs < 1 ? 4 : 3);
+        return num.toLocaleString("ru-RU", { maximumFractionDigits: dec });
+      }
+
       function getSpamblockBadgeMeta(acc) {
         if (!acc) return { icon: "⚪", label: "Не проверен", sub: "Нажмите для теста", tone: "" };
         const st = String(acc.spamblock_state || "").toLowerCase();
@@ -8491,10 +8869,19 @@
       }
 
       function computeDisplayTonTotal(acc) {
-        const w = acc && acc.ton_balance !== null && acc.ton_balance !== undefined ? Number(acc.ton_balance) : null;
-        const t = acc && acc.tg_ton_balance !== null && acc.tg_ton_balance !== undefined ? Number(acc.tg_ton_balance) : null;
-        if (w === null && t === null) return null;
-        return Number(((w || 0) + (t || 0)).toFixed(4));
+        if (!acc) return null;
+        const w = acc.ton_balance !== null && acc.ton_balance !== undefined ? Number(acc.ton_balance) : null;
+        const t = acc.tg_ton_balance !== null && acc.tg_ton_balance !== undefined ? Number(acc.tg_ton_balance) : null;
+        const mw = acc.money_wallet_active && acc.money_wallet_balance !== null && acc.money_wallet_balance !== undefined
+          ? Number(acc.money_wallet_balance)
+          : null;
+        const sameAddr = !!(acc.ton_address && acc.money_wallet_address && acc.ton_address === acc.money_wallet_address);
+        const onChain = w !== null ? w : mw;
+        const distinctMw = (!sameAddr && mw !== null) ? mw : 0;
+        if (onChain === null && distinctMw === 0 && (t === null || (!(acc.ton_address || acc.money_wallet_active) && t === 0))) {
+          return null;
+        }
+        return Number(((onChain || 0) + distinctMw + (t || 0)).toFixed(6));
       }
 
       async function loadAccountMetrics(accId, forceRefresh) {
@@ -8520,9 +8907,15 @@
             if ("ton_balance" in res) target.ton_balance = res.ton_balance;
             if ("gram_balance" in res) target.gram_balance = res.gram_balance;
             if ("ton_error" in res) target.ton_error = res.ton_error || "";
+            if ("money_wallet_active" in res) target.money_wallet_active = !!res.money_wallet_active;
+            if ("money_wallet_address" in res) target.money_wallet_address = res.money_wallet_address || "";
+            if ("money_wallet_balance" in res) target.money_wallet_balance = res.money_wallet_balance;
+            if ("money_wallet_gram" in res) target.money_wallet_gram = res.money_wallet_gram;
+            if ("money_wallet_backup" in res) target.money_wallet_backup = !!res.money_wallet_backup;
+            if ("money_wallet_nfts_count" in res) target.money_wallet_nfts_count = res.money_wallet_nfts_count || 0;
             if ("fragment_status" in res) target.fragment_status = res.fragment_status || {};
             if ("metrics_updated_at" in res) target.metrics_updated_at = res.metrics_updated_at || 0;
-            if ("metrics_schema_v" in res) target.metrics_schema_v = res.metrics_schema_v || 2;
+            if ("metrics_schema_v" in res) target.metrics_schema_v = res.metrics_schema_v || 4;
           }
           state.metricsFetchedOnce.add(accId);
           state.connectedAccounts.add(accId);
@@ -8563,7 +8956,7 @@
         if (tonVal) {
           const tTon = computeDisplayTonTotal(acc);
           if (isLoading && tTon === null) tonVal.textContent = "···";
-          else tonVal.textContent = tTon !== null ? formatNumCompact(tTon, 2) : "—";
+          else tonVal.textContent = tTon !== null ? formatTonAmount(tTon) : "—";
         }
         if (giftsVal) {
           if (isLoading && (acc.gifts_count === null || acc.gifts_count === undefined)) giftsVal.textContent = "···";
@@ -8634,16 +9027,21 @@
           tPrem.appendChild(v2); tPrem.appendChild(s2);
         }
 
-        // 3. TON / GRAM (внешний кошелёк + внутренний Telegram TON)
+        // 3. TON / GRAM и встроенный кошелёк Telegram «Деньги» (если активирован)
         const totalTon = computeDisplayTonTotal(acc);
+        const hasMoneyWallet = !!acc.money_wallet_active;
         const tTon = document.createElement("div");
-        tTon.className = "metric-tile is-clickable";
-        tTon.title = "Нажмите, чтобы привязать или изменить TON-кошелёк";
+        tTon.className = "metric-tile is-clickable" + (hasMoneyWallet ? " is-accent" : "");
+        tTon.title = hasMoneyWallet
+          ? "Кошелёк Telegram «Деньги» активирован • нажмите для деталей"
+          : "Нажмите, чтобы привязать или изменить TON-кошелёк";
         tTon.addEventListener("click", (ev) => {
           ev.stopPropagation();
           openAccountDetailsModal(acc.account_id);
         });
-        const k3 = document.createElement("div"); k3.className = "metric-k"; k3.textContent = "💠 TON / GRAM";
+        const k3 = document.createElement("div");
+        k3.className = "metric-k";
+        k3.textContent = hasMoneyWallet ? "💎 Деньги · TON" : "💠 TON / GRAM";
         tTon.appendChild(k3);
         if (isLoading) {
           const sk1 = document.createElement("div"); sk1.className = "skeleton-shimmer";
@@ -8652,20 +9050,43 @@
         } else {
           const v3 = document.createElement("div"); v3.className = "metric-v";
           if (totalTon !== null) {
-            v3.textContent = formatNumCompact(totalTon, 3) + " TON";
+            v3.textContent = formatTonAmount(totalTon) + " TON";
+          } else if (hasMoneyWallet) {
+            v3.textContent = "Активирован";
           } else if (acc.ton_address) {
             v3.textContent = "— TON";
           } else {
             v3.textContent = "Привязать";
           }
-          const s3 = document.createElement("div"); s3.className = "metric-s";
-          if (acc.ton_address) {
-            const gTxt = acc.gram_balance !== null && acc.gram_balance !== undefined
-              ? (formatNumCompact(acc.gram_balance, 1) + " GRAM")
+          const s3 = document.createElement("div");
+          const hasTgTon = acc.tg_ton_balance !== null && acc.tg_ton_balance !== undefined && Number(acc.tg_ton_balance) > 0;
+          const displayGram = acc.gram_balance !== null && acc.gram_balance !== undefined
+            ? acc.gram_balance
+            : acc.money_wallet_gram;
+          const hasGram = displayGram !== null && displayGram !== undefined && Number(displayGram) > 0;
+          const addrForHint = acc.ton_address || acc.money_wallet_address || "";
+          const shortAddr = addrForHint ? (addrForHint.slice(0, 6) + "…" + addrForHint.slice(-4)) : "";
+          s3.className = "metric-s" + (hasMoneyWallet ? " ok" : "");
+
+          if (hasMoneyWallet) {
+            const mwParts = ["Деньги вкл."];
+            if (hasGram) mwParts.push(formatNumCompact(displayGram, 1) + " GRAM");
+            if (hasTgTon) mwParts.push("TG: " + formatTonAmount(acc.tg_ton_balance));
+            else if (shortAddr) mwParts.push(shortAddr);
+            s3.textContent = mwParts.join(" · ");
+          } else if (acc.ton_address) {
+            const gTxt = displayGram !== null && displayGram !== undefined
+              ? (formatNumCompact(displayGram, 1) + " GRAM")
               : "0 GRAM";
-            s3.textContent = gTxt + " • " + acc.ton_address.slice(0, 6) + "…" + acc.ton_address.slice(-4);
-          } else if (acc.tg_ton_balance !== null && acc.tg_ton_balance !== undefined && Number(acc.tg_ton_balance) > 0) {
-            s3.textContent = "TG TON: " + formatNumCompact(acc.tg_ton_balance, 3) + " • + кошелёк";
+            if (hasTgTon) {
+              s3.textContent = "TG: " + formatTonAmount(acc.tg_ton_balance) + " TON · " + shortAddr;
+            } else if (acc.ton_error && acc.ton_balance === null) {
+              s3.textContent = "Ошибка API · " + shortAddr;
+            } else {
+              s3.textContent = gTxt + " · " + shortAddr;
+            }
+          } else if (hasTgTon) {
+            s3.textContent = "TG TON: " + formatTonAmount(acc.tg_ton_balance) + " · + кошелёк";
           } else {
             s3.textContent = "Укажите адрес EQ/UQ или .ton";
           }
@@ -8702,8 +9123,10 @@
         // 5. Подарки (кол-во подарков и NFT)
         const giftsCnt = acc.gifts_count !== null && acc.gifts_count !== undefined ? Number(acc.gifts_count) : null;
         const nftGiftsCnt = Number(acc.nft_gifts_count || 0);
+        const walletNftsCnt = Number(acc.money_wallet_nfts_count || 0);
+        const totalNftDisplay = nftGiftsCnt + walletNftsCnt;
         const tGifts = document.createElement("div");
-        tGifts.className = "metric-tile" + (nftGiftsCnt > 0 ? " is-accent" : "");
+        tGifts.className = "metric-tile" + ((giftsCnt && giftsCnt > 0) || totalNftDisplay > 0 ? " is-accent" : "");
         tGifts.title = "Подарки профиля (обычные и коллекционные NFT)";
         const k5 = document.createElement("div"); k5.className = "metric-k"; k5.textContent = "🎁 Подарки";
         tGifts.appendChild(k5);
@@ -8715,9 +9138,9 @@
           const v5 = document.createElement("div"); v5.className = "metric-v";
           v5.textContent = giftsCnt !== null ? (formatNumCompact(giftsCnt, 0) + " шт.") : "—";
           const s5 = document.createElement("div");
-          s5.className = "metric-s" + (nftGiftsCnt > 0 ? " ok" : "");
-          s5.textContent = nftGiftsCnt > 0
-            ? ("Из них NFT: " + nftGiftsCnt)
+          s5.className = "metric-s" + (totalNftDisplay > 0 ? " ok" : "");
+          s5.textContent = totalNftDisplay > 0
+            ? ("Из них NFT: " + totalNftDisplay)
             : (giftsCnt === 0 ? "Подарков нет" : "Подарки профиля");
           tGifts.appendChild(v5); tGifts.appendChild(s5);
         }
@@ -8834,7 +9257,7 @@
             !state.proxyErrors.has(curAcc.account_id) &&
             !state.metricsLoading.has(curAcc.account_id) &&
             !state.metricsFetchedOnce.has(curAcc.account_id) &&
-            ((curAcc.metrics_schema_v || 0) < 2 || !curAcc.metrics_updated_at)
+            ((curAcc.metrics_schema_v || 0) < 4 || !curAcc.metrics_updated_at)
           ) {
             loadAccountMetrics(curAcc.account_id, false);
           }
@@ -10118,7 +10541,9 @@
             cPrem.textContent = acc.is_premium ? ("💎 Premium" + (acc.premium_until ? " до " + acc.premium_until : "")) : "Без Premium";
             const totalTonList = computeDisplayTonTotal(acc);
             const cTon = document.createElement("span"); cTon.className = "mini-stat-chip";
-            cTon.textContent = totalTonList !== null ? ("💠 " + formatNumCompact(totalTonList, 2) + " TON") : (acc.ton_address ? "💠 — TON" : "💠 Кошелёк: нет");
+            cTon.textContent = totalTonList !== null
+              ? ((acc.money_wallet_active ? "💎 " : "💠 ") + formatTonAmount(totalTonList) + " TON")
+              : (acc.money_wallet_active ? "💎 Деньги: вкл." : (acc.ton_address ? "💠 — TON" : "💠 Кошелёк: нет"));
             const frag = acc.fragment_status || {};
             const cFrag = document.createElement("span"); cFrag.className = "mini-stat-chip" + (frag.linked ? " frag" : "");
             cFrag.textContent = "🌐 " + (frag.linked ? (frag.label || "Fragment") : "Fragment");
@@ -10127,6 +10552,12 @@
             chips.appendChild(cGifts);
             chips.appendChild(cPrem);
             chips.appendChild(cTon);
+            if (acc.money_wallet_active && acc.money_wallet_gram !== null && acc.money_wallet_gram !== undefined && Number(acc.money_wallet_gram) > 0) {
+              const cGram = document.createElement("span");
+              cGram.className = "mini-stat-chip";
+              cGram.textContent = "🪙 " + formatNumCompact(acc.money_wallet_gram, 1) + " GRAM";
+              chips.appendChild(cGram);
+            }
             chips.appendChild(cFrag);
             card.appendChild(chips);
 
@@ -10173,6 +10604,76 @@
 
         body.appendChild(buildAccountMetricTiles(acc));
 
+        // Внутренний кошелёк Telegram «Деньги» (отображается, если активирован на аккаунте)
+        if (acc.money_wallet_active) {
+          const moneyBox = document.createElement("div");
+          moneyBox.className = "lg-panel";
+          moneyBox.style.display = "flex";
+          moneyBox.style.flexDirection = "column";
+          moneyBox.style.gap = "6px";
+          moneyBox.style.borderColor = "rgba(167, 139, 250, 0.32)";
+
+          const mHead = document.createElement("div");
+          mHead.style.display = "flex";
+          mHead.style.alignItems = "center";
+          mHead.style.justifyContent = "space-between";
+          mHead.style.gap = "8px";
+          const mTitle = document.createElement("div");
+          mTitle.style.fontWeight = "700";
+          mTitle.style.fontSize = "13px";
+          mTitle.textContent = "💎 Кошелёк Telegram «Деньги»";
+          const mState = document.createElement("span");
+          mState.style.fontSize = "11.5px";
+          mState.style.fontWeight = "700";
+          mState.style.color = "#6ee7b7";
+          mState.textContent = "Активирован";
+          mHead.appendChild(mTitle);
+          mHead.appendChild(mState);
+          moneyBox.appendChild(mHead);
+
+          const mBalParts = [];
+          if (acc.money_wallet_balance !== null && acc.money_wallet_balance !== undefined) {
+            mBalParts.push(formatTonAmount(acc.money_wallet_balance) + " TON");
+          }
+          if (acc.money_wallet_gram !== null && acc.money_wallet_gram !== undefined) {
+            mBalParts.push(formatNumCompact(acc.money_wallet_gram, 2) + " GRAM");
+          }
+          if (acc.tg_ton_balance !== null && acc.tg_ton_balance !== undefined && Number(acc.tg_ton_balance) > 0) {
+            mBalParts.push("TG Stars TON: " + formatTonAmount(acc.tg_ton_balance) + " TON");
+          }
+          if (mBalParts.length) {
+            const mBalLine = document.createElement("div");
+            mBalLine.style.fontSize = "12.5px";
+            mBalLine.style.fontWeight = "600";
+            mBalLine.style.color = "#EDE9FE";
+            mBalLine.textContent = "Баланс: " + mBalParts.join(" · ");
+            moneyBox.appendChild(mBalLine);
+          }
+
+          if (acc.money_wallet_address) {
+            const mAddr = document.createElement("div");
+            mAddr.style.fontSize = "11.5px";
+            mAddr.style.color = "var(--text-sec)";
+            mAddr.style.wordBreak = "break-all";
+            mAddr.style.fontFamily = '"JetBrains Mono", ui-monospace, monospace';
+            mAddr.textContent = acc.money_wallet_address;
+            moneyBox.appendChild(mAddr);
+          }
+
+          const mExtra = [];
+          mExtra.push("Облачный бэкап: " + (acc.money_wallet_backup ? "включён" : "нет"));
+          if (acc.money_wallet_nfts_count > 0) {
+            mExtra.push("NFT в кошельке: " + acc.money_wallet_nfts_count);
+          }
+          const mSub = document.createElement("div");
+          mSub.style.fontSize = "11.5px";
+          mSub.style.color = "var(--text-sec)";
+          mSub.textContent = mExtra.join(" · ");
+          moneyBox.appendChild(mSub);
+
+          body.appendChild(moneyBox);
+        }
+
         // Привязка TON-кошелька
         const tonBox = document.createElement("div");
         tonBox.className = "lg-panel";
@@ -10185,6 +10686,7 @@
         tonLbl.style.fontSize = "13px";
         const srcMap = {
           manual: "указан вручную",
+          tg_money: "встроенный кошелёк «Деньги»",
           wallet_bot: "найден в @wallet",
           cryptobot: "найден в @CryptoBot",
           xrocket: "найден в @xrocket",
@@ -10199,7 +10701,7 @@
           const tgTonLine = document.createElement("div");
           tgTonLine.style.fontSize = "12px";
           tgTonLine.style.color = "#6ee7b7";
-          tgTonLine.textContent = "Внутренний баланс Telegram TON: " + formatNumCompact(acc.tg_ton_balance, 4) + " TON";
+          tgTonLine.textContent = "Внутренний баланс Telegram TON: " + formatTonAmount(acc.tg_ton_balance) + " TON";
           tonBox.appendChild(tgTonLine);
         }
         if (acc.ton_error) {
@@ -10337,7 +10839,7 @@
         modal.classList.add("visible");
         updateBackButton();
         const acc = state.accounts.find((a) => a.account_id === accId);
-        if (acc && ((acc.metrics_schema_v || 0) < 2 || !acc.metrics_updated_at) && !state.metricsLoading.has(accId)) {
+        if (acc && ((acc.metrics_schema_v || 0) < 4 || !acc.metrics_updated_at) && !state.metricsLoading.has(accId)) {
           loadAccountMetrics(accId, false);
         }
       }
@@ -11041,7 +11543,7 @@
 
       async function joinLinkAndOpen(link) {
         if (!state.activeAccountId || !link) return;
-        showToast("Подключаюсь...");
+        showToast("Подключаюсь к чату...", "info");
         try {
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(state.activeAccountId) + "/join",
@@ -11051,8 +11553,21 @@
               body: JSON.stringify({ link }),
             }
           );
-          if (res.peer) {
-            showToast("Готово: " + res.peer.title);
+          if (res && res.pending_approval) {
+            showToast(res.message || "Заявка на вступление отправлена. Ожидайте одобрения администратора.", "info");
+            el("searchInput").value = "";
+            state.searchQuery = "";
+            el("searchClearBtn").classList.remove("visible");
+            closeAllModals();
+            return;
+          }
+          if (res && res.already_member && !res.peer) {
+            showToast(res.message || "Вы уже состоите в этом чате или канале.", "info");
+            await loadDialogs(true);
+            return;
+          }
+          if (res && res.peer) {
+            showToast("Готово: " + res.peer.title, "success");
             el("searchInput").value = "";
             state.searchQuery = "";
             el("searchClearBtn").classList.remove("visible");
@@ -11060,9 +11575,11 @@
             switchMainTab("chats");
             await loadDialogs(true);
             openChat(res.peer);
+          } else if (res && res.message) {
+            showToast(res.message, "info");
           }
         } catch (err) {
-          showToast(err.message);
+          showToast(err && err.message ? err.message : "Не удалось вступить в чат.", "error");
         }
       }
 
@@ -13373,7 +13890,7 @@
               renderTrollBanner();
             }
             if (data.troll && (data.troll.status === "error" || (data.troll.status === "stopped" && data.troll.last_error)) && data.troll.last_error) {
-              showToast("Троллинг остановлен: " + data.troll.last_error);
+              showToast("Троллинг остановлен: " + translateUserMessage(data.troll.last_error), "warning");
             }
             return;
           }
@@ -13483,7 +14000,7 @@
           if (
             accObj &&
             !state.metricsFetchedOnce.has(accountId) &&
-            ((accObj.metrics_schema_v || 0) < 2 || !accObj.metrics_updated_at)
+            ((accObj.metrics_schema_v || 0) < 4 || !accObj.metrics_updated_at)
           ) {
             loadAccountMetrics(accountId, false);
           }
@@ -15060,7 +15577,7 @@
             {
               key: "ton",
               label: "TON",
-              val: totalTonSum !== null ? formatNumCompact(totalTonSum, 2) : (isMLoading ? "···" : "—"),
+              val: totalTonSum !== null ? formatTonAmount(totalTonSum) : (isMLoading ? "···" : "—"),
               cls: "",
               onClick: () => openAccountDetailsModal(accId),
             },
@@ -18604,7 +19121,7 @@
         if (errBox) {
           if (tj && tj.last_error && (tj.status === "error" || tj.status === "running")) {
             errBox.style.display = "block";
-            errBox.textContent = "⚠️ " + tj.last_error;
+            errBox.textContent = "⚠️ " + translateUserMessage(tj.last_error);
           } else {
             errBox.style.display = "none";
             errBox.textContent = "";
