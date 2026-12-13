@@ -5912,7 +5912,7 @@
       }
     }
   </style>
-<script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
+<script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
 <body>
   <div class="ambient-bg"></div>
 
@@ -6882,8 +6882,12 @@
         uiColors: { clear_color: "grad:#c64600:#4e0303", export_color: "grad:#0284c7:#38bdf8" },
         sending: false,
         ws: null,
+        wsReady: false,
+        lastWsEventAt: 0,
         wsReconnectTimer: null,
         wsPingTimer: null,
+        chatLiveTimer: null,
+        chatLiveInFlight: false,
         typingClearTimer: null,
         lastTypingSent: 0,
         recorder: null,
@@ -9567,6 +9571,11 @@
         if (tabId === "home") renderHomeTab();
         else if (tabId === "account") renderAccountTab();
         else if (tabId === "admin" && state.isOwner === true) renderAdminTab();
+        if (tabId === "chats" && state.activePeerId) {
+          scheduleChatLiveSync(true);
+        } else {
+          stopChatLiveSync();
+        }
         requestAnimationFrame(() => {
           updateHomeScrollNav();
           updateDialogScrollNav();
@@ -14108,6 +14117,7 @@
           renderChatHeader(state.activePeerInfo);
           renderMessages(false, { force: true });
           if (state.messages.length) markRead(peer.peer_id, state.messages[state.messages.length - 1].id);
+          scheduleChatLiveSync(false);
         } else {
           state.messages = [];
           state.hasMore = false;
@@ -14138,7 +14148,7 @@
           if (
             reqSeq !== state.chatOpenSeq ||
             state.activeAccountId !== accSnap ||
-            state.activePeerId !== peer.peer_id
+            Number(state.activePeerId) !== Number(peer.peer_id)
           ) {
             return;
           }
@@ -14149,9 +14159,10 @@
           renderChatHeader(state.activePeerInfo);
           renderMessages(!!cached && !forceReload);
           if (state.messages.length) markRead(peer.peer_id, state.messages[state.messages.length - 1].id);
+          scheduleChatLiveSync(false);
         } catch (err) {
           if (err && (err.isAbort || err.name === "AbortError")) return;
-          if (reqSeq !== state.chatOpenSeq || state.activeAccountId !== accSnap || state.activePeerId !== peer.peer_id) return;
+          if (reqSeq !== state.chatOpenSeq || state.activeAccountId !== accSnap || Number(state.activePeerId) !== Number(peer.peer_id)) return;
           if (err && err.isProxyError) {
             markAccountProxyError(accSnap, err.message);
             if (!cached) {
@@ -14285,6 +14296,7 @@
           renderChatHeader(state.activePeerInfo);
           renderMessages(false, { force: true });
           syncChatTrollState(accSnap, state.activePeerId);
+          scheduleChatLiveSync(false);
         } catch (err) {
           if (err && (err.isAbort || err.name === "AbortError")) return;
           if (reqSeq !== state.chatOpenSeq || state.activeAccountId !== accSnap) return;
@@ -14877,7 +14889,10 @@
       }
 
       function appendOrUpdateMessage(peerId, msg, isIncomingEvent) {
-        const d = state.dialogs.find((x) => x.peer_id === peerId);
+        if (!msg || msg.id == null) return;
+        const targetPeerId = Number(peerId);
+        const msgId = Number(msg.id);
+        const d = state.dialogs.find((x) => Number(x.peer_id) === targetPeerId);
         if (d) {
           d.last_message =
             (msg.text || "").replace(/\s+/g, " ").trim() ||
@@ -14885,37 +14900,50 @@
           d.date = msg.date || d.date;
           d.last_out = !!msg.out;
           d.last_read = !!msg.is_read;
-          if (isIncomingEvent && !msg.out && state.activePeerId !== peerId) {
+          if (isIncomingEvent && !msg.out && Number(state.activePeerId) !== targetPeerId) {
             d.unread_count = (d.unread_count || 0) + 1;
           }
           state.dialogs.sort((a, b) => (b.pinned - a.pinned) || ((b.date || 0) - (a.date || 0)));
           renderDialogs();
-        } else if (isIncomingEvent) {
+        } else if (isIncomingEvent && !state.commentsThread) {
           loadDialogs(true);
         }
 
-        if (state.activePeerId === peerId) {
+        const cKey = state.activeAccountId + ":" + targetPeerId;
+        const cached = state.chatCache.get(cKey);
+        const isTargetActive = state.activePeerId !== null && Number(state.activePeerId) === targetPeerId;
+
+        if (cached && (!isTargetActive || !state.commentsThread)) {
+          const cIdx = (cached.messages || []).findIndex((x) => Number(x.id) === msgId);
+          if (cIdx >= 0) cached.messages[cIdx] = msg;
+          else {
+            cached.messages = (cached.messages || []).concat([msg]);
+            cached.messages.sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
+            if (cached.messages.length > 80) cached.messages = cached.messages.slice(-80);
+          }
+          cached.ts = Date.now();
+        }
+
+        if (isTargetActive) {
           renderChatHeader(state.activePeerInfo, null);
           const box = el("messagesScroll");
           const nearBottom = !state.hasNewer && (box.scrollHeight - box.scrollTop - box.clientHeight < 140);
+          let isNewAdded = false;
           if (!state.hasNewer) {
-            const idx = state.messages.findIndex((x) => x.id === msg.id);
-            if (idx >= 0) state.messages[idx] = msg;
-            else state.messages.push(msg);
-          }
-          const cKey = state.activeAccountId + ":" + peerId;
-          const cached = state.chatCache.get(cKey);
-          if (cached && !state.commentsThread) {
-            if (state.hasNewer) {
-              const cIdx = cached.messages.findIndex((x) => x.id === msg.id);
-              if (cIdx >= 0) cached.messages[cIdx] = msg;
-              else cached.messages.push(msg);
+            const idx = state.messages.findIndex((x) => Number(x.id) === msgId);
+            if (idx >= 0) {
+              state.messages[idx] = msg;
             } else {
-              cached.messages = state.messages.slice(-80);
+              state.messages.push(msg);
+              state.messages.sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
+              isNewAdded = true;
             }
+          }
+          if (cached && !state.commentsThread && !state.hasNewer) {
+            cached.messages = state.messages.slice(-80);
             cached.ts = Date.now();
           }
-          if (!nearBottom && isIncomingEvent && !msg.out) {
+          if (!nearBottom && isIncomingEvent && !msg.out && isNewAdded) {
             state.pendingScrollUnread += 1;
           }
           if (!state.hasNewer) {
@@ -14924,7 +14952,9 @@
           } else {
             updateScrollBottomBtn();
           }
-          if (isIncomingEvent && !msg.out && document.visibilityState === "visible" && !state.hasNewer) markRead(peerId, msg.id);
+          if (isIncomingEvent && !msg.out && document.visibilityState === "visible" && !state.hasNewer && !state.commentsThread) {
+            markRead(targetPeerId, msgId);
+          }
         }
       }
 
@@ -15519,9 +15549,217 @@
         updateBackButton();
       }
 
+      function stopChatLiveSync() {
+        clearTimeout(state.chatLiveTimer);
+        state.chatLiveTimer = null;
+      }
+
+      function scheduleChatLiveSync(immediate) {
+        stopChatLiveSync();
+        if (
+          !state.activeAccountId ||
+          !state.token ||
+          state.activePeerId === null ||
+          state.mainTab !== "chats" ||
+          state.hasNewer ||
+          state.proxyErrors.has(state.activeAccountId) ||
+          document.visibilityState !== "visible"
+        ) {
+          return;
+        }
+        const wsAlive = !!(state.ws && state.ws.readyState === WebSocket.OPEN && state.wsReady);
+        const delayMs = immediate ? 100 : (wsAlive ? 3500 : 1800);
+        state.chatLiveTimer = setTimeout(() => {
+          syncActiveChatLive({ forceNow: !!immediate });
+        }, delayMs);
+      }
+
+      async function syncActiveChatLive(opts) {
+        const forceNow = !!(opts && opts.forceNow);
+        if (
+          state.chatLiveInFlight ||
+          !state.activeAccountId ||
+          !state.token ||
+          state.activePeerId === null ||
+          state.mainTab !== "chats" ||
+          state.hasNewer ||
+          state.proxyErrors.has(state.activeAccountId) ||
+          document.visibilityState !== "visible"
+        ) {
+          return;
+        }
+        const wsAlive = !!(state.ws && state.ws.readyState === WebSocket.OPEN && state.wsReady);
+        if (!forceNow && wsAlive && state.lastWsEventAt && (Date.now() - state.lastWsEventAt) < 1800) {
+          scheduleChatLiveSync(false);
+          return;
+        }
+
+        const accSnap = state.activeAccountId;
+        const peerSnap = Number(state.activePeerId);
+        const openSeqSnap = state.chatOpenSeq;
+        const ctSnap = state.commentsThread;
+        if (ctSnap && (!ctSnap.discussionPeerId || !ctSnap.discussionMsgId || ctSnap.canRead === false)) {
+          return;
+        }
+
+        state.chatLiveInFlight = true;
+        const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
+        let maxId = 0;
+        for (const m of state.messages || []) {
+          const mid = Number(m && m.id) || 0;
+          if (mid > maxId) maxId = mid;
+        }
+
+        try {
+          let res = null;
+          if (ctSnap) {
+            res = await apiFetch(
+              "/api/accounts/" + encodeURIComponent(accSnap) +
+              "/comments?channel_peer_id=" + encodeURIComponent(ctSnap.channelPeerId) +
+              "&post_id=" + encodeURIComponent(ctSnap.postId) +
+              "&discussion_peer_id=" + encodeURIComponent(ctSnap.discussionPeerId) +
+              "&discussion_msg_id=" + encodeURIComponent(ctSnap.discussionMsgId) +
+              "&since_id=" + encodeURIComponent(maxId) +
+              "&limit=35",
+              { signal: accSignal }
+            );
+          } else {
+            res = await apiFetch(
+              "/api/accounts/" + encodeURIComponent(accSnap) +
+              "/messages?peer_id=" + encodeURIComponent(peerSnap) +
+              "&since_id=" + encodeURIComponent(maxId) +
+              "&limit=35",
+              { signal: accSignal }
+            );
+          }
+
+          if (
+            !res ||
+            openSeqSnap !== state.chatOpenSeq ||
+            state.activeAccountId !== accSnap ||
+            Number(state.activePeerId) !== peerSnap ||
+            state.hasNewer ||
+            (!!state.commentsThread !== !!ctSnap) ||
+            (ctSnap && state.commentsThread && Number(state.commentsThread.postId) !== Number(ctSnap.postId))
+          ) {
+            return;
+          }
+
+          state.connectedAccounts.add(accSnap);
+          clearAccountProxyError(accSnap);
+
+          let changed = false;
+          const roMax = Number(res.read_outbox_max_id || 0);
+          if (roMax > 0) {
+            for (const m of state.messages || []) {
+              if (m && m.out && !m.is_read && Number(m.id) <= roMax) {
+                m.is_read = true;
+                changed = true;
+              }
+            }
+          }
+
+          const incoming = Array.isArray(res.messages) ? res.messages : [];
+          let addedCount = 0;
+          let addedIncomingCount = 0;
+          let newestIncomingId = 0;
+          let newestMsg = null;
+
+          const box = el("messagesScroll");
+          const nearBottom = !!(box && (box.scrollHeight - box.scrollTop - box.clientHeight < 140));
+
+          if (incoming.length) {
+            const byId = new Map();
+            for (let i = 0; i < state.messages.length; i++) {
+              const cur = state.messages[i];
+              if (cur && cur.id != null) byId.set(Number(cur.id), i);
+            }
+            for (const nm of incoming) {
+              if (!nm || nm.id == null) continue;
+              const nmId = Number(nm.id);
+              const existingIdx = byId.get(nmId);
+              if (existingIdx !== undefined) {
+                state.messages[existingIdx] = nm;
+              } else {
+                state.messages.push(nm);
+                byId.set(nmId, state.messages.length - 1);
+                addedCount += 1;
+                if (!nm.out) {
+                  addedIncomingCount += 1;
+                  if (nmId > newestIncomingId) newestIncomingId = nmId;
+                }
+              }
+              if (!newestMsg || nmId > (Number(newestMsg.id) || 0)) newestMsg = nm;
+              changed = true;
+            }
+            state.messages.sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
+          }
+
+          if (!ctSnap && res.peer) {
+            state.activePeerInfo = res.peer;
+          }
+
+          if (addedCount > 0 && newestMsg) {
+            if (!ctSnap) {
+              const cKey = accSnap + ":" + peerSnap;
+              const cached = state.chatCache.get(cKey);
+              if (cached) {
+                cached.messages = state.messages.slice(-80);
+                cached.peer = state.activePeerInfo || cached.peer;
+                cached.ts = Date.now();
+              }
+              const dlg = state.dialogs.find((x) => Number(x.peer_id) === peerSnap);
+              if (dlg) {
+                dlg.last_message =
+                  (newestMsg.text || "").replace(/\s+/g, " ").trim() ||
+                  (newestMsg.media ? newestMsg.media.file_name || "Вложение" : "Сообщение");
+                dlg.date = newestMsg.date || dlg.date;
+                dlg.last_out = !!newestMsg.out;
+                dlg.last_read = !!newestMsg.is_read;
+                state.dialogs.sort((a, b) => (b.pinned - a.pinned) || ((b.date || 0) - (a.date || 0)));
+                renderDialogs();
+              }
+            } else {
+              const chKey = accSnap + ":" + ctSnap.channelPeerId;
+              const chCached = state.chatCache.get(chKey);
+              if (chCached && Array.isArray(chCached.messages)) {
+                const postIt = chCached.messages.find((x) => Number(x.id) === Number(ctSnap.postId));
+                if (postIt && postIt.comments) {
+                  postIt.comments.count = (postIt.comments.count || 0) + addedCount;
+                }
+              }
+            }
+
+            if (!nearBottom && addedIncomingCount > 0) {
+              state.pendingScrollUnread += addedIncomingCount;
+            }
+          }
+
+          if (changed) {
+            renderChatHeader(state.activePeerInfo, null);
+            renderMessages(!nearBottom || addedCount === 0);
+            if (nearBottom && addedCount > 0 && box) {
+              box.scrollTop = box.scrollHeight;
+            }
+            if (!ctSnap && newestIncomingId > 0 && document.visibilityState === "visible") {
+              markRead(peerSnap, newestIncomingId);
+            }
+          }
+        } catch (err) {
+          if (err && (err.isAbort || err.name === "AbortError")) return;
+          if (err && err.isProxyError) {
+            markAccountProxyError(accSnap, err.message);
+          }
+        } finally {
+          state.chatLiveInFlight = false;
+          scheduleChatLiveSync(false);
+        }
+      }
+
       function closeWs() {
         clearTimeout(state.wsReconnectTimer);
         clearInterval(state.wsPingTimer);
+        state.wsReady = false;
         if (state.ws) { try { state.ws.close(); } catch (_) {} state.ws = null; }
       }
 
@@ -15535,13 +15773,21 @@
           "/ws?account_id=" + encodeURIComponent(accSnapshot) +
           "&token=" + encodeURIComponent(state.token);
         let ws;
-        try { ws = new WebSocket(url); } catch (_) { return; }
+        try { ws = new WebSocket(url); } catch (_) {
+          scheduleChatLiveSync(false);
+          return;
+        }
         state.ws = ws;
 
         ws.onopen = () => {
           state.wsPingTimer = setInterval(() => {
             if (ws.readyState === WebSocket.OPEN) { try { ws.send("ping"); } catch (_) {} }
           }, 25000);
+        };
+
+        ws.onerror = () => {
+          state.wsReady = false;
+          try { ws.close(); } catch (_) {}
         };
 
         ws.onmessage = (ev) => {
@@ -15564,7 +15810,7 @@
             if (Array.isArray(data.active_jobs)) {
               syncActiveTrollJobs(data.active_jobs);
             }
-            if (data.account_id === state.activeAccountId && data.peer_id === state.activePeerId) {
+            if (data.account_id === state.activeAccountId && Number(data.peer_id) === Number(state.activePeerId)) {
               state.trollJob = data.troll ? stampTrollJobsDeadlines([data.troll])[0] : null;
               renderTrollBanner();
             }
@@ -15574,72 +15820,101 @@
             return;
           }
           if (!data || data.account_id !== state.activeAccountId) return;
+          state.lastWsEventAt = Date.now();
           if (data.type === "ready") {
+            state.wsReady = true;
             state.connectedAccounts.add(accSnapshot);
             clearAccountProxyError(accSnapshot);
             renderHeaderAndCapsules();
+            if (state.activePeerId !== null && state.mainTab === "chats") {
+              syncActiveChatLive({ forceNow: true });
+            }
             return;
           }
           if (data.type === "proxy_error") {
+            state.wsReady = false;
             markAccountProxyError(accSnapshot, data.error);
             if (state.mainTab === "chats") renderDialogs();
             closeWs();
             return;
           }
+          const evPeerId = Number(data.peer_id);
           if (data.type === "new_message" && data.message) {
-            if (state.commentsThread && data.peer_id === state.commentsThread.discussionPeerId) {
-              const tid = state.commentsThread.discussionMsgId;
+            if (state.commentsThread && Number(state.commentsThread.discussionPeerId) === evPeerId) {
+              const tid = Number(state.commentsThread.discussionMsgId || 0);
               const nm = data.message;
               const belongsToThread =
                 !tid ||
-                nm.id === tid ||
-                nm.reply_top_id === tid ||
-                (nm.reply && nm.reply.id === tid);
+                Number(nm.id) === tid ||
+                Number(nm.reply_top_id) === tid ||
+                (nm.reply && Number(nm.reply.id) === tid);
               if (belongsToThread) {
-                appendOrUpdateMessage(data.peer_id, nm, true);
+                appendOrUpdateMessage(evPeerId, nm, true);
               }
             } else {
-              appendOrUpdateMessage(data.peer_id, data.message, true);
+              appendOrUpdateMessage(evPeerId, data.message, true);
             }
           } else if (data.type === "edit_message" && data.message) {
-            const cKey = accSnapshot + ":" + data.peer_id;
+            const cKey = accSnapshot + ":" + evPeerId;
             const cached = state.chatCache.get(cKey);
+            const editId = Number(data.message.id);
             if (cached) {
-              const ci = (cached.messages || []).findIndex((m) => m.id === data.message.id);
+              const ci = (cached.messages || []).findIndex((m) => Number(m.id) === editId);
               if (ci >= 0) cached.messages[ci] = data.message;
             }
-            if (state.activePeerId === data.peer_id) {
-              const idx = state.messages.findIndex((m) => m.id === data.message.id);
+            if (state.activePeerId !== null && Number(state.activePeerId) === evPeerId) {
+              const idx = state.messages.findIndex((m) => Number(m.id) === editId);
               if (idx >= 0) { state.messages[idx] = data.message; renderMessages(true); }
             }
           } else if (data.type === "delete_messages" && Array.isArray(data.message_ids)) {
-            const delSet = new Set(data.message_ids);
-            if (data.peer_id === 0) {
+            const delSet = new Set(data.message_ids.map((x) => Number(x)));
+            if (evPeerId === 0) {
               for (const cached of state.chatCache.values()) {
-                cached.messages = (cached.messages || []).filter((m) => !delSet.has(m.id));
+                cached.messages = (cached.messages || []).filter((m) => !delSet.has(Number(m.id)));
               }
             } else {
-              const cached = state.chatCache.get(accSnapshot + ":" + data.peer_id);
-              if (cached) cached.messages = (cached.messages || []).filter((m) => !delSet.has(m.id));
+              const cached = state.chatCache.get(accSnapshot + ":" + evPeerId);
+              if (cached) cached.messages = (cached.messages || []).filter((m) => !delSet.has(Number(m.id)));
             }
-            if (state.activePeerId === data.peer_id || data.peer_id === 0) {
-              state.messages = state.messages.filter((m) => !delSet.has(m.id));
+            if ((state.activePeerId !== null && Number(state.activePeerId) === evPeerId) || evPeerId === 0) {
+              state.messages = state.messages.filter((m) => !delSet.has(Number(m.id)));
               renderMessages(true);
             }
-          } else if (data.type === "typing" && state.activePeerId === data.peer_id) {
+          } else if (data.type === "read_outbox" && data.max_id) {
+            const roMax = Number(data.max_id) || 0;
+            const dlg = state.dialogs.find((x) => Number(x.peer_id) === evPeerId);
+            if (dlg && dlg.last_out && !dlg.last_read) {
+              dlg.last_read = true;
+              renderDialogs();
+            }
+            if (state.activePeerId !== null && Number(state.activePeerId) === evPeerId && roMax > 0) {
+              let changedRo = false;
+              for (const m of state.messages || []) {
+                if (m && m.out && !m.is_read && Number(m.id) <= roMax) {
+                  m.is_read = true;
+                  changedRo = true;
+                }
+              }
+              if (changedRo) renderMessages(true);
+            }
+          } else if (data.type === "typing" && state.activePeerId !== null && Number(state.activePeerId) === evPeerId) {
             renderChatHeader(state.activePeerInfo, data.action || "typing");
             clearTimeout(state.typingClearTimer);
             state.typingClearTimer = setTimeout(() => {
-              if (state.activePeerId === data.peer_id) renderChatHeader(state.activePeerInfo, null);
+              if (state.activePeerId !== null && Number(state.activePeerId) === evPeerId) {
+                renderChatHeader(state.activePeerInfo, null);
+              }
             }, 4500);
           }
         };
 
         ws.onclose = () => {
           clearInterval(state.wsPingTimer);
+          state.wsReady = false;
           if (state.ws === ws) state.ws = null;
+          scheduleChatLiveSync(false);
           if (state.activeAccountId === accSnapshot && state.token && !state.proxyErrors.has(accSnapshot)) {
-            state.wsReconnectTimer = setTimeout(connectWs, 4500);
+            state.wsReconnectTimer = setTimeout(connectWs, 1500);
           }
         };
       }
@@ -15650,6 +15925,7 @@
           try { state.accAbortController.abort(); } catch (_) {}
         }
         state.accAbortController = new AbortController();
+        stopChatLiveSync();
         closeWs();
         state.activeAccountId = accountId;
         const selIdx = state.accounts.findIndex((a) => a.account_id === accountId);
@@ -20573,6 +20849,7 @@
         }
         el("app").classList.remove("chat-open");
         state.activePeerId = null;
+        stopChatLiveSync();
         renderDialogs();
         updateBackButton();
       });
@@ -21222,6 +21499,7 @@
             } else if (window.innerWidth < 768 && el("app").classList.contains("chat-open")) {
               el("app").classList.remove("chat-open");
               state.activePeerId = null;
+              stopChatLiveSync();
               renderDialogs();
               updateBackButton();
             } else if (state.mainTab === "home" && state.homeSub !== "main") {
@@ -21290,6 +21568,26 @@
           showGate("Доступ ограничен", err.message || "Не удалось пройти проверку Telegram.");
         }
       }
+
+      function handleResumeSync() {
+        if (document.visibilityState !== "visible") return;
+        if (state.token && state.activeAccountId && !state.proxyErrors.has(state.activeAccountId)) {
+          if (!state.ws || state.ws.readyState > WebSocket.OPEN) {
+            connectWs();
+          }
+          if (state.activePeerId !== null && state.mainTab === "chats") {
+            syncActiveChatLive({ forceNow: true });
+          }
+        }
+      }
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          handleResumeSync();
+        } else {
+          stopChatLiveSync();
+        }
+      });
+      window.addEventListener("focus", handleResumeSync);
 
       bootstrap();
     })();

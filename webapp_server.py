@@ -128,6 +128,7 @@ GetMessagesViewsRequest = _opt_tl("telethon.tl.functions.messages", "GetMessages
 GetDiscussionMessageRequest = _opt_tl("telethon.tl.functions.messages", "GetDiscussionMessageRequest")
 GetRepliesRequest = _opt_tl("telethon.tl.functions.messages", "GetRepliesRequest")
 GetParticipantRequest = _opt_tl("telethon.tl.functions.channels", "GetParticipantRequest")
+GetStateRequest = _opt_tl("telethon.tl.functions.updates", "GetStateRequest")
 
 AccountDaysTTL = _opt_tl("telethon.tl.types", "AccountDaysTTL")
 ChannelForbidden = _opt_tl("telethon.tl.types", "ChannelForbidden")
@@ -1498,6 +1499,8 @@ class _ManagedClient:
         self.websockets: set[web.WebSocketResponse] = set()
         self.me_id: Optional[int] = None
         self.unread_total: int = 0
+        self.updates_primed: bool = False
+        self.updates_prime_lock = asyncio.Lock()
 
 
 class WebAppClientPool:
@@ -2121,6 +2124,8 @@ class WebAppClientPool:
                     existing.last_used = time.monotonic()
                     if existing.client.is_connected():
                         self.clear_proxy_error(user_id, account_id)
+                        if not existing.updates_primed:
+                            asyncio.create_task(self.ensure_updates_primed(existing))
                         return existing
             if proxy_uri and not force_probe:
                 cached_err = self.get_proxy_error(user_id, account_id, proxy_uri)
@@ -2256,9 +2261,35 @@ class WebAppClientPool:
                         pass
                 raise
 
+            old_to_close: Optional[_ManagedClient] = None
             async with self._pool_lock:
+                prev_entry = self._clients.get(key)
+                if prev_entry is not None and prev_entry is not entry:
+                    old_to_close = prev_entry
                 self._clients[key] = entry
+            if old_to_close is not None:
+                asyncio.create_task(self._close_entry(old_to_close))
+            asyncio.create_task(self.ensure_updates_primed(entry))
             return entry
+
+    async def ensure_updates_primed(self, entry: _ManagedClient) -> None:
+        if entry.updates_primed or GetStateRequest is None:
+            return
+        async with entry.updates_prime_lock:
+            if entry.updates_primed:
+                return
+            try:
+                if not entry.client.is_connected():
+                    return
+                await asyncio.wait_for(entry.client(GetStateRequest()), timeout=4.0)
+                entry.updates_primed = True
+            except Exception as exc:
+                logger.debug(
+                    "GetStateRequest update prime skipped (%s/%s): %s",
+                    entry.user_id,
+                    entry.account_id,
+                    exc,
+                )
 
     def _attach_live_handlers(self, entry: _ManagedClient) -> None:
         uid, acc_id = entry.key
@@ -2282,15 +2313,35 @@ class WebAppClientPool:
         @entry.client.on(events.NewMessage())
         async def _on_new_msg(event: Any) -> None:
             try:
-                chat_id = int(event.chat_id) if event.chat_id is not None else 0
+                msg = getattr(event, "message", None)
+                if msg is None:
+                    return
+                raw_chat_id = getattr(event, "chat_id", None)
+                if raw_chat_id is None:
+                    raw_chat_id = _peer_id_from_peer_obj(getattr(msg, "peer_id", None))
+                chat_id = int(raw_chat_id or 0)
                 if not chat_id:
                     return
                 chat_obj = getattr(event, "chat", None)
+                if chat_obj is None:
+                    chat_obj = entry.entities.get(chat_id)
+                if chat_obj is None:
+                    try:
+                        chat_obj = await asyncio.wait_for(event.get_chat(), timeout=2.5)
+                    except Exception:
+                        chat_obj = None
                 if chat_obj is not None:
                     entry.entities[chat_id] = chat_obj
-                else:
-                    chat_obj = entry.entities.get(chat_id)
-                msg = event.message
+
+                sender_obj = getattr(msg, "sender", None)
+                if sender_obj is None:
+                    try:
+                        sender_obj = await asyncio.wait_for(event.get_sender(), timeout=2.0)
+                    except Exception:
+                        sender_obj = None
+                if sender_obj is not None and getattr(sender_obj, "id", None) is not None:
+                    entry.entities[int(sender_obj.id)] = sender_obj
+
                 if not getattr(msg, "out", False):
                     entry.unread_total += 1
                 self.upsert_live_message(entry, chat_id, msg, update_dialog=True)
@@ -2364,11 +2415,26 @@ class WebAppClientPool:
         @entry.client.on(events.MessageEdited())
         async def _on_edit_msg(event: Any) -> None:
             try:
-                chat_id = int(event.chat_id) if event.chat_id is not None else 0
+                msg = getattr(event, "message", None)
+                if msg is None:
+                    return
+                raw_chat_id = getattr(event, "chat_id", None)
+                if raw_chat_id is None:
+                    raw_chat_id = _peer_id_from_peer_obj(getattr(msg, "peer_id", None))
+                chat_id = int(raw_chat_id or 0)
                 if not chat_id:
                     return
                 chat_obj = getattr(event, "chat", None) or entry.entities.get(chat_id)
-                msg = event.message
+                if chat_obj is None:
+                    try:
+                        chat_obj = await asyncio.wait_for(event.get_chat(), timeout=2.5)
+                    except Exception:
+                        chat_obj = None
+                if chat_obj is not None:
+                    entry.entities[chat_id] = chat_obj
+                sender_obj = getattr(msg, "sender", None)
+                if sender_obj is not None and getattr(sender_obj, "id", None) is not None:
+                    entry.entities[int(sender_obj.id)] = sender_obj
                 self.upsert_live_message(entry, chat_id, msg, update_dialog=True)
 
                 reply_lookup: dict[int, Any] = {}
@@ -2427,6 +2493,27 @@ class WebAppClientPool:
                 )
             except Exception as exc:
                 logger.debug("WS DeleteMessage broadcast err (%s/%s): %s", uid, acc_id, exc)
+
+        @entry.client.on(events.MessageRead())
+        async def _on_read_msg(event: Any) -> None:
+            try:
+                chat_id = int(event.chat_id) if getattr(event, "chat_id", None) is not None else 0
+                max_id = int(getattr(event, "max_id", 0) or 0)
+                if not chat_id or not max_id or not getattr(event, "outbox", False):
+                    return
+                prev_ro = entry.read_outbox_cache.get(chat_id, 0)
+                if max_id > prev_ro:
+                    entry.read_outbox_cache[chat_id] = max_id
+                await _broadcast(
+                    {
+                        "type": "read_outbox",
+                        "account_id": acc_id,
+                        "peer_id": chat_id,
+                        "max_id": max_id,
+                    }
+                )
+            except Exception as exc:
+                logger.debug("WS ReadOutbox broadcast err (%s/%s): %s", uid, acc_id, exc)
 
         @entry.client.on(events.UserUpdate())
         async def _on_user_update(event: Any) -> None:
@@ -3631,6 +3718,8 @@ class WebAppServer:
         limit = min(80, max(10, int(request.query.get("limit", "30") or 30)))
         offset_id = max(0, int(request.query.get("offset_id", "0") or 0))
         around_id = max(0, int(request.query.get("around_id", "0") or 0))
+        has_since_param = "since_id" in request.query
+        since_id = max(0, int(request.query.get("since_id", "0") or 0)) if has_since_param else 0
         with_info = request.query.get("info", "0") == "1"
         force_refresh = request.query.get("refresh", "0") == "1"
 
@@ -3693,7 +3782,8 @@ class WebAppServer:
 
             msg_cache_item = entry.messages_cache.get(peer_id)
             use_msg_cache = (
-                offset_id == 0
+                not has_since_param
+                and offset_id == 0
                 and around_id == 0
                 and not force_refresh
                 and msg_cache_item is not None
@@ -3709,6 +3799,35 @@ class WebAppServer:
                 if (with_info and not (cached_meta and cached_meta[0] > now_m)):
                     asyncio.create_task(_fetch_full_meta())
                 reply_lookup = await self.pool.resolve_reply_lookup(entry, entity, peer_id, msgs_list)
+            elif has_since_param and around_id == 0 and offset_id == 0:
+                if since_id > 0:
+                    raw_msgs = await asyncio.wait_for(
+                        entry.client.get_messages(entity, limit=limit, min_id=since_id),
+                        timeout=12,
+                    )
+                    msgs_list = [
+                        m for m in list(raw_msgs)
+                        if int(getattr(m, "id", 0) or 0) > since_id
+                    ]
+                else:
+                    raw_msgs = await asyncio.wait_for(
+                        entry.client.get_messages(entity, limit=limit),
+                        timeout=12,
+                    )
+                    msgs_list = list(raw_msgs)
+                msgs_list.sort(key=lambda x: int(getattr(x, "id", 0) or 0), reverse=True)
+                for m_obj in reversed(msgs_list):
+                    snd_obj = getattr(m_obj, "sender", None)
+                    snd_id = int(getattr(snd_obj, "id", 0) or 0) if snd_obj is not None else 0
+                    if snd_id and snd_id not in entry.entities:
+                        entry.entities[snd_id] = snd_obj
+                    self.pool.upsert_live_message(entry, peer_id, m_obj, update_dialog=True)
+                has_more = False
+                reply_lookup = (
+                    await self.pool.resolve_reply_lookup(entry, entity, peer_id, msgs_list)
+                    if msgs_list
+                    else {}
+                )
             else:
                 meta_task: Optional[asyncio.Task[tuple[int, str, Optional[int]]]] = None
                 if (with_info or (offset_id == 0 and around_id == 0)) and not (
@@ -3809,6 +3928,7 @@ class WebAppServer:
                 "messages": serialized,
                 "has_more": has_more,
                 "has_newer": around_id > 0,
+                "read_outbox_max_id": read_outbox_max,
             }
         )
 
@@ -4883,10 +5003,82 @@ class WebAppServer:
 
         limit = min(80, max(10, int(request.query.get("limit", "35") or 35)))
         offset_id = max(0, int(request.query.get("offset_id", "0") or 0))
+        has_since_param = "since_id" in request.query
+        since_id = max(0, int(request.query.get("since_id", "0") or 0)) if has_since_param else 0
+        disc_peer_hint = int(request.query.get("discussion_peer_id", "0") or 0)
+        disc_msg_hint = int(request.query.get("discussion_msg_id", "0") or 0)
 
         try:
             entry = await self.pool.get_entry(uid, acc_id)
             entry.last_used = time.monotonic()
+
+            if has_since_param and disc_peer_hint and disc_msg_hint and offset_id == 0:
+                disc_entity = entry.entities.get(disc_peer_hint)
+                if disc_entity is None:
+                    disc_entity = await self.pool.resolve_peer_entity(entry, disc_peer_hint)
+                if since_id > 0:
+                    raw_msgs = await asyncio.wait_for(
+                        entry.client.get_messages(
+                            disc_entity,
+                            limit=limit,
+                            min_id=since_id,
+                            reply_to=disc_msg_hint,
+                        ),
+                        timeout=12,
+                    )
+                    msgs_list = [
+                        m for m in list(raw_msgs)
+                        if int(getattr(m, "id", 0) or 0) not in (disc_msg_hint,)
+                        and int(getattr(m, "id", 0) or 0) > since_id
+                    ]
+                else:
+                    raw_msgs = await asyncio.wait_for(
+                        entry.client.get_messages(
+                            disc_entity,
+                            limit=limit,
+                            reply_to=disc_msg_hint,
+                        ),
+                        timeout=12,
+                    )
+                    msgs_list = [
+                        m for m in list(raw_msgs)
+                        if int(getattr(m, "id", 0) or 0) != disc_msg_hint
+                    ]
+                msgs_list.sort(key=lambda x: int(getattr(x, "id", 0) or 0), reverse=True)
+                for m_obj in msgs_list:
+                    snd_obj = getattr(m_obj, "sender", None)
+                    snd_id = int(getattr(snd_obj, "id", 0) or 0) if snd_obj is not None else 0
+                    if snd_id and snd_id not in entry.entities:
+                        entry.entities[snd_id] = snd_obj
+                if msgs_list:
+                    self.pool.cache_msg_objs(entry, disc_peer_hint, msgs_list)
+                    rl = await self.pool.resolve_reply_lookup(entry, disc_entity, disc_peer_hint, msgs_list)
+                else:
+                    rl = {}
+                ro_val = entry.read_outbox_cache.get(disc_peer_hint, 0)
+                delta_serialized = [
+                    _serialize_message(
+                        m,
+                        read_outbox_max_id=ro_val,
+                        reply_lookup=rl,
+                        entities_map=entry.entities,
+                        peer_entity=disc_entity,
+                        me_id=entry.me_id,
+                        vip_resolver=self.pool.resolve_vip_tier,
+                        suppress_root_reply_id=disc_msg_hint,
+                    )
+                    for m in reversed(msgs_list)
+                ]
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "since_id": since_id,
+                        "messages": delta_serialized,
+                        "has_more": False,
+                        "read_outbox_max_id": ro_val,
+                    }
+                )
+
             channel_entity = await self.pool.resolve_peer_entity(entry, channel_peer_id)
 
             disc = await asyncio.wait_for(
@@ -12657,6 +12849,7 @@ class WebAppServer:
         entry: Optional[_ManagedClient] = None
         try:
             entry = await self.pool.get_entry(uid, acc_id)
+            await self.pool.ensure_updates_primed(entry)
             entry.websockets.add(ws)
             await ws.send_json({"type": "ready", "account_id": acc_id})
             async for msg in ws:
