@@ -4424,6 +4424,87 @@
     .is-toast--success .island-notice-progress { background: rgba(74, 222, 128, 0.88); }
     .is-toast--warning .island-notice-progress { background: rgba(251, 191, 36, 0.88); }
     .is-toast--error .island-notice-progress { background: rgba(251, 113, 133, 0.92); }
+    .dynamic-island-pill.is-mass-progress {
+      max-width: min(370px, 100%);
+      height: auto;
+      min-height: 40px;
+      padding: 6px 11px 7px;
+      border-radius: 20px;
+      cursor: pointer;
+      border-color: rgba(167, 139, 250, 0.72);
+      background: linear-gradient(155deg, rgba(24, 16, 48, 0.98), #000000 72%);
+      box-shadow: 0 12px 30px -6px rgba(139, 92, 246, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    }
+    .dynamic-island-pill.is-mass-progress.is-danger {
+      border-color: rgba(251, 113, 133, 0.68);
+      background: linear-gradient(155deg, rgba(38, 11, 20, 0.98), #000000 72%);
+      box-shadow: 0 12px 30px -6px rgba(251, 113, 133, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    }
+    .island-mass-row {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      min-width: 0;
+    }
+    .island-mass-spin {
+      width: 15px;
+      height: 15px;
+      border-radius: 999px;
+      flex-shrink: 0;
+      border: 2px solid rgba(167, 139, 250, 0.25);
+      border-top-color: #C4B5FD;
+      animation: spin 750ms linear infinite;
+    }
+    .is-mass-progress.is-danger .island-mass-spin {
+      border-color: rgba(251, 113, 133, 0.25);
+      border-top-color: #FB7185;
+    }
+    .island-mass-text {
+      flex: 1;
+      min-width: 0;
+      font-size: 12px;
+      font-weight: 600;
+      color: #FAF8FF;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .island-mass-count {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(167, 139, 250, 0.22);
+      color: #EDE9FE;
+      font-variant-numeric: tabular-nums;
+    }
+    .is-mass-progress.is-danger .island-mass-count {
+      background: rgba(251, 113, 133, 0.22);
+      color: #FECDD3;
+    }
+    .island-mass-bar {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 0;
+      height: 2.5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.10);
+      overflow: hidden;
+    }
+    .island-mass-bar-fill {
+      display: block;
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #8B5CF6, #C4B5FD);
+      transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .is-mass-progress.is-danger .island-mass-bar-fill {
+      background: linear-gradient(90deg, #E11D48, #FB7185);
+    }
     .dynamic-island-pill .capsule-row {
       display: flex;
       align-items: center;
@@ -5670,6 +5751,12 @@
       <div class="dynamic-island-wrap">
         <div class="dynamic-island-pill" id="dynamicIslandPill">
           <div class="island-notice-row" id="islandNoticeRow" style="display:none" role="status" aria-live="polite"></div>
+          <div class="island-mass-row" id="islandMassRow" style="display:none" role="status" aria-live="polite">
+            <span class="island-mass-spin" aria-hidden="true"></span>
+            <span class="island-mass-text" id="islandMassText">Выполняю...</span>
+            <span class="island-mass-count" id="islandMassCount">0/0</span>
+            <span class="island-mass-bar" aria-hidden="true"><span class="island-mass-bar-fill" id="islandMassBarFill"></span></span>
+          </div>
           <div id="islandTrollRow" style="display:none;align-items:center;gap:5px;width:100%;min-width:0;padding:0 2px">
             <button type="button" class="island-troll-btn" id="islandTrollInfoBtn" title="Открыть чат">
               <span class="global-troll-dot" id="islandTrollDot"></span>
@@ -6538,6 +6625,7 @@
           bind_login_email: false,
           bind_recovery_email: false,
         },
+        reauthPrefs: null,
         trollConfig: {
           templates_raw: "",
           delay_sec: 5,
@@ -6748,6 +6836,63 @@
         return "info";
       }
 
+      function syncDynamicIslandMass() {
+        const pill = el("dynamicIslandPill");
+        const massRow = el("islandMassRow");
+        const idleRow = el("islandIdleRow");
+        const trollRow = el("islandTrollRow");
+        const txtEl = el("islandMassText");
+        const cntEl = el("islandMassCount");
+        const barEl = el("islandMassBarFill");
+        if (!pill || !massRow) return;
+
+        const running = !!state.accModalMassRunning;
+        const isShowingToast = pill.classList.contains("is-toast");
+
+        if (!running) {
+          pill.classList.remove("is-mass-progress", "is-danger");
+          if (massRow) massRow.style.display = "none";
+          if (!isShowingToast) {
+            pill.onclick = null;
+            if (typeof syncDynamicIslandTroll === "function") {
+              syncDynamicIslandTroll(state.activeTrollJobs || []);
+            } else if (idleRow) {
+              idleRow.style.display = "flex";
+            }
+          }
+          return;
+        }
+
+        const prog = state.accModalMassProgress || { done: 0, total: 1, label: "", action: "clear_all" };
+        const action = prog.action || state.accModalMassAction || "clear_all";
+        const actionShort = action === "delete" ? "Удаление" : (action === "spamblock" ? "Спамблок" : "Очистка");
+        const total = Math.max(1, Number(prog.total || 1));
+        const done = Math.max(0, Math.min(total, Number(prog.done || 0)));
+        const pct = Math.round((done / total) * 100);
+
+        if (txtEl) {
+          txtEl.textContent = prog.label
+            ? (actionShort + " · " + prog.label)
+            : (actionShort + " аккаунтов...");
+        }
+        if (cntEl) cntEl.textContent = done + "/" + total;
+        if (barEl) barEl.style.width = pct + "%";
+
+        if (isShowingToast) {
+          massRow.style.display = "none";
+          return;
+        }
+
+        if (idleRow) idleRow.style.display = "none";
+        if (trollRow) trollRow.style.display = "none";
+        pill.classList.add("is-mass-progress");
+        pill.classList.toggle("is-danger", action === "delete");
+        massRow.style.display = "flex";
+        pill.onclick = () => {
+          if (typeof openAccountModal === "function") openAccountModal();
+        };
+      }
+
       function hideToast() {
         const t = el("toast");
         const pill = el("dynamicIslandPill");
@@ -6759,7 +6904,9 @@
           pill.onclick = null;
           noticeRow.style.display = "none";
           noticeRow.textContent = "";
-          if (typeof syncDynamicIslandTroll === "function") {
+          if (state.accModalMassRunning) {
+            syncDynamicIslandMass();
+          } else if (typeof syncDynamicIslandTroll === "function") {
             syncDynamicIslandTroll(state.activeTrollJobs || []);
           } else {
             const idleRow = el("islandIdleRow");
@@ -6791,6 +6938,7 @@
         const noticeRow = el("islandNoticeRow");
         const idleRow = el("islandIdleRow");
         const trollRow = el("islandTrollRow");
+        const massRow = el("islandMassRow");
         const anyModalOpen = typeof getAllModalIds === "function" && getAllModalIds().some((id) => {
           const m = el(id);
           return m && m.classList.contains("visible");
@@ -6811,8 +6959,9 @@
 
           if (idleRow) idleRow.style.display = "none";
           if (trollRow) trollRow.style.display = "none";
+          if (massRow) massRow.style.display = "none";
 
-          pill.classList.remove("is-toast", "is-toast--info", "is-toast--success", "is-toast--warning", "is-toast--error");
+          pill.classList.remove("is-mass-progress", "is-danger", "is-toast", "is-toast--info", "is-toast--success", "is-toast--warning", "is-toast--error");
           pill.style.setProperty("--toast-dur", dur + "ms");
           noticeRow.textContent = "";
 
@@ -7687,6 +7836,62 @@
         try {
           localStorage.setItem(_tagPresetsStorageKey(), JSON.stringify(Array.isArray(presets) ? presets : []));
         } catch (_) {}
+      }
+
+      function _reauthPrefsStorageKey() {
+        const uid = state.user && state.user.user_id ? String(state.user.user_id) : "default";
+        return "tgmgr_reauth_prefs_v1_" + uid;
+      }
+
+      function loadLocalReauthPrefs() {
+        try {
+          const raw = localStorage.getItem(_reauthPrefsStorageKey());
+          if (!raw) return null;
+          const p = JSON.parse(raw);
+          if (!p || typeof p !== "object") return null;
+          return {
+            platform: p.platform === "desktop" ? "desktop" : "ios",
+            bind_login_email: typeof p.bind_login_email === "boolean" ? p.bind_login_email : undefined,
+            bind_recovery_email: typeof p.bind_recovery_email === "boolean" ? p.bind_recovery_email : undefined,
+          };
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function getEffectiveReauthPrefs() {
+        const local = loadLocalReauthPrefs();
+        const srv = state.reauthPrefs && typeof state.reauthPrefs === "object" ? state.reauthPrefs : null;
+        const auto = state.autoSetup && typeof state.autoSetup === "object" ? state.autoSetup : {};
+        const pickBool = (key) => {
+          if (local && typeof local[key] === "boolean") return local[key];
+          if (srv && typeof srv[key] === "boolean") return srv[key];
+          return !!auto[key];
+        };
+        return {
+          platform: (local && local.platform) || (srv && srv.platform === "desktop" ? "desktop" : "ios") || "ios",
+          bind_login_email: pickBool("bind_login_email"),
+          bind_recovery_email: pickBool("bind_recovery_email"),
+        };
+      }
+
+      function saveReauthPrefs(nextPrefs) {
+        const cur = getEffectiveReauthPrefs();
+        const merged = {
+          platform: nextPrefs && nextPrefs.platform === "desktop" ? "desktop" : (nextPrefs && nextPrefs.platform === "ios" ? "ios" : cur.platform),
+          bind_login_email: nextPrefs && typeof nextPrefs.bind_login_email === "boolean" ? nextPrefs.bind_login_email : cur.bind_login_email,
+          bind_recovery_email: nextPrefs && typeof nextPrefs.bind_recovery_email === "boolean" ? nextPrefs.bind_recovery_email : cur.bind_recovery_email,
+        };
+        state.reauthPrefs = merged;
+        try {
+          localStorage.setItem(_reauthPrefsStorageKey(), JSON.stringify(merged));
+        } catch (_) {}
+        apiFetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reauth_prefs: merged }),
+        }).catch(() => {});
+        return merged;
       }
 
       async function syncTagPresetsWithServer(serverPresets) {
@@ -8915,6 +9120,13 @@
                 state.homeSub = "main";
                 const h = el("tabHome");
                 if (h) h.scrollTop = 0;
+              } else if (t.id === "chats") {
+                el("app").classList.remove("chat-open");
+                if (state.filter === "archive" || (state.mainTab === "chats" && state.filter !== "all")) {
+                  setDialogsFilter("all");
+                }
+                const dl = el("dialogList");
+                if (dl) dl.scrollTop = 0;
               } else if (t.id === "account") {
                 stopQrPolling();
                 stopSupportPolling();
@@ -9669,6 +9881,9 @@
           if (!isAlive()) return;
           if (res && res.settings && res.settings.auto_setup) {
             state.autoSetup = Object.assign({}, state.autoSetup, res.settings.auto_setup);
+          }
+          if (res && res.settings && res.settings.reauth_prefs) {
+            state.reauthPrefs = Object.assign({}, state.reauthPrefs || {}, res.settings.reauth_prefs);
           }
         } catch (_) {}
         if (!isAlive()) return;
@@ -11457,8 +11672,9 @@
 
         const execBatch = async () => {
           state.accModalMassRunning = true;
-          state.accModalMassProgress = { done: 0, total: ids.length, label: "Запуск..." };
-          if (el("accModal").classList.contains("visible")) renderAccountModal();
+          state.accModalMassProgress = { done: 0, total: ids.length, label: "Запуск...", action };
+          closeModal("accModal");
+          syncDynamicIslandMass();
 
           let okCount = 0;
           let failCount = 0;
@@ -11466,7 +11682,8 @@
 
           try {
             if (action === "delete") {
-              state.accModalMassProgress = { done: 0, total: ids.length, label: "Удаляю выбранные аккаунты..." };
+              state.accModalMassProgress = { done: 0, total: ids.length, label: "Удаление аккаунтов...", action };
+              syncDynamicIslandMass();
               if (el("accModal").classList.contains("visible")) renderAccountModal();
               const res = await apiFetch("/api/accounts/batch_delete", {
                 method: "POST",
@@ -11496,14 +11713,17 @@
                   state.allDialogsCache = [];
                 }
               }
-              state.accModalMassProgress = { done: ids.length, total: ids.length, label: "Готово" };
+              state.accModalMassProgress = { done: ids.length, total: ids.length, label: "Готово", action };
+              state.accModalMassRunning = false;
+              syncDynamicIslandMass();
               showToast("Удалено аккаунтов: " + okCount + (failCount ? (" · Ошибок: " + failCount) : ""), okCount > 0 ? "success" : "warning");
             } else {
               for (let idx = 0; idx < ids.length; idx++) {
                 const aid = ids[idx];
                 const accObj = state.accounts.find((a) => a.account_id === aid);
                 const accName = accObj ? ((accObj.first_name + " " + (accObj.last_name || "")).trim() || aid) : aid;
-                state.accModalMassProgress = { done: idx, total: ids.length, label: accName };
+                state.accModalMassProgress = { done: idx, total: ids.length, label: accName, action };
+                syncDynamicIslandMass();
                 if (el("accModal").classList.contains("visible")) renderAccountModal();
 
                 try {
@@ -11532,19 +11752,25 @@
                   failCount += 1;
                   if (err && err.isAccountInvalid) invalidCount += 1;
                 }
-                state.accModalMassProgress = { done: idx + 1, total: ids.length, label: accName };
+                state.accModalMassProgress = { done: idx + 1, total: ids.length, label: accName, action };
+                syncDynamicIslandMass();
                 if (el("accModal").classList.contains("visible")) renderAccountModal();
               }
               const verb = action === "clear_all" ? "Очищено" : "Проверено";
               const extraInv = invalidCount ? (" · Невалидных: " + invalidCount) : "";
               const extraErr = (failCount - invalidCount) > 0 ? (" · Ошибок: " + (failCount - invalidCount)) : "";
+              state.accModalMassRunning = false;
+              syncDynamicIslandMass();
               showToast(verb + ": " + okCount + " из " + ids.length + extraInv + extraErr, failCount ? "warning" : "success");
             }
           } catch (err) {
+            state.accModalMassRunning = false;
+            syncDynamicIslandMass();
             showToast((err && err.message) || "Ошибка массового действия", "error");
           } finally {
             state.accModalMassRunning = false;
             state.accModalSelectedIds.clear();
+            syncDynamicIslandMass();
             renderHeaderAndCapsules();
             renderBottomDock();
             if (state.mainTab === "home") renderHomeTab();
@@ -12558,7 +12784,9 @@
           const SWIPE_THRESHOLD = 46;
           const SWIPE_MAX = 74;
           let lastTapTs = 0;
+          let lastTouchInteractionAt = 0;
           let lastReactBurstTs = 0;
+          let lastDblReplyTs = 0;
           let suppressClickUntil = 0;
           let pressStartTimer = null;
           let longPressTimer = null;
@@ -12606,7 +12834,16 @@
             toggleReaction(m, "❤️");
           };
 
-          // Touch: press-and-hold -> Telegram action popup, swipe left -> reply
+          const triggerDesktopDoubleReply = () => {
+            const now = Date.now();
+            if (now - lastDblReplyTs < 260) return;
+            lastDblReplyTs = now;
+            clearPressTimers();
+            try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (_) {}
+            setReply(m);
+          };
+
+          // Touch (mobile): press-and-hold -> action popup, swipe left -> reply, double-tap -> quick ❤️
           let tActive = false;
           let tStartX = 0;
           let tStartY = 0;
@@ -12616,6 +12853,7 @@
           let tLongFired = false;
 
           bubble.addEventListener("touchstart", (ev) => {
+            lastTouchInteractionAt = Date.now();
             if (ev.touches.length !== 1) { clearPressTimers(); tActive = false; return; }
             if (ev.target.closest(interactiveSel)) return;
             const t = ev.touches[0];
@@ -12674,6 +12912,7 @@
           }, { passive: false });
 
           const finishTouch = (canceled) => {
+            lastTouchInteractionAt = Date.now();
             clearPressTimers();
             if (!tActive && !tSwiping) return;
             const shouldReply = !canceled && tSwiping && tReady && !tLongFired;
@@ -12692,54 +12931,28 @@
           bubble.addEventListener("touchend", () => finishTouch(false), { passive: true });
           bubble.addEventListener("touchcancel", () => finishTouch(true), { passive: true });
 
-          // Desktop mouse: hold LMB -> Telegram action popup, drag left -> reply
+          // Desktop mouse (laptop): hold LMB / RMB -> action popup, double-click -> reply
           bubble.addEventListener("mousedown", (ev) => {
             if (ev.button !== 0) return;
+            if ((Date.now() - lastTouchInteractionAt) < 750) return;
             if (ev.target.closest(interactiveSel)) return;
             const mStartX = ev.clientX;
             const mStartY = ev.clientY;
-            let mAxis = null;
-            let mSwiping = false;
-            let mReady = false;
-            let mLongFired = false;
             clearPressTimers();
             pressStartTimer = setTimeout(() => {
-              if (!mSwiping) bubble.classList.add("is-pressing");
-            }, 120);
+              bubble.classList.add("is-pressing");
+            }, 140);
             longPressTimer = setTimeout(() => {
-              if (mSwiping) return;
-              mLongFired = true;
               bubble.classList.remove("is-pressing");
               suppressClickUntil = Date.now() + 500;
               try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (_) {}
               openMsgActionModal(m);
               cleanupMouse();
-            }, 370);
+            }, 410);
 
             const onMouseMove = (mev) => {
-              const rawDx = mev.clientX - mStartX;
-              const rawDy = mev.clientY - mStartY;
-              if (Math.abs(rawDx) > 8 || Math.abs(rawDy) > 8) {
+              if (Math.abs(mev.clientX - mStartX) > 6 || Math.abs(mev.clientY - mStartY) > 6) {
                 clearPressTimers();
-              }
-              if (!mAxis && (Math.abs(rawDx) > 14 || Math.abs(rawDy) > 14)) {
-                if (Math.abs(rawDy) > Math.abs(rawDx) * 0.75 || rawDx >= 0) {
-                  mAxis = "y";
-                } else {
-                  mAxis = "x";
-                  mSwiping = true;
-                  bubble.style.transition = "none";
-                  bubble.classList.add("is-swiping");
-                  try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (_) {}
-                }
-              }
-              if (mAxis === "x") {
-                mev.preventDefault();
-                const isReady = updateSwipeVisual(rawDx);
-                if (isReady !== mReady) {
-                  mReady = isReady;
-                  swipeInd.classList.toggle("ready", mReady);
-                }
               }
             };
             const cleanupMouse = () => {
@@ -12750,24 +12963,17 @@
             const onMouseUp = () => {
               clearPressTimers();
               cleanupMouse();
-              const shouldReply = mSwiping && mReady && !mLongFired;
-              if (mSwiping) {
-                suppressClickUntil = Date.now() + 340;
-                resetSwipeVisual();
-              }
-              if (shouldReply) setReply(m);
             };
             const onMouseCancel = () => {
               clearPressTimers();
               cleanupMouse();
-              if (mSwiping) resetSwipeVisual();
             };
             window.addEventListener("mousemove", onMouseMove);
             window.addEventListener("mouseup", onMouseUp);
             window.addEventListener("blur", onMouseCancel);
           });
 
-          // Double-tap / double-click -> quick ❤️ reaction (Telegram style)
+          // Mobile touch: double-tap -> quick ❤️; Desktop/laptop: double-click -> reply to message
           bubble.addEventListener("click", (ev) => {
             if (Date.now() < suppressClickUntil) {
               ev.preventDefault();
@@ -12775,10 +12981,12 @@
               return;
             }
             if (ev.target.closest(interactiveSel)) return;
+            const isRecentTouch = (Date.now() - lastTouchInteractionAt) < 750;
             const now = Date.now();
-            if (ev.detail >= 2 || (now - lastTapTs) < 280) {
+            if (ev.detail >= 2 || (isRecentTouch && (now - lastTapTs) < 280)) {
               lastTapTs = 0;
-              triggerQuickHeartReaction();
+              if (isRecentTouch) triggerQuickHeartReaction();
+              else triggerDesktopDoubleReply();
               return;
             }
             lastTapTs = now;
@@ -12787,9 +12995,10 @@
             if (Date.now() < suppressClickUntil) return;
             if (ev.target.closest(interactiveSel)) return;
             ev.preventDefault();
-            try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (_) {}
             lastTapTs = 0;
-            triggerQuickHeartReaction();
+            const isRecentTouch = (Date.now() - lastTouchInteractionAt) < 750;
+            if (isRecentTouch) triggerQuickHeartReaction();
+            else triggerDesktopDoubleReply();
           });
           bubble.addEventListener("contextmenu", (ev) => {
             ev.preventDefault();
@@ -13161,17 +13370,18 @@
         if (!pill || !trollRow || !idleRow) return;
         const list = Array.isArray(jobs) ? jobs : [];
         const isShowingToast = pill.classList.contains("is-toast");
+        const isMassRunning = !!state.accModalMassRunning;
         if (!list.length) {
           pill.classList.remove("is-trolling", "is-troll-armed");
           trollRow.style.display = "none";
-          idleRow.style.display = isShowingToast ? "none" : "flex";
+          idleRow.style.display = (isShowingToast || isMassRunning) ? "none" : "flex";
           return;
         }
         const primary = list[0];
         pill.classList.toggle("is-trolling", primary.status === "running");
         pill.classList.toggle("is-troll-armed", primary.status === "armed");
         if (txt) txt.textContent = formatIslandTrollLine(primary);
-        if (isShowingToast) {
+        if (isShowingToast || isMassRunning) {
           idleRow.style.display = "none";
           trollRow.style.display = "none";
         } else {
@@ -15747,10 +15957,11 @@
         const body = el("reauthModalBody");
         const titleEl = el("reauthModalTitle");
         if (titleEl) titleEl.textContent = "🔄 Переавторизация аккаунта";
-        let platform = "ios";
+        const savedReauthPrefs = getEffectiveReauthPrefs();
+        let platform = savedReauthPrefs.platform === "desktop" ? "desktop" : "ios";
         let passwordHint = "";
-        let bindLoginEmail = !!(state.autoSetup && state.autoSetup.bind_login_email);
-        let bindRecoveryEmail = !!(state.autoSetup && state.autoSetup.bind_recovery_email);
+        let bindLoginEmail = !!savedReauthPrefs.bind_login_email;
+        let bindRecoveryEmail = !!savedReauthPrefs.bind_recovery_email;
 
         const clearAccCaches = (aid) => {
           for (const k of Array.from(state.dialogsCache.keys())) {
@@ -15843,11 +16054,13 @@
               platform = "ios";
               btnIos.classList.add("active");
               btnDesk.classList.remove("active");
+              saveReauthPrefs({ platform });
             });
             btnDesk.addEventListener("click", () => {
               platform = "desktop";
               btnDesk.classList.add("active");
               btnIos.classList.remove("active");
+              saveReauthPrefs({ platform });
             });
             pRow.appendChild(btnIos);
             pRow.appendChild(btnDesk);
@@ -15869,7 +16082,7 @@
             postBox.className = "post-auth-box";
             const postT = document.createElement("div");
             postT.className = "post-auth-box-title";
-            postT.textContent = "Пошагово после переавторизации (можно выключить):";
+            postT.textContent = "Пошагово после переавторизации (сохраняется автоматически):";
             postBox.appendChild(postT);
 
             const mkOpt = (labelTxt, checkedVal, onChg, iconKey) => {
@@ -15877,8 +16090,14 @@
               optRow.classList.add("post-auth-opt");
               postBox.appendChild(optRow);
             };
-            mkOpt("Привязка почты для входа", bindLoginEmail, (v) => { bindLoginEmail = v; }, "mailLogin");
-            mkOpt("Привязка почты для восстановления пароля", bindRecoveryEmail, (v) => { bindRecoveryEmail = v; }, "mailShield");
+            mkOpt("Привязка почты для входа", bindLoginEmail, (v) => {
+              bindLoginEmail = v;
+              saveReauthPrefs({ bind_login_email: bindLoginEmail });
+            }, "mailLogin");
+            mkOpt("Привязка почты для восстановления пароля", bindRecoveryEmail, (v) => {
+              bindRecoveryEmail = v;
+              saveReauthPrefs({ bind_recovery_email: bindRecoveryEmail });
+            }, "mailShield");
             body.appendChild(postBox);
 
             const goBtn = document.createElement("button");
@@ -20238,6 +20457,9 @@
           state.accounts = auth.accounts || [];
           if (auth.settings && auth.settings.auto_setup) {
             state.autoSetup = Object.assign({}, state.autoSetup, auth.settings.auto_setup);
+          }
+          if (auth.settings && auth.settings.reauth_prefs) {
+            state.reauthPrefs = Object.assign({}, state.reauthPrefs || {}, auth.settings.reauth_prefs);
           }
           if (auth.settings && auth.settings.troll_config) {
             state.trollConfig = Object.assign({}, state.trollConfig, auth.settings.troll_config);

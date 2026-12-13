@@ -797,6 +797,11 @@ class LocalStorage:
                 "bind_login_email": False,
                 "bind_recovery_email": False,
             },
+            "reauth_prefs": {
+                "platform": "ios",
+                "bind_login_email": False,
+                "bind_recovery_email": False,
+            },
             "troll_config": {
                 "templates_raw": "",
                 "delay_sec": 5.0,
@@ -863,6 +868,16 @@ class LocalStorage:
             auto = dict(defaults["auto_setup"])
             auto.update(loaded["auto_setup"])
             merged["auto_setup"] = auto
+        if isinstance(loaded.get("reauth_prefs"), dict):
+            rp = dict(defaults["reauth_prefs"])
+            rp.update(loaded["reauth_prefs"])
+            merged["reauth_prefs"] = rp
+        elif isinstance(loaded.get("auto_setup"), dict):
+            merged["reauth_prefs"] = {
+                "platform": "ios",
+                "bind_login_email": bool(merged["auto_setup"].get("bind_login_email", False)),
+                "bind_recovery_email": bool(merged["auto_setup"].get("bind_recovery_email", False)),
+            }
         if isinstance(loaded.get("troll_config"), dict):
             tc = dict(defaults["troll_config"])
             tc.update(loaded["troll_config"])
@@ -878,6 +893,10 @@ class LocalStorage:
                 auto = dict(current.get("auto_setup") or {})
                 auto.update(v)
                 current["auto_setup"] = auto
+            elif k == "reauth_prefs" and isinstance(v, dict):
+                rp = dict(current.get("reauth_prefs") or {})
+                rp.update(v)
+                current["reauth_prefs"] = rp
             elif k == "troll_config" and isinstance(v, dict):
                 tc = dict(current.get("troll_config") or {})
                 tc.update(v)

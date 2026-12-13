@@ -3326,6 +3326,7 @@ class WebAppServer:
                 "ui_colors": self._load_ui_colors(),
                 "settings": {
                     "auto_setup": dict(user_settings.get("auto_setup") or {}),
+                    "reauth_prefs": dict(user_settings.get("reauth_prefs") or {}),
                     "troll_config": dict(user_settings.get("troll_config") or {}),
                 },
                 "active_troll_jobs": self._list_active_troll_jobs(uid),
@@ -9704,6 +9705,7 @@ class WebAppServer:
                     "monitor_check_sessions": bool(s.get("monitor_check_sessions", True)),
                     "monitor_check_spamblock": bool(s.get("monitor_check_spamblock", False)),
                     "auto_setup": dict(s.get("auto_setup") or {}),
+                    "reauth_prefs": dict(s.get("reauth_prefs") or {}),
                     "troll_config": dict(s.get("troll_config") or {}),
                 },
             }
@@ -9753,6 +9755,17 @@ class WebAppServer:
             if "bind_recovery_email" in raw_auto:
                 auto_upd["bind_recovery_email"] = bool(raw_auto["bind_recovery_email"])
             updates["auto_setup"] = auto_upd
+        if isinstance(body.get("reauth_prefs"), dict):
+            raw_rp = body["reauth_prefs"]
+            rp_upd: dict[str, Any] = {}
+            if "platform" in raw_rp and raw_rp["platform"] in ("ios", "desktop"):
+                rp_upd["platform"] = raw_rp["platform"]
+            if "bind_login_email" in raw_rp:
+                rp_upd["bind_login_email"] = bool(raw_rp["bind_login_email"])
+            if "bind_recovery_email" in raw_rp:
+                rp_upd["bind_recovery_email"] = bool(raw_rp["bind_recovery_email"])
+            if rp_upd:
+                updates["reauth_prefs"] = rp_upd
         if isinstance(body.get("troll_config"), dict):
             raw_tc = body["troll_config"]
             tc_upd: dict[str, Any] = {}
