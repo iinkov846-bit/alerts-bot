@@ -5911,6 +5911,214 @@
         transition-duration: 120ms !important;
       }
     }
+
+    /* ===== Real Telegram-Style Peer Profile ===== */
+    .tg-prof-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .tg-prof-hero {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 6px 8px 4px;
+      gap: 8px;
+    }
+    .tg-prof-avatar {
+      width: 88px;
+      height: 88px;
+      border-radius: 999px;
+      font-size: 30px;
+      position: relative;
+      cursor: pointer;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(255, 255, 255, 0.12);
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+    }
+    .tg-prof-avatar:active { transform: scale(0.96); }
+    .tg-prof-avatar .online-dot {
+      width: 16px;
+      height: 16px;
+      right: 4px;
+      bottom: 4px;
+      border-width: 2.5px;
+    }
+    .tg-prof-title {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 19px;
+      font-weight: 750;
+      line-height: 1.25;
+      color: var(--text);
+    }
+    .tg-prof-sub {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-sec);
+      margin-top: -3px;
+    }
+    .tg-prof-sub.is-online { color: var(--ok); }
+    .tg-prof-actbar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(66px, 1fr));
+      gap: 7px;
+    }
+    .tg-prof-act {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 10px 6px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.12s ease, border-color 0.15s ease;
+      font-family: inherit;
+    }
+    .tg-prof-act:hover {
+      background: rgba(167, 139, 250, 0.11);
+      border-color: rgba(167, 139, 250, 0.34);
+    }
+    .tg-prof-act:active { transform: scale(0.96); }
+    .tg-prof-act svg { width: 19px; height: 19px; color: var(--accent); }
+    .tg-prof-act.is-primary {
+      background: rgba(167, 139, 250, 0.16);
+      border-color: rgba(167, 139, 250, 0.42);
+    }
+    .tg-prof-act.is-danger { color: #fda4af; }
+    .tg-prof-act.is-danger svg { color: #fb7185; }
+    .tg-prof-group {
+      border-radius: 15px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+    .tg-prof-item {
+      padding: 10px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      transition: background 0.14s ease;
+    }
+    .tg-prof-item + .tg-prof-item {
+      border-top: 1px solid rgba(255, 255, 255, 0.065);
+    }
+    .tg-prof-item.is-clickable { cursor: pointer; }
+    .tg-prof-item.is-clickable:hover { background: rgba(255, 255, 255, 0.045); }
+    .tg-prof-item-val {
+      font-size: 13.5px;
+      font-weight: 550;
+      color: var(--text);
+      word-break: break-word;
+      white-space: pre-wrap;
+      line-height: 1.4;
+    }
+    .tg-prof-item-val.is-accent { color: var(--accent); }
+    .tg-prof-item-lbl {
+      font-size: 11px;
+      color: var(--text-sec);
+    }
+    .tg-prof-tabs {
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 13px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .tg-prof-tab {
+      flex: 1;
+      padding: 7px 6px;
+      border-radius: 9px;
+      border: none;
+      background: transparent;
+      color: var(--text-sec);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+      font-family: inherit;
+    }
+    .tg-prof-tab.active {
+      background: rgba(167, 139, 250, 0.18);
+      color: #FAF8FF;
+    }
+    .tg-prof-tab-panel {
+      min-height: 74px;
+    }
+    .tg-prof-media-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+    }
+    .tg-prof-media-cell {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      border-radius: 9px;
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      cursor: pointer;
+    }
+    .tg-prof-media-cell img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .tg-prof-media-vid {
+      position: absolute;
+      right: 5px;
+      bottom: 5px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.65);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .tg-prof-list-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      margin-bottom: 6px;
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      color: var(--text);
+      font-family: inherit;
+    }
+    .tg-prof-list-row:hover { background: rgba(167, 139, 250, 0.09); }
+    .spb-appeal-chip {
+      margin-top: 5px;
+      width: 100%;
+      padding: 4px 7px;
+      border-radius: 8px;
+      border: 1px solid rgba(167, 139, 250, 0.45);
+      background: rgba(167, 139, 250, 0.16);
+      color: #EDE9FE;
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: pointer;
+      font-family: inherit;
+      transition: background 0.14s ease, transform 0.12s ease;
+    }
+    .spb-appeal-chip:hover { background: rgba(167, 139, 250, 0.28); }
+    .spb-appeal-chip:active { transform: scale(0.97); }
+    .spb-appeal-chip:disabled { opacity: 0.6; cursor: default; }
   </style>
 <script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
 <body>
@@ -6152,7 +6360,7 @@
   <div class="modal-backdrop" id="infoModal">
     <div class="modal-sheet">
       <div class="modal-head">
-        <span>Информация и действия</span>
+        <span id="infoModalTitle">Профиль</span>
         <button type="button" class="glass-icon-btn" id="closeInfoModalBtn" style="width:32px;height:32px;border-radius:10px">✕</button>
       </div>
       <div class="modal-body" id="infoModalBody"></div>
@@ -6447,6 +6655,15 @@
           </div>
           <span class="switch-state-lbl" id="trollReplyOnAnyStateLbl">Выкл</span>
           <button type="button" class="switch-btn" id="trollReplyOnAnySwitch" aria-label="Отправлять на любое сообщение"></button>
+        </div>
+
+        <div class="toggle-row is-clickable is-on" id="trollSimulateTypingRow">
+          <div style="min-width:0;flex:1">
+            <div style="font-size:13px;font-weight:600">Имитация печати перед отправкой</div>
+            <div style="font-size:11.5px;color:var(--text-sec);margin-top:2px">Аккаунт делает вид что печатает перед каждым сообщением (снижает риск спамблока)</div>
+          </div>
+          <span class="switch-state-lbl on" id="trollSimulateTypingStateLbl">Вкл</span>
+          <button type="button" class="switch-btn on" id="trollSimulateTypingSwitch" aria-label="Имитация печати перед отправкой"></button>
         </div>
 
         <div class="toggle-row is-clickable" id="trollEnableRow">
@@ -6813,6 +7030,7 @@
         metricsLoading: new Set(),
         metricsFetchedOnce: new Set(),
         spbChecking: new Set(),
+        spbAppealing: new Set(),
         carouselMetricTimer: 0,
         accountSub: "hub", // hub | support | profile | privacy | password | email | sessions | ids | warmup | clear | export | proxy | tag
         addMethod: "phone", // phone | qr | files
@@ -6844,6 +7062,7 @@
           mention_user: false,
           reply_on_reply: false,
           reply_on_any: false,
+          simulate_typing: true,
           duration_sec: 0,
           enabled: true,
           last_action: "",
@@ -8818,6 +9037,11 @@
           updateBackButton();
           refreshAccountStatsAndSpamblock(acc.account_id);
         }));
+        bodyHost.appendChild(mkItem("📨 Обжаловать спамблок", "mailShield", () => {
+          el("accQuickActionModal").classList.remove("visible");
+          updateBackButton();
+          appealAccountSpamblock(acc.account_id);
+        }));
         bodyHost.appendChild(mkItem("Прогрев", "flame", () => {
           if (state.activeAccountId !== acc.account_id) selectAccount(acc.account_id);
           openAccountAction("warmup");
@@ -8845,6 +9069,7 @@
         state.metricsLoading.delete(accId);
         state.metricsFetchedOnce.delete(accId);
         state.spbChecking.delete(accId);
+        state.spbAppealing.delete(accId);
         if (state.accModalSelectedIds) state.accModalSelectedIds.delete(accId);
         if (state.activeAccountId === accId) {
           const nextAcc = state.accounts.find((a) => a.session_active !== false) || state.accounts[0] || null;
@@ -9781,6 +10006,53 @@
         }
       }
 
+      async function appealAccountSpamblock(accId) {
+        if (!accId || state.spbAppealing.has(accId)) return;
+        state.spbAppealing.add(accId);
+        if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
+        if (state.mainTab === "account" && state.accountSub === "hub") refreshMgmtSummaryInPlace(accId);
+        if (el("accDetailsModal").classList.contains("visible") && el("accDetailsModal").dataset.accId === accId) {
+          renderAccountDetailsModalBody(accId);
+        }
+        showToast("📨 Отправляю обжалование в @SpamBot...", "info");
+        try {
+          const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/spb_appeal", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+            timeoutMs: 42000,
+          });
+          const target = state.accounts.find((a) => a.account_id === accId);
+          if (res && res.clean) {
+            if (target) {
+              target.spamblock_status = "🟡 Чистый";
+              target.spamblock_state = "clean";
+              target.spamblock_has = false;
+            }
+            showToast("✅ Ограничений на аккаунте нет — аккаунт чист!", "success");
+          } else if (res && res.submitted) {
+            if (target && res.reply) {
+              target.last_spb_appeal_reply = String(res.reply);
+            }
+            showToast("✅ Апелляция на снятие спамблока отправлена в @SpamBot!", "success");
+          } else {
+            const msg = (res && res.reply) ? String(res.reply).slice(0, 140) : "Диалог с @SpamBot завершён.";
+            if (target && res && res.reply) target.last_spb_appeal_reply = String(res.reply);
+            showToast("📨 @SpamBot: " + msg, "info");
+          }
+        } catch (err) {
+          showToast((err && err.message) || "Ошибка обжалования через @SpamBot", "error");
+        } finally {
+          state.spbAppealing.delete(accId);
+          renderHeaderAndCapsules();
+          if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
+          if (state.mainTab === "account" && state.accountSub === "hub") refreshMgmtSummaryInPlace(accId);
+          if (el("accDetailsModal").classList.contains("visible") && el("accDetailsModal").dataset.accId === accId) {
+            renderAccountDetailsModalBody(accId);
+          }
+        }
+      }
+
       function computeDisplayTonTotal(acc) {
         if (!acc) return null;
         const w = acc.ton_balance !== null && acc.ton_balance !== undefined ? Number(acc.ton_balance) : null;
@@ -10058,8 +10330,9 @@
           tGifts.appendChild(v5); tGifts.appendChild(s5);
         }
 
-        // 6. Статус СпамБлока (с быстрой проверкой по тапу)
+        // 6. Статус СпамБлока (проверка по тапу + 1-клик обжалование при спамблоке)
         const sb = getSpamblockBadgeMeta(acc);
+        const isAppealing = state.spbAppealing.has(acc.account_id);
         const tSpb = document.createElement("div");
         tSpb.className = "metric-tile is-clickable" + (sb.tone === "danger" ? " is-danger" : "");
         tSpb.title = "Нажмите для живой проверки через @SpamBot";
@@ -10072,7 +10345,7 @@
         const k6R = document.createElement("span"); k6R.textContent = "↻"; k6R.style.color = "var(--text-sec)";
         k6.appendChild(k6L); k6.appendChild(k6R);
         tSpb.appendChild(k6);
-        if (isSpbLoading) {
+        if (isSpbLoading || isAppealing) {
           const sk1 = document.createElement("div"); sk1.className = "skeleton-shimmer";
           const sk2 = document.createElement("div"); sk2.className = "skeleton-shimmer sm";
           tSpb.appendChild(sk1); tSpb.appendChild(sk2);
@@ -10083,6 +10356,18 @@
           s6.className = "metric-s" + (sb.tone ? (" " + sb.tone) : "");
           s6.textContent = sb.sub;
           tSpb.appendChild(v6); tSpb.appendChild(s6);
+          if (sb.tone === "danger" || sb.tone === "warn") {
+            const appealBtn = document.createElement("button");
+            appealBtn.type = "button";
+            appealBtn.className = "spb-appeal-chip";
+            appealBtn.textContent = "📨 Обжаловать";
+            appealBtn.title = "Отправить апелляцию в @SpamBot в 1 клик";
+            appealBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              appealAccountSpamblock(acc.account_id);
+            });
+            tSpb.appendChild(appealBtn);
+          }
         }
 
         grid.appendChild(tStars);
@@ -11748,7 +12033,15 @@
         bSpb.type = "button";
         bSpb.className = "btn-glass sm";
         bSpb.textContent = state.spbChecking.has(accId) ? "⏳ SpamBot..." : "🛡 Проверить СпамБлок";
+        bSpb.disabled = state.spbChecking.has(accId) || state.spbAppealing.has(accId);
         bSpb.addEventListener("click", () => quickCheckAccountSpamblock(accId));
+
+        const bAppeal = document.createElement("button");
+        bAppeal.type = "button";
+        bAppeal.className = "btn-glass sm" + (acc.spamblock_has ? " primary" : "");
+        bAppeal.textContent = state.spbAppealing.has(accId) ? "⏳ Обжалуем..." : "📨 Обжаловать спамблок";
+        bAppeal.disabled = state.spbAppealing.has(accId) || state.spbChecking.has(accId);
+        bAppeal.addEventListener("click", () => appealAccountSpamblock(accId));
 
         const bFrag = document.createElement("button");
         bFrag.type = "button";
@@ -11782,9 +12075,17 @@
 
         btns.appendChild(bRef);
         btns.appendChild(bSpb);
+        btns.appendChild(bAppeal);
         btns.appendChild(bFrag);
         btns.appendChild(bChats);
         btns.appendChild(bHub);
+        if (acc.last_spb_appeal_reply) {
+          const spbNote = document.createElement("div");
+          spbNote.className = "info-row";
+          spbNote.style.fontSize = "12px";
+          spbNote.textContent = "📨 Ответ @SpamBot: " + acc.last_spb_appeal_reply;
+          body.appendChild(spbNote);
+        }
         body.appendChild(btns);
       }
 
@@ -12039,6 +12340,7 @@
                 state.metricsLoading.delete(id);
                 state.metricsFetchedOnce.delete(id);
                 state.spbChecking.delete(id);
+                state.spbAppealing.delete(id);
                 state.accModalSelectedIds.delete(id);
               });
               if (delIds.includes(state.activeAccountId)) {
@@ -12092,6 +12394,19 @@
                         : ((res.spamblock_state === "temp" || res.spamblock_state === "perm") ? true : null);
                     }
                     okCount += 1;
+                  } else if (action === "spb_appeal") {
+                    const res = await apiFetch("/api/accounts/" + encodeURIComponent(aid) + "/spb_appeal", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({}),
+                      timeoutMs: 42000,
+                    });
+                    if (accObj && res && res.clean) {
+                      accObj.spamblock_status = "🟡 Чистый";
+                      accObj.spamblock_state = "clean";
+                      accObj.spamblock_has = false;
+                    }
+                    okCount += 1;
                   }
                 } catch (err) {
                   failCount += 1;
@@ -12108,7 +12423,7 @@
                 syncDynamicIslandMass();
                 if (el("accModal").classList.contains("visible")) renderAccountModal();
               }
-              const verb = action === "clear_all" ? "Очищено" : "Проверено";
+              const verb = action === "clear_all" ? "Очищено" : (action === "spb_appeal" ? "Обжаловано" : "Проверено");
               const extraInv = invalidCount ? (" · Невалидных: " + invalidCount) : "";
               const extraErr = (failCount - invalidCount) > 0 ? (" · Ошибок: " + (failCount - invalidCount)) : "";
               state.accModalMassRunning = false;
@@ -12221,6 +12536,7 @@
           const actionDefs = [
             { id: "clear_all", title: "🧹 Очистка чатов, контактов и чёрного списка", danger: false },
             { id: "spamblock", title: "🛡 Проверка спамблока", danger: false },
+            { id: "spb_appeal", title: "📨 Обжаловать спамблок", danger: false },
             { id: "delete", title: "🗑 Удаление аккаунтов", danger: true },
           ];
           actionDefs.forEach((def) => {
@@ -13864,6 +14180,9 @@
       function formatIslandTrollLine(j) {
         if (!j) return "";
         const who = j.target_name || (j.target_user_id ? ("ID " + j.target_user_id) : "Цель");
+        if (j.proxy_paused) {
+          return who + " · ⏸ замена прокси";
+        }
         if (j.status === "running") {
           const rem = getTrollRemainingSec(j);
           const cntPart = j.waiting_for_message ? "ждём" : ("отпр " + (j.sent_count || 0));
@@ -14064,12 +14383,16 @@
           return;
         }
         const who = tj.target_name || (tj.target_user_id ? ("ID " + tj.target_user_id) : "Цель");
-        const errPart = tj.last_error ? (" · ⚠️ " + tj.last_error) : "";
+        const errPart = tj.last_error ? (" · " + (tj.proxy_paused ? tj.last_error : ("⚠️ " + tj.last_error))) : "";
         if (tj.status === "running") {
           const rem = getTrollRemainingSec(tj);
-          txt.textContent = tj.waiting_for_message
-            ? ("🔥 Троллинг: " + who + " · ждём сообщение · ⏱ " + formatDurationMMSS(rem) + errPart)
-            : ("🔥 Троллинг: " + who + " · отпр: " + (tj.sent_count || 0) + " · ⏱ " + formatDurationMMSS(rem) + errPart);
+          if (tj.proxy_paused) {
+            txt.textContent = "⏸ Троллинг (" + who + "): " + (tj.last_error || "пауза 60 сек. и замена прокси...") + " · ⏱ " + formatDurationMMSS(rem);
+          } else {
+            txt.textContent = tj.waiting_for_message
+              ? ("🔥 Троллинг: " + who + " · ждём сообщение · ⏱ " + formatDurationMMSS(rem) + errPart)
+              : ("🔥 Троллинг: " + who + " · отпр: " + (tj.sent_count || 0) + " · ⏱ " + formatDurationMMSS(rem) + errPart);
+          }
         } else {
           txt.textContent = "🎭 Троллинг готов (" + who + ")";
         }
@@ -15145,6 +15468,241 @@
         }
       }
 
+      function makeProfileActionSvg(kind) {
+        const defs = {
+          chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12c0 4.4-4 8-9 8-1.5 0-3-.3-4.2-.9L3 20l1.1-3.8C3.4 15 3 13.5 3 12c0-4.4 4-8 9-8s9 3.6 9 8z"/></svg>',
+          mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/><line x1="2" y1="2" x2="22" y2="22"/></svg>',
+          unmute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+          pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+          join: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>',
+          leave: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
+          block: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/></svg>',
+          link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+          archive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></svg>',
+        };
+        return makeSvgFromMarkup(defs[kind] || defs.link);
+      }
+
+      async function loadPeerProfileTabContent(peer, tabKey, panelEl, reqKey) {
+        if (!panelEl || !state.activeAccountId || !peer || !peer.peer_id) return;
+        panelEl.textContent = "";
+        const loading = document.createElement("div");
+        loading.className = "status-note";
+        loading.style.padding = "14px";
+        loading.style.fontSize = "12px";
+        loading.textContent = "Загрузка...";
+        panelEl.appendChild(loading);
+
+        try {
+          const res = await apiFetch(
+            "/api/accounts/" + encodeURIComponent(state.activeAccountId) +
+            "/peer_profile_media?peer_id=" + encodeURIComponent(peer.peer_id) +
+            "&tab=" + encodeURIComponent(tabKey) + "&limit=24",
+            { timeoutMs: 12000 }
+          );
+          if (
+            !el("infoModal").classList.contains("visible") ||
+            el("infoModal").dataset.profileReqKey !== reqKey ||
+            panelEl.dataset.activeTab !== tabKey
+          ) {
+            return;
+          }
+          const items = (res && Array.isArray(res.items)) ? res.items : [];
+          panelEl.textContent = "";
+          if (!items.length) {
+            const emp = document.createElement("div");
+            emp.className = "status-note";
+            emp.style.padding = "14px";
+            emp.style.fontSize = "12px";
+            const empTxt = {
+              media: "Фото и видео пока нет",
+              files: "Файлов пока нет",
+              links: "Ссылок пока нет",
+              common: "Общих групп нет",
+            };
+            emp.textContent = empTxt[tabKey] || "Пусто";
+            panelEl.appendChild(emp);
+            return;
+          }
+
+          if (tabKey === "media") {
+            const grid = document.createElement("div");
+            grid.className = "tg-prof-media-grid";
+            const accId = state.activeAccountId;
+            for (const it of items) {
+              const cell = document.createElement("div");
+              cell.className = "tg-prof-media-cell";
+              const thumbUrl =
+                "/api/accounts/" + encodeURIComponent(accId) +
+                "/media?peer_id=" + encodeURIComponent(peer.peer_id) +
+                "&msg_id=" + encodeURIComponent(it.msg_id) +
+                "&thumb=1&token=" + encodeURIComponent(state.token || "");
+              const fullUrl =
+                "/api/accounts/" + encodeURIComponent(accId) +
+                "/media?peer_id=" + encodeURIComponent(peer.peer_id) +
+                "&msg_id=" + encodeURIComponent(it.msg_id) +
+                "&token=" + encodeURIComponent(state.token || "");
+              const img = document.createElement("img");
+              img.loading = "lazy";
+              img.alt = "";
+              img.src = thumbUrl;
+              cell.appendChild(img);
+              if (it.is_video) {
+                const vBadge = document.createElement("span");
+                vBadge.className = "tg-prof-media-vid";
+                vBadge.textContent = "▶";
+                cell.appendChild(vBadge);
+              }
+              cell.addEventListener("click", () => {
+                if (it.is_video) {
+                  closeAllModals();
+                  openChat(peer, false);
+                } else {
+                  openMediaLightbox(accId, peer.peer_id, it.msg_id, fullUrl, thumbUrl, null, null);
+                }
+              });
+              grid.appendChild(cell);
+            }
+            panelEl.appendChild(grid);
+            return;
+          }
+
+          if (tabKey === "files") {
+            const accId = state.activeAccountId;
+            for (const it of items) {
+              const row = document.createElement("button");
+              row.type = "button";
+              row.className = "tg-prof-list-row";
+              const ico = document.createElement("span");
+              ico.textContent = "📄";
+              ico.style.fontSize = "18px";
+              const meta = document.createElement("div");
+              meta.style.minWidth = "0";
+              meta.style.flex = "1";
+              const nm = document.createElement("div");
+              nm.style.fontSize = "12.5px";
+              nm.style.fontWeight = "600";
+              nm.style.overflow = "hidden";
+              nm.style.textOverflow = "ellipsis";
+              nm.style.whiteSpace = "nowrap";
+              nm.textContent = it.file_name || "Файл";
+              const sub = document.createElement("div");
+              sub.style.fontSize = "11px";
+              sub.style.color = "var(--text-sec)";
+              const sz = it.file_size ? (it.file_size >= 1048576 ? (it.file_size / 1048576).toFixed(1) + " МБ" : Math.max(1, Math.round(it.file_size / 1024)) + " КБ") : "";
+              const dt = it.date ? new Date(it.date * 1000).toLocaleDateString("ru-RU") : "";
+              sub.textContent = [sz, dt].filter(Boolean).join(" · ") || "Документ";
+              meta.appendChild(nm);
+              meta.appendChild(sub);
+              row.appendChild(ico);
+              row.appendChild(meta);
+              row.addEventListener("click", () => {
+                const dlUrl =
+                  "/api/accounts/" + encodeURIComponent(accId) +
+                  "/media?peer_id=" + encodeURIComponent(peer.peer_id) +
+                  "&msg_id=" + encodeURIComponent(it.msg_id) +
+                  "&dl=1&token=" + encodeURIComponent(state.token || "");
+                const a = document.createElement("a");
+                a.href = dlUrl;
+                a.download = it.file_name || "file";
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+              });
+              panelEl.appendChild(row);
+            }
+            return;
+          }
+
+          if (tabKey === "links") {
+            for (const it of items) {
+              const firstUrl = (Array.isArray(it.urls) && it.urls[0]) ? String(it.urls[0]) : "";
+              const fullUrl = firstUrl.startsWith("http") ? firstUrl : ("https://" + firstUrl);
+              const row = document.createElement("button");
+              row.type = "button";
+              row.className = "tg-prof-list-row";
+              const ico = document.createElement("span");
+              ico.textContent = "🔗";
+              ico.style.fontSize = "16px";
+              const meta = document.createElement("div");
+              meta.style.minWidth = "0";
+              meta.style.flex = "1";
+              const nm = document.createElement("div");
+              nm.style.fontSize = "12.5px";
+              nm.style.fontWeight = "600";
+              nm.style.color = "var(--accent)";
+              nm.style.overflow = "hidden";
+              nm.style.textOverflow = "ellipsis";
+              nm.style.whiteSpace = "nowrap";
+              nm.textContent = it.title || firstUrl || "Ссылка";
+              const sub = document.createElement("div");
+              sub.style.fontSize = "11px";
+              sub.style.color = "var(--text-sec)";
+              sub.style.overflow = "hidden";
+              sub.style.textOverflow = "ellipsis";
+              sub.style.whiteSpace = "nowrap";
+              sub.textContent = firstUrl || it.text || "";
+              meta.appendChild(nm);
+              meta.appendChild(sub);
+              row.appendChild(ico);
+              row.appendChild(meta);
+              row.addEventListener("click", () => {
+                if (firstUrl.includes("t.me/")) {
+                  joinLinkAndOpen(fullUrl);
+                } else if (tg && typeof tg.openLink === "function") {
+                  tg.openLink(fullUrl);
+                } else {
+                  copyText(fullUrl, "Ссылка");
+                }
+              });
+              panelEl.appendChild(row);
+            }
+            return;
+          }
+
+          if (tabKey === "common") {
+            for (const ch of items) {
+              const row = document.createElement("button");
+              row.type = "button";
+              row.className = "tg-prof-list-row";
+              const av = document.createElement("div");
+              av.className = "avatar sm";
+              renderAvatar(av, ch.peer_id, ch.title || "Чат", false, false);
+              const meta = document.createElement("div");
+              meta.style.minWidth = "0";
+              meta.style.flex = "1";
+              const nm = document.createElement("div");
+              nm.style.fontSize = "13px";
+              nm.style.fontWeight = "650";
+              nm.textContent = ch.title || ("Чат #" + ch.peer_id);
+              const sub = document.createElement("div");
+              sub.style.fontSize = "11px";
+              sub.style.color = "var(--text-sec)";
+              sub.textContent = ch.participants_count ? (ch.participants_count + " участн.") : (ch.username ? ("@" + ch.username) : "Группа");
+              meta.appendChild(nm);
+              meta.appendChild(sub);
+              row.appendChild(av);
+              row.appendChild(meta);
+              row.addEventListener("click", () => {
+                closeAllModals();
+                openChat(ch, false);
+              });
+              panelEl.appendChild(row);
+            }
+          }
+        } catch (err) {
+          if (panelEl.dataset.activeTab === tabKey) {
+            panelEl.textContent = "";
+            const fail = document.createElement("div");
+            fail.className = "status-note";
+            fail.style.padding = "12px";
+            fail.style.fontSize = "12px";
+            fail.textContent = (err && err.message) || "Не удалось загрузить данные";
+            panelEl.appendChild(fail);
+          }
+        }
+      }
+
       function renderPeerProfileBody(p, loadingExtra) {
         const vipTier = p.is_self ? "" : getVipTierFromObj(p);
         const infoModalEl = el("infoModal");
@@ -15155,37 +15713,74 @@
           else if (vipTier === "queen") sheet.classList.add("vip-queen-sheet");
           else if (vipTier === "licensed") sheet.classList.add("vip-lic-sheet");
         }
+        const mTitle = el("infoModalTitle");
+        if (mTitle) {
+          mTitle.textContent = p.type === "channel" ? "Инфо о канале" : (p.type === "group" ? "Инфо о группе" : "Профиль");
+        }
 
         const body = el("infoModalBody");
         body.textContent = "";
 
-        const head = document.createElement("div");
-        head.style.display = "flex";
-        head.style.alignItems = "center";
-        head.style.gap = "12px";
+        const wrap = document.createElement("div");
+        wrap.className = "tg-prof-wrap";
+
+        // 1. Centered Telegram Hero Header
+        const hero = document.createElement("div");
+        hero.className = "tg-prof-hero";
+
         const av = document.createElement("div");
-        av.className = "avatar lg";
+        av.className = "avatar tg-prof-avatar";
         const title = p.is_self ? "Избранное" : (p.title || (p.username ? "@" + p.username : "Профиль"));
         renderAvatar(av, p.peer_id || 0, title, !!p.is_self, !!p.online);
         applyVipAvatarRing(av, vipTier);
-        const hMeta = document.createElement("div");
-        hMeta.style.minWidth = "0";
+        if (!p.is_self && p.peer_id && state.activeAccountId && state.token && !state.proxyErrors.has(state.activeAccountId)) {
+          av.title = "Открыть фото профиля";
+          av.addEventListener("click", () => {
+            const bigUrl =
+              "/api/accounts/" + encodeURIComponent(state.activeAccountId) +
+              "/avatar?peer_id=" + encodeURIComponent(p.peer_id) +
+              "&big=1&token=" + encodeURIComponent(state.token);
+            const smallImg = av.querySelector("img");
+            if (!smallImg && p.has_photo === false) {
+              showToast("У этого профиля нет фото");
+              return;
+            }
+            const lb = el("lightbox");
+            const lbImg = el("lightboxImg");
+            const lbSt = el("lightboxStatus");
+            if (!lb || !lbImg) return;
+            lbImg.src = smallImg ? smallImg.src : bigUrl;
+            lb.classList.add("visible");
+            updateBackButton();
+            if (lbSt) {
+              lbSt.textContent = "⏳ Загрузка фото профиля...";
+              lbSt.classList.add("visible");
+            }
+            const hiImg = new Image();
+            hiImg.onload = () => {
+              if (lb.classList.contains("visible")) lbImg.src = bigUrl;
+              if (lbSt) lbSt.classList.remove("visible");
+            };
+            hiImg.onerror = () => {
+              if (lbSt) lbSt.classList.remove("visible");
+            };
+            hiImg.src = bigUrl;
+          });
+        }
+
         const hT = document.createElement("div");
-        hT.style.fontWeight = "650";
-        hT.style.fontSize = "16px";
-        hT.style.display = "flex";
-        hT.style.alignItems = "center";
-        hT.style.flexWrap = "wrap";
-        hT.style.gap = "4px";
+        hT.className = "tg-prof-title";
         appendVipInlineName(hT, title, vipTier);
+
         const hS = document.createElement("div");
-        hS.style.fontSize = "12.5px";
-        hS.style.color = p.online ? "var(--ok)" : "var(--text-sec)";
+        hS.className = "tg-prof-sub" + (p.online ? " is-online" : "");
         hS.textContent = loadingExtra
-          ? (p.status_text ? p.status_text + " • Загрузка профиля..." : "Загрузка профиля...")
+          ? (p.status_text ? p.status_text + " · обновление..." : "загрузка профиля...")
           : (p.status_text || "");
-        hMeta.appendChild(hT);
-        hMeta.appendChild(hS);
+
+        hero.appendChild(av);
+        hero.appendChild(hT);
+        if (hS.textContent) hero.appendChild(hS);
 
         const badges = [];
         if (vipTier === "owner") badges.push({ cls: "vip-role-pill owner", txt: "👑 Король • Владелец бота" });
@@ -15194,72 +15789,67 @@
         if (p.verified) badges.push({ cls: "profile-badge", txt: "☑️ Верифицирован" });
         if (p.premium) badges.push({ cls: "profile-badge", txt: "⭐ Premium" });
         if (p.bot) badges.push({ cls: "profile-badge", txt: "🤖 Бот" });
+        if (p.scam) badges.push({ cls: "profile-badge", txt: "⚠️ SCAM" });
+        if (p.fake) badges.push({ cls: "profile-badge", txt: "⚠️ FAKE" });
         if (p.mutual_contact) badges.push({ cls: "profile-badge", txt: "🤝 Взаимный контакт" });
         else if (p.contact) badges.push({ cls: "profile-badge", txt: "👤 В контактах" });
         if (badges.length) {
           const bRow = document.createElement("div");
           bRow.className = "profile-badge-row";
+          bRow.style.justifyContent = "center";
           for (const b of badges) {
             const sp = document.createElement("span");
             sp.className = b.cls;
             sp.textContent = b.txt;
             bRow.appendChild(sp);
           }
-          hMeta.appendChild(bRow);
+          hero.appendChild(bRow);
         }
+        wrap.appendChild(hero);
 
-        head.appendChild(av);
-        head.appendChild(hMeta);
-        body.appendChild(head);
-
-        const rows = [
-          p.peer_id ? ["Peer ID (нажмите, чтобы скопировать)", String(p.peer_id), true, false] : null,
-          p.username ? ["Юзернейм", "@" + p.username, true, true] : null,
-          p.phone ? ["Телефон", "+" + String(p.phone).replace(/^\+/, ""), true, false] : null,
-          p.bio ? ["О себе / описание", p.bio, false, false] : null,
-          p.common_chats_count > 0 ? ["Общие группы", String(p.common_chats_count), false, false] : null,
-        ].filter(Boolean);
-        for (const [lbl, val, canCopy, isUsername] of rows) {
-          const box = document.createElement("div");
-          box.className = "info-row";
-          if (isUsername && vipTier) applyVipBorderClass(box, vipTier);
-          if (canCopy) {
-            box.style.cursor = "pointer";
-            box.addEventListener("click", () => copyText(val, lbl.split(" ")[0]));
-          }
-          const l = document.createElement("div");
-          l.className = "info-lbl";
-          l.textContent = lbl;
-          const v = document.createElement("div");
-          v.className = "info-val";
-          if (isUsername && vipTier) {
-            appendVipInlineName(v, val, vipTier, { noCrown: true });
-          } else {
-            v.textContent = val;
-          }
-          box.appendChild(l);
-          box.appendChild(v);
-          body.appendChild(box);
-        }
-
+        // 2. Telegram-Style Horizontal Action Tiles
+        const actItems = [];
         if (p.peer_id && !p.is_self && Number(p.peer_id) !== Number(state.activePeerId)) {
-          const writeBtn = document.createElement("button");
-          writeBtn.type = "button";
-          writeBtn.className = "btn-glass primary";
-          writeBtn.textContent = "💬 Написать сообщение";
-          writeBtn.addEventListener("click", () => {
-            closeAllModals();
-            openChat(p, false);
+          actItems.push({
+            label: "Написать",
+            svg: "chat",
+            primary: true,
+            fn: () => { closeAllModals(); openChat(p, false); },
           });
-          body.appendChild(writeBtn);
         }
-
-        const grid = document.createElement("div");
-        grid.className = "lg-tile-grid";
-        const actions = [];
+        if ((p.type === "channel" || p.type === "group") && p.left && (p.username || p.peer_id)) {
+          actItems.push({
+            label: p.type === "channel" ? "Подписаться" : "Вступить",
+            svg: "join",
+            primary: true,
+            fn: () => {
+              const link = p.username ? ("https://t.me/" + p.username) : String(p.peer_id);
+              joinLinkAndOpen(link);
+            },
+          });
+        }
+        const isCurrentOrInDialogs = !!(p.in_dialogs || (p.peer_id && Number(p.peer_id) === Number(state.activePeerId)));
+        if (isCurrentOrInDialogs && p.peer_id) {
+          actItems.push({
+            label: p.muted ? "Вкл. звук" : "Без звука",
+            svg: p.muted ? "unmute" : "mute",
+            fn: () => { closeAllModals(); runDialogAction(p, p.muted ? "unmute" : "mute"); },
+          });
+          actItems.push({
+            label: p.pinned ? "Открепить" : "Закрепить",
+            svg: "pin",
+            fn: () => { closeAllModals(); runDialogAction(p, p.pinned ? "unpin" : "pin"); },
+          });
+          actItems.push({
+            label: p.archived ? "Из архива" : "В архив",
+            svg: "archive",
+            fn: () => { closeAllModals(); runDialogAction(p, p.archived ? "unarchive" : "archive"); },
+          });
+        }
         if (p.username) {
-          actions.push({
-            label: "🔗 Открыть в TG",
+          actItems.push({
+            label: "Открыть в TG",
+            svg: "link",
             fn: () => {
               const url = "https://t.me/" + String(p.username).replace(/^@/, "");
               if (tg && typeof tg.openTelegramLink === "function") tg.openTelegramLink(url);
@@ -15267,31 +15857,164 @@
             },
           });
         }
-        if (p.peer_id) {
-          actions.push({ label: "Копия ID", fn: () => copyText(p.peer_id, "ID") });
+        if (!p.is_self && p.peer_id && (p.type === "user" || p.type === "bot" || (!p.type && Number(p.peer_id) > 0))) {
+          const isBlk = !!p.blocked;
+          actItems.push({
+            label: isBlk ? "Разблок" : "Блок",
+            svg: "block",
+            danger: !isBlk,
+            fn: async () => {
+              try {
+                await apiFetch("/api/accounts/" + encodeURIComponent(state.activeAccountId) + "/peer_block", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ peer_id: p.peer_id, blocked: !isBlk }),
+                });
+                p.blocked = !isBlk;
+                showToast(p.blocked ? "Пользователь заблокирован" : "Пользователь разблокирован", "success");
+                if (el("infoModal").classList.contains("visible")) renderPeerProfileBody(p, false);
+              } catch (err) {
+                showToast((err && err.message) || "Ошибка");
+              }
+            },
+          });
+        } else if (isCurrentOrInDialogs && p.peer_id && !p.is_self) {
+          actItems.push({
+            label: p.type === "channel" ? "Покинуть" : "Выйти",
+            svg: "leave",
+            danger: true,
+            fn: () => {
+              closeAllModals();
+              openConfirm("Выйти / удалить чат «" + title + "»?", "Выйти", () => runDialogAction(p, "leave"));
+            },
+          });
         }
-        const isCurrentOrInDialogs = !!(p.in_dialogs || (p.peer_id && Number(p.peer_id) === Number(state.activePeerId)));
-        if (isCurrentOrInDialogs && p.peer_id) {
-          actions.push({ label: p.pinned ? "Открепить" : "Закрепить", fn: () => runDialogAction(p, p.pinned ? "unpin" : "pin") });
-          actions.push({ label: p.muted ? "Вкл. звук" : "Без звука", fn: () => runDialogAction(p, p.muted ? "unmute" : "mute") });
-          actions.push({ label: p.archived ? "Из архива" : "В архив", fn: () => runDialogAction(p, p.archived ? "unarchive" : "archive") });
-          if (!p.is_self) {
-            actions.push({
-              label: "Удалить / Выйти",
-              danger: true,
-              fn: () => openConfirm("Выйти / удалить чат «" + title + "»?", "Удалить", () => runDialogAction(p, "leave")),
-            });
+
+        if (actItems.length) {
+          const actBar = document.createElement("div");
+          actBar.className = "tg-prof-actbar";
+          for (const act of actItems) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "tg-prof-act" + (act.primary ? " is-primary" : "") + (act.danger ? " is-danger" : "");
+            b.appendChild(makeProfileActionSvg(act.svg));
+            const sp = document.createElement("span");
+            sp.textContent = act.label;
+            b.appendChild(sp);
+            b.addEventListener("click", act.fn);
+            actBar.appendChild(b);
           }
+          wrap.appendChild(actBar);
         }
-        for (const act of actions) {
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = "btn-glass" + (act.danger ? " danger" : "");
-          b.textContent = act.label;
-          b.addEventListener("click", () => { closeAllModals(); act.fn(); });
-          grid.appendChild(b);
+
+        // 3. Telegram Grouped Info Card
+        const infoRows = [];
+        if (p.phone) infoRows.push({ lbl: "Телефон", val: "+" + String(p.phone).replace(/^\+/, ""), copy: true });
+        if (p.username) infoRows.push({ lbl: "Имя пользователя", val: "@" + p.username, copy: true, accent: true, isUsername: true });
+        if (p.bio) infoRows.push({ lbl: p.type === "user" ? "О себе" : "Описание", val: p.bio, copy: true });
+        if (p.birthday) infoRows.push({ lbl: "День рождения", val: p.birthday, copy: false });
+        if (p.personal_channel && p.personal_channel.title) {
+          infoRows.push({
+            lbl: "Личный канал",
+            val: p.personal_channel.title + (p.personal_channel.username ? (" (@" + p.personal_channel.username + ")") : ""),
+            accent: true,
+            onClick: () => {
+              closeAllModals();
+              openChat(p.personal_channel, false);
+            },
+          });
         }
-        if (actions.length) body.appendChild(grid);
+        if (p.linked_chat && p.linked_chat.title) {
+          infoRows.push({
+            lbl: "Чат для обсуждения",
+            val: p.linked_chat.title + (p.linked_chat.username ? (" (@" + p.linked_chat.username + ")") : ""),
+            accent: true,
+            onClick: () => {
+              closeAllModals();
+              openChat(p.linked_chat, false);
+            },
+          });
+        }
+        if (p.slowmode_seconds > 0) {
+          infoRows.push({ lbl: "Медленный режим", val: p.slowmode_seconds + " сек.", copy: false });
+        }
+        if (p.stargifts_count > 0) {
+          infoRows.push({ lbl: "Подарки профиля", val: String(p.stargifts_count) + " шт.", copy: false });
+        }
+        if (p.peer_id) {
+          infoRows.push({ lbl: "ID профиля (нажмите, чтобы скопировать)", val: String(p.peer_id), copy: true });
+        }
+
+        if (infoRows.length) {
+          const grp = document.createElement("div");
+          grp.className = "tg-prof-group";
+          for (const r of infoRows) {
+            const it = document.createElement("div");
+            it.className = "tg-prof-item" + ((r.copy || r.onClick) ? " is-clickable" : "");
+            if (r.isUsername && vipTier) applyVipBorderClass(it, vipTier);
+            if (r.onClick) {
+              it.addEventListener("click", r.onClick);
+            } else if (r.copy) {
+              it.addEventListener("click", () => copyText(r.val, r.lbl.split(" ")[0]));
+            }
+            const v = document.createElement("div");
+            v.className = "tg-prof-item-val" + (r.accent ? " is-accent" : "");
+            if (r.isUsername && vipTier) {
+              appendVipInlineName(v, r.val, vipTier, { noCrown: true });
+            } else {
+              v.textContent = r.val;
+            }
+            const l = document.createElement("div");
+            l.className = "tg-prof-item-lbl";
+            l.textContent = r.lbl;
+            it.appendChild(v);
+            it.appendChild(l);
+            grp.appendChild(it);
+          }
+          wrap.appendChild(grp);
+        }
+
+        // 4. Telegram Media / Files / Links / Common Groups Tabs
+        if (p.peer_id && state.activeAccountId && !loadingExtra) {
+          const reqKey = String(el("infoModal").dataset.profileReqKey || p.peer_id || "");
+          const tabDefs = [
+            { id: "media", label: "Медиа" },
+            { id: "files", label: "Файлы" },
+            { id: "links", label: "Ссылки" },
+          ];
+          if ((p.type === "user" || (!p.type && Number(p.peer_id) > 0)) && !p.is_self && p.common_chats_count > 0) {
+            tabDefs.push({ id: "common", label: "Группы (" + p.common_chats_count + ")" });
+          }
+
+          const tabsBar = document.createElement("div");
+          tabsBar.className = "tg-prof-tabs";
+          const panel = document.createElement("div");
+          panel.className = "tg-prof-tab-panel";
+          const activeTab = "media";
+          panel.dataset.activeTab = activeTab;
+
+          const tabBtns = [];
+          for (const td of tabDefs) {
+            const tb = document.createElement("button");
+            tb.type = "button";
+            tb.className = "tg-prof-tab" + (td.id === activeTab ? " active" : "");
+            tb.textContent = td.label;
+            tb.addEventListener("click", () => {
+              if (panel.dataset.activeTab === td.id) return;
+              tabBtns.forEach((x) => x.classList.remove("active"));
+              tb.classList.add("active");
+              panel.dataset.activeTab = td.id;
+              loadPeerProfileTabContent(p, td.id, panel, reqKey);
+            });
+            tabBtns.push(tb);
+            tabsBar.appendChild(tb);
+          }
+          wrap.appendChild(tabsBar);
+          wrap.appendChild(panel);
+          loadPeerProfileTabContent(p, activeTab, panel, reqKey);
+        }
+
+        body.appendChild(wrap);
       }
 
       async function openPeerProfile(peerOrQuery) {
@@ -15846,6 +16569,20 @@
             markAccountProxyError(accSnapshot, data.error);
             if (state.mainTab === "chats") renderDialogs();
             closeWs();
+            return;
+          }
+          if (data.type === "proxy_auto_replaced") {
+            clearAccountProxyError(accSnapshot);
+            const tAcc = state.accounts.find((a) => a.account_id === accSnapshot);
+            if (tAcc) {
+              tAcc.proxy_status = "ok";
+              tAcc.proxy_error = null;
+              if (data.proxy_display) tAcc.proxy_display = data.proxy_display;
+              if (data.proxy_country !== undefined) tAcc.proxy_country = data.proxy_country;
+            }
+            renderHeaderAndCapsules();
+            if (state.mainTab === "home") refreshHomeCardsInPlace(accSnapshot);
+            showToast("🔄 Прокси заменён на живой (" + (data.proxy_display || "OK") + ") — троллинг продолжен", "success");
             return;
           }
           const evPeerId = Number(data.peer_id);
@@ -17698,6 +18435,7 @@
 
           appendDrawerGroup("Защита, очистка и экспорт", [
             { sub: "warmup", ico: ICONS.flame, title: "Прогрев", subTxt: "Активность и каналы" },
+            { action: () => appealAccountSpamblock(accId), ico: ICONS.shield, title: "Обжаловать спамблок", subTxt: state.spbAppealing.has(accId) ? "Отправка заявки..." : "Подать апелляцию в 1 клик" },
             { sub: "export", ico: ICONS.download, title: "Экспорт", subTxt: ".session и контакты ZIP" },
             { sub: "clear", ico: ICONS.trash, title: "Очистка", subTxt: "Удалить чаты и контакты", danger: true },
             { sub: "support", ico: ICONS.support, title: "Поддержка", subTxt: "Чат с администратором" },
@@ -21075,6 +21813,16 @@
           anyLbl.classList.toggle("on", !!modalTrollReplyOnAny);
         }
 
+        const stSw = el("trollSimulateTypingSwitch");
+        if (stSw) stSw.classList.toggle("on", !!modalTrollSimulateTyping);
+        const stRow = el("trollSimulateTypingRow");
+        if (stRow) stRow.classList.toggle("is-on", !!modalTrollSimulateTyping);
+        const stLbl = el("trollSimulateTypingStateLbl");
+        if (stLbl) {
+          stLbl.textContent = modalTrollSimulateTyping ? "Вкл" : "Выкл";
+          stLbl.classList.toggle("on", !!modalTrollSimulateTyping);
+        }
+
         const sw = el("trollEnableSwitch");
         if (sw) sw.classList.toggle("on", !!tEnabled);
         const eRow = el("trollEnableRow");
@@ -21092,6 +21840,7 @@
       let modalTrollMention = false;
       let modalTrollReplyOnReply = false;
       let modalTrollReplyOnAny = false;
+      let modalTrollSimulateTyping = true;
       let trollDraftSaveTimer = null;
 
       function getOtherActiveTrollJob(accId, peerId) {
@@ -21134,6 +21883,7 @@
           mention_user: !!modalTrollMention,
           reply_on_reply: modalTrollReplyOnAny ? false : !!modalTrollReplyOnReply,
           reply_on_any: !!modalTrollReplyOnAny,
+          simulate_typing: !!modalTrollSimulateTyping,
           enabled: !!modalTrollEnabled,
           last_action: String(actionName || "save_config"),
           last_target_user_id: rawTargetUid || String(tc.last_target_user_id || ""),
@@ -21155,6 +21905,7 @@
           mention_user: draft.mention_user,
           reply_on_reply: draft.reply_on_reply,
           reply_on_any: draft.reply_on_any,
+          simulate_typing: draft.simulate_typing,
           enabled: draft.enabled,
           last_action: draft.last_action,
           last_target_user_id: draft.last_target_user_id,
@@ -21177,6 +21928,7 @@
               mention_user: draft.mention_user,
               reply_on_reply: draft.reply_on_reply,
               reply_on_any: draft.reply_on_any,
+              simulate_typing: draft.simulate_typing,
               enabled: draft.enabled,
               target_user_id: draft._rawTargetUid || null,
               target_name: draft._resolvedName || "",
@@ -21275,6 +22027,9 @@
             : (tc.reply_on_any !== undefined ? tc.reply_on_any : (tj && tj.reply_on_any))
         );
         if (modalTrollReplyOnAny) modalTrollReplyOnReply = false;
+        modalTrollSimulateTyping = (tj && tj.enabled && tj.simulate_typing !== undefined)
+          ? !!tj.simulate_typing
+          : (tc.simulate_typing !== undefined ? !!tc.simulate_typing : true);
 
         el("trollStopBtn").style.display = (tj && tj.enabled) ? "" : "none";
         const otherActive = !state.isOwner ? getOtherActiveTrollJob(state.activeAccountId, state.activePeerId) : null;
@@ -21425,6 +22180,12 @@
         syncTrollModalControls(modalTrollMode, modalTrollEnabled);
         saveTrollConfigDraft("save_config", true);
       });
+      el("trollSimulateTypingRow")?.addEventListener("click", () => {
+        modalTrollSimulateTyping = !modalTrollSimulateTyping;
+        fireDockHaptic();
+        syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+        saveTrollConfigDraft("save_config", true);
+      });
       el("trollEnableRow").addEventListener("click", toggleTrollEnable);
       el("trollStopBtn").addEventListener("click", stopTrollInActiveChat);
       el("trollBannerStopBtn").addEventListener("click", stopTrollInActiveChat);
@@ -21496,6 +22257,7 @@
               mention_user: !!modalTrollMention,
               reply_on_reply: !!modalTrollReplyOnReply,
               reply_on_any: !!modalTrollReplyOnAny,
+              simulate_typing: !!modalTrollSimulateTyping,
               enabled: modalTrollEnabled,
               target_user_id: rawTargetUid || null,
               anchor_msg_id: anchorMsgId,

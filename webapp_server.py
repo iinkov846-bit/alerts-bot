@@ -149,6 +149,12 @@ GetWebAuthorizationsRequest = _opt_tl("telethon.tl.functions.account", "GetWebAu
 GetSavedStarGiftsRequest = _opt_tl("telethon.tl.functions.payments", "GetSavedStarGiftsRequest")
 GetUserStarGiftsRequest = _opt_tl("telethon.tl.functions.payments", "GetUserStarGiftsRequest")
 GetBlockedRequest = _opt_tl("telethon.tl.functions.contacts", "GetBlockedRequest")
+BlockRequest = _opt_tl("telethon.tl.functions.contacts", "BlockRequest")
+GetCommonChatsRequest = _opt_tl("telethon.tl.functions.messages", "GetCommonChatsRequest")
+InputMessagesFilterPhotos = _opt_tl("telethon.tl.types", "InputMessagesFilterPhotos")
+InputMessagesFilterPhotoVideo = _opt_tl("telethon.tl.types", "InputMessagesFilterPhotoVideo")
+InputMessagesFilterDocument = _opt_tl("telethon.tl.types", "InputMessagesFilterDocument")
+InputMessagesFilterUrl = _opt_tl("telethon.tl.types", "InputMessagesFilterUrl")
 InputPeerUser = _opt_tl("telethon.tl.types", "InputPeerUser")
 InputPeerChat = _opt_tl("telethon.tl.types", "InputPeerChat")
 InputPeerChannel = _opt_tl("telethon.tl.types", "InputPeerChannel")
@@ -1514,8 +1520,8 @@ class WebAppClientPool:
         self._clients: dict[tuple[int, str], _ManagedClient] = {}
         self._pool_lock = asyncio.Lock()
         self._connect_locks: dict[tuple[int, str], asyncio.Lock] = {}
-        self._avatar_cache: OrderedDict[tuple[int, str, int], tuple[float, Optional[bytes]]] = OrderedDict()
-        self._inflight_avatars: dict[tuple[int, str, int], asyncio.Future[Optional[bytes]]] = {}
+        self._avatar_cache: OrderedDict[tuple[int, str, int, bool], tuple[float, Optional[bytes]]] = OrderedDict()
+        self._inflight_avatars: dict[tuple[int, str, int, bool], asyncio.Future[Optional[bytes]]] = {}
         self._media_cache: OrderedDict[
             tuple[int, str, int, int], tuple[float, bytes, str, str]
         ] = OrderedDict()
@@ -1644,7 +1650,7 @@ class WebAppClientPool:
         self._media_cache.clear()
         self._media_cache_bytes = 0
 
-    def _put_avatar_cache(self, key: tuple[int, str, int], data: Optional[bytes]) -> None:
+    def _put_avatar_cache(self, key: tuple[int, str, int, bool], data: Optional[bytes]) -> None:
         if key in self._avatar_cache:
             self._avatar_cache.move_to_end(key)
         self._avatar_cache[key] = (time.time() + _AVATAR_TTL_SECONDS, data)
@@ -2584,6 +2590,7 @@ class WebAppServer:
         self._export_jobs: dict[str, dict[str, Any]] = {}
         self._troll_jobs: dict[tuple[int, str, int], dict[str, Any]] = {}
         self._troll_tasks: dict[str, dict[tuple[int, str, int], asyncio.Task[None]]] = {}
+        self._proxy_recover_locks: dict[tuple[int, str], asyncio.Lock] = {}
         self.pool._on_incoming_msg_cb = self._on_troll_incoming_msg
         self._flows_root = Path(tempfile.gettempdir()) / "tg_mgr_webapp_flows"
         self._flows_root.mkdir(parents=True, exist_ok=True)
@@ -2683,6 +2690,8 @@ class WebAppServer:
         app.router.add_get("/api/accounts/{account_id}/comments", self.handle_comments)
         app.router.add_post("/api/accounts/{account_id}/comments/join", self.handle_comments_join)
         app.router.add_get("/api/accounts/{account_id}/peer_profile", self.handle_peer_profile)
+        app.router.add_get("/api/accounts/{account_id}/peer_profile_media", self.handle_peer_profile_media)
+        app.router.add_post("/api/accounts/{account_id}/peer_block", self.handle_peer_block)
         app.router.add_post("/api/accounts/{account_id}/messages/send", self.handle_send)
         app.router.add_post("/api/accounts/{account_id}/messages/edit", self.handle_edit)
         app.router.add_post("/api/accounts/{account_id}/messages/forward", self.handle_forward)
@@ -3985,21 +3994,79 @@ class WebAppServer:
         bio = ""
         common_chats_count = 0
         participants_count: Optional[int] = None
+        online_count: Optional[int] = None
+        slowmode_seconds = 0
+        birthday_str = ""
+        is_blocked = False
+        voice_forbidden = False
+        stargifts_count = 0
+        bot_description = ""
+        personal_channel: Optional[dict[str, Any]] = None
+        linked_chat: Optional[dict[str, Any]] = None
+
         try:
             if isinstance(entity, User):
-                full = await asyncio.wait_for(entry.client(GetFullUserRequest(entity)), timeout=5)
+                full = await asyncio.wait_for(entry.client(GetFullUserRequest(entity)), timeout=6)
                 fu = getattr(full, "full_user", None)
+                chats_map = {int(getattr(c, "id", 0) or 0): c for c in (getattr(full, "chats", None) or []) if getattr(c, "id", None)}
                 if fu is not None:
                     bio = str(getattr(fu, "about", None) or "")
                     common_chats_count = int(getattr(fu, "common_chats_count", 0) or 0)
+                    is_blocked = bool(getattr(fu, "blocked", False))
+                    voice_forbidden = bool(getattr(fu, "voice_messages_forbidden", False))
+                    stargifts_count = int(getattr(fu, "stargifts_count", 0) or 0)
+                    bday = getattr(fu, "birthday", None)
+                    if bday is not None:
+                        d_v = getattr(bday, "day", None)
+                        m_v = getattr(bday, "month", None)
+                        y_v = getattr(bday, "year", None)
+                        if d_v and m_v:
+                            months_ru = (
+                                "", "января", "февраля", "марта", "апреля", "мая", "июня",
+                                "июля", "августа", "сентября", "октября", "ноября", "декабря",
+                            )
+                            m_name = months_ru[int(m_v)] if 1 <= int(m_v) <= 12 else str(m_v)
+                            birthday_str = f"{int(d_v)} {m_name}" + (f" {int(y_v)}" if y_v else "")
+                    bot_info = getattr(fu, "bot_info", None)
+                    if bot_info is not None:
+                        bot_description = str(getattr(bot_info, "description", None) or "")
+                    pch_id = getattr(fu, "personal_channel_id", None)
+                    if pch_id:
+                        pch_obj = chats_map.get(int(pch_id))
+                        if pch_obj is not None:
+                            entry.entities[int(f"-100{int(pch_id)}")] = pch_obj
+                            personal_channel = {
+                                "peer_id": int(f"-100{int(pch_id)}"),
+                                "title": _entity_display_name(pch_obj),
+                                "username": getattr(pch_obj, "username", None),
+                            }
+                        else:
+                            personal_channel = {
+                                "peer_id": int(f"-100{int(pch_id)}"),
+                                "title": f"Канал #{pch_id}",
+                                "username": None,
+                            }
             elif isinstance(entity, Channel):
-                full = await asyncio.wait_for(entry.client(GetFullChannelRequest(entity)), timeout=5)
+                full = await asyncio.wait_for(entry.client(GetFullChannelRequest(entity)), timeout=6)
                 fc = getattr(full, "full_chat", None)
+                chats_map = {int(getattr(c, "id", 0) or 0): c for c in (getattr(full, "chats", None) or []) if getattr(c, "id", None)}
                 if fc is not None:
                     bio = str(getattr(fc, "about", None) or "")
                     participants_count = getattr(fc, "participants_count", None)
+                    online_count = getattr(fc, "online_count", None)
+                    slowmode_seconds = int(getattr(fc, "slowmode_seconds", 0) or 0)
+                    lcid = getattr(fc, "linked_chat_id", None)
+                    if lcid:
+                        lc_obj = chats_map.get(int(lcid))
+                        if lc_obj is not None:
+                            entry.entities[int(f"-100{int(lcid)}")] = lc_obj
+                            linked_chat = {
+                                "peer_id": int(f"-100{int(lcid)}"),
+                                "title": _entity_display_name(lc_obj),
+                                "username": getattr(lc_obj, "username", None),
+                            }
             elif isinstance(entity, Chat):
-                full = await asyncio.wait_for(entry.client(GetFullChatRequest(entity.id)), timeout=5)
+                full = await asyncio.wait_for(entry.client(GetFullChatRequest(entity.id)), timeout=6)
                 fc = getattr(full, "full_chat", None)
                 if fc is not None:
                     bio = str(getattr(fc, "about", None) or "")
@@ -4013,7 +4080,13 @@ class WebAppServer:
             if getattr(entity, "bot", False):
                 status_text = "бот"
         elif participants_count:
-            status_text = f"{participants_count} участн."
+            if isinstance(entity, Channel) and not getattr(entity, "megagroup", False):
+                status_text = f"{participants_count:,} подписч.".replace(",", " ")
+            else:
+                base_st = f"{participants_count:,} участн.".replace(",", " ")
+                if online_count and int(online_count) > 0:
+                    base_st += f", {int(online_count):,} в сети".replace(",", " ")
+                status_text = base_st
         elif isinstance(entity, Channel):
             status_text = "канал" if not getattr(entity, "megagroup", False) else "группа"
 
@@ -4062,7 +4135,19 @@ class WebAppServer:
                     "mutual_contact": bool(getattr(entity, "mutual_contact", False)),
                     "online": online,
                     "status_text": status_text,
-                    "bio": bio,
+                    "bio": bio or bot_description,
+                    "birthday": birthday_str,
+                    "blocked": is_blocked,
+                    "voice_forbidden": voice_forbidden,
+                    "stargifts_count": stargifts_count,
+                    "personal_channel": personal_channel,
+                    "linked_chat": linked_chat,
+                    "slowmode_seconds": slowmode_seconds,
+                    "online_count": online_count,
+                    "megagroup": bool(getattr(entity, "megagroup", False)) if isinstance(entity, Channel) else False,
+                    "broadcast": bool(getattr(entity, "broadcast", False)) if isinstance(entity, Channel) else False,
+                    "left": bool(getattr(entity, "left", False)),
+                    "has_photo": bool(getattr(entity, "photo", None) is not None),
                     "common_chats_count": common_chats_count,
                     "participants_count": participants_count,
                     "is_self": bool(entry.me_id and pid == entry.me_id),
@@ -4073,6 +4158,187 @@ class WebAppServer:
                 },
             }
         )
+
+    async def handle_peer_profile_media(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        tab = (request.query.get("tab") or "media").strip().lower()
+        if tab not in ("media", "files", "links", "common"):
+            tab = "media"
+        try:
+            peer_id = int((request.query.get("peer_id") or "").strip())
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректный peer_id."}, status=400)
+        try:
+            limit = max(6, min(40, int(request.query.get("limit") or 24)))
+        except Exception:
+            limit = 24
+        try:
+            offset_id = max(0, int(request.query.get("offset_id") or 0))
+        except Exception:
+            offset_id = 0
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            entry.last_used = time.monotonic()
+            entity = await self.pool.resolve_peer_entity(entry, peer_id)
+            items: list[dict[str, Any]] = []
+
+            if tab == "common":
+                if not isinstance(entity, User) or GetCommonChatsRequest is None:
+                    return web.json_response({"ok": True, "tab": tab, "items": []})
+                res = await asyncio.wait_for(
+                    entry.client(GetCommonChatsRequest(user_id=entity, max_id=0, limit=limit)),
+                    timeout=8,
+                )
+                for ch in (getattr(res, "chats", None) or []):
+                    cid = getattr(ch, "id", None)
+                    if not cid:
+                        continue
+                    cpid = int(f"-100{int(cid)}") if isinstance(ch, Channel) else -int(cid)
+                    entry.entities[cpid] = ch
+                    items.append(
+                        {
+                            "peer_id": cpid,
+                            "title": _entity_display_name(ch),
+                            "username": getattr(ch, "username", None),
+                            "participants_count": getattr(ch, "participants_count", None),
+                            "type": _classify_peer_type(ch),
+                        }
+                    )
+                return web.json_response({"ok": True, "tab": tab, "items": items})
+
+            tl_filter: Any = None
+            if tab == "media":
+                tl_filter = (
+                    InputMessagesFilterPhotoVideo()
+                    if InputMessagesFilterPhotoVideo is not None
+                    else (InputMessagesFilterPhotos() if InputMessagesFilterPhotos is not None else None)
+                )
+            elif tab == "files":
+                tl_filter = InputMessagesFilterDocument() if InputMessagesFilterDocument is not None else None
+            elif tab == "links":
+                tl_filter = InputMessagesFilterUrl() if InputMessagesFilterUrl is not None else None
+
+            if tl_filter is None:
+                return web.json_response({"ok": True, "tab": tab, "items": []})
+
+            kwargs: dict[str, Any] = {"limit": limit, "filter": tl_filter}
+            if offset_id > 0:
+                kwargs["offset_id"] = offset_id
+            msgs = await asyncio.wait_for(entry.client.get_messages(entity, **kwargs), timeout=10)
+            msg_list = list(msgs or [])
+            self.pool.cache_msg_objs(entry, int(peer_id), msg_list)
+
+            for m in msg_list:
+                mid = int(getattr(m, "id", 0) or 0)
+                if not mid:
+                    continue
+                date_ts = int(m.date.timestamp()) if getattr(m, "date", None) else 0
+                raw_txt = str(getattr(m, "message", None) or "")
+                if tab == "media":
+                    is_vid = False
+                    if getattr(m, "video", None) is not None:
+                        is_vid = True
+                    else:
+                        doc = getattr(m, "document", None)
+                        if doc is not None and str(getattr(doc, "mime_type", "") or "").startswith("video/"):
+                            is_vid = True
+                    items.append(
+                        {
+                            "msg_id": mid,
+                            "date": date_ts,
+                            "is_video": is_vid,
+                            "caption": raw_txt[:140],
+                        }
+                    )
+                elif tab == "files":
+                    doc = getattr(m, "document", None)
+                    fname = "Файл"
+                    fsize = 0
+                    fmime = ""
+                    if doc is not None:
+                        fsize = int(getattr(doc, "size", 0) or 0)
+                        fmime = str(getattr(doc, "mime_type", "") or "")
+                        for attr in (getattr(doc, "attributes", None) or []):
+                            if isinstance(attr, DocumentAttributeFilename) and getattr(attr, "file_name", None):
+                                fname = str(attr.file_name)
+                                break
+                    items.append(
+                        {
+                            "msg_id": mid,
+                            "date": date_ts,
+                            "file_name": fname,
+                            "file_size": fsize,
+                            "mime": fmime,
+                            "caption": raw_txt[:140],
+                        }
+                    )
+                elif tab == "links":
+                    urls = re.findall(r"(?:https?://|t\.me/)[^\s<>\"'\)\]]+", raw_txt)
+                    wp = getattr(m, "media", None)
+                    wp_title = ""
+                    if isinstance(wp, MessageMediaWebPage) and getattr(wp, "webpage", None) is not None:
+                        wp_obj = wp.webpage
+                        wp_url = str(getattr(wp_obj, "url", "") or "")
+                        wp_title = str(getattr(wp_obj, "title", "") or getattr(wp_obj, "site_name", "") or "")
+                        if wp_url and wp_url not in urls:
+                            urls.insert(0, wp_url)
+                    if not urls:
+                        continue
+                    items.append(
+                        {
+                            "msg_id": mid,
+                            "date": date_ts,
+                            "urls": urls[:4],
+                            "title": wp_title[:120],
+                            "text": raw_txt[:180],
+                        }
+                    )
+
+            return web.json_response({"ok": True, "tab": tab, "items": items})
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+
+    async def handle_peer_block(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        try:
+            peer_id = int(body.get("peer_id"))
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректный peer_id."}, status=400)
+        want_block = bool(body.get("blocked", True))
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            entry.last_used = time.monotonic()
+            entity = await self.pool.resolve_peer_entity(entry, peer_id)
+            if want_block:
+                if BlockRequest is None:
+                    return web.json_response({"ok": False, "error": "Блокировка недоступна в текущей версии Telethon."}, status=400)
+                await asyncio.wait_for(entry.client(BlockRequest(id=entity)), timeout=8)
+            else:
+                await asyncio.wait_for(entry.client(UnblockRequest(id=entity)), timeout=8)
+            return web.json_response({"ok": True, "blocked": want_block})
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
 
     async def handle_send(self, request: web.Request) -> web.Response:
         try:
@@ -4318,7 +4584,8 @@ class WebAppServer:
         except Exception:
             return web.Response(status=400)
 
-        cache_key = (uid, acc_id, peer_id)
+        want_big = request.query.get("big") == "1"
+        cache_key = (uid, acc_id, peer_id, want_big)
         cached = self.pool._avatar_cache.get(cache_key)
         now = time.time()
         if cached and cached[0] > now:
@@ -4360,8 +4627,8 @@ class WebAppServer:
                 entry.last_used = time.monotonic()
                 entity = await self.pool.resolve_peer_entity(entry, peer_id)
                 data = await asyncio.wait_for(
-                    entry.client.download_profile_photo(entity, file=bytes, download_big=False),
-                    timeout=10,
+                    entry.client.download_profile_photo(entity, file=bytes, download_big=want_big),
+                    timeout=14 if want_big else 10,
                 )
             self.pool._put_avatar_cache(cache_key, data if data else None)
             if not fut.done():
@@ -9001,7 +9268,33 @@ class WebAppServer:
                     btn = None
                     for b in flat_btns:
                         btxt = str(getattr(b, "text", "") or "").lower()
-                        if any(kw in btxt for kw in ("mistake", "ошибка", "complaint", "апелляц", "обжалов", "yes", "да", "never do", "никогда", "details", "подробн")):
+                        if any(skip in btxt for skip in ("назад", "cancel", "отмен", "передумал", "не хочу")):
+                            continue
+                        if any(
+                            kw in btxt
+                            for kw in (
+                                "mistake",
+                                "ошибка",
+                                "ничего подобного",
+                                "не делал",
+                                "подтвер",
+                                "submit",
+                                "отправ",
+                                "appeal",
+                                "review",
+                                "провер",
+                                "complaint",
+                                "апелляц",
+                                "обжалов",
+                                "yes",
+                                "да",
+                                "never do",
+                                "никогда",
+                                "details",
+                                "подробн",
+                                "хорошо",
+                            )
+                        ):
                             btn = b
                             break
                     if btn is not None:
@@ -9030,7 +9323,25 @@ class WebAppServer:
 
                 final_txt = (cur_msg.message or "").strip()
                 final_low = final_txt.lower()
-                is_sub = sent_reason or any(m in final_low for m in ("submitted", "sent", "review", "отправлен", "принят", "провер"))
+                is_sub = sent_reason or any(
+                    m in final_low
+                    for m in (
+                        "submitted",
+                        "sent",
+                        "review",
+                        "отправлен",
+                        "принят",
+                        "рассмотр",
+                        "провер",
+                    )
+                )
+                self.storage.append_account_event(
+                    uid,
+                    acc_id,
+                    "spb_appeal",
+                    f"{'Апелляция в @SpamBot отправлена' if is_sub else 'Ответ @SpamBot'}: {(final_txt or 'готово')[:140]}",
+                    level="ok" if is_sub else "info",
+                )
                 return web.json_response({"ok": True, "submitted": is_sub, "clean": False, "reply": final_txt or "Диалог с @SpamBot завершён."})
         except FloodWaitError as exc:
             return web.json_response({"ok": False, "error": f"Ограничение Telegram (FloodWait {exc.seconds} сек.)."}, status=429)
@@ -10396,6 +10707,8 @@ class WebAppServer:
                 tc_upd["reply_on_reply"] = bool(raw_tc.get("reply_on_reply"))
             if "reply_on_any" in raw_tc:
                 tc_upd["reply_on_any"] = bool(raw_tc.get("reply_on_any"))
+            if "simulate_typing" in raw_tc:
+                tc_upd["simulate_typing"] = bool(raw_tc.get("simulate_typing"))
             if "enabled" in raw_tc:
                 tc_upd["enabled"] = bool(raw_tc.get("enabled"))
             if "last_action" in raw_tc:
@@ -10580,6 +10893,8 @@ class WebAppServer:
                 "mention_user": False,
                 "reply_on_reply": False,
                 "reply_on_any": False,
+                "simulate_typing": True,
+                "proxy_paused": False,
                 "templates_count": 0,
                 "sent_count": 0,
                 "started_at": None,
@@ -10609,6 +10924,8 @@ class WebAppServer:
             "mention_user": bool(job.get("mention_user")),
             "reply_on_reply": bool(job.get("reply_on_reply")),
             "reply_on_any": bool(job.get("reply_on_any")),
+            "simulate_typing": bool(job.get("simulate_typing", True)),
+            "proxy_paused": bool(job.get("proxy_paused", False)),
             "templates_count": len(job.get("templates") or []),
             "sent_count": int(job.get("sent_count") or 0),
             "started_at": job.get("started_at"),
@@ -10703,6 +11020,7 @@ class WebAppServer:
                     "mention_user": bool(job.get("mention_user")),
                     "reply_on_reply": bool(job.get("reply_on_reply")),
                     "reply_on_any": bool(job.get("reply_on_any")),
+                    "simulate_typing": bool(job.get("simulate_typing", True)),
                     "templates": list(job.get("templates") or []),
                     "sent_count": int(job.get("sent_count") or 0),
                     "next_index": int(job.get("next_index") or 0),
@@ -10772,6 +11090,7 @@ class WebAppServer:
                     "mention_user": bool(item.get("mention_user")),
                     "reply_on_reply": bool(item.get("reply_on_reply")),
                     "reply_on_any": bool(item.get("reply_on_any")),
+                    "simulate_typing": bool(item.get("simulate_typing", True)),
                     "templates": templates,
                     "sent_count": int(item.get("sent_count") or 0),
                     "next_index": int(item.get("next_index") or 0),
@@ -11128,6 +11447,8 @@ class WebAppServer:
                 target_uid_val = job.get("target_user_id")
                 if not templates or target_uid_val is None:
                     return
+                if job.get("_proxy_recovering"):
+                    return
                 target_uid = int(target_uid_val)
                 entry = await self.pool.get_entry(uid, acc_id)
                 entry.last_used = time.monotonic()
@@ -11177,6 +11498,17 @@ class WebAppServer:
                     if prefix:
                         send_text = f"{prefix} {tpl_text}"[:4096]
 
+                await self._send_troll_typing(
+                    uid, acc_id, int(peer_id), job, entry, chat_entity, len(send_text), expires_at
+                )
+                if (
+                    self._troll_jobs.get(key) is not job
+                    or not job.get("enabled")
+                    or job.get("status") != "running"
+                    or job.get("_proxy_recovering")
+                ):
+                    return
+
                 sent = None
                 for attempt in range(2):
                     try:
@@ -11211,6 +11543,7 @@ class WebAppServer:
                 job["_last_reply_trigger_ts"] = time.time()
                 job["sent_count"] = int(job.get("sent_count") or 0) + 1
                 job["last_error"] = ""
+                job["_net_err_streak"] = 0
                 self._persist_troll_jobs()
                 self.pool.upsert_live_message(entry, int(peer_id), sent, update_dialog=True)
                 try:
@@ -11285,7 +11618,13 @@ class WebAppServer:
                 )
                 job["last_error"] = humanize_telegram_error(send_exc)
                 await self._broadcast_troll_status(uid, acc_id, peer_id, job)
-        except Exception:
+        except Exception as exc:
+            is_hang, dead_proxy = await self._is_troll_proxy_hang(uid, acc_id, job, exc)
+            if is_hang and dead_proxy:
+                await self._recover_troll_proxy_after_pause(
+                    uid, acc_id, peer_id, job, dead_proxy, reason=str(exc)
+                )
+                return
             logger.exception(
                 "[TROLL] Ошибка обработки reply_on_reply (account_id=%s chat_id=%s)",
                 acc_id,
@@ -11332,6 +11671,271 @@ class WebAppServer:
         self._persist_troll_jobs()
         await self._broadcast_troll_status(uid, acc_id, peer_id, job)
         return self._serialize_troll_job(job, acc_id=str(acc_id), peer_id=int(peer_id))
+
+    async def _send_troll_typing(
+        self,
+        uid: int,
+        acc_id: str,
+        peer_id: int,
+        job: dict[str, Any],
+        entry: _ManagedClient,
+        chat_entity: Any,
+        text_len: int,
+        expires_at: Optional[float],
+    ) -> None:
+        if not job.get("simulate_typing", True):
+            return
+        key = (int(uid), str(acc_id), int(peer_id))
+        typing_dur = min(3.8, max(1.0, 0.7 + float(text_len) * 0.045))
+        if expires_at is not None:
+            rem = float(expires_at) - time.time()
+            if rem <= 0.2:
+                return
+            typing_dur = min(typing_dur, max(0.3, rem - 0.1))
+
+        if SetTypingRequest is not None and SendMessageTypingAction is not None:
+            try:
+                await asyncio.wait_for(
+                    entry.client(
+                        SetTypingRequest(
+                            peer=chat_entity,
+                            action=SendMessageTypingAction(),
+                        )
+                    ),
+                    timeout=8.0,
+                )
+            except RPCError:
+                pass
+
+        elapsed = 0.0
+        while elapsed < typing_dur:
+            if (
+                self._troll_jobs.get(key) is not job
+                or not job.get("enabled")
+                or job.get("status") != "running"
+                or job.get("_proxy_recovering")
+            ):
+                return
+            step = min(0.45, typing_dur - elapsed)
+            await asyncio.sleep(step)
+            elapsed += step
+
+    async def _is_troll_proxy_hang(
+        self,
+        uid: int,
+        acc_id: str,
+        job: dict[str, Any],
+        exc: BaseException,
+    ) -> tuple[bool, Optional[str]]:
+        acc_meta = self.storage.get_account(uid, acc_id) or {}
+        cur_proxy = str(acc_meta.get("proxy") or "").strip()
+        if not cur_proxy:
+            return False, None
+        if isinstance(exc, ProxyUnavailableError):
+            return True, cur_proxy
+        cname = type(exc).__name__.lower()
+        msg_low = str(exc).lower()
+        if "proxy" in cname or "socks" in cname or any(
+            k in msg_low for k in ("proxy", "socks", "proxytimeout", "proxyconnection")
+        ):
+            return True, cur_proxy
+        if _is_proxy_exception(exc, has_proxy=True):
+            job["_net_err_streak"] = int(job.get("_net_err_streak") or 0) + 1
+            try:
+                alive, _ = await check_proxy_connectivity(cur_proxy, timeout=3.5)
+            except Exception:
+                alive = False
+            if not alive or int(job.get("_net_err_streak") or 0) >= 3:
+                return True, cur_proxy
+        return False, None
+
+    async def _recover_troll_proxy_after_pause(
+        self,
+        uid: int,
+        acc_id: str,
+        peer_id: int,
+        job: dict[str, Any],
+        dead_proxy: str,
+        reason: str = "",
+    ) -> bool:
+        acc_key = (int(uid), str(acc_id))
+        lock = self._proxy_recover_locks.get(acc_key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._proxy_recover_locks[acc_key] = lock
+
+        tkey = (int(uid), str(acc_id), int(peer_id))
+        if job.get("_proxy_recovering"):
+            return False
+
+        async with lock:
+            if (
+                self._troll_jobs.get(tkey) is not job
+                or not job.get("enabled")
+                or job.get("status") != "running"
+            ):
+                return False
+
+            acc_meta = self.storage.get_account(uid, acc_id) or {}
+            cur_proxy = str(acc_meta.get("proxy") or "").strip()
+            if cur_proxy and cur_proxy != dead_proxy:
+                ok_cur, _ = await check_proxy_connectivity(cur_proxy, timeout=3.5)
+                if ok_cur:
+                    job["_net_err_streak"] = 0
+                    job["last_error"] = ""
+                    job["proxy_paused"] = False
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    return True
+
+            job["_proxy_recovering"] = True
+            job["proxy_paused"] = True
+            self.pool.mark_proxy_error(uid, acc_id, dead_proxy, reason or "прокси завис")
+            logger.warning(
+                "[TROLL] Завис прокси %s на аккаунте %s/%s — пауза 60 сек. и автозамена",
+                format_proxy_display(dead_proxy),
+                uid,
+                acc_id,
+            )
+
+            try:
+                pause_total = 60
+                waited = 0
+                while waited < pause_total:
+                    if (
+                        self._troll_jobs.get(tkey) is not job
+                        or not job.get("enabled")
+                        or job.get("status") != "running"
+                    ):
+                        return False
+                    exp = job.get("expires_at")
+                    if exp and time.time() >= float(exp):
+                        return False
+                    rem_p = max(1, pause_total - waited)
+                    job["last_error"] = (
+                        f"⏸ Прокси завис — пауза {rem_p} сек. и автозамена на живой прокси..."
+                    )
+                    if waited % 10 == 0:
+                        await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    step = min(2, pause_total - waited)
+                    await asyncio.sleep(step)
+                    waited += step
+
+                await self.pool.evict(uid, acc_id)
+
+                pool_list, geo_map = self.storage.get_effective_proxy_pool(uid)
+                candidates = [p for p in pool_list if p != dead_proxy and p != cur_proxy]
+                phone_str = str(acc_meta.get("phone") or "").strip()
+                phone_cc = infer_phone_country(phone_str) if phone_str else None
+                if phone_cc and candidates:
+                    matched = [
+                        p
+                        for p in candidates
+                        if extract_country_code_from_geo(
+                            geo_map.get(p) or self.pool._proxy_geo_cache.get(p)
+                        )
+                        == phone_cc
+                    ]
+                    others = [p for p in candidates if p not in matched]
+                    candidates = matched + others
+
+                new_proxy: Optional[str] = None
+                if candidates:
+                    sem = asyncio.Semaphore(8)
+
+                    async def _probe(uri: str) -> Optional[str]:
+                        async with sem:
+                            ok, _ = await check_proxy_connectivity(uri, timeout=4.5)
+                            return uri if ok else None
+
+                    for idx in range(0, min(len(candidates), 48), 8):
+                        batch = candidates[idx : idx + 8]
+                        res_list = await asyncio.gather(*(_probe(u_item) for u_item in batch))
+                        hit = next((x for x in res_list if x), None)
+                        if hit:
+                            new_proxy = hit
+                            break
+
+                if not new_proxy:
+                    job["proxy_paused"] = False
+                    job["last_error"] = (
+                        "⚠️ Прокси завис, живых прокси в пуле не найдено — повтор через 30 сек."
+                    )
+                    await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                    for _ in range(15):
+                        if (
+                            self._troll_jobs.get(tkey) is not job
+                            or not job.get("enabled")
+                            or job.get("status") != "running"
+                        ):
+                            return False
+                        await asyncio.sleep(2)
+                    return False
+
+                p_geo: Optional[str] = self.pool._proxy_geo_cache.get(new_proxy) or geo_map.get(new_proxy)
+                if not p_geo:
+                    try:
+                        p_geo = await resolve_proxy_geo(new_proxy, timeout=2.0)
+                    except Exception:
+                        p_geo = None
+                if p_geo:
+                    self.pool._proxy_geo_cache[new_proxy] = p_geo
+
+                self.storage.update_account_metadata(
+                    uid,
+                    acc_id,
+                    {"proxy": new_proxy, "proxy_geo": p_geo},
+                )
+                self.pool.clear_proxy_error(uid, acc_id)
+                disp_new = format_proxy_display(new_proxy)
+                self.storage.append_account_event(
+                    uid,
+                    acc_id,
+                    "proxy_auto_replace",
+                    f"Троллинг: прокси завис, пауза 60 сек. и автозамена на {disp_new}",
+                    level="ok",
+                )
+                job["last_error"] = ""
+                job["proxy_paused"] = False
+                job["_net_err_streak"] = 0
+                self._persist_troll_jobs()
+                try:
+                    await self.pool.get_entry(uid, acc_id)
+                except Exception as recon_exc:
+                    logger.warning(
+                        "[TROLL] Переподключение после автозамены прокси (%s/%s): %s",
+                        uid,
+                        acc_id,
+                        recon_exc,
+                    )
+                await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                ws_notice = json.dumps(
+                    {
+                        "type": "proxy_auto_replaced",
+                        "account_id": str(acc_id),
+                        "proxy_display": disp_new,
+                        "proxy_country": p_geo or None,
+                    },
+                    ensure_ascii=False,
+                )
+                for (c_uid, _), entry_ws in list(self.pool._clients.items()):
+                    if int(c_uid) != int(uid) or not entry_ws.websockets:
+                        continue
+                    for ws in list(entry_ws.websockets):
+                        if not ws.closed:
+                            try:
+                                await ws.send_str(ws_notice)
+                            except Exception:
+                                pass
+                logger.info(
+                    "[TROLL] Прокси на %s/%s автоматически заменён на %s — троллинг возобновлён",
+                    uid,
+                    acc_id,
+                    disp_new,
+                )
+                return True
+            finally:
+                job["_proxy_recovering"] = False
+                job["proxy_paused"] = False
 
     async def _run_troll_loop(
         self, uid: int, acc_id: str, peer_id: int, job: dict[str, Any]
@@ -11409,11 +12013,29 @@ class WebAppServer:
                                     if dmid > int(job.get("_poll_min_id") or 0):
                                         job["_poll_min_id"] = dmid
                                     await self._on_troll_incoming_msg(uid, acc_id, int(peer_id), dm)
+                        job["_net_err_streak"] = 0
                     except FloodWaitError as exc:
                         wait_s = min(float(exc.seconds) + 1.0, max(0.5, expires_at - time.time()))
                         await asyncio.sleep(wait_s)
                         continue
                     except Exception as exc:
+                        is_inv, inv_reason = _is_session_invalid_exception(
+                            exc, has_proxy=bool((self.storage.get_account(uid, acc_id) or {}).get("proxy"))
+                        )
+                        if is_inv:
+                            self._mark_account_invalid_sync(uid, acc_id, inv_reason)
+                            job["enabled"] = False
+                            job["status"] = "error"
+                            job["last_error"] = inv_reason
+                            self._persist_troll_jobs()
+                            await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                            break
+                        is_hang, dead_proxy = await self._is_troll_proxy_hang(uid, acc_id, job, exc)
+                        if is_hang and dead_proxy:
+                            await self._recover_troll_proxy_after_pause(
+                                uid, acc_id, peer_id, job, dead_proxy, reason=str(exc)
+                            )
+                            continue
                         logger.debug(
                             "[TROLL] Страховочный опрос reply_on_any/reply_on_reply (%s/%s chat=%s): %s",
                             uid,
@@ -11438,7 +12060,14 @@ class WebAppServer:
                     entry = await self.pool.get_entry(uid, acc_id)
                     entry.last_used = time.monotonic()
                     chat_entity = await self.pool.resolve_peer_entity(entry, int(peer_id))
+                    job["_net_err_streak"] = 0
                 except Exception as exc:
+                    is_hang, dead_proxy = await self._is_troll_proxy_hang(uid, acc_id, job, exc)
+                    if is_hang and dead_proxy:
+                        await self._recover_troll_proxy_after_pause(
+                            uid, acc_id, peer_id, job, dead_proxy, reason=str(exc)
+                        )
+                        continue
                     logger.exception(
                         "[TROLL] Ошибка подключения или поиска чата (uid=%s account_id=%s chat_id=%s)",
                         uid,
@@ -11490,6 +12119,12 @@ class WebAppServer:
                             await asyncio.sleep(wait_sec)
                             continue
                         except Exception as exc:
+                            is_hang, dead_proxy = await self._is_troll_proxy_hang(uid, acc_id, job, exc)
+                            if is_hang and dead_proxy:
+                                await self._recover_troll_proxy_after_pause(
+                                    uid, acc_id, peer_id, job, dead_proxy, reason=str(exc)
+                                )
+                                continue
                             logger.exception(
                                 "[TROLL] Не удалось резолвить цель %r (uid=%s account_id=%s chat_id=%s)",
                                 raw_for_lookup,
@@ -11530,6 +12165,7 @@ class WebAppServer:
                         target_ent=target_ent,
                         prev_latest_id=job.get("latest_target_msg_id") or job.get("anchor_msg_id"),
                     )
+                    job["_net_err_streak"] = 0
                 except FloodWaitError as exc:
                     logger.warning(
                         "[TROLL] FloodWait %s сек. при поиске сообщений (account_id=%s chat_id=%s) — ждём и продолжаем",
@@ -11543,6 +12179,12 @@ class WebAppServer:
                     await asyncio.sleep(wait_sec)
                     continue
                 except Exception as exc:
+                    is_hang, dead_proxy = await self._is_troll_proxy_hang(uid, acc_id, job, exc)
+                    if is_hang and dead_proxy:
+                        await self._recover_troll_proxy_after_pause(
+                            uid, acc_id, peer_id, job, dead_proxy, reason=str(exc)
+                        )
+                        continue
                     logger.exception(
                         "[TROLL] Ошибка поиска сообщений цели target_user_id=%s в chat_id=%s (account_id=%s)",
                         target_uid,
@@ -11608,6 +12250,12 @@ class WebAppServer:
                             if prefix:
                                 send_text = f"{prefix} {tpl_text}"[:4096]
 
+                        await self._send_troll_typing(
+                            uid, acc_id, int(peer_id), job, entry, chat_entity, len(send_text), expires_at
+                        )
+                        if not job.get("enabled") or job.get("status") != "running":
+                            break
+
                         sent = await asyncio.wait_for(
                             entry.client.send_message(
                                 chat_entity,
@@ -11657,6 +12305,12 @@ class WebAppServer:
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
                 except Exception as exc:
+                    is_hang, dead_proxy = await self._is_troll_proxy_hang(uid, acc_id, job, exc)
+                    if is_hang and dead_proxy:
+                        await self._recover_troll_proxy_after_pause(
+                            uid, acc_id, peer_id, job, dead_proxy, reason=str(exc)
+                        )
+                        continue
                     logger.exception(
                         "[TROLL] Непредвиденная ошибка при отправке ответа (account_id=%s chat_id=%s reply_to=%s)",
                         acc_id,
@@ -11673,6 +12327,7 @@ class WebAppServer:
 
                 job["sent_count"] = int(job.get("sent_count") or 0) + 1
                 job["last_error"] = ""
+                job["_net_err_streak"] = 0
                 self._persist_troll_jobs()
 
                 self.pool.upsert_live_message(entry, int(peer_id), sent, update_dialog=True)
@@ -11839,6 +12494,7 @@ class WebAppServer:
         reply_on_reply = False if reply_on_any else bool(body.get("reply_on_reply", False))
         enabled = bool(body.get("enabled", False))
         saved_tc = dict((self.storage.get_user_settings(uid) or {}).get("troll_config") or {})
+        simulate_typing = bool(body.get("simulate_typing", saved_tc.get("simulate_typing", True)))
         raw_dur_sec = body.get("duration_sec")
         if raw_dur_sec is None and body.get("duration_min") is not None:
             try:
@@ -11876,6 +12532,7 @@ class WebAppServer:
             "mention_user": mention_user,
             "reply_on_reply": reply_on_reply,
             "reply_on_any": reply_on_any,
+            "simulate_typing": simulate_typing,
             "duration_sec": duration_sec,
             "enabled": enabled,
             "last_action": last_action_val,
@@ -12027,6 +12684,7 @@ class WebAppServer:
             existing["mention_user"] = mention_user
             existing["reply_on_reply"] = reply_on_reply
             existing["reply_on_any"] = reply_on_any
+            existing["simulate_typing"] = simulate_typing
             existing["max_duration_sec"] = duration_sec
             existing["expires_at"] = float(existing.get("started_at") or time.time()) + float(duration_sec)
             existing["target_raw"] = clean_target_str
@@ -12084,6 +12742,8 @@ class WebAppServer:
             "mention_user": mention_user,
             "reply_on_reply": reply_on_reply,
             "reply_on_any": reply_on_any,
+            "simulate_typing": simulate_typing,
+            "proxy_paused": False,
             "templates": templates,
             "sent_count": 0,
             "next_index": 0,

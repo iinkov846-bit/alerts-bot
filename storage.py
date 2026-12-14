@@ -812,6 +812,7 @@ class LocalStorage:
                 "mention_user": False,
                 "reply_on_reply": False,
                 "reply_on_any": False,
+                "simulate_typing": True,
                 "duration_sec": 0,
                 "enabled": True,
                 "last_action": "",
