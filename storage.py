@@ -17,6 +17,7 @@ class LocalStorage:
         self.licenses_file = self.data_dir / "licenses.json"
         self.tickets_file = self.data_dir / "tickets.json"
         self.public_proxies_file = self.data_dir / "public_proxies.json"
+        self.troll_jobs_file = self.data_dir / "troll_jobs.json"
         self.users_dir = self.data_dir / "users"
         self._lock = asyncio.Lock()
         self._licenses: dict[str, list[dict[str, Any]]] = {"users": []}
@@ -36,6 +37,8 @@ class LocalStorage:
             self._write_json_sync(self.tickets_file, {"next_id": 1, "tickets": []})
         if not self.public_proxies_file.exists():
             self._write_json_sync(self.public_proxies_file, {"proxies": [], "geo": {}})
+        if not self.troll_jobs_file.exists():
+            self._write_json_sync(self.troll_jobs_file, {"jobs": []})
 
     def _write_json_sync(self, path: Path, payload: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -810,6 +813,11 @@ class LocalStorage:
                 "reply_on_reply": False,
                 "reply_on_any": False,
                 "duration_sec": 0,
+                "enabled": True,
+                "last_action": "",
+                "last_target_user_id": "",
+                "last_target_name": "",
+                "peer_targets": {},
             },
         }
 
@@ -881,6 +889,8 @@ class LocalStorage:
         if isinstance(loaded.get("troll_config"), dict):
             tc = dict(defaults["troll_config"])
             tc.update(loaded["troll_config"])
+            raw_pt = tc.get("peer_targets")
+            tc["peer_targets"] = dict(raw_pt) if isinstance(raw_pt, dict) else {}
             merged["troll_config"] = tc
         return merged
 
@@ -899,13 +909,39 @@ class LocalStorage:
                 current["reauth_prefs"] = rp
             elif k == "troll_config" and isinstance(v, dict):
                 tc = dict(current.get("troll_config") or {})
+                merged_pt = dict(tc.get("peer_targets") or {}) if isinstance(tc.get("peer_targets"), dict) else {}
+                new_pt = v.get("peer_targets")
+                if isinstance(new_pt, dict):
+                    for pk, pv in new_pt.items():
+                        if str(pk).strip() and isinstance(pv, dict):
+                            merged_pt[str(pk).strip()] = pv
+                    if len(merged_pt) > 200:
+                        for old_k in list(merged_pt.keys())[:-200]:
+                            merged_pt.pop(old_k, None)
                 tc.update(v)
+                tc["peer_targets"] = merged_pt
                 current["troll_config"] = tc
             else:
                 current[k] = v
         path = self.get_user_settings_path(user_id)
         self._write_json_sync(path, current)
         return current
+
+    def load_troll_jobs(self) -> list[dict[str, Any]]:
+        self.ensure_dirs()
+        try:
+            with open(self.troll_jobs_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("jobs"), list):
+                return [dict(item) for item in data["jobs"] if isinstance(item, dict)]
+        except (OSError, ValueError, TypeError):
+            pass
+        return []
+
+    def save_troll_jobs(self, jobs: list[dict[str, Any]]) -> None:
+        self.ensure_dirs()
+        clean_jobs = [dict(item) for item in (jobs or []) if isinstance(item, dict)]
+        self._write_json_sync(self.troll_jobs_file, {"jobs": clean_jobs})
 
     def pop_next_proxy_from_pool(
         self, user_id: int, force: bool = False, include_public: bool = True

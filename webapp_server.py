@@ -2346,6 +2346,35 @@ class WebAppClientPool:
                     entry.unread_total += 1
                 self.upsert_live_message(entry, chat_id, msg, update_dialog=True)
 
+                if self._on_incoming_msg_cb is not None:
+                    try:
+                        res_cb = self._on_incoming_msg_cb(uid, acc_id, chat_id, msg)
+                        if inspect.isawaitable(res_cb):
+                            cb_task = asyncio.create_task(res_cb)
+
+                            def _log_cb_err(t: asyncio.Task[Any]) -> None:
+                                if t.cancelled():
+                                    return
+                                cb_exc = t.exception()
+                                if cb_exc is not None:
+                                    logger.error(
+                                        "[TROLL] Ошибка в обработчике входящего сообщения (%s/%s chat=%s): %s",
+                                        uid,
+                                        acc_id,
+                                        chat_id,
+                                        cb_exc,
+                                        exc_info=(type(cb_exc), cb_exc, cb_exc.__traceback__),
+                                    )
+
+                            cb_task.add_done_callback(_log_cb_err)
+                    except Exception:
+                        logger.exception(
+                            "[TROLL] Ошибка запуска callback входящего сообщения (%s/%s chat=%s)",
+                            uid,
+                            acc_id,
+                            chat_id,
+                        )
+
                 reply_lookup: dict[int, Any] = {}
                 bucket = entry.msg_obj_cache.get(chat_id)
                 if bucket:
@@ -2381,34 +2410,6 @@ class WebAppClientPool:
                         "message": serialized,
                     }
                 )
-                if self._on_incoming_msg_cb is not None:
-                    try:
-                        res_cb = self._on_incoming_msg_cb(uid, acc_id, chat_id, msg)
-                        if inspect.isawaitable(res_cb):
-                            cb_task = asyncio.create_task(res_cb)
-
-                            def _log_cb_err(t: asyncio.Task[Any]) -> None:
-                                if t.cancelled():
-                                    return
-                                cb_exc = t.exception()
-                                if cb_exc is not None:
-                                    logger.error(
-                                        "[TROLL] Ошибка в обработчике входящего сообщения (%s/%s chat=%s): %s",
-                                        uid,
-                                        acc_id,
-                                        chat_id,
-                                        cb_exc,
-                                        exc_info=(type(cb_exc), cb_exc, cb_exc.__traceback__),
-                                    )
-
-                            cb_task.add_done_callback(_log_cb_err)
-                    except Exception:
-                        logger.exception(
-                            "[TROLL] Ошибка запуска callback входящего сообщения (%s/%s chat=%s)",
-                            uid,
-                            acc_id,
-                            chat_id,
-                        )
             except Exception as exc:
                 logger.debug("WS NewMessage broadcast err (%s/%s): %s", uid, acc_id, exc)
 
@@ -2824,6 +2825,7 @@ class WebAppServer:
         raw_port = (os.environ.get("PORT") or "").strip()
         listen_port = port or (int(raw_port) if raw_port.isdigit() else 8080)
         self.pool.start()
+        self._restore_persisted_troll_jobs()
         if self.bot_token:
             asyncio.create_task(self._prefetch_owner_username())
         app = self._build_app()
@@ -7236,12 +7238,16 @@ class WebAppServer:
         acc_meta = self.storage.get_account(uid, acc_id)
         if acc_meta is None:
             return False
+        troll_removed = False
         for (j_uid, j_acc, j_peer), job in list(self._troll_jobs.items()):
             if int(j_uid) == uid and str(j_acc) == acc_id:
                 job["enabled"] = False
                 job["status"] = "stopped"
                 self._cancel_troll_task((int(j_uid), str(j_acc), int(j_peer)))
                 self._troll_jobs.pop((int(j_uid), str(j_acc), int(j_peer)), None)
+                troll_removed = True
+        if troll_removed:
+            self._persist_troll_jobs()
         await self.pool.evict(uid, acc_id)
         return bool(self.storage.delete_account(uid, acc_id))
 
@@ -10390,6 +10396,16 @@ class WebAppServer:
                 tc_upd["reply_on_reply"] = bool(raw_tc.get("reply_on_reply"))
             if "reply_on_any" in raw_tc:
                 tc_upd["reply_on_any"] = bool(raw_tc.get("reply_on_any"))
+            if "enabled" in raw_tc:
+                tc_upd["enabled"] = bool(raw_tc.get("enabled"))
+            if "last_action" in raw_tc:
+                tc_upd["last_action"] = str(raw_tc.get("last_action") or "")[:40]
+            if "last_target_user_id" in raw_tc:
+                tc_upd["last_target_user_id"] = str(raw_tc.get("last_target_user_id") or "")[:80]
+            if "last_target_name" in raw_tc:
+                tc_upd["last_target_name"] = str(raw_tc.get("last_target_name") or "")[:80]
+            if isinstance(raw_tc.get("peer_targets"), dict):
+                tc_upd["peer_targets"] = raw_tc.get("peer_targets")
             if "duration_sec" in raw_tc:
                 tc_upd["duration_sec"] = self._resolve_troll_duration_sec(uid, raw_tc.get("duration_sec"))
             updates["troll_config"] = tc_upd
@@ -10652,6 +10668,131 @@ class WebAppServer:
             for ws in dead:
                 entry.websockets.discard(ws)
 
+    def _is_owner_uid(self, uid: int) -> bool:
+        return int(self.owner_id) > 0 and int(uid) == int(self.owner_id)
+
+    def _persist_troll_jobs(self) -> None:
+        save_fn = getattr(self.storage, "save_troll_jobs", None)
+        if not callable(save_fn):
+            return
+        now_ts = time.time()
+        payload: list[dict[str, Any]] = []
+        for (j_uid, j_acc, j_peer), job in list(self._troll_jobs.items()):
+            if not job or not job.get("enabled") or job.get("status") not in ("armed", "running"):
+                continue
+            exp = job.get("expires_at")
+            if job.get("status") == "running" and exp and now_ts >= float(exp):
+                continue
+            seen_ids = sorted(int(x) for x in (job.get("_replied_trigger_ids") or []) if str(x).lstrip("-").isdigit())[-100:]
+            payload.append(
+                {
+                    "uid": int(j_uid),
+                    "account_id": str(j_acc),
+                    "peer_id": int(j_peer),
+                    "enabled": bool(job.get("enabled")),
+                    "status": str(job.get("status") or "running"),
+                    "target_raw": str(job.get("target_raw") or ""),
+                    "target_user_id": job.get("target_user_id"),
+                    "target_name": str(job.get("target_name") or ""),
+                    "anchor_msg_id": job.get("anchor_msg_id"),
+                    "latest_target_msg_id": job.get("latest_target_msg_id"),
+                    "poll_min_id": job.get("_poll_min_id"),
+                    "replied_trigger_ids": seen_ids,
+                    "delay_sec": float(job.get("delay_sec") or 5.0),
+                    "mode": str(job.get("mode") or "sequential"),
+                    "mention_user": bool(job.get("mention_user")),
+                    "reply_on_reply": bool(job.get("reply_on_reply")),
+                    "reply_on_any": bool(job.get("reply_on_any")),
+                    "templates": list(job.get("templates") or []),
+                    "sent_count": int(job.get("sent_count") or 0),
+                    "next_index": int(job.get("next_index") or 0),
+                    "started_at": job.get("started_at"),
+                    "expires_at": job.get("expires_at"),
+                    "max_duration_sec": int(job.get("max_duration_sec") or 3600),
+                    "last_text": str(job.get("last_text") or ""),
+                }
+            )
+        try:
+            save_fn(payload)
+        except Exception as exc:
+            logger.warning("[TROLL] Не удалось сохранить активные задачи троллинга: %s", exc)
+
+    def _restore_persisted_troll_jobs(self) -> None:
+        load_fn = getattr(self.storage, "load_troll_jobs", None)
+        if not callable(load_fn):
+            return
+        try:
+            saved = load_fn() or []
+        except Exception as exc:
+            logger.warning("[TROLL] Не удалось загрузить сохранённые задачи троллинга: %s", exc)
+            return
+        now_ts = time.time()
+        seen_non_owner_uids: set[int] = set()
+        restored_any = False
+        for item in saved:
+            try:
+                uid = int(item.get("uid") or 0)
+                acc_id = str(item.get("account_id") or "").strip()
+                peer_id = int(item.get("peer_id") or 0)
+                if not uid or not acc_id or not peer_id:
+                    continue
+                if self.storage.get_account(uid, acc_id) is None:
+                    continue
+                if not item.get("enabled") or item.get("status") not in ("armed", "running"):
+                    continue
+                exp = item.get("expires_at")
+                if item.get("status") == "running" and exp and now_ts >= float(exp):
+                    continue
+                if not self._is_owner_uid(uid):
+                    if uid in seen_non_owner_uids:
+                        continue
+                    seen_non_owner_uids.add(uid)
+                templates = [str(t) for t in (item.get("templates") or []) if str(t).strip()]
+                if not templates:
+                    continue
+                key = (uid, acc_id, peer_id)
+                if key in self._troll_jobs:
+                    continue
+                job: dict[str, Any] = {
+                    "enabled": True,
+                    "status": str(item.get("status") or "running"),
+                    "account_id": acc_id,
+                    "peer_id": peer_id,
+                    "target_raw": str(item.get("target_raw") or ""),
+                    "target_user_id": item.get("target_user_id"),
+                    "target_name": str(item.get("target_name") or ""),
+                    "anchor_msg_id": item.get("anchor_msg_id"),
+                    "latest_target_msg_id": item.get("latest_target_msg_id"),
+                    "_poll_min_id": item.get("poll_min_id"),
+                    "_replied_trigger_ids": {
+                        int(x) for x in (item.get("replied_trigger_ids") or []) if str(x).lstrip("-").isdigit()
+                    },
+                    "delay_sec": float(item.get("delay_sec") or 5.0),
+                    "mode": "random" if str(item.get("mode") or "") == "random" else "sequential",
+                    "mention_user": bool(item.get("mention_user")),
+                    "reply_on_reply": bool(item.get("reply_on_reply")),
+                    "reply_on_any": bool(item.get("reply_on_any")),
+                    "templates": templates,
+                    "sent_count": int(item.get("sent_count") or 0),
+                    "next_index": int(item.get("next_index") or 0),
+                    "started_at": item.get("started_at") or now_ts,
+                    "expires_at": item.get("expires_at"),
+                    "max_duration_sec": int(item.get("max_duration_sec") or self._get_troll_max_duration_sec(uid)),
+                    "last_text": str(item.get("last_text") or ""),
+                    "last_error": "",
+                    "task": None,
+                }
+                self._troll_jobs[key] = job
+                if job["status"] == "running":
+                    task = asyncio.create_task(self._run_troll_loop(uid, acc_id, peer_id, job))
+                    job["task"] = task
+                    self._register_troll_task(key, task)
+                restored_any = True
+            except Exception as exc:
+                logger.warning("[TROLL] Пропущена повреждённая задача при восстановлении: %s", exc)
+        if restored_any:
+            self._persist_troll_jobs()
+
     @staticmethod
     def _extract_msg_sender_uid(msg: Any, peer_id: int, allow_out: bool = False) -> Optional[int]:
         if getattr(msg, "out", False) and not allow_out:
@@ -10664,13 +10805,34 @@ class WebAppServer:
                 logger.warning("[TROLL] Некорректный msg.sender_id=%r: %s", sid, exc)
         from_id = getattr(msg, "from_id", None)
         if from_id is not None:
-            for attr in ("user_id", "channel_id", "chat_id"):
-                uid_val = getattr(from_id, attr, None)
-                if uid_val is not None:
-                    try:
-                        return int(uid_val)
-                    except (TypeError, ValueError) as exc:
-                        logger.warning("[TROLL] Некорректный from_id.%s=%r: %s", attr, uid_val, exc)
+            ch_id = getattr(from_id, "channel_id", None)
+            if ch_id is not None:
+                try:
+                    return int(f"-100{int(ch_id)}")
+                except (TypeError, ValueError):
+                    pass
+            chat_id_v = getattr(from_id, "chat_id", None)
+            if chat_id_v is not None:
+                try:
+                    return -int(chat_id_v)
+                except (TypeError, ValueError):
+                    pass
+            u_id = getattr(from_id, "user_id", None)
+            if u_id is not None:
+                try:
+                    return int(u_id)
+                except (TypeError, ValueError) as exc:
+                    logger.warning("[TROLL] Некорректный from_id.user_id=%r: %s", u_id, exc)
+        snd = getattr(msg, "sender", None)
+        if snd is not None and getattr(snd, "id", None) is not None:
+            try:
+                if isinstance(snd, Channel):
+                    return int(f"-100{int(snd.id)}")
+                if isinstance(snd, Chat):
+                    return -int(snd.id)
+                return int(snd.id)
+            except (TypeError, ValueError):
+                pass
         if int(peer_id) > 0 and not getattr(msg, "out", False):
             return int(peer_id)
         return None
@@ -10832,6 +10994,12 @@ class WebAppServer:
             return
         if getattr(msg, "out", False):
             return
+        if (
+            getattr(msg, "action", None) is not None
+            and not getattr(msg, "message", None)
+            and not getattr(msg, "media", None)
+        ):
+            return
         target_uid = job.get("target_user_id")
         if target_uid is None:
             return
@@ -10901,7 +11069,9 @@ class WebAppServer:
                 seen_ids = job.setdefault("_replied_trigger_ids", set())
                 if mid not in seen_ids:
                     if len(seen_ids) > 500:
+                        recent_keep = sorted(seen_ids)[-250:]
                         seen_ids.clear()
+                        seen_ids.update(recent_keep)
                     seen_ids.add(mid)
                     asyncio.create_task(
                         self._send_troll_reply_on_reply(
@@ -10960,6 +11130,7 @@ class WebAppServer:
                     return
                 target_uid = int(target_uid_val)
                 entry = await self.pool.get_entry(uid, acc_id)
+                entry.last_used = time.monotonic()
                 chat_entity = await self.pool.resolve_peer_entity(entry, peer_id)
                 target_ent = entry.entities.get(target_uid)
 
@@ -11006,17 +11177,41 @@ class WebAppServer:
                     if prefix:
                         send_text = f"{prefix} {tpl_text}"[:4096]
 
-                sent = await asyncio.wait_for(
-                    entry.client.send_message(
-                        chat_entity,
-                        send_text,
-                        reply_to=int(reply_target_id),
-                    ),
-                    timeout=15.0,
-                )
+                sent = None
+                for attempt in range(2):
+                    try:
+                        sent = await asyncio.wait_for(
+                            entry.client.send_message(
+                                chat_entity,
+                                send_text,
+                                reply_to=int(reply_target_id),
+                            ),
+                            timeout=15.0,
+                        )
+                        break
+                    except FloodWaitError as fw_exc:
+                        if attempt == 0:
+                            rem = (float(expires_at) - time.time()) if expires_at else float(fw_exc.seconds + 2)
+                            wait_s = min(float(fw_exc.seconds) + 1.0, max(0.0, rem))
+                            if wait_s > 0 and wait_s <= 45.0:
+                                job["last_error"] = f"FloodWait {fw_exc.seconds} сек., ждём..."
+                                await self._broadcast_troll_status(uid, acc_id, peer_id, job)
+                                await asyncio.sleep(wait_s)
+                                if (
+                                    self._troll_jobs.get(key) is not job
+                                    or not job.get("enabled")
+                                    or job.get("status") != "running"
+                                ):
+                                    return
+                                continue
+                        raise
+                if sent is None:
+                    return
+
                 job["_last_reply_trigger_ts"] = time.time()
                 job["sent_count"] = int(job.get("sent_count") or 0) + 1
                 job["last_error"] = ""
+                self._persist_troll_jobs()
                 self.pool.upsert_live_message(entry, int(peer_id), sent, update_dialog=True)
                 try:
                     reply_lookup = await self.pool.resolve_reply_lookup(
@@ -11088,6 +11283,8 @@ class WebAppServer:
                     peer_id,
                     send_exc,
                 )
+                job["last_error"] = humanize_telegram_error(send_exc)
+                await self._broadcast_troll_status(uid, acc_id, peer_id, job)
         except Exception:
             logger.exception(
                 "[TROLL] Ошибка обработки reply_on_reply (account_id=%s chat_id=%s)",
@@ -11132,6 +11329,7 @@ class WebAppServer:
             task = asyncio.create_task(self._run_troll_loop(uid, acc_id, peer_id, job))
             job["task"] = task
             self._register_troll_task(key, task)
+        self._persist_troll_jobs()
         await self._broadcast_troll_status(uid, acc_id, peer_id, job)
         return self._serialize_troll_job(job, acc_id=str(acc_id), peer_id=int(peer_id))
 
@@ -11161,13 +11359,69 @@ class WebAppServer:
                     job["enabled"] = False
                     job["status"] = "stopped"
                     job["last_error"] = f"Автоматическая остановка (лимит {self._format_duration_human(max_dur)})"
+                    self._persist_troll_jobs()
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
-                # Пассивный режим («Отправлять на ответ» = Вкл): таймер отключён,
-                # ждём только входящее сообщение/реплай от цели по ID
+                # Режимы «Отправлять на ответ» / «Отправлять на любое сообщение»:
+                # держим клиент живым, обновляем MTProto updates и страховочно опрашиваем min_id,
+                # чтобы не терять сообщения цели при сбоях push-обновлений Telethon
                 if job.get("reply_on_reply") or job.get("reply_on_any"):
-                    await asyncio.sleep(min(2.0, max(0.2, remaining)))
+                    try:
+                        entry = await self.pool.get_entry(uid, acc_id)
+                        entry.last_used = time.monotonic()
+                        await self.pool.ensure_updates_primed(entry)
+                        chat_entity = await self.pool.resolve_peer_entity(entry, int(peer_id))
+                        poll_min_id = job.get("_poll_min_id")
+                        if poll_min_id is None:
+                            latest_head = await asyncio.wait_for(
+                                entry.client.get_messages(chat_entity, limit=1),
+                                timeout=10.0,
+                            )
+                            head_id = (
+                                int(getattr(latest_head[0], "id", 0) or 0)
+                                if latest_head
+                                else 0
+                            )
+                            job["_poll_min_id"] = head_id
+                            poll_min_id = head_id
+                        else:
+                            poll_min_int = int(poll_min_id)
+                            raw_delta = await asyncio.wait_for(
+                                entry.client.get_messages(
+                                    chat_entity,
+                                    limit=25,
+                                    min_id=poll_min_int,
+                                ),
+                                timeout=10.0,
+                            )
+                            delta_msgs = sorted(
+                                [
+                                    m for m in list(raw_delta or [])
+                                    if int(getattr(m, "id", 0) or 0) > poll_min_int
+                                ],
+                                key=lambda m: int(getattr(m, "id", 0) or 0),
+                            )
+                            if delta_msgs:
+                                self.pool.cache_msg_objs(entry, int(peer_id), delta_msgs)
+                                for dm in delta_msgs:
+                                    dmid = int(getattr(dm, "id", 0) or 0)
+                                    if dmid > int(job.get("_poll_min_id") or 0):
+                                        job["_poll_min_id"] = dmid
+                                    await self._on_troll_incoming_msg(uid, acc_id, int(peer_id), dm)
+                    except FloodWaitError as exc:
+                        wait_s = min(float(exc.seconds) + 1.0, max(0.5, expires_at - time.time()))
+                        await asyncio.sleep(wait_s)
+                        continue
+                    except Exception as exc:
+                        logger.debug(
+                            "[TROLL] Страховочный опрос reply_on_any/reply_on_reply (%s/%s chat=%s): %s",
+                            uid,
+                            acc_id,
+                            peer_id,
+                            exc,
+                        )
+                    await asyncio.sleep(min(1.8, max(0.2, expires_at - time.time())))
                     continue
 
                 templates: list[str] = list(job.get("templates") or [])
@@ -11176,6 +11430,7 @@ class WebAppServer:
                     job["enabled"] = False
                     job["status"] = "stopped"
                     job["last_error"] = "Список шаблонов пуст."
+                    self._persist_troll_jobs()
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
@@ -11194,6 +11449,7 @@ class WebAppServer:
                     job["enabled"] = False
                     job["status"] = "error"
                     job["last_error"] = humanize_telegram_error(exc)
+                    self._persist_troll_jobs()
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
@@ -11245,6 +11501,7 @@ class WebAppServer:
                             job["enabled"] = False
                             job["status"] = "error"
                             job["last_error"] = humanize_telegram_error(exc)
+                            self._persist_troll_jobs()
                             await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                             break
 
@@ -11259,6 +11516,7 @@ class WebAppServer:
                     job["enabled"] = False
                     job["status"] = "error"
                     job["last_error"] = "Не удалось определить ID пользователя цели."
+                    self._persist_troll_jobs()
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
                 target_uid = int(target_uid_val)
@@ -11295,6 +11553,7 @@ class WebAppServer:
                     job["enabled"] = False
                     job["status"] = "error"
                     job["last_error"] = humanize_telegram_error(exc)
+                    self._persist_troll_jobs()
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
@@ -11394,6 +11653,7 @@ class WebAppServer:
                     job["enabled"] = False
                     job["status"] = "error"
                     job["last_error"] = humanize_telegram_error(send_exc)
+                    self._persist_troll_jobs()
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
                 except Exception as exc:
@@ -11407,11 +11667,13 @@ class WebAppServer:
                     job["enabled"] = False
                     job["status"] = "error"
                     job["last_error"] = humanize_telegram_error(exc)
+                    self._persist_troll_jobs()
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
                 job["sent_count"] = int(job.get("sent_count") or 0) + 1
                 job["last_error"] = ""
+                self._persist_troll_jobs()
 
                 self.pool.upsert_live_message(entry, int(peer_id), sent, update_dialog=True)
                 try:
@@ -11463,6 +11725,7 @@ class WebAppServer:
                     job["enabled"] = False
                     job["status"] = "stopped"
                     job["last_error"] = f"Автоматическая остановка (лимит {self._format_duration_human(max_dur)})"
+                    self._persist_troll_jobs()
                     await self._broadcast_troll_status(uid, acc_id, peer_id, job)
                     break
 
@@ -11481,6 +11744,7 @@ class WebAppServer:
             job["enabled"] = False
             job["status"] = "error"
             job["last_error"] = humanize_telegram_error(exc)
+            self._persist_troll_jobs()
             try:
                 await self._broadcast_troll_status(uid, acc_id, peer_id, job)
             except Exception:
@@ -11545,12 +11809,15 @@ class WebAppServer:
                 job["status"] = "stopped"
                 job["last_error"] = ""
             self._cancel_troll_task(key)
+            self._persist_troll_jobs()
+            updated_s = self.storage.update_user_settings(uid, {"troll_config": {"last_action": "stop"}})
             await self._broadcast_troll_status(uid, acc_id, peer_id, self._troll_jobs.get(key))
             return web.json_response(
                 {
                     "ok": True,
                     "troll": self._serialize_troll_job(self._troll_jobs.get(key), acc_id=acc_id, peer_id=peer_id),
                     "active_troll_jobs": self._list_active_troll_jobs(uid),
+                    "troll_config": dict((updated_s or {}).get("troll_config") or {}),
                 }
             )
 
@@ -11571,6 +11838,7 @@ class WebAppServer:
         reply_on_any = bool(body.get("reply_on_any", False))
         reply_on_reply = False if reply_on_any else bool(body.get("reply_on_reply", False))
         enabled = bool(body.get("enabled", False))
+        saved_tc = dict((self.storage.get_user_settings(uid) or {}).get("troll_config") or {})
         raw_dur_sec = body.get("duration_sec")
         if raw_dur_sec is None and body.get("duration_min") is not None:
             try:
@@ -11578,11 +11846,30 @@ class WebAppServer:
             except (TypeError, ValueError):
                 raw_dur_sec = None
         if raw_dur_sec is None:
-            saved_tc = dict((self.storage.get_user_settings(uid) or {}).get("troll_config") or {})
             raw_dur_sec = saved_tc.get("duration_sec")
         duration_sec = self._resolve_troll_duration_sec(uid, raw_dur_sec)
 
-        troll_cfg = {
+        raw_target_uid = (
+            body.get("target_user_id")
+            if body.get("target_user_id") is not None
+            else (body.get("user_id") if body.get("user_id") is not None else body.get("target"))
+        )
+        clean_target_str = str(raw_target_uid).strip().lstrip("#").strip() if raw_target_uid is not None else ""
+        target_name = str(body.get("target_name") or "").strip()[:80]
+
+        saved_peer_targets = dict(saved_tc.get("peer_targets") or {})
+        if clean_target_str:
+            saved_peer_targets[str(peer_id)] = {
+                "target_user_id": clean_target_str,
+                "target_name": target_name or str((saved_peer_targets.get(str(peer_id)) or {}).get("target_name") or ""),
+            }
+
+        last_action_val = (
+            "save_config"
+            if action == "save_config"
+            else ("start" if enabled else "save_templates")
+        )
+        troll_cfg: dict[str, Any] = {
             "templates_raw": templates_raw,
             "delay_sec": delay_sec,
             "mode": mode,
@@ -11590,11 +11877,30 @@ class WebAppServer:
             "reply_on_reply": reply_on_reply,
             "reply_on_any": reply_on_any,
             "duration_sec": duration_sec,
+            "enabled": enabled,
+            "last_action": last_action_val,
+            "peer_targets": saved_peer_targets,
         }
-        self.storage.update_user_settings(
+        if clean_target_str:
+            troll_cfg["last_target_user_id"] = clean_target_str
+            if target_name:
+                troll_cfg["last_target_name"] = target_name
+
+        updated_settings = self.storage.update_user_settings(
             uid,
             {"troll_config": troll_cfg},
         )
+        merged_troll_cfg = dict((updated_settings or {}).get("troll_config") or troll_cfg)
+
+        if action == "save_config":
+            return web.json_response(
+                {
+                    "ok": True,
+                    "troll": self._serialize_troll_job(self._troll_jobs.get(key), acc_id=acc_id, peer_id=peer_id),
+                    "active_troll_jobs": self._list_active_troll_jobs(uid),
+                    "troll_config": merged_troll_cfg,
+                }
+            )
 
         templates = self._parse_troll_templates(templates_raw)
         if not enabled:
@@ -11603,15 +11909,46 @@ class WebAppServer:
                 old["enabled"] = False
                 old["status"] = "stopped"
             self._cancel_troll_task(key)
+            self._persist_troll_jobs()
             await self._broadcast_troll_status(uid, acc_id, peer_id, old)
             return web.json_response(
                 {
                     "ok": True,
                     "troll": self._serialize_troll_job(old, acc_id=acc_id, peer_id=peer_id),
                     "active_troll_jobs": self._list_active_troll_jobs(uid),
-                    "troll_config": troll_cfg,
+                    "troll_config": merged_troll_cfg,
                 }
             )
+
+        # Лицензионное ограничение: не более 1 активной задачи троллинга (для владельца без ограничений)
+        if not self._is_owner_uid(uid):
+            now_check = time.time()
+            other_active = [
+                (j_acc, j_peer, j)
+                for (j_uid, j_acc, j_peer), j in list(self._troll_jobs.items())
+                if int(j_uid) == uid
+                and (str(j_acc), int(j_peer)) != (acc_id, peer_id)
+                and j
+                and j.get("enabled")
+                and j.get("status") in ("armed", "running")
+                and (not j.get("expires_at") or now_check < float(j.get("expires_at")))
+            ]
+            if other_active:
+                _o_acc, o_peer, o_job = other_active[0]
+                o_name = str(o_job.get("target_name") or f"чат {o_peer}").strip()
+                return web.json_response(
+                    {
+                        "ok": False,
+                        "code": "TROLL_LIMIT_REACHED",
+                        "error": (
+                            f"По вашей лицензии можно запускать только 1 задачу троллинга одновременно "
+                            f"(сейчас активна: {o_name}). Сначала остановите текущую задачу."
+                        ),
+                        "active_troll_jobs": self._list_active_troll_jobs(uid),
+                        "troll_config": merged_troll_cfg,
+                    },
+                    status=400,
+                )
 
         if not templates:
             return web.json_response(
@@ -11619,12 +11956,6 @@ class WebAppServer:
                 status=400,
             )
 
-        raw_target_uid = (
-            body.get("target_user_id")
-            if body.get("target_user_id") is not None
-            else (body.get("user_id") if body.get("user_id") is not None else body.get("target"))
-        )
-        clean_target_str = str(raw_target_uid).strip().lstrip("#").strip() if raw_target_uid is not None else ""
         if not clean_target_str and peer_id > 0:
             clean_target_str = str(peer_id)
 
@@ -11634,7 +11965,6 @@ class WebAppServer:
                 status=400,
             )
 
-        target_name = str(body.get("target_name") or "").strip()[:80]
         try:
             entry = await self.pool.get_entry(uid, acc_id)
             chat_entity = await self.pool.resolve_peer_entity(entry, peer_id)
@@ -11660,6 +11990,22 @@ class WebAppServer:
                 status=400,
             )
 
+        saved_peer_targets[str(peer_id)] = {
+            "target_user_id": str(target_user_id),
+            "target_name": target_name or f"ID {target_user_id}",
+        }
+        updated_settings = self.storage.update_user_settings(
+            uid,
+            {
+                "troll_config": {
+                    "last_target_user_id": str(target_user_id),
+                    "last_target_name": target_name or f"ID {target_user_id}",
+                    "peer_targets": saved_peer_targets,
+                }
+            },
+        )
+        merged_troll_cfg = dict((updated_settings or {}).get("troll_config") or troll_cfg)
+
         anchor_msg_id: Optional[int] = None
         if body.get("anchor_msg_id") is not None and str(body.get("anchor_msg_id")).isdigit():
             anchor_msg_id = int(body.get("anchor_msg_id"))
@@ -11674,6 +12020,7 @@ class WebAppServer:
             and not existing_task.done()
             and (existing.get("target_user_id") == target_user_id)
         ):
+            was_reactive = bool(existing.get("reply_on_reply") or existing.get("reply_on_any"))
             existing["templates"] = templates
             existing["delay_sec"] = delay_sec
             existing["mode"] = mode
@@ -11683,19 +12030,22 @@ class WebAppServer:
             existing["max_duration_sec"] = duration_sec
             existing["expires_at"] = float(existing.get("started_at") or time.time()) + float(duration_sec)
             existing["target_raw"] = clean_target_str
+            if (reply_on_reply or reply_on_any) and not was_reactive:
+                existing["_poll_min_id"] = None
             if target_name:
                 existing["target_name"] = target_name
             if anchor_msg_id:
                 existing["anchor_msg_id"] = anchor_msg_id
                 if anchor_msg_id > int(existing.get("latest_target_msg_id") or 0):
                     existing["latest_target_msg_id"] = anchor_msg_id
+            self._persist_troll_jobs()
             await self._broadcast_troll_status(uid, acc_id, peer_id, existing)
             return web.json_response(
                 {
                     "ok": True,
                     "troll": self._serialize_troll_job(existing, acc_id=acc_id, peer_id=peer_id),
                     "active_troll_jobs": self._list_active_troll_jobs(uid),
-                    "troll_config": troll_cfg,
+                    "troll_config": merged_troll_cfg,
                 }
             )
 
@@ -11703,6 +12053,18 @@ class WebAppServer:
             existing["enabled"] = False
             existing["status"] = "stopped"
         self._cancel_troll_task(key)
+
+        initial_poll_min_id: Optional[int] = None
+        if reply_on_reply or reply_on_any:
+            try:
+                latest_head = await asyncio.wait_for(
+                    entry.client.get_messages(chat_entity, limit=1), timeout=4.0
+                )
+                initial_poll_min_id = (
+                    int(getattr(latest_head[0], "id", 0) or 0) if latest_head else 0
+                )
+            except Exception:
+                initial_poll_min_id = None
 
         now_ts = time.time()
         job: dict[str, Any] = {
@@ -11715,6 +12077,8 @@ class WebAppServer:
             "target_name": target_name or f"ID {target_user_id}",
             "anchor_msg_id": anchor_msg_id,
             "latest_target_msg_id": anchor_msg_id,
+            "_poll_min_id": initial_poll_min_id,
+            "_replied_trigger_ids": set(),
             "delay_sec": delay_sec,
             "mode": mode,
             "mention_user": mention_user,
@@ -11734,13 +12098,14 @@ class WebAppServer:
         task = asyncio.create_task(self._run_troll_loop(uid, acc_id, peer_id, job))
         job["task"] = task
         self._register_troll_task(key, task)
+        self._persist_troll_jobs()
         await self._broadcast_troll_status(uid, acc_id, peer_id, job)
         return web.json_response(
             {
                 "ok": True,
                 "troll": self._serialize_troll_job(job, acc_id=acc_id, peer_id=peer_id),
                 "active_troll_jobs": self._list_active_troll_jobs(uid),
-                "troll_config": troll_cfg,
+                "troll_config": merged_troll_cfg,
             }
         )
 
@@ -11782,9 +12147,17 @@ class WebAppServer:
             job["last_error"] = ""
             self._cancel_troll_task((int(j_uid), str(j_acc), int(j_peer)))
             stopped.append((str(j_acc), int(j_peer), job))
+        self._persist_troll_jobs()
+        updated_s = self.storage.update_user_settings(uid, {"troll_config": {"last_action": "stop"}})
         for j_acc, j_peer, job in stopped:
             await self._broadcast_troll_status(uid, j_acc, j_peer, job)
-        return web.json_response({"ok": True, "active_troll_jobs": self._list_active_troll_jobs(uid)})
+        return web.json_response(
+            {
+                "ok": True,
+                "active_troll_jobs": self._list_active_troll_jobs(uid),
+                "troll_config": dict((updated_s or {}).get("troll_config") or {}),
+            }
+        )
 
     async def handle_settings_proxies_add(self, request: web.Request) -> web.Response:
         try:

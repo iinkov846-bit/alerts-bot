@@ -6842,7 +6842,14 @@
           delay_sec: 5,
           mode: "sequential",
           mention_user: false,
+          reply_on_reply: false,
+          reply_on_any: false,
           duration_sec: 0,
+          enabled: true,
+          last_action: "",
+          last_target_user_id: "",
+          last_target_name: "",
+          peer_targets: {},
         },
         trollJob: null,
         activeTrollJobs: [],
@@ -13828,6 +13835,9 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
           });
+          if (r && r.troll_config) {
+            state.trollConfig = Object.assign({}, state.trollConfig, r.troll_config);
+          }
           if (r && Array.isArray(r.active_troll_jobs)) {
             syncActiveTrollJobs(r.active_troll_jobs);
           } else {
@@ -21082,7 +21092,111 @@
       let modalTrollMention = false;
       let modalTrollReplyOnReply = false;
       let modalTrollReplyOnAny = false;
+      let trollDraftSaveTimer = null;
 
+      function getOtherActiveTrollJob(accId, peerId) {
+        const list = Array.isArray(state.activeTrollJobs) ? state.activeTrollJobs : [];
+        return list.find((j) =>
+          j &&
+          j.enabled &&
+          (j.status === "armed" || j.status === "running") &&
+          (String(j.account_id) !== String(accId) || Number(j.peer_id) !== Number(peerId))
+        ) || null;
+      }
+
+      function collectTrollModalDraft(actionName) {
+        const tc = state.trollConfig || {};
+        const rawTpls = el("trollTemplatesInput") ? el("trollTemplatesInput").value : String(tc.templates_raw || "");
+        const delaySec = Math.max(1, Math.min(3600, Number((el("trollDelayInput") && el("trollDelayInput").value) || tc.delay_sec || 5) || 5));
+        const maxDurMin = getTrollMaxDurationMin();
+        const durationMin = Math.max(1, Math.min(maxDurMin, Math.round(Number((el("trollDurationInput") && el("trollDurationInput").value) || maxDurMin) || maxDurMin)));
+        const durationSec = durationMin * 60;
+        const rawTargetUid = el("trollTargetUserIdInput")
+          ? el("trollTargetUserIdInput").value.trim().replace(/^#/, "")
+          : "";
+        const quickMatch = rawTargetUid ? getChatQuickTrollTargets().find((q) => q.uid === rawTargetUid) : null;
+        const resolvedName = quickMatch
+          ? quickMatch.name
+          : (state.trollJob && String(state.trollJob.target_user_id) === rawTargetUid ? String(state.trollJob.target_name || "") : "");
+        const peerKey = state.activePeerId != null ? String(state.activePeerId) : "";
+        const peerTargets = Object.assign({}, tc.peer_targets || {});
+        if (peerKey && rawTargetUid) {
+          peerTargets[peerKey] = {
+            target_user_id: rawTargetUid,
+            target_name: resolvedName || (peerTargets[peerKey] && peerTargets[peerKey].target_name) || "",
+          };
+        }
+        return {
+          templates_raw: rawTpls,
+          delay_sec: delaySec,
+          duration_sec: durationSec,
+          mode: modalTrollMode === "random" ? "random" : "sequential",
+          mention_user: !!modalTrollMention,
+          reply_on_reply: modalTrollReplyOnAny ? false : !!modalTrollReplyOnReply,
+          reply_on_any: !!modalTrollReplyOnAny,
+          enabled: !!modalTrollEnabled,
+          last_action: String(actionName || "save_config"),
+          last_target_user_id: rawTargetUid || String(tc.last_target_user_id || ""),
+          last_target_name: resolvedName || String(tc.last_target_name || ""),
+          peer_targets: peerTargets,
+          _rawTargetUid: rawTargetUid,
+          _resolvedName: resolvedName,
+        };
+      }
+
+      function saveTrollConfigDraft(actionName, immediate) {
+        if (!state.activeAccountId || !state.activePeerId) return;
+        const draft = collectTrollModalDraft(actionName || "save_config");
+        state.trollConfig = Object.assign({}, state.trollConfig || {}, {
+          templates_raw: draft.templates_raw,
+          delay_sec: draft.delay_sec,
+          duration_sec: draft.duration_sec,
+          mode: draft.mode,
+          mention_user: draft.mention_user,
+          reply_on_reply: draft.reply_on_reply,
+          reply_on_any: draft.reply_on_any,
+          enabled: draft.enabled,
+          last_action: draft.last_action,
+          last_target_user_id: draft.last_target_user_id,
+          last_target_name: draft.last_target_name,
+          peer_targets: draft.peer_targets,
+        });
+        const accSnap = state.activeAccountId;
+        const peerSnap = state.activePeerId;
+        const sendDraft = () => {
+          apiFetch("/api/accounts/" + encodeURIComponent(accSnap) + "/troll", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              peer_id: peerSnap,
+              action: "save_config",
+              templates_raw: draft.templates_raw,
+              delay_sec: draft.delay_sec,
+              duration_sec: draft.duration_sec,
+              mode: draft.mode,
+              mention_user: draft.mention_user,
+              reply_on_reply: draft.reply_on_reply,
+              reply_on_any: draft.reply_on_any,
+              enabled: draft.enabled,
+              target_user_id: draft._rawTargetUid || null,
+              target_name: draft._resolvedName || "",
+            }),
+          }).then((r) => {
+            if (r && r.troll_config) {
+              state.trollConfig = Object.assign({}, state.trollConfig, r.troll_config);
+            }
+          }).catch(() => {});
+        };
+        if (trollDraftSaveTimer) {
+          clearTimeout(trollDraftSaveTimer);
+          trollDraftSaveTimer = null;
+        }
+        if (immediate) {
+          sendDraft();
+        } else {
+          trollDraftSaveTimer = setTimeout(sendDraft, 380);
+        }
+      }
 
       function openTrollModal() {
         if (!state.activeAccountId || !state.activePeerId) {
@@ -21093,13 +21207,18 @@
 
         const tc = state.trollConfig || {};
         const tj = state.trollJob;
+        const savedPeerTarget = (tc.peer_targets && tc.peer_targets[String(state.activePeerId)]) || null;
         let prefillUid = "";
         if (tj && tj.target_user_id != null) {
           prefillUid = String(tj.target_user_id);
         } else if (state.replyTo && !state.replyTo.out && state.replyTo.sender_id != null) {
           prefillUid = String(state.replyTo.sender_id);
+        } else if (savedPeerTarget && savedPeerTarget.target_user_id) {
+          prefillUid = String(savedPeerTarget.target_user_id);
         } else if (state.activePeerId > 0) {
           prefillUid = String(state.activePeerId);
+        } else if (tc.last_target_user_id) {
+          prefillUid = String(tc.last_target_user_id);
         }
 
         const uidInp = el("trollTargetUserIdInput");
@@ -21120,6 +21239,7 @@
             b.addEventListener("click", () => {
               uidInp.value = qu.uid;
               syncTrollTargetHint();
+              saveTrollConfigDraft("save_config", true);
             });
             quickBox.appendChild(b);
           }
@@ -21136,7 +21256,9 @@
         const initDurMin = Math.max(1, Math.min(maxDurMin, Math.round(rawDurSec / 60)));
         if (el("trollDurationInput")) el("trollDurationInput").value = String(initDurMin);
         modalTrollMode = ((tj && tj.mode) || tc.mode) === "random" ? "random" : "sequential";
-        modalTrollEnabled = true;
+        modalTrollEnabled = (tj && tj.enabled)
+          ? true
+          : (tc.enabled !== undefined ? !!tc.enabled : true);
         modalTrollMention = !!(
           (tj && tj.enabled && tj.mention_user !== undefined)
             ? tj.mention_user
@@ -21150,16 +21272,21 @@
         modalTrollReplyOnAny = Boolean(
           (tj && tj.enabled && tj.reply_on_any !== undefined)
             ? tj.reply_on_any
-            : (tc && tc.reply_on_any !== undefined ? tc.reply_on_any : (tj && tj.reply_on_any))
+            : (tc.reply_on_any !== undefined ? tc.reply_on_any : (tj && tj.reply_on_any))
         );
         if (modalTrollReplyOnAny) modalTrollReplyOnReply = false;
 
         el("trollStopBtn").style.display = (tj && tj.enabled) ? "" : "none";
+        const otherActive = !state.isOwner ? getOtherActiveTrollJob(state.activeAccountId, state.activePeerId) : null;
         const errBox = el("trollModalError");
         if (errBox) {
           if (tj && tj.last_error && (tj.status === "error" || tj.status === "running")) {
             errBox.style.display = "block";
             errBox.textContent = "⚠️ " + translateUserMessage(tj.last_error);
+          } else if (otherActive) {
+            const oName = otherActive.target_name || ("чат " + otherActive.peer_id);
+            errBox.style.display = "block";
+            errBox.textContent = "🔒 Лимит лицензии: активна задача троллинга («" + oName + "»). Остановите её, чтобы запустить новую.";
           } else {
             errBox.style.display = "none";
             errBox.textContent = "";
@@ -21179,6 +21306,9 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ peer_id: state.activePeerId, action: "stop" }),
           });
+          if (r && r.troll_config) {
+            state.trollConfig = Object.assign({}, state.trollConfig, r.troll_config);
+          }
           if (r && Array.isArray(r.active_troll_jobs)) {
             syncActiveTrollJobs(r.active_troll_jobs);
           }
@@ -21191,18 +21321,29 @@
         }
       }
 
-      el("trollTargetUserIdInput").addEventListener("input", syncTrollTargetHint);
+      el("trollTargetUserIdInput").addEventListener("input", () => {
+        syncTrollTargetHint();
+        saveTrollConfigDraft("save_config", false);
+      });
       el("trollTemplatesInput").addEventListener("input", () => {
         el("trollTplCount").textContent = parseTrollTemplates(el("trollTemplatesInput").value).length + " шт.";
+        saveTrollConfigDraft("save_config", false);
       });
-      el("trollDelayInput").addEventListener("input", () => syncTrollModalControls(modalTrollMode, modalTrollEnabled));
+      el("trollDelayInput").addEventListener("input", () => {
+        syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+        saveTrollConfigDraft("save_config", false);
+      });
       el("trollDelayPresets").addEventListener("click", (ev) => {
         const b = ev.target.closest(".seg-btn");
         if (!b) return;
         el("trollDelayInput").value = String(b.dataset.delay || "5");
         syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+        saveTrollConfigDraft("save_config", true);
       });
-      el("trollDurationInput").addEventListener("input", () => syncTrollModalControls(modalTrollMode, modalTrollEnabled));
+      el("trollDurationInput").addEventListener("input", () => {
+        syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+        saveTrollConfigDraft("save_config", false);
+      });
       el("trollDurationPresets").addEventListener("click", (ev) => {
         const b = ev.target.closest(".seg-btn");
         if (!b) return;
@@ -21210,12 +21351,14 @@
         const picked = Math.max(1, Math.min(maxDurMin, Number(b.dataset.dur || maxDurMin)));
         el("trollDurationInput").value = String(picked);
         syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+        saveTrollConfigDraft("save_config", true);
       });
       el("trollModeGroup").addEventListener("click", (ev) => {
         const b = ev.target.closest(".seg-btn");
         if (!b) return;
         modalTrollMode = b.dataset.tmode === "random" ? "random" : "sequential";
         syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+        saveTrollConfigDraft("save_config", true);
       });
       const trollShuffleBtn = el("trollShuffleBtn");
       if (trollShuffleBtn) {
@@ -21241,7 +21384,8 @@
           } while (hasDistinct && attempt < 8 && lines.every((l, idx) => l === orig[idx]));
 
           ta.value = lines.join("\n");
-          ta.dispatchEvent(new Event("input", { bubbles: true }));
+          el("trollTplCount").textContent = parseTrollTemplates(ta.value).length + " шт.";
+          saveTrollConfigDraft("shuffle", true);
           trollShuffleBtn.classList.remove("is-shuffling");
           void trollShuffleBtn.offsetWidth;
           trollShuffleBtn.classList.add("is-shuffling");
@@ -21258,11 +21402,13 @@
         modalTrollMention = !modalTrollMention;
         fireDockHaptic();
         syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+        saveTrollConfigDraft("save_config", true);
       };
       const toggleTrollEnable = () => {
         modalTrollEnabled = !modalTrollEnabled;
         fireDockHaptic();
         syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+        saveTrollConfigDraft("save_config", true);
       };
       el("trollMentionRow").addEventListener("click", toggleTrollMention);
       el("trollReplyOnReplyRow")?.addEventListener("click", () => {
@@ -21270,12 +21416,14 @@
         if (modalTrollReplyOnReply) modalTrollReplyOnAny = false;
         fireDockHaptic();
         syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+        saveTrollConfigDraft("save_config", true);
       });
       el("trollReplyOnAnyRow")?.addEventListener("click", () => {
         modalTrollReplyOnAny = !modalTrollReplyOnAny;
         if (modalTrollReplyOnAny) modalTrollReplyOnReply = false;
         fireDockHaptic();
         syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+        saveTrollConfigDraft("save_config", true);
       });
       el("trollEnableRow").addEventListener("click", toggleTrollEnable);
       el("trollStopBtn").addEventListener("click", stopTrollInActiveChat);
@@ -21284,6 +21432,10 @@
 
       el("trollSaveBtn").addEventListener("click", async () => {
         if (!state.activeAccountId || !state.activePeerId) return;
+        if (trollDraftSaveTimer) {
+          clearTimeout(trollDraftSaveTimer);
+          trollDraftSaveTimer = null;
+        }
         const rawTpls = el("trollTemplatesInput").value;
         const parsed = parseTrollTemplates(rawTpls);
         const delaySec = Math.max(1, Math.min(3600, Number(el("trollDelayInput").value || 5) || 5));
@@ -21291,6 +21443,20 @@
         const durationMin = Math.max(1, Math.min(maxDurMin, Math.round(Number(el("trollDurationInput").value || maxDurMin) || maxDurMin)));
         const durationSec = durationMin * 60;
         const rawTargetUid = el("trollTargetUserIdInput").value.trim().replace(/^#/, "");
+
+        const errBox = el("trollModalError");
+        if (modalTrollEnabled && !state.isOwner) {
+          const conflict = getOtherActiveTrollJob(state.activeAccountId, state.activePeerId);
+          if (conflict) {
+            const cName = conflict.target_name || ("чат " + conflict.peer_id);
+            const msg = "По вашей лицензии можно запускать только 1 задачу троллинга одновременно (сейчас активна: " + cName + "). Сначала остановите текущую задачу.";
+            if (errBox) {
+              errBox.style.display = "block";
+              errBox.textContent = "🔒 " + msg;
+            }
+            return showToast(msg);
+          }
+        }
 
         if (modalTrollEnabled && !parsed.length) {
           return showToast('Добавьте хотя бы один шаблон в формате: - "Текст шаблон1"');
@@ -21312,7 +21478,6 @@
         }
 
         const btn = el("trollSaveBtn");
-        const errBox = el("trollModalError");
         if (errBox) {
           errBox.style.display = "none";
           errBox.textContent = "";
