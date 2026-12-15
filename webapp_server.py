@@ -151,6 +151,16 @@ GetUserStarGiftsRequest = _opt_tl("telethon.tl.functions.payments", "GetUserStar
 GetBlockedRequest = _opt_tl("telethon.tl.functions.contacts", "GetBlockedRequest")
 BlockRequest = _opt_tl("telethon.tl.functions.contacts", "BlockRequest")
 GetCommonChatsRequest = _opt_tl("telethon.tl.functions.messages", "GetCommonChatsRequest")
+GetUserPhotosRequest = _opt_tl("telethon.tl.functions.photos", "GetUserPhotosRequest")
+DeletePhotosRequest = _opt_tl("telethon.tl.functions.photos", "DeletePhotosRequest")
+UpdateProfilePhotoRequest = _opt_tl("telethon.tl.functions.photos", "UpdateProfilePhotoRequest")
+UpdateBirthdayRequest = _opt_tl("telethon.tl.functions.account", "UpdateBirthdayRequest")
+UpdatePersonalChannelRequest = _opt_tl("telethon.tl.functions.account", "UpdatePersonalChannelRequest")
+UpdateColorRequest = _opt_tl("telethon.tl.functions.account", "UpdateColorRequest")
+GetAdminedPublicChannelsRequest = _opt_tl("telethon.tl.functions.channels", "GetAdminedPublicChannelsRequest")
+InputPhoto = _opt_tl("telethon.tl.types", "InputPhoto")
+InputChannelEmpty = _opt_tl("telethon.tl.types", "InputChannelEmpty")
+Birthday = _opt_tl("telethon.tl.types", "Birthday")
 InputMessagesFilterPhotos = _opt_tl("telethon.tl.types", "InputMessagesFilterPhotos")
 InputMessagesFilterPhotoVideo = _opt_tl("telethon.tl.types", "InputMessagesFilterPhotoVideo")
 InputMessagesFilterDocument = _opt_tl("telethon.tl.types", "InputMessagesFilterDocument")
@@ -2706,6 +2716,9 @@ class WebAppServer:
         app.router.add_get("/api/accounts/{account_id}/profile", self.handle_profile_get)
         app.router.add_post("/api/accounts/{account_id}/profile", self.handle_profile_update)
         app.router.add_post("/api/accounts/{account_id}/profile/photo", self.handle_profile_photo)
+        app.router.add_get("/api/accounts/{account_id}/profile/photos/{photo_id}", self.handle_profile_photo_item)
+        app.router.add_post("/api/accounts/{account_id}/profile/photo/delete", self.handle_profile_photo_delete)
+        app.router.add_post("/api/accounts/{account_id}/profile/photo/primary", self.handle_profile_photo_primary)
         app.router.add_get("/api/accounts/{account_id}/privacy", self.handle_privacy_get)
         app.router.add_post("/api/accounts/{account_id}/privacy", self.handle_privacy_update)
         app.router.add_get("/api/accounts/{account_id}/sessions", self.handle_sessions_get)
@@ -5692,6 +5705,46 @@ class WebAppServer:
                     )
         return web.json_response({"ok": True, "found": False})
 
+    def _invalidate_own_avatar_cache(self, uid: int, acc_id: str, user_id: Optional[int] = None) -> None:
+        for ck in [k for k in self.pool._avatar_cache if k[0] == uid and k[1] == acc_id]:
+            if user_id is None or ck[2] == int(user_id):
+                self.pool._avatar_cache.pop(ck, None)
+
+    async def _fetch_own_photos_raw(self, entry: Any, limit: int = 30) -> list[Any]:
+        photos_list: list[Any] = []
+        try:
+            if GetUserPhotosRequest is not None:
+                res = await asyncio.wait_for(
+                    entry.client(GetUserPhotosRequest(user_id=InputUserSelf(), offset=0, max_id=0, limit=limit)),
+                    timeout=10,
+                )
+                photos_list = [p for p in (getattr(res, "photos", None) or []) if getattr(p, "id", None)]
+            else:
+                res = await asyncio.wait_for(entry.client.get_profile_photos("me", limit=limit), timeout=10)
+                photos_list = [p for p in (res or []) if getattr(p, "id", None)]
+        except Exception as exc:
+            logger.debug("Own photos fetch skipped: %s", exc)
+        return photos_list
+
+    @staticmethod
+    def _serialize_own_photos(photos_list: list[Any]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for idx, p in enumerate(photos_list):
+            pid = getattr(p, "id", None)
+            if pid is None:
+                continue
+            dt = getattr(p, "date", None)
+            ts = int(dt.timestamp()) if hasattr(dt, "timestamp") else int(dt or 0)
+            out.append(
+                {
+                    "id": str(int(pid)),
+                    "date": ts,
+                    "has_video": bool(getattr(p, "video_sizes", None)),
+                    "is_primary": idx == 0,
+                }
+            )
+        return out
+
     async def handle_profile_get(self, request: web.Request) -> web.Response:
         try:
             u = await self._require_user(request)
@@ -5708,8 +5761,101 @@ class WebAppServer:
                 asyncio.wait_for(entry.client.get_me(), timeout=10),
                 asyncio.wait_for(entry.client(GetFullUserRequest(InputUserSelf())), timeout=10),
             )
+            photos_raw = await self._fetch_own_photos_raw(entry, limit=30)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
+
+        fu = getattr(full, "full_user", None)
+        chats_map = {
+            int(getattr(c, "id", 0) or 0): c
+            for c in (getattr(full, "chats", None) or [])
+            if getattr(c, "id", None)
+        }
+
+        bday_obj = getattr(fu, "birthday", None) if fu else None
+        birthday_data = None
+        if bday_obj is not None:
+            d_v = getattr(bday_obj, "day", None)
+            m_v = getattr(bday_obj, "month", None)
+            y_v = getattr(bday_obj, "year", None)
+            if d_v and m_v:
+                birthday_data = {
+                    "day": int(d_v),
+                    "month": int(m_v),
+                    "year": int(y_v) if y_v else None,
+                }
+
+        personal_channel = None
+        pch_id = getattr(fu, "personal_channel_id", None) if fu else None
+        if pch_id:
+            pch_obj = chats_map.get(int(pch_id))
+            if pch_obj is not None:
+                entry.entities[int(f"-100{int(pch_id)}")] = pch_obj
+                personal_channel = {
+                    "peer_id": int(f"-100{int(pch_id)}"),
+                    "channel_id": str(int(pch_id)),
+                    "title": _entity_display_name(pch_obj),
+                    "username": getattr(pch_obj, "username", None),
+                }
+            else:
+                personal_channel = {
+                    "peer_id": int(f"-100{int(pch_id)}"),
+                    "channel_id": str(int(pch_id)),
+                    "title": f"Канал #{pch_id}",
+                    "username": None,
+                }
+
+        admin_channels: list[dict[str, Any]] = []
+        seen_ch_ids: set[int] = set()
+        if GetAdminedPublicChannelsRequest is not None:
+            try:
+                adm_res = await asyncio.wait_for(
+                    entry.client(GetAdminedPublicChannelsRequest()), timeout=6
+                )
+                for ch in (getattr(adm_res, "chats", None) or []):
+                    cid = getattr(ch, "id", None)
+                    if cid and int(cid) not in seen_ch_ids and getattr(ch, "broadcast", False):
+                        seen_ch_ids.add(int(cid))
+                        entry.entities[int(f"-100{int(cid)}")] = ch
+                        admin_channels.append(
+                            {
+                                "channel_id": str(int(cid)),
+                                "peer_id": int(f"-100{int(cid)}"),
+                                "title": _entity_display_name(ch),
+                                "username": getattr(ch, "username", None),
+                            }
+                        )
+            except Exception:
+                pass
+        if not admin_channels:
+            try:
+                dialogs = await asyncio.wait_for(entry.client.get_dialogs(limit=60), timeout=6)
+                for d in dialogs:
+                    ent = getattr(d, "entity", None)
+                    if (
+                        isinstance(ent, Channel)
+                        and getattr(ent, "broadcast", False)
+                        and (getattr(ent, "creator", False) or getattr(ent, "admin_rights", None))
+                    ):
+                        cid = int(ent.id)
+                        if cid not in seen_ch_ids:
+                            seen_ch_ids.add(cid)
+                            entry.entities[int(f"-100{cid}")] = ent
+                            admin_channels.append(
+                                {
+                                    "channel_id": str(cid),
+                                    "peer_id": int(f"-100{cid}"),
+                                    "title": _entity_display_name(ent),
+                                    "username": getattr(ent, "username", None),
+                                }
+                            )
+            except Exception:
+                pass
+
+        color_obj = getattr(me, "color", None)
+        color_id = getattr(color_obj, "color", None) if color_obj is not None else None
+        is_premium = bool(getattr(me, "premium", False))
+
         return web.json_response(
             {
                 "ok": True,
@@ -5719,7 +5865,14 @@ class WebAppServer:
                     "last_name": str(getattr(me, "last_name", "") or ""),
                     "username": str(getattr(me, "username", "") or ""),
                     "phone": str(getattr(me, "phone", "") or ""),
-                    "bio": str(getattr(full.full_user, "about", "") or ""),
+                    "bio": str(getattr(fu, "about", "") or "") if fu else "",
+                    "bio_limit": 140 if is_premium else 70,
+                    "is_premium": is_premium,
+                    "birthday": birthday_data,
+                    "personal_channel": personal_channel,
+                    "admin_channels": admin_channels[:30],
+                    "color_id": int(color_id) if color_id is not None else None,
+                    "photos": self._serialize_own_photos(photos_raw),
                 },
             }
         )
@@ -5741,7 +5894,7 @@ class WebAppServer:
         first_name = str(body.get("first_name") or "").strip()[:64]
         last_name = str(body.get("last_name") or "").strip()[:64]
         username = str(body.get("username") or "").strip().lstrip("@")
-        bio = str(body.get("bio") or "").strip()[:70]
+        bio = str(body.get("bio") or "").strip()[:140]
         if not first_name:
             return web.json_response({"ok": False, "error": "Имя не может быть пустым."}, status=400)
 
@@ -5749,6 +5902,9 @@ class WebAppServer:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
+                me_cur = await asyncio.wait_for(entry.client.get_me(), timeout=10)
+                bio_limit = 140 if getattr(me_cur, "premium", False) else 70
+                bio = bio[:bio_limit]
                 await asyncio.wait_for(
                     entry.client(
                         UpdateProfileRequest(
@@ -5757,17 +5913,81 @@ class WebAppServer:
                     ),
                     timeout=12,
                 )
-                try:
-                    await asyncio.wait_for(
-                        entry.client(UpdateUsernameRequest(username=username)),
-                        timeout=12,
-                    )
-                except UsernameNotModifiedError as exc:
-                    logger.debug("Username unchanged (%s/%s): %s", uid, acc_id, exc)
-                except UsernameOccupiedError as exc:
-                    raise ValueError("Этот @username уже занят.") from exc
-                except UsernameInvalidError as exc:
-                    raise ValueError("Некорректный @username (5-32 латинских символа/цифры/_).") from exc
+                cur_username = str(getattr(me_cur, "username", "") or "")
+                if username != cur_username:
+                    try:
+                        await asyncio.wait_for(
+                            entry.client(UpdateUsernameRequest(username=username)),
+                            timeout=12,
+                        )
+                    except UsernameNotModifiedError as exc:
+                        logger.debug("Username unchanged (%s/%s): %s", uid, acc_id, exc)
+                    except UsernameOccupiedError as exc:
+                        raise ValueError("Этот @username уже занят.") from exc
+                    except UsernameInvalidError as exc:
+                        raise ValueError("Некорректный @username (5-32 латинских символа/цифры/_).") from exc
+
+                if "birthday" in body and UpdateBirthdayRequest is not None:
+                    raw_bd = body.get("birthday")
+                    if not raw_bd:
+                        await asyncio.wait_for(
+                            entry.client(UpdateBirthdayRequest(birthday=None)), timeout=10
+                        )
+                    elif isinstance(raw_bd, dict) and Birthday is not None:
+                        try:
+                            b_day = int(raw_bd.get("day") or 0)
+                            b_month = int(raw_bd.get("month") or 0)
+                            raw_year = raw_bd.get("year")
+                            b_year = int(raw_year) if raw_year not in (None, "", 0, "0") else None
+                        except (TypeError, ValueError) as exc:
+                            raise ValueError("Некорректная дата рождения.") from exc
+                        if not (1 <= b_day <= 31 and 1 <= b_month <= 12):
+                            raise ValueError("Укажите корректные день и месяц рождения.")
+                        if b_year is not None and not (1900 <= b_year <= 2025):
+                            raise ValueError("Укажите корректный год рождения (1900–2025) или оставьте пустым.")
+                        bd_kwargs = {"day": b_day, "month": b_month}
+                        if b_year is not None:
+                            bd_kwargs["year"] = b_year
+                        await asyncio.wait_for(
+                            entry.client(UpdateBirthdayRequest(birthday=Birthday(**bd_kwargs))),
+                            timeout=10,
+                        )
+
+                if "personal_channel_id" in body and UpdatePersonalChannelRequest is not None:
+                    raw_pch = str(body.get("personal_channel_id") or "").strip()
+                    if not raw_pch or raw_pch in ("0", "none", "null"):
+                        if InputChannelEmpty is not None:
+                            await asyncio.wait_for(
+                                entry.client(UpdatePersonalChannelRequest(channel=InputChannelEmpty())),
+                                timeout=10,
+                            )
+                    else:
+                        if raw_pch.lstrip("-").isdigit():
+                            cid_int = int(raw_pch)
+                            if cid_int > 0:
+                                cid_int = int(f"-100{cid_int}")
+                            ch_ent = await self.pool.resolve_peer_entity(entry, cid_int)
+                        else:
+                            ch_ent = await asyncio.wait_for(
+                                entry.client.get_entity(raw_pch.lstrip("@")), timeout=10
+                            )
+                        inp_ch = await asyncio.wait_for(entry.client.get_input_entity(ch_ent), timeout=8)
+                        await asyncio.wait_for(
+                            entry.client(UpdatePersonalChannelRequest(channel=inp_ch)),
+                            timeout=10,
+                        )
+
+                if "color_id" in body and body.get("color_id") is not None and UpdateColorRequest is not None:
+                    try:
+                        c_id = int(body.get("color_id"))
+                        await asyncio.wait_for(
+                            entry.client(UpdateColorRequest(color=c_id)), timeout=8
+                        )
+                    except Exception as exc:
+                        msg_low = str(exc).upper()
+                        if "PREMIUM" in msg_low:
+                            raise ValueError("Смена цвета профиля доступна только с Telegram Premium.") from exc
+                        logger.debug("UpdateColor skipped: %s", exc)
         except FloodWaitError as exc:
             return web.json_response(
                 {"ok": False, "error": f"Ограничение Telegram: подождите {exc.seconds} сек."},
@@ -5799,6 +6019,7 @@ class WebAppServer:
 
         file_bytes: Optional[bytes] = None
         file_name = "avatar.jpg"
+        content_type_part = ""
         if "multipart/" in (request.content_type or "").lower():
             reader = await request.multipart()
             while True:
@@ -5807,9 +6028,17 @@ class WebAppServer:
                     break
                 if part.name == "file":
                     file_name = Path(part.filename or "avatar.jpg").name
+                    content_type_part = str(getattr(part, "headers", {}).get("Content-Type") or "").lower()
                     file_bytes = await part.read(decode=False)
         if not file_bytes:
             return web.json_response({"ok": False, "error": "Выберите изображение."}, status=400)
+        if len(file_bytes) > 15 * 1024 * 1024:
+            return web.json_response({"ok": False, "error": "Файл слишком большой (макс. 15 МБ)."}, status=400)
+
+        is_video = (
+            content_type_part.startswith("video/")
+            or file_name.lower().endswith((".mp4", ".mov", ".webm", ".m4v"))
+        )
 
         try:
             entry = await self.pool.get_entry(uid, acc_id)
@@ -5818,16 +6047,186 @@ class WebAppServer:
                 buf = io.BytesIO(file_bytes)
                 buf.name = file_name
                 uploaded = await asyncio.wait_for(
-                    entry.client.upload_file(buf), timeout=20
+                    entry.client.upload_file(buf), timeout=25
                 )
-                await asyncio.wait_for(
-                    entry.client(UploadProfilePhotoRequest(file=uploaded)), timeout=15
-                )
-            for ck in [k for k in self.pool._avatar_cache if k[0] == uid and k[1] == acc_id]:
-                self.pool._avatar_cache.pop(ck, None)
+                if is_video:
+                    await asyncio.wait_for(
+                        entry.client(UploadProfilePhotoRequest(video=uploaded)), timeout=20
+                    )
+                else:
+                    await asyncio.wait_for(
+                        entry.client(UploadProfilePhotoRequest(file=uploaded)), timeout=20
+                    )
+            self._invalidate_own_avatar_cache(uid, acc_id)
+            photos_raw = await self._fetch_own_photos_raw(entry, limit=30)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
-        return web.json_response({"ok": True})
+        return web.json_response({"ok": True, "photos": self._serialize_own_photos(photos_raw)})
+
+    async def handle_profile_photo_item(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError:
+            return web.Response(status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        raw_pid = str(request.match_info.get("photo_id") or "").strip()
+        if not raw_pid.lstrip("-").isdigit():
+            return web.Response(status=400)
+        target_pid = int(raw_pid)
+        want_big = request.query.get("big") == "1"
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            entry.last_used = time.monotonic()
+            photos_raw = await self._fetch_own_photos_raw(entry, limit=50)
+            target_photo = next((p for p in photos_raw if int(getattr(p, "id", 0) or 0) == target_pid), None)
+            if target_photo is None:
+                return web.Response(status=404)
+            data = await asyncio.wait_for(
+                entry.client.download_media(target_photo, file=bytes, thumb=(None if want_big else 1)),
+                timeout=14,
+            )
+            if not data and not want_big:
+                data = await asyncio.wait_for(
+                    entry.client.download_media(target_photo, file=bytes), timeout=14
+                )
+        except Exception:
+            return web.Response(status=404)
+        if not data:
+            return web.Response(status=404)
+        return web.Response(
+            body=bytes(data),
+            content_type="image/jpeg",
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
+
+    async def handle_profile_photo_delete(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        delete_all = bool(body.get("all", False))
+        raw_pid = str(body.get("photo_id") or "").strip()
+        raw_ids = body.get("photo_ids")
+        target_ids: set[int] = set()
+        if raw_pid.lstrip("-").isdigit():
+            target_ids.add(int(raw_pid))
+        if isinstance(raw_ids, list):
+            for x in raw_ids:
+                if str(x).strip().lstrip("-").isdigit():
+                    target_ids.add(int(str(x).strip()))
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.op_lock:
+                entry.last_used = time.monotonic()
+                photos_raw = await self._fetch_own_photos_raw(entry, limit=80)
+                if not photos_raw:
+                    return web.json_response({"ok": True, "deleted": 0, "photos": []})
+                if delete_all:
+                    to_delete = list(photos_raw)
+                elif target_ids:
+                    to_delete = [p for p in photos_raw if int(getattr(p, "id", 0) or 0) in target_ids]
+                else:
+                    to_delete = [photos_raw[0]]
+                if not to_delete:
+                    return web.json_response({"ok": False, "error": "Фотография не найдена."}, status=404)
+                if DeletePhotosRequest is not None and InputPhoto is not None:
+                    inp_photos = [
+                        InputPhoto(
+                            id=int(p.id),
+                            access_hash=int(p.access_hash),
+                            file_reference=bytes(getattr(p, "file_reference", b"") or b""),
+                        )
+                        for p in to_delete
+                    ]
+                    await asyncio.wait_for(entry.client(DeletePhotosRequest(id=inp_photos)), timeout=15)
+                else:
+                    await asyncio.wait_for(entry.client.delete_profile_photos(to_delete), timeout=15)
+            self._invalidate_own_avatar_cache(uid, acc_id)
+            rem_photos = await self._fetch_own_photos_raw(entry, limit=30)
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+        return web.json_response(
+            {
+                "ok": True,
+                "deleted": len(to_delete),
+                "photos": self._serialize_own_photos(rem_photos),
+            }
+        )
+
+    async def handle_profile_photo_primary(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        raw_pid = str(body.get("photo_id") or "").strip()
+        if not raw_pid.lstrip("-").isdigit():
+            return web.json_response({"ok": False, "error": "Укажите ID фотографии."}, status=400)
+        target_pid = int(raw_pid)
+
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.op_lock:
+                entry.last_used = time.monotonic()
+                photos_raw = await self._fetch_own_photos_raw(entry, limit=50)
+                target_photo = next(
+                    (p for p in photos_raw if int(getattr(p, "id", 0) or 0) == target_pid), None
+                )
+                if target_photo is None:
+                    return web.json_response({"ok": False, "error": "Фотография не найдена."}, status=404)
+                if UpdateProfilePhotoRequest is not None and InputPhoto is not None:
+                    await asyncio.wait_for(
+                        entry.client(
+                            UpdateProfilePhotoRequest(
+                                id=InputPhoto(
+                                    id=int(target_photo.id),
+                                    access_hash=int(target_photo.access_hash),
+                                    file_reference=bytes(getattr(target_photo, "file_reference", b"") or b""),
+                                )
+                            )
+                        ),
+                        timeout=15,
+                    )
+                else:
+                    data = await asyncio.wait_for(
+                        entry.client.download_media(target_photo, file=bytes), timeout=15
+                    )
+                    if not data:
+                        return web.json_response({"ok": False, "error": "Не удалось загрузить фото."}, status=400)
+                    buf = io.BytesIO(bytes(data))
+                    buf.name = "avatar.jpg"
+                    uploaded = await asyncio.wait_for(entry.client.upload_file(buf), timeout=20)
+                    await asyncio.wait_for(
+                        entry.client(UploadProfilePhotoRequest(file=uploaded)), timeout=15
+                    )
+            self._invalidate_own_avatar_cache(uid, acc_id)
+            updated_photos = await self._fetch_own_photos_raw(entry, limit=30)
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+        return web.json_response(
+            {"ok": True, "photos": self._serialize_own_photos(updated_photos)}
+        )
 
     @staticmethod
     def _privacy_rules_to_mode(rules: list[Any]) -> str:
@@ -10691,6 +11090,17 @@ class WebAppServer:
         if isinstance(body.get("troll_config"), dict):
             raw_tc = body["troll_config"]
             tc_upd: dict[str, Any] = {}
+            if isinstance(raw_tc.get("template_sets"), list):
+                norm_sets, norm_aid, norm_raw = self.storage.normalize_troll_template_sets(
+                    raw_tc.get("template_sets"),
+                    raw_tc.get("active_template_id"),
+                    str(raw_tc.get("templates_raw") or ""),
+                )
+                tc_upd["template_sets"] = norm_sets
+                tc_upd["active_template_id"] = norm_aid
+                tc_upd["templates_raw"] = norm_raw
+            elif raw_tc.get("active_template_id") is not None:
+                tc_upd["active_template_id"] = str(raw_tc.get("active_template_id") or "")[:40]
             if "templates_raw" in raw_tc:
                 tc_upd["templates_raw"] = str(raw_tc.get("templates_raw") or "")[:30000]
             if "delay_sec" in raw_tc:
@@ -10894,6 +11304,8 @@ class WebAppServer:
                 "reply_on_reply": False,
                 "reply_on_any": False,
                 "simulate_typing": True,
+                "active_template_id": "",
+                "template_set_name": "",
                 "proxy_paused": False,
                 "templates_count": 0,
                 "sent_count": 0,
@@ -10925,6 +11337,8 @@ class WebAppServer:
             "reply_on_reply": bool(job.get("reply_on_reply")),
             "reply_on_any": bool(job.get("reply_on_any")),
             "simulate_typing": bool(job.get("simulate_typing", True)),
+            "active_template_id": str(job.get("active_template_id") or ""),
+            "template_set_name": str(job.get("template_set_name") or ""),
             "proxy_paused": bool(job.get("proxy_paused", False)),
             "templates_count": len(job.get("templates") or []),
             "sent_count": int(job.get("sent_count") or 0),
@@ -11021,6 +11435,8 @@ class WebAppServer:
                     "reply_on_reply": bool(job.get("reply_on_reply")),
                     "reply_on_any": bool(job.get("reply_on_any")),
                     "simulate_typing": bool(job.get("simulate_typing", True)),
+                    "active_template_id": str(job.get("active_template_id") or ""),
+                    "template_set_name": str(job.get("template_set_name") or ""),
                     "templates": list(job.get("templates") or []),
                     "sent_count": int(job.get("sent_count") or 0),
                     "next_index": int(job.get("next_index") or 0),
@@ -11091,6 +11507,8 @@ class WebAppServer:
                     "reply_on_reply": bool(item.get("reply_on_reply")),
                     "reply_on_any": bool(item.get("reply_on_any")),
                     "simulate_typing": bool(item.get("simulate_typing", True)),
+                    "active_template_id": str(item.get("active_template_id") or ""),
+                    "template_set_name": str(item.get("template_set_name") or ""),
                     "templates": templates,
                     "sent_count": int(item.get("sent_count") or 0),
                     "next_index": int(item.get("next_index") or 0),
@@ -12476,12 +12894,29 @@ class WebAppServer:
                 }
             )
 
+        saved_tc = dict((self.storage.get_user_settings(uid) or {}).get("troll_config") or {})
         raw_tpl_input = body.get("templates_raw")
         if raw_tpl_input is None and isinstance(body.get("templates"), list):
             raw_tpl_input = "\n".join(str(x) for x in body.get("templates") or [])
         elif raw_tpl_input is None and body.get("templates") is not None:
             raw_tpl_input = str(body.get("templates") or "")
-        templates_raw = str(raw_tpl_input or "")[:30000]
+
+        req_sets = body.get("template_sets") if isinstance(body.get("template_sets"), list) else saved_tc.get("template_sets")
+        req_aid = body.get("active_template_id") if body.get("active_template_id") is not None else saved_tc.get("active_template_id")
+        norm_sets, active_tpl_id, active_tpl_raw = self.storage.normalize_troll_template_sets(
+            req_sets,
+            req_aid,
+            str(raw_tpl_input if raw_tpl_input is not None else (saved_tc.get("templates_raw") or "")),
+        )
+        if raw_tpl_input is not None:
+            templates_raw = str(raw_tpl_input)[:30000]
+            for item in norm_sets:
+                if item["id"] == active_tpl_id:
+                    item["templates_raw"] = templates_raw
+                    break
+        else:
+            templates_raw = active_tpl_raw
+        active_tpl_name = next((x["name"] for x in norm_sets if x["id"] == active_tpl_id), "")
 
         raw_delay = body.get("delay_sec") if body.get("delay_sec") is not None else body.get("delay")
         try:
@@ -12493,7 +12928,6 @@ class WebAppServer:
         reply_on_any = bool(body.get("reply_on_any", False))
         reply_on_reply = False if reply_on_any else bool(body.get("reply_on_reply", False))
         enabled = bool(body.get("enabled", False))
-        saved_tc = dict((self.storage.get_user_settings(uid) or {}).get("troll_config") or {})
         simulate_typing = bool(body.get("simulate_typing", saved_tc.get("simulate_typing", True)))
         raw_dur_sec = body.get("duration_sec")
         if raw_dur_sec is None and body.get("duration_min") is not None:
@@ -12527,6 +12961,8 @@ class WebAppServer:
         )
         troll_cfg: dict[str, Any] = {
             "templates_raw": templates_raw,
+            "active_template_id": active_tpl_id,
+            "template_sets": norm_sets,
             "delay_sec": delay_sec,
             "mode": mode,
             "mention_user": mention_user,
@@ -12679,6 +13115,8 @@ class WebAppServer:
         ):
             was_reactive = bool(existing.get("reply_on_reply") or existing.get("reply_on_any"))
             existing["templates"] = templates
+            existing["active_template_id"] = active_tpl_id
+            existing["template_set_name"] = active_tpl_name
             existing["delay_sec"] = delay_sec
             existing["mode"] = mode
             existing["mention_user"] = mention_user
@@ -12743,6 +13181,8 @@ class WebAppServer:
             "reply_on_reply": reply_on_reply,
             "reply_on_any": reply_on_any,
             "simulate_typing": simulate_typing,
+            "active_template_id": active_tpl_id,
+            "template_set_name": active_tpl_name,
             "proxy_paused": False,
             "templates": templates,
             "sent_count": 0,

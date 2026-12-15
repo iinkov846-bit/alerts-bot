@@ -807,6 +807,10 @@ class LocalStorage:
             },
             "troll_config": {
                 "templates_raw": "",
+                "active_template_id": "tpl_1",
+                "template_sets": [
+                    {"id": "tpl_1", "name": "Шаблон 1", "templates_raw": ""}
+                ],
                 "delay_sec": 5.0,
                 "mode": "sequential",
                 "mention_user": False,
@@ -821,6 +825,46 @@ class LocalStorage:
                 "peer_targets": {},
             },
         }
+
+    @staticmethod
+    def normalize_troll_template_sets(
+        raw_sets: Any,
+        active_id: Any = None,
+        fallback_raw: str = "",
+    ) -> tuple[list[dict[str, str]], str, str]:
+        out: list[dict[str, str]] = []
+        seen_ids: set[str] = set()
+        if isinstance(raw_sets, list):
+            for idx, item in enumerate(raw_sets):
+                if not isinstance(item, dict):
+                    continue
+                sid = str(item.get("id") or f"tpl_{idx + 1}").strip()[:40]
+                if not sid:
+                    sid = f"tpl_{idx + 1}"
+                if sid in seen_ids:
+                    sid = f"{sid}_{idx + 1}"
+                seen_ids.add(sid)
+                name = str(item.get("name") or f"Шаблон {len(out) + 1}").strip()[:60]
+                if not name:
+                    name = f"Шаблон {len(out) + 1}"
+                t_raw = str(item.get("templates_raw") or "")[:30000]
+                out.append({"id": sid, "name": name, "templates_raw": t_raw})
+                if len(out) >= 50:
+                    break
+        if not out:
+            out.append(
+                {
+                    "id": "tpl_1",
+                    "name": "Шаблон 1",
+                    "templates_raw": str(fallback_raw or "")[:30000],
+                }
+            )
+        aid = str(active_id or "").strip()[:40]
+        active_item = next((x for x in out if x["id"] == aid), None)
+        if active_item is None:
+            active_item = out[0]
+            aid = active_item["id"]
+        return out, aid, active_item["templates_raw"]
 
     def get_user_settings_path(self, user_id: int) -> Path:
         user_dir = self.users_dir / str(user_id)
@@ -892,6 +936,15 @@ class LocalStorage:
             tc.update(loaded["troll_config"])
             raw_pt = tc.get("peer_targets")
             tc["peer_targets"] = dict(raw_pt) if isinstance(raw_pt, dict) else {}
+            norm_sets, norm_aid, norm_raw = self.normalize_troll_template_sets(
+                tc.get("template_sets"),
+                tc.get("active_template_id"),
+                str(tc.get("templates_raw") or ""),
+            )
+            tc["template_sets"] = norm_sets
+            tc["active_template_id"] = norm_aid
+            if "templates_raw" not in loaded["troll_config"] or not str(tc.get("templates_raw") or "").strip():
+                tc["templates_raw"] = norm_raw
             merged["troll_config"] = tc
         return merged
 
@@ -919,8 +972,29 @@ class LocalStorage:
                     if len(merged_pt) > 200:
                         for old_k in list(merged_pt.keys())[:-200]:
                             merged_pt.pop(old_k, None)
+                existing_sets = tc.get("template_sets")
+                existing_aid = tc.get("active_template_id")
                 tc.update(v)
                 tc["peer_targets"] = merged_pt
+                raw_sets = v.get("template_sets") if isinstance(v.get("template_sets"), list) else existing_sets
+                raw_aid = v.get("active_template_id") if v.get("active_template_id") is not None else existing_aid
+                norm_sets, norm_aid, norm_raw = self.normalize_troll_template_sets(
+                    raw_sets,
+                    raw_aid,
+                    str(tc.get("templates_raw") or ""),
+                )
+                if "templates_raw" in v and "template_sets" not in v:
+                    for item in norm_sets:
+                        if item["id"] == norm_aid:
+                            item["templates_raw"] = str(v.get("templates_raw") or "")[:30000]
+                            norm_raw = item["templates_raw"]
+                            break
+                elif "active_template_id" in v and "templates_raw" not in v:
+                    tc["templates_raw"] = norm_raw
+                tc["template_sets"] = norm_sets
+                tc["active_template_id"] = norm_aid
+                if not str(tc.get("templates_raw") or "") and norm_raw:
+                    tc["templates_raw"] = norm_raw
                 current["troll_config"] = tc
             else:
                 current[k] = v

@@ -6119,6 +6119,225 @@
     .spb-appeal-chip:hover { background: rgba(167, 139, 250, 0.28); }
     .spb-appeal-chip:active { transform: scale(0.97); }
     .spb-appeal-chip:disabled { opacity: 0.6; cursor: default; }
+
+    /* Named troll template packs */
+    .troll-tpl-packs-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 11px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+    }
+    .troll-tpl-packs-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .troll-tpl-tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      max-height: 112px;
+      overflow-y: auto;
+      padding: 2px 0;
+    }
+    .troll-tpl-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-sec);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+      max-width: 100%;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .troll-tpl-tab:hover { background: rgba(255, 255, 255, 0.09); color: var(--text); }
+    .troll-tpl-tab.is-active {
+      background: rgba(167, 139, 250, 0.22);
+      border-color: rgba(167, 139, 250, 0.62);
+      color: #F5F3FF;
+    }
+    .troll-tpl-tab-cnt {
+      font-size: 10.5px;
+      opacity: 0.78;
+      padding: 1px 5px;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.24);
+    }
+    .troll-tpl-name-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .troll-tpl-name-row .field-inp {
+      flex: 1;
+      padding: 7px 10px;
+      font-size: 13px;
+    }
+
+    /* Account full Telegram-style profile editor */
+    .acc-prof-ava-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .acc-prof-cam-btn {
+      position: absolute;
+      right: -4px;
+      bottom: -2px;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 2px solid var(--bg-deep, #0B0A10);
+      background: linear-gradient(135deg, #8b5cf6, #6d28d9);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    }
+    .acc-prof-gallery {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      padding: 4px 2px 6px;
+      scrollbar-width: thin;
+    }
+    .acc-prof-photo-card {
+      position: relative;
+      flex: 0 0 auto;
+      width: 92px;
+      border-radius: 13px;
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1.5px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+    }
+    .acc-prof-photo-card.is-primary {
+      border-color: rgba(167, 139, 250, 0.72);
+      box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.28);
+    }
+    .acc-prof-photo-img {
+      width: 92px;
+      height: 92px;
+      object-fit: cover;
+      display: block;
+      cursor: pointer;
+      background: rgba(255, 255, 255, 0.05);
+    }
+    .acc-prof-photo-badge {
+      position: absolute;
+      top: 5px;
+      left: 5px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(109, 40, 217, 0.88);
+      color: #fff;
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+    .acc-prof-photo-del {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(15, 15, 20, 0.78);
+      color: #fda4af;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .acc-prof-photo-del:hover { background: rgba(225, 29, 72, 0.85); color: #fff; }
+    .acc-prof-photo-foot {
+      padding: 5px;
+      display: flex;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.25);
+    }
+    .acc-prof-photo-foot button {
+      width: 100%;
+      border: none;
+      border-radius: 7px;
+      padding: 4px 5px;
+      font-size: 10.5px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+    }
+    .acc-prof-photo-foot button:hover { background: rgba(167, 139, 250, 0.25); }
+    .acc-prof-bday-row {
+      display: grid;
+      grid-template-columns: 70px 1fr 84px;
+      gap: 8px;
+    }
+    .acc-prof-color-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .acc-prof-color-dot {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      cursor: pointer;
+      transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+    .acc-prof-color-dot.is-active {
+      border-color: #fff;
+      transform: scale(1.14);
+      box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.55);
+    }
+    .acc-crop-stage {
+      position: relative;
+      width: 264px;
+      height: 264px;
+      margin: 4px auto;
+      border-radius: 18px;
+      overflow: hidden;
+      background: #09090d;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      touch-action: none;
+      cursor: grab;
+      user-select: none;
+    }
+    .acc-crop-stage:active { cursor: grabbing; }
+    .acc-crop-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .acc-crop-ring {
+      position: absolute;
+      inset: 14px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.85);
+      box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.48);
+      pointer-events: none;
+    }
   </style>
 <script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
 <body>
@@ -6573,12 +6792,24 @@
         <div id="trollQuickUsers" style="display:none;flex-wrap:wrap;gap:6px"></div>
         <div class="info-row" id="trollTargetInfo">Бот сам найдёт последнее сообщение этого пользователя в чате и будет отвечать по шаблонам (макс. 1 час).</div>
 
+        <div class="troll-tpl-packs-bar">
+          <div class="troll-tpl-packs-head">
+            <span class="field-lbl" style="margin:0">📚 Сохранённые шаблоны</span>
+            <button type="button" class="btn-glass sm" id="trollNewTplBtn">+ Новый шаблон</button>
+          </div>
+          <div class="troll-tpl-tabs" id="trollTemplateTabs"></div>
+          <div class="troll-tpl-name-row">
+            <input type="text" class="field-inp" id="trollActiveTplNameInput" maxlength="60" placeholder="Название (например: Шаблон 1)" autocomplete="off" />
+            <button type="button" class="btn-glass danger sm" id="trollDeleteTplBtn" title="Удалить выбранный шаблон">🗑</button>
+          </div>
+        </div>
+
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <label class="field-lbl" for="trollTemplatesInput" style="margin:0">Троллинг шаблоны (каждый с новой строки)</label>
+          <label class="field-lbl" for="trollTemplatesInput" style="margin:0">Тексты выбранного шаблона (с новой строки)</label>
           <span id="trollTplCount" style="font-size:11.5px;color:var(--text-sec)">0 шт.</span>
         </div>
         <div class="info-row" id="trollFormatHint" style="font-size:12px;line-height:1.45;border-color:rgba(167,139,250,0.34);background:rgba(167,139,250,0.08)">
-          <div style="font-weight:600;margin-bottom:3px">Добавляйте шаблоны в таком формате:</div>
+          <div style="font-weight:600;margin-bottom:3px">Добавляйте фразы в выбранный шаблон в таком формате:</div>
           <div style="font-family:monospace;color:var(--text-pri)">- "Текст 1"<br />- "Текст 2"</div>
         </div>
         <textarea class="field-inp" id="trollTemplatesInput" rows="6" style="min-height:110px;resize:vertical;font-size:13px;line-height:1.45" placeholder='- "Текст 1"
@@ -6715,6 +6946,31 @@
         <button type="button" class="glass-icon-btn" id="closeFragmentModalBtn" style="width:32px;height:32px;border-radius:10px">✕</button>
       </div>
       <div class="modal-body" id="fragmentModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Telegram-style Profile Avatar Cropper Modal -->
+  <div class="modal-backdrop" id="avatarCropModal">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <span>📷 Новая фотография профиля</span>
+        <button type="button" class="glass-icon-btn" id="closeAvatarCropBtn" style="width:32px;height:32px;border-radius:10px">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="acc-crop-stage" id="avatarCropStage">
+          <canvas class="acc-crop-canvas" id="avatarCropCanvas" width="528" height="528"></canvas>
+          <div class="acc-crop-ring"></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:4px">
+          <span style="font-size:12px;color:var(--text-sec)">Масштаб</span>
+          <input type="range" id="avatarCropZoom" min="1" max="3" step="0.02" value="1" style="flex:1;accent-color:#8b5cf6" />
+          <button type="button" class="btn-glass sm" id="avatarCropRotateBtn" title="Повернуть на 90°">↻ 90°</button>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:6px">
+          <button type="button" class="btn-glass" id="avatarCropCancelBtn" style="flex:1">Отмена</button>
+          <button type="button" class="btn-glass primary" id="avatarCropSaveBtn" style="flex:1.4">✓ Установить фото</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -7057,6 +7313,8 @@
         reauthPrefs: null,
         trollConfig: {
           templates_raw: "",
+          active_template_id: "tpl_1",
+          template_sets: [{ id: "tpl_1", name: "Шаблон 1", templates_raw: "" }],
           delay_sec: 5,
           mode: "sequential",
           mention_user: false,
@@ -7085,6 +7343,7 @@
         dialogsCache: new Map(),
         chatCache: new Map(),
         noAvatarSet: new Set(),
+        avatarBust: {},
         connectedAccounts: new Set(),
         proxyErrors: new Map(),
         accAbortController: null,
@@ -7620,10 +7879,12 @@
             const img = document.createElement("img");
             img.loading = "lazy";
             img.alt = "";
+            const bust = (state.avatarBust && (state.avatarBust[noKey] || state.avatarBust[targetAccId])) || "";
             img.src =
               "/api/accounts/" + encodeURIComponent(targetAccId) +
               "/avatar?peer_id=" + encodeURIComponent(peerId) +
-              "&token=" + encodeURIComponent(state.token);
+              "&token=" + encodeURIComponent(state.token) +
+              (bust ? "&v=" + encodeURIComponent(bust) : "");
             img.onload = () => {
               if (img.naturalWidth > 0) span.style.display = "none";
               else { state.noAvatarSet.add(noKey); img.remove(); }
@@ -7642,6 +7903,19 @@
           dot.className = "online-dot";
           node.appendChild(dot);
         }
+      }
+
+      function bumpAccountAvatarCache(accId, tgUserId) {
+        if (!accId) return;
+        const stamp = String(Date.now());
+        if (!state.avatarBust || typeof state.avatarBust !== "object") state.avatarBust = {};
+        state.avatarBust[accId] = stamp;
+        if (tgUserId) state.avatarBust[accId + ":" + tgUserId] = stamp;
+        for (const k of Array.from(state.noAvatarSet)) {
+          if (k.startsWith(accId + ":")) state.noAvatarSet.delete(k);
+        }
+        renderHeaderAndCapsules();
+        if (state.mainTab === "home") renderHomeTab();
       }
 
       function formatTime(ts) {
@@ -8617,7 +8891,7 @@
       }
 
       function getAllModalIds() {
-        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "lightbox"];
+        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "avatarCropModal", "lightbox"];
       }
 
       function updateBackButton() {
@@ -14180,15 +14454,16 @@
       function formatIslandTrollLine(j) {
         if (!j) return "";
         const who = j.target_name || (j.target_user_id ? ("ID " + j.target_user_id) : "Цель");
+        const tplTag = j.template_set_name ? (" [" + j.template_set_name + "]") : "";
         if (j.proxy_paused) {
-          return who + " · ⏸ замена прокси";
+          return who + tplTag + " · ⏸ замена прокси";
         }
         if (j.status === "running") {
           const rem = getTrollRemainingSec(j);
           const cntPart = j.waiting_for_message ? "ждём" : ("отпр " + (j.sent_count || 0));
-          return who + " · " + cntPart + " · " + formatDurationMMSS(rem);
+          return who + tplTag + " · " + cntPart + " · " + formatDurationMMSS(rem);
         }
-        return "Готов: " + who;
+        return "Готов: " + who + tplTag;
       }
 
       function syncDynamicIslandTroll(jobs) {
@@ -14383,6 +14658,7 @@
           return;
         }
         const who = tj.target_name || (tj.target_user_id ? ("ID " + tj.target_user_id) : "Цель");
+        const tplPart = tj.template_set_name ? (" · 📚 " + tj.template_set_name) : "";
         const errPart = tj.last_error ? (" · " + (tj.proxy_paused ? tj.last_error : ("⚠️ " + tj.last_error))) : "";
         if (tj.status === "running") {
           const rem = getTrollRemainingSec(tj);
@@ -14390,11 +14666,11 @@
             txt.textContent = "⏸ Троллинг (" + who + "): " + (tj.last_error || "пауза 60 сек. и замена прокси...") + " · ⏱ " + formatDurationMMSS(rem);
           } else {
             txt.textContent = tj.waiting_for_message
-              ? ("🔥 Троллинг: " + who + " · ждём сообщение · ⏱ " + formatDurationMMSS(rem) + errPart)
-              : ("🔥 Троллинг: " + who + " · отпр: " + (tj.sent_count || 0) + " · ⏱ " + formatDurationMMSS(rem) + errPart);
+              ? ("🔥 Троллинг: " + who + tplPart + " · ждём сообщение · ⏱ " + formatDurationMMSS(rem) + errPart)
+              : ("🔥 Троллинг: " + who + tplPart + " · отпр: " + (tj.sent_count || 0) + " · ⏱ " + formatDurationMMSS(rem) + errPart);
           }
         } else {
-          txt.textContent = "🎭 Троллинг готов (" + who + ")";
+          txt.textContent = "🎭 Троллинг готов (" + who + tplPart + ")";
         }
         bar.classList.add("visible");
       }
@@ -18640,61 +18916,735 @@
         }
 
         if (state.accountSub === "profile") {
-          const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Загружаю профиль...";
+          const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Загружаю профиль Telegram...";
           panel.appendChild(note);
           try {
             const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile", { signal: accSignal });
             if (state.activeAccountId !== accId || state.accountSub !== "profile") return;
             panel.textContent = "";
-            const p = res.profile;
-            const mkField = (lblTxt, val, maxLen) => {
+            const p = res.profile || {};
+            let photosList = Array.isArray(p.photos) ? p.photos.slice() : [];
+            const accUid = p.id || (acc ? acc.user_id : 0);
+            const fullNameStr = [p.first_name, p.last_name].filter(Boolean).join(" ").trim() || ("Аккаунт " + accUid);
+            const vipTier = getVipTierMeta(accUid, p.username, acc ? acc.phone : p.phone);
+
+            const openPhotoLightbox = (photoId) => {
+              const lb = el("lightbox");
+              const lbImg = el("lightboxImg");
+              const lbSt = el("lightboxStatus");
+              if (!lb || !lbImg || !state.token) return;
+              const bust = (state.avatarBust && state.avatarBust[accId]) || Date.now();
+              const bigUrl = photoId
+                ? ("/api/accounts/" + encodeURIComponent(accId) + "/profile/photos/" + encodeURIComponent(photoId) + "?big=1&token=" + encodeURIComponent(state.token) + "&v=" + encodeURIComponent(bust))
+                : ("/api/accounts/" + encodeURIComponent(accId) + "/avatar?peer_id=" + encodeURIComponent(accUid) + "&big=1&token=" + encodeURIComponent(state.token) + "&v=" + encodeURIComponent(bust));
+              lbImg.src = bigUrl;
+              lb.classList.add("visible");
+              updateBackButton();
+              if (lbSt) {
+                lbSt.textContent = "⏳ Загрузка фото...";
+                lbSt.classList.add("visible");
+              }
+              const probe = new Image();
+              probe.onload = () => { if (lbSt) lbSt.classList.remove("visible"); };
+              probe.onerror = () => { if (lbSt) lbSt.classList.remove("visible"); };
+              probe.src = bigUrl;
+            };
+
+            const avaInp = document.createElement("input");
+            avaInp.type = "file";
+            avaInp.accept = "image/*,video/mp4,video/quicktime";
+            avaInp.hidden = true;
+            panel.appendChild(avaInp);
+
+            const uploadPhotoBlob = async (blob, fileName) => {
+              const fd = new FormData();
+              fd.append("file", blob, fileName || "avatar.jpg");
+              const upRes = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile/photo", {
+                method: "POST",
+                body: fd,
+              });
+              if (upRes && Array.isArray(upRes.photos)) photosList = upRes.photos;
+              bumpAccountAvatarCache(accId, accUid);
+              showToast("Фото профиля установлено");
+              await renderAccountTab({ preserveScroll: true });
+            };
+
+            avaInp.addEventListener("change", async () => {
+              const f = avaInp.files && avaInp.files[0];
+              avaInp.value = "";
+              if (!f) return;
+              if (String(f.type || "").startsWith("video/") || /\.(mp4|mov|webm|m4v)$/i.test(f.name || "")) {
+                try {
+                  showToast("Загружаю видео-аватар...");
+                  await uploadPhotoBlob(f, f.name);
+                } catch (err) {
+                  showToast(err.message);
+                }
+                return;
+              }
+              openAvatarCropModal(f, async (croppedBlob) => {
+                await uploadPhotoBlob(croppedBlob, "avatar.jpg");
+              });
+            });
+
+            // 1. Telegram Hero Header
+            const profWrap = document.createElement("div");
+            profWrap.className = "tg-prof-wrap";
+            const hero = document.createElement("div");
+            hero.className = "tg-prof-hero";
+
+            const avaWrap = document.createElement("div");
+            avaWrap.className = "acc-prof-ava-wrap";
+            const heroAv = document.createElement("div");
+            heroAv.className = "avatar tg-prof-avatar";
+            renderAvatar(heroAv, accUid || 0, fullNameStr, false, true, accId);
+            applyVipAvatarRing(heroAv, vipTier);
+            heroAv.title = photosList.length ? "Открыть фото профиля" : "Нажмите 📷 для установки фото";
+            heroAv.addEventListener("click", () => {
+              if (photosList.length) openPhotoLightbox(photosList[0].id);
+              else avaInp.click();
+            });
+            const camBtn = document.createElement("button");
+            camBtn.type = "button";
+            camBtn.className = "acc-prof-cam-btn";
+            camBtn.title = "Установить новое фото";
+            camBtn.textContent = "📷";
+            camBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              avaInp.click();
+            });
+            avaWrap.appendChild(heroAv);
+            avaWrap.appendChild(camBtn);
+
+            const hName = document.createElement("div");
+            hName.className = "tg-prof-title";
+            appendVipInlineName(hName, fullNameStr, vipTier);
+
+            const hSub = document.createElement("div");
+            hSub.className = "tg-prof-sub";
+            const subParts = [];
+            if (p.username) subParts.push("@" + p.username);
+            if (p.phone) subParts.push("+" + String(p.phone).replace(/^\+/, ""));
+            subParts.push("ID " + accUid);
+            hSub.textContent = subParts.join(" · ");
+
+            const badges = document.createElement("div");
+            badges.className = "tg-prof-badges";
+            if (p.is_premium) {
+              const b = document.createElement("span");
+              b.className = "tg-prof-badge is-prem";
+              b.textContent = "💎 Premium";
+              badges.appendChild(b);
+            }
+            const bCnt = document.createElement("span");
+            bCnt.className = "tg-prof-badge";
+            bCnt.textContent = "📷 Фото: " + photosList.length;
+            badges.appendChild(bCnt);
+
+            hero.appendChild(avaWrap);
+            hero.appendChild(hName);
+            hero.appendChild(hSub);
+            hero.appendChild(badges);
+            profWrap.appendChild(hero);
+
+            // 2. Quick Photo & Profile Actions (like official Telegram)
+            const actBar = document.createElement("div");
+            actBar.className = "tg-prof-actions";
+            const mkActBtn = (ico, lbl, cls, fn, disabled) => {
+              const b = document.createElement("button");
+              b.type = "button";
+              b.className = "tg-prof-act" + (cls ? (" " + cls) : "");
+              if (disabled) b.disabled = true;
+              const ic = document.createElement("div");
+              ic.className = "tg-prof-act-ico";
+              ic.textContent = ico;
+              const lb = document.createElement("div");
+              lb.className = "tg-prof-act-lbl";
+              lb.textContent = lbl;
+              b.appendChild(ic);
+              b.appendChild(lb);
+              b.addEventListener("click", fn);
+              return b;
+            };
+            actBar.appendChild(mkActBtn("📷", "Задать фото", "is-primary", () => avaInp.click(), false));
+            actBar.appendChild(mkActBtn("🖼", "Открыть фото", "", () => {
+              if (!photosList.length) return showToast("У аккаунта пока нет фотографий");
+              openPhotoLightbox(photosList[0].id);
+            }, !photosList.length));
+            actBar.appendChild(mkActBtn("🗑", "Удалить фото", "is-danger", () => {
+              if (!photosList.length) return showToast("Нет фотографий для удаления");
+              openConfirm("Удалить текущую главную фотографию профиля?", "Удалить", async () => {
+                try {
+                  await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile/photo/delete", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ photo_id: photosList[0].id }),
+                  });
+                  bumpAccountAvatarCache(accId, accUid);
+                  showToast("Фотография удалена");
+                  await renderAccountTab({ preserveScroll: true });
+                } catch (err) {
+                  showToast(err.message);
+                }
+              });
+            }, !photosList.length));
+            actBar.appendChild(mkActBtn("🔒", "Приватность", "", () => goSub("privacy"), false));
+            profWrap.appendChild(actBar);
+            panel.appendChild(profWrap);
+
+            // 3. Profile Photos Gallery (add / set primary / delete individual / delete all)
+            const galleryCard = document.createElement("div");
+            galleryCard.className = "tg-prof-card";
+            galleryCard.style.padding = "10px 12px";
+            const galHead = document.createElement("div");
+            galHead.style.display = "flex";
+            galHead.style.alignItems = "center";
+            galHead.style.justifyContent = "space-between";
+            galHead.style.gap = "8px";
+            galHead.style.marginBottom = "8px";
+            const galTitle = document.createElement("div");
+            galTitle.style.fontSize = "12.5px";
+            galTitle.style.fontWeight = "700";
+            galTitle.textContent = "Фотографии профиля (" + photosList.length + ")";
+            const galCtrl = document.createElement("div");
+            galCtrl.style.display = "flex";
+            galCtrl.style.gap = "6px";
+            const addGalBtn = document.createElement("button");
+            addGalBtn.type = "button";
+            addGalBtn.className = "btn-glass sm";
+            addGalBtn.textContent = "+ Добавить";
+            addGalBtn.addEventListener("click", () => avaInp.click());
+            galCtrl.appendChild(addGalBtn);
+            if (photosList.length > 1) {
+              const delAllBtn = document.createElement("button");
+              delAllBtn.type = "button";
+              delAllBtn.className = "btn-glass danger sm";
+              delAllBtn.textContent = "Удалить все";
+              delAllBtn.addEventListener("click", () => {
+                openConfirm("Удалить ВСЕ (" + photosList.length + ") фотографии профиля?", "Удалить все", async () => {
+                  try {
+                    await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile/photo/delete", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ all: true }),
+                    });
+                    bumpAccountAvatarCache(accId, accUid);
+                    showToast("Все фотографии профиля удалены");
+                    await renderAccountTab({ preserveScroll: true });
+                  } catch (err) {
+                    showToast(err.message);
+                  }
+                });
+              });
+              galCtrl.appendChild(delAllBtn);
+            }
+            galHead.appendChild(galTitle);
+            galHead.appendChild(galCtrl);
+            galleryCard.appendChild(galHead);
+
+            if (!photosList.length) {
+              const emptyGal = document.createElement("div");
+              emptyGal.style.fontSize = "12px";
+              emptyGal.style.color = "var(--text-sec)";
+              emptyGal.textContent = "Фотографии отсутствуют. Нажмите «+ Добавить», чтобы загрузить аватар как в Telegram.";
+              galleryCard.appendChild(emptyGal);
+            } else {
+              const galRow = document.createElement("div");
+              galRow.className = "acc-prof-gallery";
+              const galBust = (state.avatarBust && state.avatarBust[accId]) || Date.now();
+              photosList.forEach((ph, idx) => {
+                const card = document.createElement("div");
+                card.className = "acc-prof-photo-card" + (idx === 0 ? " is-primary" : "");
+                const img = document.createElement("img");
+                img.className = "acc-prof-photo-img";
+                img.loading = "lazy";
+                img.alt = "Фото " + (idx + 1);
+                img.src =
+                  "/api/accounts/" + encodeURIComponent(accId) +
+                  "/profile/photos/" + encodeURIComponent(ph.id) +
+                  "?token=" + encodeURIComponent(state.token) +
+                  "&v=" + encodeURIComponent(galBust);
+                img.addEventListener("click", () => openPhotoLightbox(ph.id));
+                card.appendChild(img);
+
+                if (idx === 0) {
+                  const badge = document.createElement("div");
+                  badge.className = "acc-prof-photo-badge";
+                  badge.textContent = "★ Главное";
+                  card.appendChild(badge);
+                }
+
+                const delOne = document.createElement("button");
+                delOne.type = "button";
+                delOne.className = "acc-prof-photo-del";
+                delOne.title = "Удалить это фото";
+                delOne.textContent = "✕";
+                delOne.addEventListener("click", (ev) => {
+                  ev.stopPropagation();
+                  openConfirm("Удалить эту фотографию профиля?", "Удалить", async () => {
+                    try {
+                      await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile/photo/delete", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ photo_id: ph.id }),
+                      });
+                      bumpAccountAvatarCache(accId, accUid);
+                      showToast("Фотография удалена");
+                      await renderAccountTab({ preserveScroll: true });
+                    } catch (err) {
+                      showToast(err.message);
+                    }
+                  });
+                });
+                card.appendChild(delOne);
+
+                const foot = document.createElement("div");
+                foot.className = "acc-prof-photo-foot";
+                const footBtn = document.createElement("button");
+                footBtn.type = "button";
+                if (idx === 0) {
+                  footBtn.textContent = "👁 Просмотр";
+                  footBtn.addEventListener("click", () => openPhotoLightbox(ph.id));
+                } else {
+                  footBtn.textContent = "⭐ Главной";
+                  footBtn.addEventListener("click", async () => {
+                    footBtn.disabled = true;
+                    try {
+                      await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile/photo/primary", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ photo_id: ph.id }),
+                      });
+                      bumpAccountAvatarCache(accId, accUid);
+                      showToast("Главное фото обновлено");
+                      await renderAccountTab({ preserveScroll: true });
+                    } catch (err) {
+                      showToast(err.message);
+                      footBtn.disabled = false;
+                    }
+                  });
+                }
+                foot.appendChild(footBtn);
+                card.appendChild(foot);
+                galRow.appendChild(card);
+              });
+              galleryCard.appendChild(galRow);
+            }
+            panel.appendChild(galleryCard);
+
+            // 4. Main Info Card (Name, Last Name, Bio with live Telegram limit, @username)
+            const bioLimit = Number(p.bio_limit || (p.is_premium ? 140 : 70));
+            const mainCard = document.createElement("div");
+            mainCard.className = "rule-card";
+            mainCard.style.display = "flex";
+            mainCard.style.flexDirection = "column";
+            mainCard.style.gap = "8px";
+
+            const mkFieldIn = (parentNode, lblTxt, val, maxLen, placeholder) => {
               const wrap = document.createElement("div");
-              const l = document.createElement("label"); l.className = "field-lbl"; l.textContent = lblTxt;
-              const inp = document.createElement("input"); inp.className = "field-inp"; inp.value = val || ""; inp.maxLength = maxLen;
-              wrap.appendChild(l); wrap.appendChild(inp); panel.appendChild(wrap);
+              const l = document.createElement("label");
+              l.className = "field-lbl";
+              l.textContent = lblTxt;
+              const inp = document.createElement("input");
+              inp.className = "field-inp";
+              inp.value = val || "";
+              inp.maxLength = maxLen;
+              if (placeholder) inp.placeholder = placeholder;
+              wrap.appendChild(l);
+              wrap.appendChild(inp);
+              parentNode.appendChild(wrap);
               return inp;
             };
-            const fn = mkField("Имя", p.first_name, 64);
-            const ln = mkField("Фамилия", p.last_name, 64);
-            const un = mkField("@username", p.username, 32);
-            const bioLbl = document.createElement("label"); bioLbl.className = "field-lbl"; bioLbl.textContent = "О себе (Bio)";
-            const bio = document.createElement("textarea"); bio.className = "field-area"; bio.maxLength = 70; bio.value = p.bio || "";
-            panel.appendChild(bioLbl); panel.appendChild(bio);
 
+            const fn = mkFieldIn(mainCard, "Имя *", p.first_name, 64, "Обязательно");
+            const ln = mkFieldIn(mainCard, "Фамилия", p.last_name, 64, "Необязательно");
+
+            const unWrap = document.createElement("div");
+            const unHead = document.createElement("div");
+            unHead.style.display = "flex";
+            unHead.style.justifyContent = "space-between";
+            unHead.style.alignItems = "center";
+            const unLbl = document.createElement("label");
+            unLbl.className = "field-lbl";
+            unLbl.style.margin = "0";
+            unLbl.textContent = "Имя пользователя (@username)";
+            const unLinkPrev = document.createElement("span");
+            unLinkPrev.style.fontSize = "11px";
+            unLinkPrev.style.color = "var(--text-sec)";
+            unHead.appendChild(unLbl);
+            unHead.appendChild(unLinkPrev);
+            const unRow = document.createElement("div");
+            unRow.style.display = "flex";
+            unRow.style.gap = "6px";
+            unRow.style.marginTop = "4px";
+            const un = document.createElement("input");
+            un.className = "field-inp";
+            un.value = p.username || "";
+            un.maxLength = 32;
+            un.placeholder = "username";
+            const unClearBtn = document.createElement("button");
+            unClearBtn.type = "button";
+            unClearBtn.className = "btn-glass sm";
+            unClearBtn.title = "Убрать @username";
+            unClearBtn.textContent = "✕";
+            const syncUnPreview = () => {
+              const clean = un.value.trim().replace(/^@+/, "");
+              unLinkPrev.textContent = clean ? ("t.me/" + clean) : "не задан";
+            };
+            un.addEventListener("input", syncUnPreview);
+            unClearBtn.addEventListener("click", () => { un.value = ""; syncUnPreview(); });
+            syncUnPreview();
+            unRow.appendChild(un);
+            unRow.appendChild(unClearBtn);
+            unWrap.appendChild(unHead);
+            unWrap.appendChild(unRow);
+            mainCard.appendChild(unWrap);
+
+            const bioHead = document.createElement("div");
+            bioHead.style.display = "flex";
+            bioHead.style.justifyContent = "space-between";
+            bioHead.style.alignItems = "center";
+            const bioLbl = document.createElement("label");
+            bioLbl.className = "field-lbl";
+            bioLbl.style.margin = "0";
+            bioLbl.textContent = "О себе (Bio)";
+            const bioCnt = document.createElement("span");
+            bioCnt.style.fontSize = "11px";
+            bioCnt.style.color = "var(--text-sec)";
+            bioHead.appendChild(bioLbl);
+            bioHead.appendChild(bioCnt);
+            const bio = document.createElement("textarea");
+            bio.className = "field-area";
+            bio.maxLength = bioLimit;
+            bio.value = p.bio || "";
+            bio.placeholder = "Расскажите немного о себе...";
+            const syncBioCnt = () => {
+              bioCnt.textContent = bio.value.length + " / " + bioLimit;
+            };
+            bio.addEventListener("input", syncBioCnt);
+            syncBioCnt();
+            mainCard.appendChild(bioHead);
+            mainCard.appendChild(bio);
+            panel.appendChild(mainCard);
+
+            // 5. Birthday & Personal Channel Card (official Telegram features)
+            const extraCard = document.createElement("div");
+            extraCard.className = "rule-card";
+            extraCard.style.display = "flex";
+            extraCard.style.flexDirection = "column";
+            extraCard.style.gap = "10px";
+
+            const bdHead = document.createElement("div");
+            bdHead.style.display = "flex";
+            bdHead.style.justifyContent = "space-between";
+            bdHead.style.alignItems = "center";
+            const bdLbl = document.createElement("label");
+            bdLbl.className = "field-lbl";
+            bdLbl.style.margin = "0";
+            bdLbl.textContent = "🎂 День рождения";
+            const bdClearBtn = document.createElement("button");
+            bdClearBtn.type = "button";
+            bdClearBtn.className = "btn-glass sm";
+            bdClearBtn.textContent = "Убрать дату";
+            bdHead.appendChild(bdLbl);
+            bdHead.appendChild(bdClearBtn);
+            extraCard.appendChild(bdHead);
+
+            const bdRow = document.createElement("div");
+            bdRow.className = "acc-prof-bday-row";
+            const bdDay = document.createElement("select");
+            bdDay.className = "field-inp";
+            bdDay.appendChild(new Option("День", ""));
+            for (let d = 1; d <= 31; d++) bdDay.appendChild(new Option(String(d), String(d)));
+            const bdMonth = document.createElement("select");
+            bdMonth.className = "field-inp";
+            bdMonth.appendChild(new Option("Месяц", ""));
+            ["Января", "Февраля", "Марта", "Апреля", "Мая", "Июня", "Июля", "Августа", "Сентября", "Октября", "Ноября", "Декабря"].forEach((mName, idx) => {
+              bdMonth.appendChild(new Option(mName, String(idx + 1)));
+            });
+            const bdYear = document.createElement("input");
+            bdYear.type = "number";
+            bdYear.min = "1900";
+            bdYear.max = "2025";
+            bdYear.className = "field-inp";
+            bdYear.placeholder = "Год";
+            if (p.birthday && p.birthday.day && p.birthday.month) {
+              bdDay.value = String(p.birthday.day);
+              bdMonth.value = String(p.birthday.month);
+              if (p.birthday.year) bdYear.value = String(p.birthday.year);
+            }
+            bdClearBtn.addEventListener("click", () => {
+              bdDay.value = "";
+              bdMonth.value = "";
+              bdYear.value = "";
+            });
+            bdRow.appendChild(bdDay);
+            bdRow.appendChild(bdMonth);
+            bdRow.appendChild(bdYear);
+            extraCard.appendChild(bdRow);
+
+            // Personal Channel selector
+            const chLbl = document.createElement("label");
+            chLbl.className = "field-lbl";
+            chLbl.style.margin = "0";
+            chLbl.textContent = "📢 Личный канал в профиле";
+            const chSel = document.createElement("select");
+            chSel.className = "field-inp";
+            chSel.appendChild(new Option("— Не привязан —", ""));
+            const admChannels = Array.isArray(p.admin_channels) ? p.admin_channels.slice() : [];
+            if (p.personal_channel && p.personal_channel.channel_id && !admChannels.some((c) => String(c.channel_id) === String(p.personal_channel.channel_id))) {
+              admChannels.unshift(p.personal_channel);
+            }
+            admChannels.forEach((ch) => {
+              const titleTxt = ch.title + (ch.username ? (" (@" + ch.username + ")") : "");
+              chSel.appendChild(new Option(titleTxt, String(ch.channel_id)));
+            });
+            if (p.personal_channel && p.personal_channel.channel_id) {
+              chSel.value = String(p.personal_channel.channel_id);
+            }
+            extraCard.appendChild(chLbl);
+            extraCard.appendChild(chSel);
+
+            // Accent Color (if supported)
+            let selectedColorId = (p.color_id !== null && p.color_id !== undefined) ? Number(p.color_id) : null;
+            let colorTouched = false;
+            const colHead = document.createElement("div");
+            colHead.style.display = "flex";
+            colHead.style.justifyContent = "space-between";
+            colHead.style.alignItems = "center";
+            const colLbl = document.createElement("span");
+            colLbl.className = "field-lbl";
+            colLbl.style.margin = "0";
+            colLbl.textContent = "🎨 Цвет имени в профиле";
+            const colNote = document.createElement("span");
+            colNote.style.fontSize = "11px";
+            colNote.style.color = "var(--text-sec)";
+            colNote.textContent = p.is_premium ? "Telegram Premium" : "Нужен Premium";
+            colHead.appendChild(colLbl);
+            colHead.appendChild(colNote);
+            extraCard.appendChild(colHead);
+
+            const colRow = document.createElement("div");
+            colRow.className = "acc-prof-color-row";
+            const tgColors = [
+              { id: 0, hex: "#ef4444" },
+              { id: 1, hex: "#f97316" },
+              { id: 2, hex: "#a855f7" },
+              { id: 3, hex: "#22c55e" },
+              { id: 4, hex: "#06b6d4" },
+              { id: 5, hex: "#3b82f6" },
+              { id: 6, hex: "#ec4899" },
+            ];
+            const colorDots = [];
+            tgColors.forEach((cObj) => {
+              const dot = document.createElement("button");
+              dot.type = "button";
+              dot.className = "acc-prof-color-dot" + (selectedColorId === cObj.id ? " is-active" : "");
+              dot.style.background = cObj.hex;
+              dot.title = "Цвет #" + (cObj.id + 1);
+              dot.addEventListener("click", () => {
+                if (!p.is_premium) {
+                  showToast("Смена цвета имени доступна в Telegram Premium");
+                  return;
+                }
+                selectedColorId = cObj.id;
+                colorTouched = true;
+                colorDots.forEach((d, i) => d.classList.toggle("is-active", tgColors[i].id === selectedColorId));
+              });
+              colorDots.push(dot);
+              colRow.appendChild(dot);
+            });
+            extraCard.appendChild(colRow);
+            panel.appendChild(extraCard);
+
+            // 6. Save Profile Button
             const saveBtn = document.createElement("button");
-            saveBtn.type = "button"; saveBtn.className = "btn-glass primary"; saveBtn.textContent = "Сохранить профиль";
+            saveBtn.type = "button";
+            saveBtn.className = "btn-glass primary";
+            saveBtn.textContent = "💾 Сохранить изменения профиля";
             saveBtn.addEventListener("click", async () => {
+              if (!fn.value.trim()) {
+                showToast("Имя не может быть пустым");
+                return;
+              }
+              let bdPayload = null;
+              if (bdDay.value || bdMonth.value) {
+                if (!bdDay.value || !bdMonth.value) {
+                  showToast("Выберите и день, и месяц рождения");
+                  return;
+                }
+                bdPayload = {
+                  day: Number(bdDay.value),
+                  month: Number(bdMonth.value),
+                  year: bdYear.value.trim() ? Number(bdYear.value.trim()) : null,
+                };
+              }
               saveBtn.disabled = true;
               try {
+                const payload = {
+                  first_name: fn.value,
+                  last_name: ln.value,
+                  username: un.value,
+                  bio: bio.value,
+                  birthday: bdPayload,
+                  personal_channel_id: chSel.value || "",
+                };
+                if (colorTouched && selectedColorId !== null) {
+                  payload.color_id = selectedColorId;
+                }
                 await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ first_name: fn.value, last_name: ln.value, username: un.value, bio: bio.value }),
+                  body: JSON.stringify(payload),
                 });
-                showToast("Профиль обновлён");
-                await refreshAccountsList();
-              } catch (err) { showToast(err.message); }
-              finally { saveBtn.disabled = false; }
+                showToast("Профиль Telegram обновлён");
+                await refreshAccountsList({ skipDialogs: true });
+                await renderAccountTab({ preserveScroll: true });
+              } catch (err) {
+                showToast(err.message);
+              } finally {
+                saveBtn.disabled = false;
+              }
             });
             panel.appendChild(saveBtn);
 
-            const avaInp = document.createElement("input"); avaInp.type = "file"; avaInp.accept = "image/*"; avaInp.hidden = true;
-            const avaBtn = document.createElement("button"); avaBtn.type = "button"; avaBtn.className = "btn-glass";
-            avaBtn.textContent = "📷 Загрузить новое фото профиля";
-            avaBtn.addEventListener("click", () => avaInp.click());
-            avaInp.addEventListener("change", async () => {
-              const f = avaInp.files && avaInp.files[0]; if (!f) return;
-              const fd = new FormData(); fd.append("file", f, f.name);
-              try {
-                await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile/photo", { method: "POST", body: fd });
-                showToast("Аватар обновлён");
-                state.noAvatarSet.clear();
-                renderHeaderAndCapsules();
-              } catch (err) { showToast(err.message); }
-            });
-            panel.appendChild(avaInp); panel.appendChild(avaBtn);
+            // 7. Read-only Telegram info rows (Phone / ID)
+            const infoCard = document.createElement("div");
+            infoCard.className = "tg-prof-card";
+            const mkCopyRow = (ico, kTxt, vTxt) => {
+              const row = document.createElement("div");
+              row.className = "tg-prof-row is-clickable";
+              const rIco = document.createElement("div"); rIco.className = "tg-prof-row-ico"; rIco.textContent = ico;
+              const rBody = document.createElement("div"); rBody.className = "tg-prof-row-body";
+              const rVal = document.createElement("div"); rVal.className = "tg-prof-row-val"; rVal.textContent = vTxt;
+              const rLbl = document.createElement("div"); rLbl.className = "tg-prof-row-lbl"; rLbl.textContent = kTxt;
+              rBody.appendChild(rVal); rBody.appendChild(rLbl);
+              row.appendChild(rIco); row.appendChild(rBody);
+              row.addEventListener("click", () => copyText(vTxt, kTxt));
+              return row;
+            };
+            if (p.phone) infoCard.appendChild(mkCopyRow("📱", "Телефон (нажмите чтобы скопировать)", "+" + String(p.phone).replace(/^\+/, "")));
+            infoCard.appendChild(mkCopyRow("🆔", "Telegram ID (нажмите чтобы скопировать)", String(accUid)));
+            panel.appendChild(infoCard);
           } catch (err) { renderProxyOrErrorNote(panel, accId, err, "Не удалось загрузить профиль"); }
           return;
+        }
+
+        function openAvatarCropModal(file, onConfirmBlob) {
+          const modal = el("avatarCropModal");
+          const canvas = el("avatarCropCanvas");
+          const zoomInp = el("avatarCropZoom");
+          const rotBtn = el("avatarCropRotateBtn");
+          const saveCropBtn = el("avatarCropSaveBtn");
+          if (!modal || !canvas || !zoomInp || !saveCropBtn) return;
+
+          const reader = new FileReader();
+          reader.onerror = () => showToast("Не удалось прочитать изображение");
+          reader.onload = () => {
+            const img = new Image();
+            img.onerror = () => showToast("Неподдерживаемый формат изображения");
+            img.onload = () => {
+              const ctx = canvas.getContext("2d");
+              let zoom = 1;
+              let rotDeg = 0;
+              let panX = 0;
+              let panY = 0;
+              let dragging = false;
+              let lastX = 0;
+              let lastY = 0;
+              zoomInp.value = "1";
+
+              const draw = () => {
+                const W = canvas.width;
+                const H = canvas.height;
+                ctx.clearRect(0, 0, W, H);
+                ctx.fillStyle = "#09090d";
+                ctx.fillRect(0, 0, W, H);
+                const swapped = rotDeg % 180 !== 0;
+                const iw = swapped ? img.height : img.width;
+                const ih = swapped ? img.width : img.height;
+                const baseScale = Math.max(W / iw, H / ih);
+                const scale = baseScale * zoom;
+
+                const maxPanX = Math.max(0, (iw * scale - W) / 2);
+                const maxPanY = Math.max(0, (ih * scale - H) / 2);
+                panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
+                panY = Math.max(-maxPanY, Math.min(maxPanY, panY));
+
+                ctx.save();
+                ctx.translate(W / 2 + panX, H / 2 + panY);
+                ctx.rotate((rotDeg * Math.PI) / 180);
+                ctx.scale(scale, scale);
+                ctx.drawImage(img, -img.width / 2, -img.height / 2);
+                ctx.restore();
+              };
+
+              draw();
+              zoomInp.oninput = () => {
+                zoom = Math.max(1, Math.min(3, Number(zoomInp.value || 1)));
+                draw();
+              };
+              if (rotBtn) {
+                rotBtn.onclick = () => {
+                  rotDeg = (rotDeg + 90) % 360;
+                  draw();
+                };
+              }
+              const stage = el("avatarCropStage");
+              const startDrag = (cx, cy) => { dragging = true; lastX = cx; lastY = cy; };
+              const moveDrag = (cx, cy) => {
+                if (!dragging) return;
+                const scaleFactor = canvas.width / Math.max(1, canvas.clientWidth || 264);
+                panX += (cx - lastX) * scaleFactor;
+                panY += (cy - lastY) * scaleFactor;
+                lastX = cx;
+                lastY = cy;
+                draw();
+              };
+              const endDrag = () => { dragging = false; };
+              if (stage) {
+                stage.onpointerdown = (e) => { stage.setPointerCapture(e.pointerId); startDrag(e.clientX, e.clientY); };
+                stage.onpointermove = (e) => moveDrag(e.clientX, e.clientY);
+                stage.onpointerup = endDrag;
+                stage.onpointercancel = endDrag;
+              }
+
+              saveCropBtn.disabled = false;
+              saveCropBtn.textContent = "✓ Установить фото";
+              saveCropBtn.onclick = async () => {
+                const outCanvas = document.createElement("canvas");
+                outCanvas.width = 800;
+                outCanvas.height = 800;
+                const octx = outCanvas.getContext("2d");
+                octx.drawImage(canvas, 0, 0, outCanvas.width, outCanvas.height);
+                saveCropBtn.disabled = true;
+                saveCropBtn.textContent = "⏳ Загрузка...";
+                outCanvas.toBlob(async (blob) => {
+                  if (!blob) {
+                    saveCropBtn.disabled = false;
+                    saveCropBtn.textContent = "✓ Установить фото";
+                    showToast("Ошибка подготовки изображения");
+                    return;
+                  }
+                  try {
+                    closeAllModals();
+                    await onConfirmBlob(blob);
+                  } catch (err) {
+                    showToast(err.message || "Ошибка загрузки фото");
+                  } finally {
+                    saveCropBtn.disabled = false;
+                    saveCropBtn.textContent = "✓ Установить фото";
+                  }
+                }, "image/jpeg", 0.92);
+              };
+
+              closeAllModals();
+              modal.classList.add("visible");
+              updateBackButton();
+            };
+            img.src = String(reader.result || "");
+          };
+          reader.readAsDataURL(file);
         }
 
         if (state.accountSub === "privacy") {
@@ -21458,7 +22408,7 @@
       }
       el("refreshAccsBtn").addEventListener("click", () => refreshAccountsList({ skipDialogs: true }));
 
-      ["closeAccModalBtn", "closeAccDetailsBtn", "closeFragmentModalBtn", "closeInfoModalBtn", "closeMsgActionBtn", "closeForwardBtn", "closeConfirmBtn", "confirmCancelBtn", "closeReauthModalBtn", "closeLoginCodeModalBtn", "closeAttachChoiceBtn", "closeTrollModalBtn", "lightbox"].forEach((id) => {
+      ["closeAccModalBtn", "closeAccDetailsBtn", "closeFragmentModalBtn", "closeInfoModalBtn", "closeMsgActionBtn", "closeForwardBtn", "closeConfirmBtn", "confirmCancelBtn", "closeReauthModalBtn", "closeLoginCodeModalBtn", "closeAttachChoiceBtn", "closeTrollModalBtn", "closeAvatarCropBtn", "avatarCropCancelBtn", "lightbox"].forEach((id) => {
         el(id).addEventListener("click", closeAllModals);
       });
       el("clearProgressCloseBtn").addEventListener("click", () => {
@@ -21474,7 +22424,7 @@
           acknowledgeAnnouncement(aid);
         });
       });
-      ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "reauthModal", "loginCodeModal", "attachChoiceModal", "trollModal"].forEach((id) => {
+      ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "reauthModal", "loginCodeModal", "attachChoiceModal", "trollModal", "avatarCropModal"].forEach((id) => {
         el(id).addEventListener("click", (ev) => { if (ev.target === el(id)) closeAllModals(); });
       });
       el("accQuickActionModal").addEventListener("click", (ev) => {
@@ -21755,7 +22705,89 @@
         return state.isOwner ? 1440 : 60;
       }
 
+      function normalizeTrollTemplateSetsClient(rawSets, activeId, fallbackRaw) {
+        const list = [];
+        const seen = new Set();
+        if (Array.isArray(rawSets)) {
+          rawSets.forEach((item, idx) => {
+            if (!item || typeof item !== "object") return;
+            let sid = String(item.id || ("tpl_" + (idx + 1))).trim().slice(0, 40) || ("tpl_" + (idx + 1));
+            if (seen.has(sid)) sid = sid + "_" + (idx + 1);
+            seen.add(sid);
+            const name = String(item.name || ("Шаблон " + (list.length + 1))).trim().slice(0, 60) || ("Шаблон " + (list.length + 1));
+            const raw = String(item.templates_raw || "").slice(0, 30000);
+            list.push({ id: sid, name, templates_raw: raw });
+          });
+        }
+        if (!list.length) {
+          list.push({ id: "tpl_1", name: "Шаблон 1", templates_raw: String(fallbackRaw || "").slice(0, 30000) });
+        }
+        let aid = String(activeId || "").trim();
+        let activeItem = list.find((x) => x.id === aid);
+        if (!activeItem) {
+          activeItem = list[0];
+          aid = activeItem.id;
+        }
+        return { sets: list.slice(0, 50), activeId: aid, activeItem };
+      }
+
+      function flushActiveTrollTemplateEdits() {
+        if (!modalTrollTemplateSets.length) return;
+        const active = modalTrollTemplateSets.find((x) => x.id === modalTrollActiveTemplateId) || modalTrollTemplateSets[0];
+        if (!active) return;
+        const ta = el("trollTemplatesInput");
+        const nm = el("trollActiveTplNameInput");
+        if (ta) active.templates_raw = ta.value;
+        if (nm) {
+          const cleanName = nm.value.trim().slice(0, 60);
+          if (cleanName) active.name = cleanName;
+        }
+      }
+
+      function renderTrollTemplateTabs() {
+        const box = el("trollTemplateTabs");
+        const nameInp = el("trollActiveTplNameInput");
+        const delBtn = el("trollDeleteTplBtn");
+        if (!box) return;
+        box.textContent = "";
+        const norm = normalizeTrollTemplateSetsClient(modalTrollTemplateSets, modalTrollActiveTemplateId, "");
+        modalTrollTemplateSets = norm.sets;
+        modalTrollActiveTemplateId = norm.activeId;
+
+        modalTrollTemplateSets.forEach((pack) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "troll-tpl-tab" + (pack.id === modalTrollActiveTemplateId ? " is-active" : "");
+          const nSpan = document.createElement("span");
+          nSpan.textContent = pack.name;
+          const cntSpan = document.createElement("span");
+          cntSpan.className = "troll-tpl-tab-cnt";
+          cntSpan.textContent = String(parseTrollTemplates(pack.templates_raw).length);
+          btn.appendChild(nSpan);
+          btn.appendChild(cntSpan);
+          btn.addEventListener("click", () => {
+            if (pack.id === modalTrollActiveTemplateId) return;
+            flushActiveTrollTemplateEdits();
+            modalTrollActiveTemplateId = pack.id;
+            const picked = modalTrollTemplateSets.find((x) => x.id === pack.id) || pack;
+            if (el("trollTemplatesInput")) el("trollTemplatesInput").value = String(picked.templates_raw || "");
+            if (nameInp) nameInp.value = picked.name || "";
+            syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+            saveTrollConfigDraft("switch_template", true);
+          });
+          box.appendChild(btn);
+        });
+        if (nameInp && document.activeElement !== nameInp) {
+          nameInp.value = norm.activeItem ? norm.activeItem.name : "Шаблон 1";
+        }
+        if (delBtn) {
+          delBtn.title = modalTrollTemplateSets.length > 1 ? "Удалить выбранный шаблон" : "Очистить тексты шаблона";
+        }
+      }
+
       function syncTrollModalControls(tMode, tEnabled) {
+        flushActiveTrollTemplateEdits();
+        renderTrollTemplateTabs();
         el("trollTplCount").textContent = parseTrollTemplates(el("trollTemplatesInput").value).length + " шт.";
         const dVal = Math.max(1, Number(el("trollDelayInput").value || 5));
         el("trollDelayPresets").querySelectorAll(".seg-btn").forEach((b) => {
@@ -21832,7 +22864,9 @@
           eLbl.textContent = tEnabled ? "Вкл" : "Выкл";
           eLbl.classList.toggle("on", !!tEnabled);
         }
-        el("trollSaveBtn").textContent = tEnabled ? "🚀 Запустить троллинг" : "💾 Сохранить шаблоны";
+        const activePack = modalTrollTemplateSets.find((x) => x.id === modalTrollActiveTemplateId);
+        const activePackLabel = activePack && activePack.name ? (" (" + activePack.name + ")") : "";
+        el("trollSaveBtn").textContent = tEnabled ? ("🚀 Запустить" + activePackLabel) : "💾 Сохранить шаблоны";
       }
 
       let modalTrollMode = "sequential";
@@ -21841,6 +22875,8 @@
       let modalTrollReplyOnReply = false;
       let modalTrollReplyOnAny = false;
       let modalTrollSimulateTyping = true;
+      let modalTrollTemplateSets = [{ id: "tpl_1", name: "Шаблон 1", templates_raw: "" }];
+      let modalTrollActiveTemplateId = "tpl_1";
       let trollDraftSaveTimer = null;
 
       function getOtherActiveTrollJob(accId, peerId) {
@@ -21854,8 +22890,13 @@
       }
 
       function collectTrollModalDraft(actionName) {
+        flushActiveTrollTemplateEdits();
         const tc = state.trollConfig || {};
-        const rawTpls = el("trollTemplatesInput") ? el("trollTemplatesInput").value : String(tc.templates_raw || "");
+        const norm = normalizeTrollTemplateSetsClient(modalTrollTemplateSets, modalTrollActiveTemplateId, tc.templates_raw || "");
+        modalTrollTemplateSets = norm.sets;
+        modalTrollActiveTemplateId = norm.activeId;
+        const rawTpls = el("trollTemplatesInput") ? el("trollTemplatesInput").value : String(norm.activeItem.templates_raw || tc.templates_raw || "");
+        norm.activeItem.templates_raw = rawTpls;
         const delaySec = Math.max(1, Math.min(3600, Number((el("trollDelayInput") && el("trollDelayInput").value) || tc.delay_sec || 5) || 5));
         const maxDurMin = getTrollMaxDurationMin();
         const durationMin = Math.max(1, Math.min(maxDurMin, Math.round(Number((el("trollDurationInput") && el("trollDurationInput").value) || maxDurMin) || maxDurMin)));
@@ -21877,6 +22918,8 @@
         }
         return {
           templates_raw: rawTpls,
+          active_template_id: modalTrollActiveTemplateId,
+          template_sets: modalTrollTemplateSets.map((x) => ({ id: x.id, name: x.name, templates_raw: x.templates_raw })),
           delay_sec: delaySec,
           duration_sec: durationSec,
           mode: modalTrollMode === "random" ? "random" : "sequential",
@@ -21899,6 +22942,8 @@
         const draft = collectTrollModalDraft(actionName || "save_config");
         state.trollConfig = Object.assign({}, state.trollConfig || {}, {
           templates_raw: draft.templates_raw,
+          active_template_id: draft.active_template_id,
+          template_sets: draft.template_sets,
           delay_sec: draft.delay_sec,
           duration_sec: draft.duration_sec,
           mode: draft.mode,
@@ -21922,6 +22967,8 @@
               peer_id: peerSnap,
               action: "save_config",
               templates_raw: draft.templates_raw,
+              active_template_id: draft.active_template_id,
+              template_sets: draft.template_sets,
               delay_sec: draft.delay_sec,
               duration_sec: draft.duration_sec,
               mode: draft.mode,
@@ -21999,7 +23046,12 @@
           quickBox.style.display = "none";
         }
 
-        el("trollTemplatesInput").value = String(tc.templates_raw || "");
+        const prefAid = (tj && tj.enabled && tj.active_template_id) ? tj.active_template_id : tc.active_template_id;
+        const normSets = normalizeTrollTemplateSetsClient(tc.template_sets, prefAid, tc.templates_raw || "");
+        modalTrollTemplateSets = normSets.sets;
+        modalTrollActiveTemplateId = normSets.activeId;
+        el("trollTemplatesInput").value = String(normSets.activeItem.templates_raw || "");
+        if (el("trollActiveTplNameInput")) el("trollActiveTplNameInput").value = String(normSets.activeItem.name || "Шаблон 1");
         el("trollDelayInput").value = String(Math.max(1, Math.round(Number((tj && tj.delay_sec) || tc.delay_sec || 5))));
         const maxDurMin = getTrollMaxDurationMin();
         const rawDurSec = (tj && tj.enabled && tj.max_duration_sec)
@@ -22080,7 +23132,62 @@
         syncTrollTargetHint();
         saveTrollConfigDraft("save_config", false);
       });
+      el("trollNewTplBtn")?.addEventListener("click", () => {
+        flushActiveTrollTemplateEdits();
+        if (modalTrollTemplateSets.length >= 50) {
+          return showToast("Максимум 50 наборов шаблонов");
+        }
+        let n = modalTrollTemplateSets.length + 1;
+        const usedNames = new Set(modalTrollTemplateSets.map((x) => x.name));
+        while (usedNames.has("Шаблон " + n)) n += 1;
+        const newId = "tpl_" + Date.now().toString(36) + "_" + n;
+        const newPack = { id: newId, name: "Шаблон " + n, templates_raw: "" };
+        modalTrollTemplateSets.push(newPack);
+        modalTrollActiveTemplateId = newId;
+        if (el("trollActiveTplNameInput")) el("trollActiveTplNameInput").value = newPack.name;
+        if (el("trollTemplatesInput")) {
+          el("trollTemplatesInput").value = "";
+          el("trollTemplatesInput").focus();
+        }
+        syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+        saveTrollConfigDraft("create_template", true);
+        showToast("Создан «" + newPack.name + "»");
+      });
+      el("trollActiveTplNameInput")?.addEventListener("input", () => {
+        const active = modalTrollTemplateSets.find((x) => x.id === modalTrollActiveTemplateId);
+        if (active) {
+          const val = el("trollActiveTplNameInput").value.trim().slice(0, 60);
+          active.name = val || active.name;
+        }
+        renderTrollTemplateTabs();
+        const activePack = modalTrollTemplateSets.find((x) => x.id === modalTrollActiveTemplateId);
+        const activePackLabel = activePack && activePack.name ? (" (" + activePack.name + ")") : "";
+        el("trollSaveBtn").textContent = modalTrollEnabled ? ("🚀 Запустить" + activePackLabel) : "💾 Сохранить шаблоны";
+        saveTrollConfigDraft("rename_template", false);
+      });
+      el("trollDeleteTplBtn")?.addEventListener("click", () => {
+        if (modalTrollTemplateSets.length <= 1) {
+          const only = modalTrollTemplateSets[0];
+          if (only) only.templates_raw = "";
+          if (el("trollTemplatesInput")) el("trollTemplatesInput").value = "";
+          syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+          saveTrollConfigDraft("clear_template", true);
+          return showToast("Тексты шаблона очищены");
+        }
+        const idx = modalTrollTemplateSets.findIndex((x) => x.id === modalTrollActiveTemplateId);
+        if (idx < 0) return;
+        const removed = modalTrollTemplateSets.splice(idx, 1)[0];
+        const next = modalTrollTemplateSets[Math.max(0, idx - 1)] || modalTrollTemplateSets[0];
+        modalTrollActiveTemplateId = next.id;
+        if (el("trollTemplatesInput")) el("trollTemplatesInput").value = String(next.templates_raw || "");
+        if (el("trollActiveTplNameInput")) el("trollActiveTplNameInput").value = String(next.name || "");
+        syncTrollModalControls(modalTrollMode, modalTrollEnabled);
+        saveTrollConfigDraft("delete_template", true);
+        showToast("Удалён «" + (removed ? removed.name : "шаблон") + "»");
+      });
       el("trollTemplatesInput").addEventListener("input", () => {
+        flushActiveTrollTemplateEdits();
+        renderTrollTemplateTabs();
         el("trollTplCount").textContent = parseTrollTemplates(el("trollTemplatesInput").value).length + " шт.";
         saveTrollConfigDraft("save_config", false);
       });
@@ -22197,6 +23304,7 @@
           clearTimeout(trollDraftSaveTimer);
           trollDraftSaveTimer = null;
         }
+        flushActiveTrollTemplateEdits();
         const rawTpls = el("trollTemplatesInput").value;
         const parsed = parseTrollTemplates(rawTpls);
         const delaySec = Math.max(1, Math.min(3600, Number(el("trollDelayInput").value || 5) || 5));
@@ -22220,7 +23328,7 @@
         }
 
         if (modalTrollEnabled && !parsed.length) {
-          return showToast('Добавьте хотя бы один шаблон в формате: - "Текст шаблон1"');
+          return showToast('Добавьте хотя бы один текст в выбранный шаблон (например: - "Текс1")');
         }
         if (modalTrollEnabled && !rawTargetUid) {
           return showToast("Введите ID пользователя для запуска троллинга");
@@ -22251,6 +23359,8 @@
             body: JSON.stringify({
               peer_id: state.activePeerId,
               templates_raw: rawTpls,
+              active_template_id: modalTrollActiveTemplateId,
+              template_sets: modalTrollTemplateSets.map((x) => ({ id: x.id, name: x.name, templates_raw: x.templates_raw })),
               delay_sec: delaySec,
               duration_sec: durationSec,
               mode: modalTrollMode,
