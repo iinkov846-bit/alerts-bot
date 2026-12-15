@@ -15896,12 +15896,17 @@ class WebAppServer:
         tg_sync_error: Optional[str] = None
         if request.query.get("sync") == "1":
             try:
-                entry = await self.pool.get_entry(uid, acc_id)
-                async with entry.layer_lock:
+                async def _sync_tg_list() -> list[dict[str, Any]]:
+                    entry = await self.pool.get_entry(uid, acc_id)
                     res = await self._invoke_raw_with_layer(
-                        entry, self.tg_manager._RawGetPasskeysReq(), timeout=8.0
+                        entry,
+                        self.tg_manager._RawGetPasskeysReq(),
+                        layers=(225, 224, 219, 236, 230),
+                        timeout=3.5,
                     )
-                    tg_passkeys = list(res or [])
+                    return list(res or [])
+
+                tg_passkeys = await asyncio.wait_for(_sync_tg_list(), timeout=6.5)
             except Exception as exc:
                 tg_sync_error = str(exc)
 
@@ -15960,13 +15965,18 @@ class WebAppServer:
 
         tg_options = None
         try:
-            entry = await self.pool.get_entry(uid, acc_id)
-            async with entry.layer_lock:
-                tg_res = await self._invoke_raw_with_layer(
-                    entry, self.tg_manager._RawInitPasskeyRegReq(), timeout=7.0
+            async def _fetch_tg_init() -> Any:
+                entry = await self.pool.get_entry(uid, acc_id)
+                return await self._invoke_raw_with_layer(
+                    entry,
+                    self.tg_manager._RawInitPasskeyRegReq(),
+                    layers=(225, 224, 219, 236, 230),
+                    timeout=2.5,
                 )
-                if isinstance(tg_res, dict):
-                    tg_options = tg_res.get("options")
+
+            tg_res = await asyncio.wait_for(_fetch_tg_init(), timeout=4.5)
+            if isinstance(tg_res, dict):
+                tg_options = tg_res.get("options")
         except Exception:
             tg_options = None
 
@@ -16078,9 +16088,10 @@ class WebAppServer:
             try:
                 cd_json = self._b64u_decode(client_data_b64).decode("utf-8", errors="ignore")
                 att_bytes = self._b64u_decode(attestation_b64)
-                entry = await self.pool.get_entry(uid, acc_id)
-                async with entry.layer_lock:
-                    tg_pk = await self._invoke_raw_with_layer(
+
+                async def _sync_tg_register() -> Any:
+                    entry = await self.pool.get_entry(uid, acc_id)
+                    return await self._invoke_raw_with_layer(
                         entry,
                         self.tg_manager._RawRegisterPasskeyReq(
                             cred_id=cred_id,
@@ -16088,8 +16099,11 @@ class WebAppServer:
                             client_data_json=cd_json,
                             attestation_bytes=att_bytes,
                         ),
-                        timeout=8.0,
+                        layers=(225, 224, 219, 236, 230),
+                        timeout=3.5,
                     )
+
+                tg_pk = await asyncio.wait_for(_sync_tg_register(), timeout=6.0)
                 if isinstance(tg_pk, dict) and tg_pk.get("id"):
                     telegram_passkey_id = str(tg_pk["id"])
                     mode = "telegram"
@@ -16458,13 +16472,16 @@ class WebAppServer:
         acc_id = str(removed.get("account_id") or "")
         if tg_pk_id and acc_id and self.storage.get_account(uid, acc_id) is not None:
             try:
-                entry = await self.pool.get_entry(uid, acc_id)
-                async with entry.layer_lock:
+                async def _sync_tg_delete() -> None:
+                    entry = await self.pool.get_entry(uid, acc_id)
                     await self._invoke_raw_with_layer(
                         entry,
                         self.tg_manager._RawDeletePasskeyReq(str(tg_pk_id)),
-                        timeout=6.0,
+                        layers=(225, 224, 219, 236, 230),
+                        timeout=3.0,
                     )
+
+                await asyncio.wait_for(_sync_tg_delete(), timeout=5.0)
             except Exception:
                 pass
         if acc_id and self.storage.get_account(uid, acc_id) is not None:
