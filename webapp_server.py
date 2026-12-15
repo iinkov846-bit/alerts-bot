@@ -822,7 +822,9 @@ def humanize_telegram_error(exc_or_msg: Any) -> str:
     return f"Ошибка Telegram: {short_code}" if short_code else "Не удалось выполнить операцию в Telegram."
 
 
-def get_webapp_url(account_id: Optional[str] = None) -> Optional[str]:
+def get_webapp_url(
+    account_id: Optional[str] = None, tab: Optional[str] = None
+) -> Optional[str]:
     raw = (
         os.environ.get("WEBAPP_URL")
         or os.environ.get("MINIAPP_URL")
@@ -834,8 +836,13 @@ def get_webapp_url(account_id: Optional[str] = None) -> Optional[str]:
     if not raw.startswith(("http://", "https://")):
         raw = f"https://{raw}"
     base = raw.rstrip("/")
+    params: list[str] = []
     if account_id:
-        return f"{base}/?acc={account_id}"
+        params.append(f"acc={quote(str(account_id), safe='')}")
+    if tab:
+        params.append(f"tab={quote(str(tab), safe='')}")
+    if params:
+        return f"{base}/?{'&'.join(params)}"
     return base
 
 
@@ -2601,6 +2608,7 @@ class WebAppServer:
         self._troll_jobs: dict[tuple[int, str, int], dict[str, Any]] = {}
         self._troll_tasks: dict[str, dict[tuple[int, str, int], asyncio.Task[None]]] = {}
         self._proxy_recover_locks: dict[tuple[int, str], asyncio.Lock] = {}
+        self._passkey_challenges: dict[str, dict[str, Any]] = {}
         self.pool._on_incoming_msg_cb = self._on_troll_incoming_msg
         self._flows_root = Path(tempfile.gettempdir()) / "tg_mgr_webapp_flows"
         self._flows_root.mkdir(parents=True, exist_ok=True)
@@ -2766,6 +2774,19 @@ class WebAppServer:
         app.router.add_post("/api/accounts/wallet_metrics/batch", self.handle_wallet_metrics_batch)
         app.router.add_post("/api/accounts/{account_id}/ton_address", self.handle_ton_address_post)
         app.router.add_get("/api/fragment/lookup", self.handle_fragment_lookup)
+
+        # Ключи доступа (Passkeys)
+        app.router.add_get("/api/passkeys", self.handle_passkeys_list)
+        app.router.add_post("/api/passkeys/login/discover", self.handle_passkey_login_discover)
+        app.router.add_post("/api/passkeys/{passkey_id}/login/init", self.handle_passkey_login_init)
+        app.router.add_post("/api/passkeys/{passkey_id}/login", self.handle_passkey_login)
+        app.router.add_patch("/api/passkeys/{passkey_id}", self.handle_passkey_rename)
+        app.router.add_post("/api/passkeys/{passkey_id}/rename", self.handle_passkey_rename)
+        app.router.add_delete("/api/passkeys/{passkey_id}", self.handle_passkey_delete)
+        app.router.add_post("/api/passkeys/{passkey_id}/delete", self.handle_passkey_delete)
+        app.router.add_get("/api/accounts/{account_id}/passkeys", self.handle_account_passkeys_get)
+        app.router.add_post("/api/accounts/{account_id}/passkeys/init", self.handle_account_passkeys_init)
+        app.router.add_post("/api/accounts/{account_id}/passkeys/create", self.handle_account_passkeys_create)
 
         # User Settings & Support
         app.router.add_get("/api/settings", self.handle_settings_get)
@@ -3470,6 +3491,16 @@ class WebAppServer:
                 "license": {
                     "limit": None if is_owner else (lic_record or {}).get("limit", 0),
                     "used": len(accounts),
+                    "passkey_limit": (
+                        None
+                        if is_owner
+                        else (
+                            lic_record.get("passkey_limit")
+                            if (lic_record and lic_record.get("passkey_limit") is not None)
+                            else self.storage.DEFAULT_PASSKEY_LIMIT
+                        )
+                    ),
+                    "passkeys_used": self.storage.count_user_passkeys(uid),
                 },
                 "announcement": self._get_unseen_announcement(uid),
                 "accounts": accounts,
@@ -3510,6 +3541,16 @@ class WebAppServer:
                 "license": {
                     "limit": None if is_owner else (lic_record or {}).get("limit", 0),
                     "used": len(accounts),
+                    "passkey_limit": (
+                        None
+                        if is_owner
+                        else (
+                            lic_record.get("passkey_limit")
+                            if (lic_record and lic_record.get("passkey_limit") is not None)
+                            else self.storage.DEFAULT_PASSKEY_LIMIT
+                        )
+                    ),
+                    "passkeys_used": self.storage.count_user_passkeys(uid),
                 },
                 "announcement": self._get_unseen_announcement(uid),
             },
@@ -13549,6 +13590,7 @@ class WebAppServer:
                 or ("Владелец" if uid_val == self.owner_id else ("Королева" if uid_val == QUEEN_USER_ID else ""))
             )
             acc_cnt = self.storage.count_user_accounts(uid_val)
+            pk_cnt = self.storage.count_user_passkeys(uid_val)
             active_cli = pool_clients_by_uid.get(uid_val, 0)
             ws_cnt = ws_by_uid.get(uid_val, 0)
             last_seen = act.get("last_seen")
@@ -13569,7 +13611,17 @@ class WebAppServer:
                         else ("queen" if uid_val == QUEEN_USER_ID else ("licensed" if lic is not None else None))
                     ),
                     "accounts_count": acc_cnt,
+                    "passkeys_count": pk_cnt,
                     "license_limit": None if uid_val == self.owner_id else (int(lic["limit"]) if lic else 0),
+                    "passkey_limit": (
+                        None
+                        if uid_val == self.owner_id
+                        else (
+                            int(lic.get("passkey_limit"))
+                            if (lic and lic.get("passkey_limit") is not None)
+                            else (self.storage.DEFAULT_PASSKEY_LIMIT if lic else 0)
+                        )
+                    ),
                     "has_license": uid_val == self.owner_id or (lic is not None),
                     "active_clients": active_cli,
                     "ws_count": ws_cnt,
@@ -13595,7 +13647,13 @@ class WebAppServer:
                     "full_name": "Ожидает первого входа",
                     "is_owner": False,
                     "accounts_count": 0,
+                    "passkeys_count": 0,
                     "license_limit": int(p_lic.get("limit", 0)),
+                    "passkey_limit": int(
+                        p_lic.get("passkey_limit")
+                        if p_lic.get("passkey_limit") is not None
+                        else self.storage.DEFAULT_PASSKEY_LIMIT
+                    ),
                     "has_license": True,
                     "active_clients": 0,
                     "ws_count": 0,
@@ -13605,6 +13663,7 @@ class WebAppServer:
             )
 
         online_users_count = sum(1 for bu in bot_users if bu["online"])
+        passkeys_total = sum(int(bu.get("passkeys_count") or 0) for bu in bot_users)
 
         return web.json_response(
             {
@@ -13612,6 +13671,7 @@ class WebAppServer:
                 "stats": {
                     "licenses_count": len(licenses),
                     "total_accounts": total_accounts,
+                    "passkeys_total": passkeys_total,
                     "users_with_accounts": len(user_ids),
                     "online_users_count": online_users_count,
                     "open_tickets": open_t,
@@ -13666,6 +13726,55 @@ class WebAppServer:
             return web.json_response({"ok": True, "removed": removed})
 
         target = str(body.get("target") or "").strip()
+        if action in ("set_passkey_limit", "adjust_passkey"):
+            try:
+                async with self._lic_adjust_lock:
+                    existing = await self.storage.get_license(target)
+                    if existing is None:
+                        return web.json_response(
+                            {"ok": False, "error": "Лицензия не найдена. Сначала выдайте пользователю лицензию."},
+                            status=404,
+                        )
+                    old_pk = int(
+                        existing.get("passkey_limit")
+                        if existing.get("passkey_limit") is not None
+                        else self.storage.DEFAULT_PASSKEY_LIMIT
+                    )
+                    if action == "adjust_passkey":
+                        delta = int(body.get("delta"))
+                        if delta == 0 or abs(delta) > 10000:
+                            raise ValueError("Некорректное изменение лимита ключей.")
+                        new_pk = max(0, min(10000, old_pk + delta))
+                    else:
+                        new_pk = int(body.get("passkey_limit"))
+                        if new_pk < 0 or new_pk > 10000:
+                            raise ValueError("Лимит ключей доступа должен быть от 0 до 10000.")
+                    rec = await self.storage.update_license_passkey_limit(target, new_pk)
+                    if rec is None:
+                        return web.json_response({"ok": False, "error": "Лицензия не найдена."}, status=404)
+            except ValueError as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            except Exception:
+                return web.json_response(
+                    {"ok": False, "error": "Укажите корректный лимит ключей доступа (от 0 до 10000)."},
+                    status=400,
+                )
+            r_uid = rec.get("user_id")
+            used = self.storage.count_user_accounts(r_uid) if r_uid is not None else 0
+            pk_used = self.storage.count_user_passkeys(r_uid) if r_uid is not None else 0
+            return web.json_response(
+                {
+                    "ok": True,
+                    "license": {
+                        **rec,
+                        "used": used,
+                        "passkeys_used": pk_used,
+                        "old_passkey_limit": old_pk,
+                        "key": self.storage.license_key(rec),
+                    },
+                }
+            )
+
         if action == "adjust":
             try:
                 delta = int(body.get("delta"))
@@ -13690,11 +13799,18 @@ class WebAppServer:
                     else:
                         old_limit = int(existing.get("limit", 0))
                         new_limit = max(0, min(10000, old_limit + delta))
-                    created, rec = await self.storage.add_or_update_license(target, new_limit)
+                    raw_pk = body.get("passkey_limit")
+                    pk_val = int(raw_pk) if raw_pk is not None and str(raw_pk).strip() != "" else None
+                    if pk_val is not None and (pk_val < 0 or pk_val > 10000):
+                        raise ValueError("Лимит ключей доступа должен быть от 0 до 10000.")
+                    created, rec = await self.storage.add_or_update_license(
+                        target, new_limit, passkey_limit=pk_val
+                    )
             except ValueError as exc:
                 return web.json_response({"ok": False, "error": str(exc)}, status=400)
             r_uid = rec.get("user_id")
             used = self.storage.count_user_accounts(r_uid) if r_uid is not None else 0
+            pk_used = self.storage.count_user_passkeys(r_uid) if r_uid is not None else 0
             return web.json_response(
                 {
                     "ok": True,
@@ -13702,6 +13818,7 @@ class WebAppServer:
                     "license": {
                         **rec,
                         "used": used,
+                        "passkeys_used": pk_used,
                         "old_limit": old_limit,
                         "key": self.storage.license_key(rec),
                     },
@@ -13715,18 +13832,38 @@ class WebAppServer:
         except Exception:
             return web.json_response({"ok": False, "error": "Укажите корректный лимит (от 0 до 10000)."}, status=400)
 
+        pk_val: Optional[int] = None
+        if body.get("passkey_limit") is not None and str(body.get("passkey_limit")).strip() != "":
+            try:
+                pk_val = int(body.get("passkey_limit"))
+                if pk_val < 0 or pk_val > 10000:
+                    raise ValueError
+            except Exception:
+                return web.json_response(
+                    {"ok": False, "error": "Укажите корректный лимит ключей доступа (от 0 до 10000)."},
+                    status=400,
+                )
+
         try:
-            created, rec = await self.storage.add_or_update_license(target, limit)
+            created, rec = await self.storage.add_or_update_license(
+                target, limit, passkey_limit=pk_val
+            )
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         r_uid = rec.get("user_id")
         used = self.storage.count_user_accounts(r_uid) if r_uid is not None else 0
+        pk_used = self.storage.count_user_passkeys(r_uid) if r_uid is not None else 0
         return web.json_response(
             {
                 "ok": True,
                 "created": created,
-                "license": {**rec, "used": used, "key": self.storage.license_key(rec)},
+                "license": {
+                    **rec,
+                    "used": used,
+                    "passkeys_used": pk_used,
+                    "key": self.storage.license_key(rec),
+                },
             }
         )
 
@@ -15555,4 +15692,787 @@ class WebAppServer:
                 "accounts": self._serialize_user_accounts(uid),
             }
         )
+
+    # ==========================================================================
+    # КЛЮЧИ ДОСТУПА (PASSKEYS)
+    # ==========================================================================
+
+    @staticmethod
+    def _b64u_encode(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    @staticmethod
+    def _b64u_decode(data: str) -> bytes:
+        s = str(data or "").strip()
+        if not s:
+            return b""
+        pad = "=" * ((4 - len(s) % 4) % 4)
+        return base64.urlsafe_b64decode(s + pad)
+
+    def _passkey_seal_secret(self, uid: int, plaintext: str) -> str:
+        key = hashlib.sha256(f"{self.bot_token}:passkey:{int(uid)}".encode("utf-8")).digest()
+        nonce = os.urandom(16)
+        raw = plaintext.encode("utf-8")
+        stream = bytearray()
+        counter = 0
+        while len(stream) < len(raw):
+            block = hmac.new(
+                key,
+                nonce + struct.pack("<I", counter),
+                hashlib.sha256,
+            ).digest()
+            stream.extend(block)
+            counter += 1
+        cipher = bytes(a ^ b for a, b in zip(raw, stream[: len(raw)]))
+        mac = hmac.new(key, b"pk1:" + nonce + cipher, hashlib.sha256).digest()[:16]
+        return self._b64u_encode(nonce + mac + cipher)
+
+    def _passkey_unseal_secret(self, uid: int, token: str) -> str:
+        blob = self._b64u_decode(token)
+        if len(blob) < 32:
+            raise ValueError("Повреждённый запечатанный снимок ключа доступа.")
+        nonce, mac, cipher = blob[:16], blob[16:32], blob[32:]
+        key = hashlib.sha256(f"{self.bot_token}:passkey:{int(uid)}".encode("utf-8")).digest()
+        expected = hmac.new(key, b"pk1:" + nonce + cipher, hashlib.sha256).digest()[:16]
+        if not hmac.compare_digest(mac, expected):
+            raise ValueError("Недействительная подпись снимка ключа доступа.")
+        stream = bytearray()
+        counter = 0
+        while len(stream) < len(cipher):
+            block = hmac.new(
+                key,
+                nonce + struct.pack("<I", counter),
+                hashlib.sha256,
+            ).digest()
+            stream.extend(block)
+            counter += 1
+        plain = bytes(a ^ b for a, b in zip(cipher, stream[: len(cipher)]))
+        return plain.decode("utf-8")
+
+    def _cleanup_passkey_challenges(self) -> None:
+        now = time.time()
+        expired = [
+            k
+            for k, v in self._passkey_challenges.items()
+            if (now - float(v.get("created_at") or 0)) > 300
+        ]
+        for k in expired:
+            self._passkey_challenges.pop(k, None)
+
+    def _resolve_webauthn_rp(self, request: web.Request) -> tuple[str, str]:
+        raw_host = (
+            request.headers.get("X-Forwarded-Host")
+            or request.headers.get("Host")
+            or request.host
+            or "localhost"
+        )
+        host = raw_host.split(",")[0].strip().split(":")[0].strip().lower()
+        if not host:
+            host = "localhost"
+        return host, "Telegram Passkey Manager"
+
+    class _PasskeyAccountAlreadyValidError(ValueError):
+        pass
+
+    def _find_live_account_for_passkey(
+        self, uid: int, rec: dict[str, Any]
+    ) -> Optional[dict[str, Any]]:
+        acc_id = str(rec.get("account_id") or "").strip()
+        if acc_id:
+            direct = self.storage.get_account(uid, acc_id)
+            if direct is not None:
+                return direct
+        tg_uid = str(rec.get("account_user_id") or "").strip()
+        if tg_uid:
+            for item in self.storage.list_user_accounts(uid):
+                if str(item.get("user_id") or "").strip() == tg_uid:
+                    return item
+        return None
+
+    def _serialize_passkey_public(
+        self, uid: int, rec: dict[str, Any]
+    ) -> dict[str, Any]:
+        acc_id = str(rec.get("account_id") or "")
+        live_acc = self._find_live_account_for_passkey(uid, rec)
+        full_name = ""
+        uname = rec.get("account_username")
+        phone = rec.get("account_phone") or ""
+        tg_uid = rec.get("account_user_id") or acc_id
+        if live_acc is not None:
+            fn = str(live_acc.get("first_name") or "").strip()
+            ln = str(live_acc.get("last_name") or "").strip()
+            full_name = f"{fn} {ln}".strip() or "Без имени"
+            uname = live_acc.get("username")
+            phone = live_acc.get("phone") or phone
+            tg_uid = live_acc.get("user_id") or tg_uid
+            is_valid = live_acc.get("session_active") is not False
+            account_status = "valid" if is_valid else "invalid"
+        else:
+            full_name = str(rec.get("account_name") or f"Аккаунт {acc_id}").strip()
+            is_valid = False
+            account_status = "missing"
+
+        mode = str(rec.get("mode") or "device").lower()
+        mode_labels = {
+            "webauthn": "WebAuthn + Локальная БД",
+            "telegram": "Telegram Passkey + Локальная БД",
+            "device": "MiniApp Ключ + Локальная БД",
+        }
+        return {
+            "passkey_id": str(rec.get("passkey_id") or ""),
+            "owner_user_id": int(rec.get("owner_user_id") or uid),
+            "account_id": str((live_acc or {}).get("account_id") or acc_id),
+            "account_user_id": tg_uid,
+            "account_name": full_name,
+            "account_username": uname,
+            "account_phone": phone,
+            "account_exists": live_acc is not None,
+            "session_active": is_valid,
+            "account_status": account_status,
+            "can_login": account_status in ("missing", "invalid"),
+            "has_snapshot": bool(rec.get("encrypted_session")),
+            "label": str(rec.get("label") or "Ключ доступа"),
+            "mode": mode,
+            "mode_label": mode_labels.get(mode, "Ключ доступа"),
+            "credential_id": str(rec.get("credential_id") or ""),
+            "rp_id": str(rec.get("rp_id") or ""),
+            "transports": list(rec.get("transports") or []),
+            "telegram_passkey_id": rec.get("telegram_passkey_id"),
+            "tg_synced": bool(rec.get("telegram_passkey_id")),
+            "created_at": int(rec.get("created_at") or 0),
+            "last_used_at": int(rec.get("last_used_at") or 0) or None,
+        }
+
+    async def _build_passkeys_payload(
+        self, uid: int, uname: Optional[str] = None, account_id: Optional[str] = None
+    ) -> dict[str, Any]:
+        can_add, used, limit = await self.storage.can_add_passkey(uid, uname)
+        all_items = self.storage.list_user_passkeys(uid)
+        serialized = [self._serialize_passkey_public(uid, it) for it in all_items]
+        if account_id is not None:
+            account_items = [x for x in serialized if x["account_id"] == str(account_id)]
+        else:
+            account_items = serialized
+        remaining = None if limit is None else max(0, int(limit) - int(used))
+        return {
+            "passkeys": serialized,
+            "account_passkeys": account_items,
+            "quota": {
+                "used": int(used),
+                "limit": limit,
+                "remaining": remaining,
+                "can_add": bool(can_add),
+            },
+        }
+
+    async def handle_passkeys_list(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        payload = await self._build_passkeys_payload(uid, uname)
+        return web.json_response({"ok": True, **payload})
+
+    async def handle_account_passkeys_get(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        acc_id = request.match_info["account_id"]
+        acc = self.storage.get_account(uid, acc_id)
+        if not acc:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+
+        payload = await self._build_passkeys_payload(uid, uname, account_id=acc_id)
+        tg_passkeys: list[dict[str, Any]] = []
+        tg_sync_error: Optional[str] = None
+        if request.query.get("sync") == "1":
+            try:
+                entry = await self.pool.get_entry(uid, acc_id)
+                async with entry.layer_lock:
+                    res = await self._invoke_raw_with_layer(
+                        entry, self.tg_manager._RawGetPasskeysReq(), timeout=8.0
+                    )
+                    tg_passkeys = list(res or [])
+            except Exception as exc:
+                tg_sync_error = str(exc)
+
+        return web.json_response(
+            {
+                "ok": True,
+                "account_id": acc_id,
+                "tg_passkeys": tg_passkeys,
+                "tg_sync_error": tg_sync_error,
+                **payload,
+            }
+        )
+
+    async def handle_account_passkeys_init(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        acc_id = request.match_info["account_id"]
+        acc = self.storage.get_account(uid, acc_id)
+        if not acc:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+
+        can_add, used, limit = await self.storage.can_add_passkey(uid, uname)
+        if not can_add:
+            return web.json_response(
+                {
+                    "ok": False,
+                    "error": f"Достигнут лимит Ключей доступа ({used}/{limit}). Попросите администратора увеличить лимит.",
+                },
+                status=403,
+            )
+
+        self._cleanup_passkey_challenges()
+        rp_id, rp_name = self._resolve_webauthn_rp(request)
+        challenge_raw = os.urandom(32)
+        challenge_b64 = self._b64u_encode(challenge_raw)
+        ch_id = uuid.uuid4().hex[:16]
+
+        fn = str(acc.get("first_name") or "").strip()
+        ln = str(acc.get("last_name") or "").strip()
+        disp = f"{fn} {ln}".strip() or f"Account {acc_id}"
+        acc_uname = acc.get("username")
+        acc_phone = acc.get("phone") or ""
+        user_handle = self._b64u_encode(f"tgpk:{uid}:{acc_id}:{ch_id[:8]}".encode("utf-8"))
+
+        existing_creds = [
+            {"id": str(pk.get("credential_id")), "type": "public-key"}
+            for pk in self.storage.list_user_passkeys(uid)
+            if pk.get("mode") == "webauthn" and pk.get("credential_id")
+        ]
+
+        tg_options = None
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.layer_lock:
+                tg_res = await self._invoke_raw_with_layer(
+                    entry, self.tg_manager._RawInitPasskeyRegReq(), timeout=7.0
+                )
+                if isinstance(tg_res, dict):
+                    tg_options = tg_res.get("options")
+        except Exception:
+            tg_options = None
+
+        self._passkey_challenges[ch_id] = {
+            "kind": "create",
+            "user_id": uid,
+            "account_id": acc_id,
+            "challenge": challenge_b64,
+            "rp_id": rp_id,
+            "created_at": time.time(),
+        }
+
+        return web.json_response(
+            {
+                "ok": True,
+                "challenge_id": ch_id,
+                "publicKey": {
+                    "challenge": challenge_b64,
+                    "rp": {"id": rp_id, "name": rp_name},
+                    "user": {
+                        "id": user_handle,
+                        "name": f"@{acc_uname}" if acc_uname else (acc_phone or str(acc_id)),
+                        "displayName": disp,
+                    },
+                    "pubKeyCredParams": [
+                        {"type": "public-key", "alg": -7},
+                        {"type": "public-key", "alg": -257},
+                    ],
+                    "timeout": 60000,
+                    "attestation": "none",
+                    "authenticatorSelection": {
+                        "residentKey": "preferred",
+                        "userVerification": "preferred",
+                    },
+                    "excludeCredentials": existing_creds,
+                },
+                "tg_options": tg_options,
+            }
+        )
+
+    async def handle_account_passkeys_create(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        acc_id = request.match_info["account_id"]
+        acc = self.storage.get_account(uid, acc_id)
+        if not acc:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+
+        can_add, used, limit = await self.storage.can_add_passkey(uid, uname)
+        if not can_add:
+            return web.json_response(
+                {
+                    "ok": False,
+                    "error": f"Достигнут лимит Ключей доступа ({used}/{limit}). Лимит настраивается в Админ-панели.",
+                },
+                status=403,
+            )
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        ch_id = str(body.get("challenge_id") or "").strip()
+        if ch_id:
+            ch_rec = self._passkey_challenges.pop(ch_id, None)
+            if not ch_rec or int(ch_rec.get("user_id") or 0) != uid or str(ch_rec.get("account_id") or "") != str(acc_id):
+                return web.json_response(
+                    {"ok": False, "error": "Истёк срок сессии создания ключа доступа. Попробуйте снова."},
+                    status=400,
+                )
+
+        mode = str(body.get("mode") or "device").strip().lower()
+        if mode not in ("webauthn", "device", "telegram"):
+            mode = "device"
+
+        label = str(body.get("label") or "").strip()[:64]
+        if not label:
+            fn = str(acc.get("first_name") or "").strip()
+            label = f"Ключ · {fn or acc_id}"
+
+        cred = body.get("credential") if isinstance(body.get("credential"), dict) else {}
+        cred_id = str(cred.get("id") or body.get("credential_id") or "").strip()
+        raw_id = str(cred.get("rawId") or cred_id).strip()
+        client_data_b64 = str(cred.get("clientDataJSON") or "").strip()
+        attestation_b64 = str(cred.get("attestationObject") or "").strip()
+        pub_spki = str(cred.get("publicKeySpki") or "").strip()
+        transports = [str(t)[:24] for t in (cred.get("transports") or []) if str(t).strip()]
+
+        if mode == "webauthn" and not cred_id:
+            return web.json_response(
+                {"ok": False, "error": "Не получены данные WebAuthn от устройства."},
+                status=400,
+            )
+
+        if not cred_id:
+            cred_id = "pk_" + uuid.uuid4().hex
+            raw_id = cred_id
+
+        # Пробуем также синхронизировать с Telegram Passkey API (best-effort)
+        telegram_passkey_id: Optional[str] = None
+        if bool(body.get("sync_telegram")) and client_data_b64 and attestation_b64:
+            try:
+                cd_json = self._b64u_decode(client_data_b64).decode("utf-8", errors="ignore")
+                att_bytes = self._b64u_decode(attestation_b64)
+                entry = await self.pool.get_entry(uid, acc_id)
+                async with entry.layer_lock:
+                    tg_pk = await self._invoke_raw_with_layer(
+                        entry,
+                        self.tg_manager._RawRegisterPasskeyReq(
+                            cred_id=cred_id,
+                            raw_id=raw_id,
+                            client_data_json=cd_json,
+                            attestation_bytes=att_bytes,
+                        ),
+                        timeout=8.0,
+                    )
+                if isinstance(tg_pk, dict) and tg_pk.get("id"):
+                    telegram_passkey_id = str(tg_pk["id"])
+                    mode = "telegram"
+            except Exception as exc:
+                logger.debug("Best-effort Telegram registerPasskey skipped for %s/%s: %s", uid, acc_id, exc)
+
+        # Запечатываем снимок сессии, чтобы вход по ключу доступа работал мгновенно и надёжно
+        session_path, _ = self.storage.get_account_paths(uid, acc_id)
+        encrypted_session = ""
+        if session_path.exists():
+            try:
+                ss_str = self.tg_manager.export_session_string(session_path)
+                encrypted_session = self._passkey_seal_secret(uid, ss_str)
+            except Exception as exc:
+                logger.warning("Failed to export session snapshot for passkey %s/%s: %s", uid, acc_id, exc)
+
+        rp_id, _ = self._resolve_webauthn_rp(request)
+        fn = str(acc.get("first_name") or "").strip()
+        ln = str(acc.get("last_name") or "").strip()
+        acc_name = f"{fn} {ln}".strip() or f"ID {acc_id}"
+
+        pk_id = uuid.uuid4().hex[:16]
+        record = {
+            "passkey_id": pk_id,
+            "owner_user_id": uid,
+            "account_id": str(acc_id),
+            "account_user_id": acc.get("user_id") or acc_id,
+            "account_name": acc_name,
+            "account_username": acc.get("username"),
+            "account_phone": acc.get("phone") or "",
+            "account_meta": {
+                "app_id": acc.get("app_id"),
+                "app_hash": acc.get("app_hash"),
+                "device": acc.get("device"),
+                "sdk": acc.get("sdk"),
+                "app_version": acc.get("app_version"),
+                "lang_code": acc.get("lang_code"),
+                "system_lang_code": acc.get("system_lang_code"),
+                "proxy": acc.get("proxy"),
+                "proxy_geo": acc.get("proxy_geo"),
+                "twoFA": acc.get("twoFA"),
+            },
+            "label": label,
+            "mode": mode,
+            "credential_id": cred_id,
+            "raw_id": raw_id,
+            "public_key_spki": pub_spki,
+            "rp_id": rp_id,
+            "transports": transports,
+            "telegram_passkey_id": telegram_passkey_id,
+            "encrypted_session": encrypted_session,
+            "created_at": int(time.time()),
+            "last_used_at": None,
+        }
+        saved = await self.storage.add_user_passkey(uid, record)
+        self.storage.append_account_event(
+            uid, acc_id, "Ключ доступа создан", f"{label} ({mode})"
+        )
+        payload = await self._build_passkeys_payload(uid, uname, account_id=acc_id)
+        return web.json_response(
+            {
+                "ok": True,
+                "passkey": self._serialize_passkey_public(uid, saved),
+                **payload,
+            }
+        )
+
+    async def handle_passkey_login_init(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        pk_id = request.match_info["passkey_id"]
+        rec = self.storage.get_user_passkey(uid, pk_id)
+        if not rec:
+            return web.json_response({"ok": False, "error": "Ключ доступа не найден."}, status=404)
+
+        self._cleanup_passkey_challenges()
+        rp_id, _ = self._resolve_webauthn_rp(request)
+        challenge_b64 = self._b64u_encode(os.urandom(32))
+        ch_id = uuid.uuid4().hex[:16]
+        self._passkey_challenges[ch_id] = {
+            "kind": "login",
+            "user_id": uid,
+            "passkey_id": pk_id,
+            "challenge": challenge_b64,
+            "rp_id": rp_id,
+            "created_at": time.time(),
+        }
+        allow_creds = []
+        if rec.get("mode") == "webauthn" and rec.get("credential_id"):
+            item: dict[str, Any] = {"id": str(rec["credential_id"]), "type": "public-key"}
+            if rec.get("transports"):
+                item["transports"] = list(rec["transports"])
+            allow_creds.append(item)
+
+        return web.json_response(
+            {
+                "ok": True,
+                "challenge_id": ch_id,
+                "mode": rec.get("mode") or "device",
+                "publicKey": {
+                    "challenge": challenge_b64,
+                    "rpId": rec.get("rp_id") or rp_id,
+                    "timeout": 60000,
+                    "userVerification": "preferred",
+                    "allowCredentials": allow_creds,
+                },
+            }
+        )
+
+    async def _complete_passkey_account_login(
+        self, uid: int, uname: Optional[str], rec: dict[str, Any]
+    ) -> tuple[dict[str, Any], bool]:
+        acc_id = str(rec.get("account_id") or "").strip()
+        live_acc = self._find_live_account_for_passkey(uid, rec)
+        restored = False
+
+        if live_acc is None:
+            enc_ss = str(rec.get("encrypted_session") or "").strip()
+            if not enc_ss:
+                raise ValueError(
+                    "Аккаунт отсутствует в боте, а резервный снимок сессии в ключе не найден."
+                )
+            can_add, cur_cnt, acc_limit = await self.storage.can_add_account(uid, uname)
+            if not can_add:
+                raise ValueError(
+                    f"Не удалось восстановить аккаунт по ключу: лимит лицензии исчерпан ({cur_cnt}/{acc_limit})."
+                )
+            ss_str = self._passkey_unseal_secret(uid, enc_ss)
+            acc_meta = dict(rec.get("account_meta") or {})
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp_sess = Path(tmpdir) / f"{acc_id}.session"
+                profile = await self.tg_manager.restore_session_from_string(
+                    ss_str, tmp_sess, acc_meta
+                )
+                saved = self.storage.save_account(uid, acc_id, tmp_sess, profile)
+                self.storage.append_account_event(
+                    uid, acc_id, "Вход по Ключу доступа", rec.get("label") or ""
+                )
+            restored = True
+            live_acc = saved
+        else:
+            target_acc_id = str(live_acc.get("account_id") or acc_id)
+            marked_invalid = live_acc.get("session_active") is False
+            if not marked_invalid:
+                # Проверяем актуальное состояние сессии: если она жива — вход по ключу запрещён
+                session_actually_invalid = False
+                try:
+                    await self.pool.get_entry(uid, target_acc_id, force_probe=True)
+                except Exception:
+                    session_actually_invalid = True
+
+                if not session_actually_invalid:
+                    raise self._PasskeyAccountAlreadyValidError(
+                        "Аккаунт уже добавлен в бота и является валидным."
+                    )
+
+            enc_ss = str(rec.get("encrypted_session") or "").strip()
+            if not enc_ss:
+                raise ValueError(
+                    "Аккаунт отмечен как невалидный, но резервный снимок сессии в ключе отсутствует."
+                )
+            ss_str = self._passkey_unseal_secret(uid, enc_ss)
+            sess_path, _ = self.storage.get_account_paths(uid, target_acc_id)
+            profile = await self.tg_manager.restore_session_from_string(
+                ss_str, sess_path, live_acc
+            )
+            profile["session_active"] = True
+            self.storage.update_account_metadata(uid, target_acc_id, profile)
+            await self.pool.drop_client(uid, target_acc_id)
+            await self.pool.get_entry(uid, target_acc_id, force_probe=True)
+            self.storage.append_account_event(
+                uid, target_acc_id, "Вход по Ключу доступа", rec.get("label") or ""
+            )
+            acc_id = target_acc_id
+            restored = True
+
+        await self.storage.update_user_passkey(
+            uid,
+            str(rec.get("passkey_id") or ""),
+            {"last_used_at": int(time.time()), "account_id": acc_id},
+        )
+        serialized = next(
+            (a for a in self._serialize_user_accounts(uid) if a["account_id"] == acc_id),
+            None,
+        )
+        if serialized is None and live_acc is not None:
+            serialized = live_acc
+        return serialized or {"account_id": acc_id}, restored
+
+    async def handle_passkey_login(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        pk_id = request.match_info["passkey_id"]
+        rec = self.storage.get_user_passkey(uid, pk_id)
+        if not rec:
+            return web.json_response({"ok": False, "error": "Ключ доступа не найден."}, status=404)
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        ch_id = str(body.get("challenge_id") or "").strip()
+        if ch_id:
+            ch_rec = self._passkey_challenges.pop(ch_id, None)
+            if not ch_rec or int(ch_rec.get("user_id") or 0) != uid or str(ch_rec.get("passkey_id") or "") != pk_id:
+                return web.json_response(
+                    {"ok": False, "error": "Сессия проверки ключа истекла. Попробуйте ещё раз."},
+                    status=400,
+                )
+
+        cred_id = str(body.get("credential_id") or "").strip()
+        if cred_id and rec.get("credential_id") and cred_id != str(rec.get("credential_id")):
+            return web.json_response(
+                {"ok": False, "error": "Выбранный ключ не соответствует этому аккаунту."},
+                status=403,
+            )
+
+        try:
+            account, restored = await self._complete_passkey_account_login(uid, uname, rec)
+        except self._PasskeyAccountAlreadyValidError as exc:
+            return web.json_response(
+                {"ok": False, "code": "account_already_valid", "error": str(exc)},
+                status=409,
+            )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:
+            return web.json_response(
+                {"ok": False, "error": humanize_telegram_error(exc)}, status=400
+            )
+
+        updated_pk = self.storage.get_user_passkey(uid, pk_id) or rec
+        payload = await self._build_passkeys_payload(uid, uname)
+        return web.json_response(
+            {
+                "ok": True,
+                "account_id": str(account.get("account_id") or rec.get("account_id") or ""),
+                "account": account,
+                "restored": restored,
+                "passkey": self._serialize_passkey_public(uid, updated_pk),
+                "accounts": self._serialize_user_accounts(uid),
+                **payload,
+            }
+        )
+
+    async def handle_passkey_login_discover(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        lookup_id = str(body.get("credential_id") or body.get("passkey_id") or "").strip()
+        if not lookup_id:
+            return web.json_response(
+                {"ok": False, "error": "Не передан идентификатор ключа доступа."},
+                status=400,
+            )
+
+        rec = self.storage.find_user_passkey_by_credential(uid, lookup_id)
+        if not rec:
+            return web.json_response(
+                {"ok": False, "error": "Сохранённый Ключ доступа не найден в вашей локальной базе."},
+                status=404,
+            )
+
+        try:
+            account, restored = await self._complete_passkey_account_login(uid, uname, rec)
+        except self._PasskeyAccountAlreadyValidError as exc:
+            return web.json_response(
+                {"ok": False, "code": "account_already_valid", "error": str(exc)},
+                status=409,
+            )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:
+            return web.json_response(
+                {"ok": False, "error": humanize_telegram_error(exc)}, status=400
+            )
+
+        pk_id = str(rec.get("passkey_id") or "")
+        updated_pk = self.storage.get_user_passkey(uid, pk_id) or rec
+        payload = await self._build_passkeys_payload(uid, uname)
+        return web.json_response(
+            {
+                "ok": True,
+                "account_id": str(account.get("account_id") or rec.get("account_id") or ""),
+                "account": account,
+                "restored": restored,
+                "passkey": self._serialize_passkey_public(uid, updated_pk),
+                "accounts": self._serialize_user_accounts(uid),
+                **payload,
+            }
+        )
+
+    async def handle_passkey_rename(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        pk_id = request.match_info["passkey_id"]
+        rec = self.storage.get_user_passkey(uid, pk_id)
+        if not rec:
+            return web.json_response({"ok": False, "error": "Ключ доступа не найден."}, status=404)
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        new_label = str(body.get("label") or "").strip()[:64]
+        if not new_label:
+            return web.json_response(
+                {"ok": False, "error": "Укажите новое название Ключа доступа."},
+                status=400,
+            )
+
+        updated = await self.storage.update_user_passkey(uid, pk_id, {"label": new_label})
+        payload = await self._build_passkeys_payload(uid, uname)
+        return web.json_response(
+            {
+                "ok": True,
+                "passkey": self._serialize_passkey_public(uid, updated or rec),
+                **payload,
+            }
+        )
+
+    async def handle_passkey_delete(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        pk_id = request.match_info["passkey_id"]
+        removed = await self.storage.delete_user_passkey(uid, pk_id)
+        if not removed:
+            return web.json_response({"ok": False, "error": "Ключ доступа не найден."}, status=404)
+
+        tg_pk_id = removed.get("telegram_passkey_id")
+        acc_id = str(removed.get("account_id") or "")
+        if tg_pk_id and acc_id and self.storage.get_account(uid, acc_id) is not None:
+            try:
+                entry = await self.pool.get_entry(uid, acc_id)
+                async with entry.layer_lock:
+                    await self._invoke_raw_with_layer(
+                        entry,
+                        self.tg_manager._RawDeletePasskeyReq(str(tg_pk_id)),
+                        timeout=6.0,
+                    )
+            except Exception:
+                pass
+        if acc_id and self.storage.get_account(uid, acc_id) is not None:
+            self.storage.append_account_event(
+                uid, acc_id, "Ключ доступа удалён", str(removed.get("label") or "")
+            )
+
+        payload = await self._build_passkeys_payload(uid, uname)
+        return web.json_response({"ok": True, "removed": pk_id, **payload})
+
 

@@ -51,6 +51,9 @@ def main_menu_kb(
         InlineKeyboardButton(text="📋 Список аккаунтов", callback_data="menu:list:0"),
         InlineKeyboardButton(text="➕ Добавить аккаунт", callback_data="menu:add"),
     )
+    builder.row(
+        InlineKeyboardButton(text="🔑 Ключи доступа", callback_data="menu:passkeys"),
+    )
     if webapp_url:
         builder.row(
             InlineKeyboardButton(
@@ -616,6 +619,12 @@ def account_card_kb(
         InlineKeyboardButton(
             text=email_text, callback_data=f"acc:email:{account_id}:{page}"
         ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔑 Ключи доступа (Passkey)",
+            callback_data=f"acc:passkeys:{account_id}:{page}",
+        )
     )
 
     builder.row(
@@ -1217,17 +1226,19 @@ def admin_licenses_menu_kb(
         uname = item.get("username")
         used = item.get("used", 0)
         limit = item.get("limit", 0)
+        pk_used = item.get("passkeys_used", 0)
+        pk_lim = item.get("passkey_limit", 1)
         if uid is not None:
             lic_key = f"u:{uid}"
         else:
             lic_key = f"n:{uname or ''}"
 
         if uname and uid:
-            label = f"@{uname} ({uid}) — {used}/{limit}"
+            label = f"@{uname} ({uid}) — {used}/{limit} · 🔑{pk_used}/{pk_lim}"
         elif uname:
-            label = f"@{uname} (ожид.) — {used}/{limit}"
+            label = f"@{uname} (ожид.) — {used}/{limit} · 🔑{pk_used}/{pk_lim}"
         else:
-            label = f"ID {uid} — {used}/{limit}"
+            label = f"ID {uid} — {used}/{limit} · 🔑{pk_used}/{pk_lim}"
 
         builder.row(
             InlineKeyboardButton(
@@ -1265,9 +1276,15 @@ def admin_license_card_kb(lic_key: str, page: int) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(
-            text="✏️ Изменить лимит",
+            text="✏️ Лимит аккаунтов",
             callback_data=f"adm:lic:edit:{lic_key}:{page}",
         ),
+        InlineKeyboardButton(
+            text="🔑 Лимит ключей",
+            callback_data=f"adm:lic:pk_edit:{lic_key}:{page}",
+        ),
+    )
+    builder.row(
         InlineKeyboardButton(
             text="🗑 Отозвать доступ",
             callback_data=f"adm:lic:del_ask:{lic_key}:{page}",
@@ -1279,6 +1296,78 @@ def admin_license_card_kb(lic_key: str, page: int) -> InlineKeyboardMarkup:
         ),
         InlineKeyboardButton(text="🛠 Админ-панель", callback_data="adm:menu"),
     )
+    return builder.as_markup()
+
+
+def admin_passkey_limit_presets_kb(cancel_cb: str) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="0", callback_data="adm:lic:pk_setval:0"),
+        InlineKeyboardButton(text="1", callback_data="adm:lic:pk_setval:1"),
+        InlineKeyboardButton(text="3", callback_data="adm:lic:pk_setval:3"),
+        InlineKeyboardButton(text="5", callback_data="adm:lic:pk_setval:5"),
+        InlineKeyboardButton(text="10", callback_data="adm:lic:pk_setval:10"),
+        InlineKeyboardButton(text="25", callback_data="adm:lic:pk_setval:25"),
+    )
+    builder.row(InlineKeyboardButton(text="❌ Отмена", callback_data=cancel_cb))
+    return builder.as_markup()
+
+
+def passkeys_menu_kb(
+    passkeys: list[dict[str, Any]],
+    webapp_passkeys_url: Optional[str] = None,
+    account_id: Optional[str] = None,
+    page: int = 0,
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    if webapp_passkeys_url:
+        btn_txt = (
+            "➕ Создать Ключ доступа в MiniApp"
+            if account_id
+            else "🌐 Открыть Ключи доступа в MiniApp"
+        )
+        builder.row(
+            InlineKeyboardButton(
+                text=btn_txt,
+                web_app=WebAppInfo(url=webapp_passkeys_url),
+            )
+        )
+    for pk in passkeys[:12]:
+        pk_id = str(pk.get("passkey_id") or "")
+        if not pk_id:
+            continue
+        owner_name = str(pk.get("account_name") or pk.get("account_id") or "Аккаунт").strip()
+        lbl = str(pk.get("label") or "Passkey").strip()
+        btn_label = f"🔑 Зайти: {lbl} ({owner_name})"
+        if len(btn_label) > 48:
+            btn_label = btn_label[:45] + "..."
+        builder.row(
+            InlineKeyboardButton(
+                text=btn_label,
+                callback_data=f"pk:login:{pk_id}",
+            ),
+            InlineKeyboardButton(
+                text="✏️",
+                callback_data=f"pk:rename:{pk_id}:{account_id or ''}:{page}",
+            ),
+            InlineKeyboardButton(
+                text="🗑",
+                callback_data=f"pk:del:{pk_id}:{account_id or ''}:{page}",
+            ),
+        )
+    if account_id:
+        builder.row(
+            InlineKeyboardButton(
+                text="🔙 Назад к аккаунту",
+                callback_data=f"acc:view:{account_id}:{page}",
+            ),
+            InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+        )
+    else:
+        builder.row(
+            InlineKeyboardButton(text="📋 Список аккаунтов", callback_data="menu:list:0"),
+            InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
+        )
     return builder.as_markup()
 
 

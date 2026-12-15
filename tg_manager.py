@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import csv
 import hashlib
 import inspect
@@ -21,6 +22,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import quote, unquote, urlparse
+
+from telethon.tl.tlobject import TLObject, TLRequest
 
 try:
     import qrcode  # type: ignore
@@ -4702,6 +4705,393 @@ class TgManager:
                 }
             finally:
                 await self._safe_disconnect(client)
+
+    # --- Ключи доступа (Passkeys, Telegram Layer 219+) и снимки сессии ---
+
+    @staticmethod
+    def _tl_data_json_bytes(json_str: str) -> bytes:
+        # dataJSON#7d748d04 data:string = DataJSON
+        return struct.pack("<I", 0x7D748D04) + TLObject.serialize_bytes(
+            (json_str or "{}").encode("utf-8")
+        )
+
+    @staticmethod
+    def _read_tl_passkey(reader: Any) -> dict[str, Any]:
+        ctor = reader.read_int(signed=False)
+        if ctor != 0x98613EBF:  # passkey#98613ebf
+            raise ValueError(f"Неизвестный конструктор Passkey: 0x{ctor:08x}")
+        flags = reader.read_int(signed=False)
+        pk_id = reader.tgread_string()
+        name = reader.tgread_string()
+        date_ts = reader.read_int(signed=True)
+        software_emoji_id = reader.read_long(signed=True) if (flags & 1) else None
+        last_usage_date = reader.read_int(signed=True) if (flags & 2) else None
+        return {
+            "id": pk_id,
+            "name": name or "Telegram Passkey",
+            "date": date_ts,
+            "software_emoji_id": str(software_emoji_id) if software_emoji_id is not None else None,
+            "last_usage_date": last_usage_date,
+        }
+
+    class _RawInitPasskeyRegReq(TLRequest):
+        def _bytes(self) -> bytes:
+            # account.initPasskeyRegistration#429547e8
+            return struct.pack("<I", 0x429547E8)
+
+        @staticmethod
+        def read_result(reader: Any) -> dict[str, Any]:
+            ctor = reader.read_int(signed=False)
+            if ctor != 0xE16B5CE1:  # account.passkeyRegistrationOptions#e16b5ce1
+                raise ValueError(f"Неожиданный ответ initPasskeyRegistration: 0x{ctor:08x}")
+            dj_ctor = reader.read_int(signed=False)
+            if dj_ctor != 0x7D748D04:
+                raise ValueError(f"Ожидался DataJSON, получено: 0x{dj_ctor:08x}")
+            raw_json = reader.tgread_string()
+            try:
+                parsed = json.loads(raw_json)
+            except ValueError:
+                parsed = {}
+            return {"raw": raw_json, "options": parsed}
+
+    class _RawRegisterPasskeyReq(TLRequest):
+        def __init__(
+            self,
+            cred_id: str,
+            raw_id: str,
+            client_data_json: str,
+            attestation_bytes: bytes,
+        ) -> None:
+            self.cred_id = cred_id
+            self.raw_id = raw_id
+            self.client_data_json = client_data_json
+            self.attestation_bytes = attestation_bytes
+
+        def _bytes(self) -> bytes:
+            # inputPasskeyResponseRegister#3e63935c client_data:DataJSON attestation_data:bytes
+            resp_bytes = (
+                struct.pack("<I", 0x3E63935C)
+                + TgManager._tl_data_json_bytes(self.client_data_json)
+                + TLObject.serialize_bytes(bytes(self.attestation_bytes or b""))
+            )
+            # inputPasskeyCredentialPublicKey#3c27b78f id:string raw_id:string response:InputPasskeyResponse
+            cred_bytes = (
+                struct.pack("<I", 0x3C27B78F)
+                + TLObject.serialize_bytes(self.cred_id.encode("utf-8"))
+                + TLObject.serialize_bytes(self.raw_id.encode("utf-8"))
+                + resp_bytes
+            )
+            # account.registerPasskey#55b41fd6 credential:InputPasskeyCredential
+            return struct.pack("<I", 0x55B41FD6) + cred_bytes
+
+        @staticmethod
+        def read_result(reader: Any) -> dict[str, Any]:
+            return TgManager._read_tl_passkey(reader)
+
+    class _RawGetPasskeysReq(TLRequest):
+        def _bytes(self) -> bytes:
+            # account.getPasskeys#ea1f0c52
+            return struct.pack("<I", 0xEA1F0C52)
+
+        @staticmethod
+        def read_result(reader: Any) -> list[dict[str, Any]]:
+            ctor = reader.read_int(signed=False)
+            if ctor != 0xF8E0AA1C:  # account.passkeys#f8e0aa1c
+                raise ValueError(f"Неожиданный ответ getPasskeys: 0x{ctor:08x}")
+            vec_id = reader.read_int(signed=False)
+            if vec_id != 0x1CB5C415:  # Vector
+                raise ValueError(f"Ожидался Vector<Passkey>, получено: 0x{vec_id:08x}")
+            count = reader.read_int(signed=False)
+            out: list[dict[str, Any]] = []
+            for _ in range(min(count, 100)):
+                out.append(TgManager._read_tl_passkey(reader))
+            return out
+
+    class _RawDeletePasskeyReq(TLRequest):
+        def __init__(self, passkey_id: str) -> None:
+            self.passkey_id = passkey_id
+
+        def _bytes(self) -> bytes:
+            # account.deletePasskey#f5b5563f id:string = Bool
+            return struct.pack("<I", 0xF5B5563F) + TLObject.serialize_bytes(
+                self.passkey_id.encode("utf-8")
+            )
+
+        @staticmethod
+        def read_result(reader: Any) -> bool:
+            val = reader.read_int(signed=False)
+            return val == 0x997275B5  # boolTrue
+
+    class _RawInvokeLayerReq(TLRequest):
+        def __init__(self, layer: int, query: TLRequest) -> None:
+            self.layer = int(layer)
+            self.query = query
+
+        def _bytes(self) -> bytes:
+            return struct.pack("<Ii", 0xDA9B0D0D, self.layer) + self.query._bytes()
+
+        def read_result(self, reader: Any) -> Any:
+            return self.query.read_result(reader)
+
+    class _RawInvokeLayerInitReq(TLRequest):
+        def __init__(self, layer: int, meta: dict[str, Any], query: TLRequest) -> None:
+            self.layer = int(layer)
+            self.meta = dict(meta or {})
+            self.query = query
+
+        def _bytes(self) -> bytes:
+            p = extract_api_params(self.meta)
+            init_bytes = (
+                struct.pack("<IIi", 0xC1CD5EA9, 0, int(p["app_id"]))
+                + TLObject.serialize_bytes(str(p.get("device") or "Desktop").encode("utf-8"))
+                + TLObject.serialize_bytes(str(p.get("sdk") or "Windows 10").encode("utf-8"))
+                + TLObject.serialize_bytes(str(p.get("app_version") or "4.16.6 x64").encode("utf-8"))
+                + TLObject.serialize_bytes(str(p.get("system_lang_code") or "en-US").encode("utf-8"))
+                + TLObject.serialize_bytes(b"")
+                + TLObject.serialize_bytes(str(p.get("lang_code") or "en").encode("utf-8"))
+                + self.query._bytes()
+            )
+            return struct.pack("<Ii", 0xDA9B0D0D, self.layer) + init_bytes
+
+        def read_result(self, reader: Any) -> Any:
+            return self.query.read_result(reader)
+
+    async def _invoke_passkey_layer(
+        self,
+        client: TelegramClient,
+        meta: dict[str, Any],
+        req: TLRequest,
+        layers: tuple[int, ...] = (225, 224, 219, 236, 230),
+        timeout: float = 12.0,
+    ) -> Any:
+        last_exc: Optional[Exception] = None
+        for layer in layers:
+            try:
+                return await asyncio.wait_for(
+                    client(self._RawInvokeLayerReq(layer, req)), timeout=timeout
+                )
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc).lower()
+                if "not_inited" in msg or "layer_invalid" in msg:
+                    try:
+                        return await asyncio.wait_for(
+                            client(self._RawInvokeLayerInitReq(layer, meta, req)),
+                            timeout=timeout,
+                        )
+                    except Exception as exc2:
+                        last_exc = exc2
+                        msg = str(exc2).lower()
+                if any(
+                    k in msg
+                    for k in (
+                        "layer_invalid",
+                        "constructor_invalid",
+                        "method_invalid",
+                        "type not found",
+                        "not_inited",
+                    )
+                ):
+                    continue
+                raise
+        if last_exc is not None:
+            raise last_exc
+        return await asyncio.wait_for(client(req), timeout=timeout)
+
+    def export_session_string(self, session_path: Path) -> str:
+        """Экспортирует SQLite .session в компактную StringSession для резервного входа по ключу доступа."""
+        if not session_path.exists():
+            raise FileNotFoundError(f"Файл сессии не найден: {session_path}")
+        sql = SQLiteSession(str(session_path))
+        try:
+            if not sql.auth_key:
+                raise ValueError("В файле сессии отсутствует auth_key.")
+            ss = StringSession()
+            ss.set_dc(int(sql.dc_id), str(sql.server_address), int(sql.port))
+            ss.auth_key = sql.auth_key
+            return str(ss.save())
+        finally:
+            sql.close()
+
+    async def restore_session_from_string(
+        self,
+        session_string: str,
+        dest_session_path: Path,
+        meta: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Восстанавливает SQLite .session из сохранённой StringSession и проверяет валидность на серверах Telegram."""
+        raw_ss = str(session_string or "").strip()
+        if not raw_ss:
+            raise ValueError("Снимок сессии для ключа доступа отсутствует.")
+        ss = StringSession(raw_ss)
+        if not ss.auth_key or not ss.dc_id:
+            raise ValueError("Повреждённый снимок сессии.")
+
+        dest_session_path.parent.mkdir(parents=True, exist_ok=True)
+        for sidecar in (
+            dest_session_path,
+            Path(f"{dest_session_path}-journal"),
+            Path(f"{dest_session_path}-wal"),
+            Path(f"{dest_session_path}-shm"),
+        ):
+            if sidecar.exists():
+                sidecar.unlink(missing_ok=True)
+
+        sql = SQLiteSession(str(dest_session_path))
+        try:
+            default_ip, default_port = _PRODUCTION_DC_HOSTS.get(
+                int(ss.dc_id), _PRODUCTION_DC_HOSTS[2]
+            )
+            srv_ip = str(ss.server_address or "").strip()
+            final_ip = default_ip if (not srv_ip or ":" in srv_ip) else srv_ip
+            final_port = int(ss.port or default_port)
+            sql.set_dc(int(ss.dc_id), final_ip, final_port)
+            sql.auth_key = ss.auth_key
+            sql.save()
+        finally:
+            sql.close()
+
+        api_params = extract_api_params(meta)
+        client = build_client(dest_session_path, meta)
+        try:
+            await client.connect()
+            if not await client.is_user_authorized():
+                raise AuthKeyUnregisteredError(request=None)
+            me = await self._get_me_strict(client)
+            if me is None:
+                raise ValueError("Не удалось получить профиль аккаунта после входа по ключу.")
+            try:
+                client.session.save()
+            except Exception:
+                pass
+            spb_status = await self._check_spamblock_best_effort(client)
+            profile = build_profile_metadata(
+                me,
+                api_params,
+                two_fa=(meta or {}).get("twoFA"),
+                extra=meta,
+                spamblock_status=spb_status,
+            )
+            return profile
+        except (
+            AuthKeyDuplicatedError,
+            AuthKeyUnregisteredError,
+            SessionRevokedError,
+            SessionExpiredError,
+            UserDeactivatedBanError,
+            UserDeactivatedError,
+            FloodWaitError,
+        ) as exc:
+            raise ValueError(self._format_tg_auth_error(exc, "ключа доступа")) from exc
+        finally:
+            await self._safe_disconnect(client)
+
+    async def verify_account_via_passkey(
+        self, session_path: Path, meta: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Проверяет активную сессию при входе по Ключу доступа и возвращает свежие данные профиля."""
+        api_params = extract_api_params(meta)
+        client = build_client(session_path, meta)
+        try:
+            await client.connect()
+            if not await client.is_user_authorized():
+                raise AuthKeyUnregisteredError(request=None)
+            me = await self._get_me_strict(client)
+            if me is None:
+                raise ValueError("Сессия не авторизована.")
+            try:
+                client.session.save()
+            except Exception:
+                pass
+            spb_status = await self._check_spamblock_best_effort(client)
+            return build_profile_metadata(
+                me,
+                api_params,
+                two_fa=meta.get("twoFA"),
+                extra=meta,
+                spamblock_status=spb_status,
+            )
+        except (
+            AuthKeyDuplicatedError,
+            AuthKeyUnregisteredError,
+            SessionRevokedError,
+            SessionExpiredError,
+            UserDeactivatedBanError,
+            UserDeactivatedError,
+            FloodWaitError,
+        ) as exc:
+            raise ValueError(self._format_tg_auth_error(exc, "ключа доступа")) from exc
+        finally:
+            await self._safe_disconnect(client)
+
+    async def get_account_passkeys(
+        self, session_path: Path, meta: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        client = build_client(session_path, meta)
+        try:
+            await client.connect()
+            if not await client.is_user_authorized():
+                raise AuthKeyUnregisteredError(request=None)
+            res = await self._invoke_passkey_layer(
+                client, meta, self._RawGetPasskeysReq()
+            )
+            return list(res or [])
+        finally:
+            await self._safe_disconnect(client)
+
+    async def init_passkey_registration(
+        self, session_path: Path, meta: dict[str, Any]
+    ) -> dict[str, Any]:
+        client = build_client(session_path, meta)
+        try:
+            await client.connect()
+            if not await client.is_user_authorized():
+                raise AuthKeyUnregisteredError(request=None)
+            return await self._invoke_passkey_layer(
+                client, meta, self._RawInitPasskeyRegReq()
+            )
+        finally:
+            await self._safe_disconnect(client)
+
+    async def register_passkey(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        cred_id: str,
+        raw_id: str,
+        client_data_json: str,
+        attestation_bytes: bytes,
+    ) -> dict[str, Any]:
+        client = build_client(session_path, meta)
+        try:
+            await client.connect()
+            if not await client.is_user_authorized():
+                raise AuthKeyUnregisteredError(request=None)
+            req = self._RawRegisterPasskeyReq(
+                cred_id=cred_id,
+                raw_id=raw_id,
+                client_data_json=client_data_json,
+                attestation_bytes=attestation_bytes,
+            )
+            return await self._invoke_passkey_layer(client, meta, req)
+        finally:
+            await self._safe_disconnect(client)
+
+    async def delete_telegram_passkey(
+        self, session_path: Path, meta: dict[str, Any], passkey_id: str
+    ) -> bool:
+        client = build_client(session_path, meta)
+        try:
+            await client.connect()
+            if not await client.is_user_authorized():
+                raise AuthKeyUnregisteredError(request=None)
+            return bool(
+                await self._invoke_passkey_layer(
+                    client, meta, self._RawDeletePasskeyReq(passkey_id)
+                )
+            )
+        finally:
+            await self._safe_disconnect(client)
 
 
 def country_code_to_flag(code: str) -> str:

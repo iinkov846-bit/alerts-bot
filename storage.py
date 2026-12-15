@@ -9,7 +9,9 @@ from typing import Any, Optional
 
 
 class LocalStorage:
-    """Локальное файловое хранилище лицензий, публичных прокси и аккаунтов в папке ./data/."""
+    """Локальное файловое хранилище лицензий, публичных прокси, ключей доступа и аккаунтов в папке ./data/."""
+
+    DEFAULT_PASSKEY_LIMIT = 1
 
     def __init__(self, data_dir: Path, owner_id: int) -> None:
         self.data_dir = data_dir
@@ -60,11 +62,18 @@ class LocalStorage:
                     uid = item.get("user_id")
                     uname = item.get("username")
                     limit = int(item.get("limit", 0))
+                    raw_pk_lim = item.get("passkey_limit")
+                    pk_lim = (
+                        int(raw_pk_lim)
+                        if raw_pk_lim is not None
+                        else self.DEFAULT_PASSKEY_LIMIT
+                    )
                     normalized.append(
                         {
                             "user_id": int(uid) if uid is not None else None,
                             "username": str(uname).lstrip("@").lower() if uname else None,
                             "limit": max(0, limit),
+                            "passkey_limit": max(0, pk_lim),
                         }
                     )
                 self._licenses = {"users": normalized}
@@ -281,7 +290,12 @@ class LocalStorage:
     ) -> Optional[dict[str, Any]]:
         """Проверяет доступ пользователя и привязывает user_id к username при первом обращении."""
         if user_id == self.owner_id:
-            return {"user_id": self.owner_id, "username": username, "limit": None}
+            return {
+                "user_id": self.owner_id,
+                "username": username,
+                "limit": None,
+                "passkey_limit": None,
+            }
 
         clean_uname = username.lstrip("@").lower() if username else None
         async with self._lock:
@@ -294,6 +308,9 @@ class LocalStorage:
                 if clean_uname and entry.get("username") != clean_uname:
                     entry["username"] = clean_uname
                     changed = True
+                if entry.get("passkey_limit") is None:
+                    entry["passkey_limit"] = self.DEFAULT_PASSKEY_LIMIT
+                    changed = True
                 if changed:
                     self._save_licenses_sync()
                 return dict(entry)
@@ -305,6 +322,9 @@ class LocalStorage:
                     if entry.get("user_id") is None:
                         entry["user_id"] = user_id
                         changed = True
+                    if entry.get("passkey_limit") is None:
+                        entry["passkey_limit"] = self.DEFAULT_PASSKEY_LIMIT
+                        changed = True
                     if changed:
                         self._save_licenses_sync()
                     return dict(entry)
@@ -312,7 +332,10 @@ class LocalStorage:
             return None
 
     async def add_or_update_license(
-        self, target: str, limit: int
+        self,
+        target: str,
+        limit: int,
+        passkey_limit: Optional[int] = None,
     ) -> tuple[bool, dict[str, Any]]:
         """Выдает доступ или обновляет существующую лицензию. Возвращает (created, record)."""
         uid, uname = self.parse_target(target)
@@ -325,13 +348,23 @@ class LocalStorage:
                 if uname is not None:
                     entry["username"] = uname
                 entry["limit"] = limit
+                if passkey_limit is not None:
+                    entry["passkey_limit"] = max(0, int(passkey_limit))
+                elif entry.get("passkey_limit") is None:
+                    entry["passkey_limit"] = self.DEFAULT_PASSKEY_LIMIT
                 self._save_licenses_sync()
                 return False, dict(entry)
 
+            pk_val = (
+                max(0, int(passkey_limit))
+                if passkey_limit is not None
+                else self.DEFAULT_PASSKEY_LIMIT
+            )
             record: dict[str, Any] = {
                 "user_id": uid,
                 "username": uname,
                 "limit": limit,
+                "passkey_limit": pk_val,
             }
             self._licenses["users"].append(record)
             self._save_licenses_sync()
@@ -348,6 +381,22 @@ class LocalStorage:
                 return None
             entry = self._licenses["users"][idx]
             entry["limit"] = new_limit
+            if entry.get("passkey_limit") is None:
+                entry["passkey_limit"] = self.DEFAULT_PASSKEY_LIMIT
+            self._save_licenses_sync()
+            return dict(entry)
+
+    async def update_license_passkey_limit(
+        self, target: str, new_passkey_limit: int
+    ) -> Optional[dict[str, Any]]:
+        """Изменяет лимит сохраняемых Ключей доступа (Passkey) для пользователя."""
+        uid, uname = self.parse_target(target)
+        async with self._lock:
+            idx = self._find_entry_index(uid, uname)
+            if idx is None:
+                return None
+            entry = self._licenses["users"][idx]
+            entry["passkey_limit"] = max(0, int(new_passkey_limit))
             self._save_licenses_sync()
             return dict(entry)
 
@@ -368,12 +417,19 @@ class LocalStorage:
             for entry in self._licenses["users"]:
                 uid = entry.get("user_id")
                 used = self.count_user_accounts(uid) if uid is not None else 0
+                pk_used = self.count_user_passkeys(uid) if uid is not None else 0
+                raw_pk = entry.get("passkey_limit")
+                pk_limit = (
+                    int(raw_pk) if raw_pk is not None else self.DEFAULT_PASSKEY_LIMIT
+                )
                 result.append(
                     {
                         "user_id": uid,
                         "username": entry.get("username"),
                         "limit": entry.get("limit", 0),
                         "used": used,
+                        "passkey_limit": max(0, pk_limit),
+                        "passkeys_used": pk_used,
                     }
                 )
             return result
@@ -387,6 +443,11 @@ class LocalStorage:
             entry = dict(self._licenses["users"][idx])
             e_uid = entry.get("user_id")
             entry["used"] = self.count_user_accounts(e_uid) if e_uid is not None else 0
+            entry["passkeys_used"] = (
+                self.count_user_passkeys(e_uid) if e_uid is not None else 0
+            )
+            if entry.get("passkey_limit") is None:
+                entry["passkey_limit"] = self.DEFAULT_PASSKEY_LIMIT
             return entry
 
     async def clear_all_licenses(self) -> int:
@@ -786,6 +847,140 @@ class LocalStorage:
                 path.unlink()
                 deleted = True
         return deleted
+
+    # --- Ключи доступа (Passkeys) в локальной БД по каждому пользователю ---
+
+    def get_user_passkeys_path(self, user_id: int) -> Path:
+        user_dir = self.users_dir / str(int(user_id))
+        user_dir.mkdir(parents=True, exist_ok=True)
+        return user_dir / "passkeys.json"
+
+    def _load_user_passkeys_sync(self, user_id: int) -> list[dict[str, Any]]:
+        path = self.get_user_passkeys_path(user_id)
+        if not path.exists():
+            return []
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("passkeys"), list):
+                out: list[dict[str, Any]] = []
+                for item in data["passkeys"]:
+                    if isinstance(item, dict) and str(item.get("passkey_id") or "").strip():
+                        rec = dict(item)
+                        rec["owner_user_id"] = int(rec.get("owner_user_id") or user_id)
+                        out.append(rec)
+                return out
+        except (OSError, ValueError, TypeError):
+            pass
+        return []
+
+    def _save_user_passkeys_sync(
+        self, user_id: int, passkeys: list[dict[str, Any]]
+    ) -> None:
+        path = self.get_user_passkeys_path(user_id)
+        self._write_json_sync(path, {"passkeys": passkeys})
+
+    def count_user_passkeys(self, user_id: int) -> int:
+        if user_id is None:
+            return 0
+        path = self.users_dir / str(int(user_id)) / "passkeys.json"
+        if not path.exists():
+            return 0
+        return len(self._load_user_passkeys_sync(int(user_id)))
+
+    async def can_add_passkey(
+        self, user_id: int, username: Optional[str] = None
+    ) -> tuple[bool, int, Optional[int]]:
+        """Возвращает (можно_ли_создать, текущее_колво_ключей, макс_лимит_или_None)."""
+        current = self.count_user_passkeys(user_id)
+        if user_id == self.owner_id:
+            return True, current, None
+
+        lic = await self.resolve_and_bind_user(user_id, username)
+        if not lic:
+            return False, current, 0
+        raw_lim = lic.get("passkey_limit")
+        limit = (
+            max(0, int(raw_lim))
+            if raw_lim is not None
+            else self.DEFAULT_PASSKEY_LIMIT
+        )
+        return current < limit, current, limit
+
+    def list_user_passkeys(self, user_id: int) -> list[dict[str, Any]]:
+        items = self._load_user_passkeys_sync(user_id)
+        items.sort(key=lambda x: int(x.get("created_at") or 0), reverse=True)
+        return items
+
+    def get_user_passkey(
+        self, user_id: int, passkey_id: str
+    ) -> Optional[dict[str, Any]]:
+        pid = str(passkey_id or "").strip()
+        if not pid:
+            return None
+        for item in self._load_user_passkeys_sync(user_id):
+            if str(item.get("passkey_id") or "") == pid:
+                return dict(item)
+        return None
+
+    def find_user_passkey_by_credential(
+        self, user_id: int, credential_id: str
+    ) -> Optional[dict[str, Any]]:
+        cid = str(credential_id or "").strip()
+        if not cid:
+            return None
+        for item in self._load_user_passkeys_sync(user_id):
+            if str(item.get("credential_id") or "") == cid or str(item.get("passkey_id") or "") == cid:
+                return dict(item)
+        return None
+
+    async def add_user_passkey(
+        self, user_id: int, record: dict[str, Any]
+    ) -> dict[str, Any]:
+        async with self._lock:
+            items = self._load_user_passkeys_sync(user_id)
+            clean = dict(record)
+            clean["owner_user_id"] = int(user_id)
+            clean.setdefault("created_at", int(time.time()))
+            pid = str(clean.get("passkey_id") or "").strip()
+            items = [x for x in items if str(x.get("passkey_id") or "") != pid]
+            items.append(clean)
+            self._save_user_passkeys_sync(user_id, items)
+            return dict(clean)
+
+    async def update_user_passkey(
+        self, user_id: int, passkey_id: str, updates: dict[str, Any]
+    ) -> Optional[dict[str, Any]]:
+        pid = str(passkey_id or "").strip()
+        if not pid:
+            return None
+        async with self._lock:
+            items = self._load_user_passkeys_sync(user_id)
+            for item in items:
+                if str(item.get("passkey_id") or "") == pid:
+                    item.update(updates)
+                    self._save_user_passkeys_sync(user_id, items)
+                    return dict(item)
+            return None
+
+    async def delete_user_passkey(
+        self, user_id: int, passkey_id: str
+    ) -> Optional[dict[str, Any]]:
+        pid = str(passkey_id or "").strip()
+        if not pid:
+            return None
+        async with self._lock:
+            items = self._load_user_passkeys_sync(user_id)
+            removed: Optional[dict[str, Any]] = None
+            kept: list[dict[str, Any]] = []
+            for item in items:
+                if str(item.get("passkey_id") or "") == pid and removed is None:
+                    removed = dict(item)
+                else:
+                    kept.append(item)
+            if removed is not None:
+                self._save_user_passkeys_sync(user_id, kept)
+            return removed
 
     @staticmethod
     def default_user_settings() -> dict[str, Any]:

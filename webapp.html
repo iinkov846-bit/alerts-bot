@@ -1452,6 +1452,106 @@
       gap: 8px;
       margin-bottom: 12px;
     }
+    .pk-hero-card {
+      padding: 14px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, rgba(167, 139, 250, 0.14), rgba(56, 189, 248, 0.08));
+      border: 1px solid rgba(167, 139, 250, 0.28);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .pk-hero-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .pk-hero-ico {
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+      background: rgba(167, 139, 250, 0.18);
+      color: #c4b5fd;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .pk-hero-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .pk-hero-desc {
+      font-size: 12.5px;
+      line-height: 1.48;
+      color: var(--text-sec);
+    }
+    .pk-benefits {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .pk-benefit-item {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: var(--text);
+    }
+    .pk-quota-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 13px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      font-size: 12.5px;
+    }
+    .pk-create-box {
+      padding: 13px;
+      border-radius: 15px;
+      background: rgba(16, 14, 25, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .pk-item-card {
+      padding: 12px;
+      border-radius: 15px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .pk-item-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .pk-owner-pill {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 10px;
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .pk-item-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
     .mgmt-quick-btn {
       display: flex;
       align-items: center;
@@ -6650,7 +6750,7 @@
       pointer-events: none;
     }
   </style>
-<script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
+<script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
 <body>
   <div class="ambient-bg"></div>
 
@@ -7599,8 +7699,10 @@
         spbChecking: new Set(),
         spbAppealing: new Set(),
         carouselMetricTimer: 0,
-        accountSub: "hub", // hub | support | profile | privacy | password | email | sessions | ids | warmup | clear | export | proxy | tag
-        addMethod: "phone", // phone | qr | files
+        accountSub: "hub", // hub | support | passkeys | profile | privacy | password | email | sessions | ids | warmup | clear | export | proxy | tag
+        addMethod: "phone", // phone | qr | files | passkey
+        passkeys: [],
+        passkeysQuota: null,
         addPhoneFlow: null,
         qrFlow: null,
         qrPollTimer: null,
@@ -8121,6 +8223,17 @@
           { d: "M9.5 12l1.8 1.8L15 10" },
         ], 20),
         key: () => makeSvg([{ tag: "circle", cx: 8, cy: 15, r: 4 }, { d: "M11 12l9-9M17 6l2 2M14.5 8.5l2 2" }], 18),
+        fingerprint: () => makeSvg([
+          { d: "M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4" },
+          { d: "M14 13.12c0 2.38 0 6.38-1 8.88" },
+          { d: "M17.29 21.02c.12-.6.43-2.3.5-3.02" },
+          { d: "M2 12a10 10 0 0 1 18-6" },
+          { d: "M2 16h.01" },
+          { d: "M21.8 16c.2-2 .131-5.354 0-6" },
+          { d: "M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2" },
+          { d: "M8.65 22c.21-.66.45-1.32.57-2" },
+          { d: "M9 6.8a6 6 0 0 1 9 5.2v2" },
+        ], 18),
         wifi: () => makeSvg([
           { d: "M5 12.55a11 11 0 0 1 14.08 0" },
           { d: "M8.53 16.11a6 6 0 0 1 6.95 0" },
@@ -10311,6 +10424,592 @@
         }
       }
 
+      function b64uToBuf(b64u) {
+        const s = String(b64u || "").replace(/-/g, "+").replace(/_/g, "/");
+        const pad = s + "=".repeat((4 - (s.length % 4)) % 4);
+        const bin = atob(pad);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes.buffer;
+      }
+
+      function bufToB64u(buf) {
+        const bytes = new Uint8Array(buf instanceof ArrayBuffer ? buf : (buf && buf.buffer ? buf.buffer : []));
+        let bin = "";
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      }
+
+      function formatPkDateRu(ts) {
+        if (!ts) return "—";
+        try {
+          return new Date(Number(ts) * 1000).toLocaleString("ru-RU", {
+            day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
+          });
+        } catch (_) {
+          return String(ts);
+        }
+      }
+
+      async function createPasskeyForAccount(accountId, labelText, syncTelegram) {
+        const initRes = await apiFetch("/api/accounts/" + encodeURIComponent(accountId) + "/passkeys/init", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        const pkOpts = initRes.publicKey || {};
+        let mode = "device";
+        let credPayload = null;
+        if (window.PublicKeyCredential && navigator.credentials && typeof navigator.credentials.create === "function") {
+          try {
+            const createOpts = {
+              publicKey: {
+                challenge: b64uToBuf(pkOpts.challenge),
+                rp: pkOpts.rp,
+                user: {
+                  id: b64uToBuf(pkOpts.user && pkOpts.user.id),
+                  name: (pkOpts.user && pkOpts.user.name) || accountId,
+                  displayName: (pkOpts.user && pkOpts.user.displayName) || accountId,
+                },
+                pubKeyCredParams: pkOpts.pubKeyCredParams || [{ type: "public-key", alg: -7 }],
+                timeout: pkOpts.timeout || 60000,
+                attestation: pkOpts.attestation || "none",
+                authenticatorSelection: pkOpts.authenticatorSelection || { residentKey: "preferred", userVerification: "preferred" },
+                excludeCredentials: Array.isArray(pkOpts.excludeCredentials)
+                  ? pkOpts.excludeCredentials.map((c) => ({ id: b64uToBuf(c.id), type: "public-key" }))
+                  : [],
+              },
+            };
+            const credential = await navigator.credentials.create(createOpts);
+            if (credential && credential.id) {
+              mode = "webauthn";
+              const resp = credential.response || {};
+              credPayload = {
+                id: credential.id,
+                rawId: credential.rawId ? bufToB64u(credential.rawId) : credential.id,
+                clientDataJSON: resp.clientDataJSON ? bufToB64u(resp.clientDataJSON) : "",
+                attestationObject: resp.attestationObject ? bufToB64u(resp.attestationObject) : "",
+                transports: typeof resp.getTransports === "function" ? resp.getTransports() : [],
+              };
+            }
+          } catch (waErr) {
+            mode = "device";
+          }
+        }
+        const saveRes = await apiFetch("/api/accounts/" + encodeURIComponent(accountId) + "/passkeys/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            challenge_id: initRes.challenge_id || "",
+            label: String(labelText || "").trim(),
+            mode,
+            sync_telegram: !!syncTelegram,
+            credential: credPayload,
+          }),
+        });
+        state.passkeys = Array.isArray(saveRes.passkeys) ? saveRes.passkeys : state.passkeys;
+        state.passkeysQuota = saveRes.quota || state.passkeysQuota;
+        if (state.license && saveRes.quota) {
+          state.license.passkeys_used = saveRes.quota.used;
+          state.license.passkey_limit = saveRes.quota.limit;
+        }
+        return saveRes;
+      }
+
+      async function loginWithSavedPasskey(pkItem) {
+        const pkId = pkItem.passkey_id;
+        const initRes = await apiFetch("/api/passkeys/" + encodeURIComponent(pkId) + "/login/init", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        let verifiedCredId = "";
+        if (
+          pkItem.mode === "webauthn" &&
+          initRes.publicKey &&
+          window.PublicKeyCredential &&
+          navigator.credentials &&
+          typeof navigator.credentials.get === "function"
+        ) {
+          try {
+            const pk = initRes.publicKey;
+            const assertion = await navigator.credentials.get({
+              publicKey: {
+                challenge: b64uToBuf(pk.challenge),
+                rpId: pk.rpId,
+                timeout: pk.timeout || 60000,
+                userVerification: pk.userVerification || "preferred",
+                allowCredentials: Array.isArray(pk.allowCredentials)
+                  ? pk.allowCredentials.map((c) => ({
+                      id: b64uToBuf(c.id),
+                      type: "public-key",
+                      transports: Array.isArray(c.transports) ? c.transports : undefined,
+                    }))
+                  : [],
+              },
+            });
+            if (assertion && assertion.id) {
+              verifiedCredId = assertion.id;
+            }
+          } catch (_) {
+            // Если MiniApp открыт на другом устройстве или WebView блокирует WebAuthn, сервер проверит локальную связку
+          }
+        }
+        const loginRes = await apiFetch("/api/passkeys/" + encodeURIComponent(pkId) + "/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            challenge_id: initRes.challenge_id || "",
+            credential_id: verifiedCredId,
+          }),
+        });
+        if (Array.isArray(loginRes.accounts)) {
+          state.accounts = loginRes.accounts;
+        } else {
+          await refreshAccountsList();
+        }
+        state.passkeys = Array.isArray(loginRes.passkeys) ? loginRes.passkeys : state.passkeys;
+        state.passkeysQuota = loginRes.quota || state.passkeysQuota;
+        if (loginRes.account_id) {
+          await selectAccount(loginRes.account_id);
+        }
+        renderHeaderAndCapsules();
+        return loginRes;
+      }
+
+      async function loginDiscoverViaBiometric() {
+        if (!window.PublicKeyCredential || !navigator.credentials || typeof navigator.credentials.get !== "function") {
+          throw new Error("Браузер или WebView не поддерживает автопоиск WebAuthn. Выберите ключ из списка ниже.");
+        }
+        const rnd = new Uint8Array(32);
+        crypto.getRandomValues(rnd);
+        const assertion = await navigator.credentials.get({
+          publicKey: {
+            challenge: rnd.buffer,
+            timeout: 60000,
+            userVerification: "preferred",
+          },
+        });
+        if (!assertion || !assertion.id) {
+          throw new Error("Не выбран ключ доступа.");
+        }
+        const loginRes = await apiFetch("/api/passkeys/login/discover", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ credential_id: assertion.id }),
+        });
+        if (Array.isArray(loginRes.accounts)) state.accounts = loginRes.accounts;
+        else await refreshAccountsList();
+        state.passkeys = Array.isArray(loginRes.passkeys) ? loginRes.passkeys : state.passkeys;
+        state.passkeysQuota = loginRes.quota || state.passkeysQuota;
+        if (loginRes.account_id) await selectAccount(loginRes.account_id);
+        renderHeaderAndCapsules();
+        return loginRes;
+      }
+
+      function buildPasskeysWorkspace(panel, opts) {
+        const selectedAcc = opts && opts.account ? opts.account : null;
+        const selectedAccId = opts && opts.accountId ? opts.accountId : (selectedAcc ? selectedAcc.account_id : null);
+        const onEnteredAccount = opts && typeof opts.onEntered === "function" ? opts.onEntered : (() => {
+          state.accountSub = "hub";
+          switchMainTab("chats");
+        });
+        const allowCreate = !(opts && opts.hideCreate) && !!selectedAccId && !!selectedAcc;
+
+        const hero = document.createElement("div");
+        hero.className = "pk-hero-card";
+        const heroHead = document.createElement("div");
+        heroHead.className = "pk-hero-head";
+        const heroIco = document.createElement("div");
+        heroIco.className = "pk-hero-ico";
+        heroIco.appendChild(ICONS.fingerprint());
+        const heroTitle = document.createElement("div");
+        heroTitle.className = "pk-hero-title";
+        heroTitle.textContent = "Что такое Ключ доступа (Passkey) в Telegram?";
+        heroHead.appendChild(heroIco);
+        heroHead.appendChild(heroTitle);
+
+        const heroDesc = document.createElement("div");
+        heroDesc.className = "pk-hero-desc";
+        heroDesc.textContent =
+          "Ключ доступа (Passkey) — это современный и защищённый способ входить в аккаунт Telegram мгновенно, " +
+          "без ожидания SMS-кодов и кодов подтверждения из других сессий. Ключ привязывается к конкретному аккаунту, " +
+          "сохраняется в локальной базе данных бота за вашим профилем и защищается биометрией устройства (Face ID, Touch ID, отпечаток), " +
+          "PIN-кодом или криптографическим снимком сессии.";
+
+        const benefits = document.createElement("div");
+        benefits.className = "pk-benefits";
+        ["⚡ Вход без SMS и кодов", "🛡 Биометрия / WebAuthn", "💾 Сохранение в БД"].forEach((txt) => {
+          const b = document.createElement("span");
+          b.className = "pk-benefit-item";
+          b.textContent = txt;
+          benefits.appendChild(b);
+        });
+        hero.appendChild(heroHead);
+        hero.appendChild(heroDesc);
+        hero.appendChild(benefits);
+        panel.appendChild(hero);
+
+        const quotaBox = document.createElement("div");
+        quotaBox.className = "pk-quota-bar";
+        const quotaLeft = document.createElement("span");
+        quotaLeft.textContent = "Лимит Ключей доступа:";
+        const quotaRight = document.createElement("strong");
+        quotaRight.textContent = "Загрузка...";
+        quotaBox.appendChild(quotaLeft);
+        quotaBox.appendChild(quotaRight);
+        panel.appendChild(quotaBox);
+
+        const createHolder = document.createElement("div");
+        if (allowCreate) {
+          const accFull = ((selectedAcc.first_name || "") + " " + (selectedAcc.last_name || "")).trim() || ("ID " + selectedAccId);
+          const createBox = document.createElement("div");
+          createBox.className = "pk-create-box";
+          const cTitle = document.createElement("div");
+          cTitle.className = "lg-section-title";
+          cTitle.textContent = "➕ Создать Ключ доступа для выбранного аккаунта";
+
+          const targetInfo = document.createElement("div");
+          targetInfo.className = "pk-owner-pill";
+          const av = document.createElement("div");
+          av.className = "avatar sm";
+          renderAvatar(av, selectedAccId, accFull, false, selectedAcc.session_active);
+          const tText = document.createElement("div");
+          tText.style.minWidth = "0";
+          const tName = document.createElement("div");
+          tName.style.fontWeight = "650";
+          tName.style.fontSize = "13px";
+          tName.textContent = accFull;
+          const tSub = document.createElement("div");
+          tSub.style.fontSize = "11.5px";
+          tSub.style.color = "var(--text-sec)";
+          tSub.textContent = [
+            selectedAcc.username ? ("@" + selectedAcc.username) : "",
+            selectedAcc.phone || "",
+            "ID " + (selectedAcc.user_id || selectedAccId),
+          ].filter(Boolean).join(" · ");
+          tText.appendChild(tName);
+          tText.appendChild(tSub);
+          targetInfo.appendChild(av);
+          targetInfo.appendChild(tText);
+
+          const lblField = document.createElement("input");
+          lblField.className = "field-inp";
+          lblField.maxLength = 64;
+          lblField.placeholder = "Название ключа (например: iPhone · Face ID)";
+          lblField.value = "Passkey · " + accFull.slice(0, 24);
+
+          const syncRow = makeToggleRow(
+            "Синхронизировать с Telegram Passkey API (если доступно)",
+            true,
+            () => {},
+            "",
+            "shield"
+          );
+
+          const createBtn = document.createElement("button");
+          createBtn.type = "button";
+          createBtn.className = "btn-glass primary";
+          createBtn.textContent = "🔑 Создать Ключ доступа";
+
+          const limitWarn = document.createElement("div");
+          limitWarn.className = "status-note";
+          limitWarn.style.display = "none";
+
+          createBox.appendChild(cTitle);
+          createBox.appendChild(targetInfo);
+          createBox.appendChild(lblField);
+          createBox.appendChild(syncRow);
+          createBox.appendChild(createBtn);
+          createBox.appendChild(limitWarn);
+          createHolder.appendChild(createBox);
+          panel.appendChild(createHolder);
+          createHolder._createBtn = createBtn;
+          createHolder._limitWarn = limitWarn;
+          createHolder._lblField = lblField;
+          createHolder._syncToggle = syncRow;
+        }
+
+        const listHeader = document.createElement("div");
+        listHeader.style.display = "flex";
+        listHeader.style.alignItems = "center";
+        listHeader.style.justifyContent = "space-between";
+        listHeader.style.gap = "8px";
+        listHeader.style.marginTop = "4px";
+        const listTitle = document.createElement("div");
+        listTitle.className = "lg-section-title";
+        listTitle.textContent = "🗝 Ваши Ключи доступа";
+        const bioLoginBtn = document.createElement("button");
+        bioLoginBtn.type = "button";
+        bioLoginBtn.className = "btn-glass sm";
+        bioLoginBtn.textContent = "🪪 Войти по WebAuthn";
+        bioLoginBtn.addEventListener("click", async () => {
+          bioLoginBtn.disabled = true;
+          try {
+            const res = await loginDiscoverViaBiometric();
+            showToast(res.restored ? "Аккаунт восстановлен и открыт по Passkey!" : "Вход по Ключу доступа выполнен!");
+            onEnteredAccount(res);
+          } catch (err) {
+            showToast(err.message);
+          } finally {
+            bioLoginBtn.disabled = false;
+          }
+        });
+        listHeader.appendChild(listTitle);
+        listHeader.appendChild(bioLoginBtn);
+        panel.appendChild(listHeader);
+
+        const listBox = document.createElement("div");
+        listBox.style.display = "flex";
+        listBox.style.flexDirection = "column";
+        listBox.style.gap = "8px";
+        const initLoad = document.createElement("div");
+        initLoad.className = "status-note";
+        initLoad.textContent = "Загрузка списка ключей...";
+        listBox.appendChild(initLoad);
+        panel.appendChild(listBox);
+
+        const renderKeysPayload = (data) => {
+          const items = Array.isArray(data.passkeys) ? data.passkeys : [];
+          const q = data.quota || {};
+          state.passkeys = items;
+          state.passkeysQuota = q;
+          const usedCnt = Number(q.used || 0);
+          const limVal = q.limit;
+          quotaRight.textContent = limVal === null || limVal === undefined
+            ? (usedCnt + " / ∞ (Безлимит)")
+            : (usedCnt + " из " + limVal);
+
+          if (allowCreate && createHolder._createBtn) {
+            const canAdd = q.can_add !== false;
+            createHolder._createBtn.disabled = !canAdd;
+            createHolder._limitWarn.style.display = canAdd ? "none" : "block";
+            if (!canAdd) {
+              createHolder._limitWarn.textContent =
+                "Достигнут лимит Ключей доступа (" + usedCnt + "/" + limVal + "). Увеличьте лимит в Админ-панели или удалите старый ключ.";
+            }
+          }
+
+          listBox.textContent = "";
+          if (!items.length) {
+            const empty = document.createElement("div");
+            empty.className = "info-row";
+            empty.textContent = allowCreate
+              ? "У вас пока нет сохранённых Ключей доступа. Создайте первый ключ для выбранного аккаунта выше."
+              : "У вас пока нет Ключей доступа. Выберите любой аккаунт в «Управлении аккаунтом» и создайте Ключ доступа.";
+            listBox.appendChild(empty);
+            return;
+          }
+
+          for (const pk of items) {
+            const card = document.createElement("div");
+            card.className = "pk-item-card";
+
+            const top = document.createElement("div");
+            top.className = "pk-item-top";
+            const tLeft = document.createElement("div");
+            const kName = document.createElement("div");
+            kName.style.fontWeight = "700";
+            kName.style.fontSize = "13.5px";
+            kName.textContent = "🔑 " + (pk.label || "Ключ доступа");
+            const kMode = document.createElement("div");
+            kMode.style.fontSize = "11.5px";
+            kMode.style.color = "var(--text-sec)";
+            kMode.textContent = (pk.mode_label || "Ключ доступа") + (pk.tg_synced ? " · синхронизирован с Telegram" : "");
+            tLeft.appendChild(kName);
+            tLeft.appendChild(kMode);
+
+            const statusTxt = document.createElement("span");
+            statusTxt.style.fontSize = "11px";
+            statusTxt.style.fontWeight = "650";
+            const accState = pk.account_status || (pk.account_exists ? (pk.session_active !== false ? "valid" : "invalid") : "missing");
+            if (accState === "valid") {
+              statusTxt.style.color = "var(--ok)";
+              statusTxt.textContent = "● В боте · Валиден";
+            } else if (accState === "invalid") {
+              statusTxt.style.color = "#F87171";
+              statusTxt.textContent = "⚠ Невалиден · можно войти";
+            } else {
+              statusTxt.style.color = "#FBBF24";
+              statusTxt.textContent = "↺ Нет в боте · можно войти";
+            }
+            top.appendChild(tLeft);
+            top.appendChild(statusTxt);
+
+            const ownerPill = document.createElement("div");
+            ownerPill.className = "pk-owner-pill";
+            const oAv = document.createElement("div");
+            oAv.className = "avatar sm";
+            renderAvatar(oAv, pk.account_id, pk.account_name || "TG", false, pk.session_active);
+            const oMeta = document.createElement("div");
+            oMeta.style.minWidth = "0";
+            const oTitle = document.createElement("div");
+            oTitle.style.fontSize = "12.5px";
+            oTitle.style.fontWeight = "650";
+            oTitle.textContent = "Принадлежит: " + (pk.account_name || ("ID " + pk.account_id));
+            const oSub = document.createElement("div");
+            oSub.style.fontSize = "11.5px";
+            oSub.style.color = "var(--text-sec)";
+            oSub.textContent = [
+              pk.account_username ? ("@" + pk.account_username) : "",
+              pk.account_phone || "",
+              "ID " + (pk.account_user_id || pk.account_id),
+            ].filter(Boolean).join(" · ");
+            oMeta.appendChild(oTitle);
+            oMeta.appendChild(oSub);
+            ownerPill.appendChild(oAv);
+            ownerPill.appendChild(oMeta);
+
+            const dates = document.createElement("div");
+            dates.style.fontSize = "11px";
+            dates.style.color = "var(--text-sec)";
+            dates.textContent =
+              "Создан: " + formatPkDateRu(pk.created_at) +
+              (pk.last_used_at ? (" · Последний вход: " + formatPkDateRu(pk.last_used_at)) : "");
+
+            const cardNote = document.createElement("div");
+            cardNote.className = "status-note";
+            cardNote.style.display = "none";
+
+            const renameRow = document.createElement("div");
+            renameRow.style.display = "none";
+            renameRow.style.gap = "6px";
+            renameRow.style.alignItems = "center";
+            const renameInp = document.createElement("input");
+            renameInp.className = "field-inp";
+            renameInp.maxLength = 64;
+            renameInp.value = pk.label || "";
+            renameInp.placeholder = "Новое название ключа";
+            renameInp.style.flex = "1";
+            renameInp.style.padding = "8px 10px";
+            renameInp.style.fontSize = "12.5px";
+            const renameSave = document.createElement("button");
+            renameSave.type = "button";
+            renameSave.className = "btn-glass primary sm";
+            renameSave.textContent = "Сохранить";
+            renameSave.addEventListener("click", async () => {
+              const val = (renameInp.value || "").trim();
+              if (!val) {
+                showToast("Введите название ключа доступа");
+                return;
+              }
+              renameSave.disabled = true;
+              try {
+                const rRes = await apiFetch("/api/passkeys/" + encodeURIComponent(pk.passkey_id) + "/rename", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ label: val }),
+                });
+                renderKeysPayload(rRes);
+                showToast("Название ключа обновлено");
+              } catch (err) {
+                showToast(err.message);
+              } finally {
+                renameSave.disabled = false;
+              }
+            });
+            renameRow.appendChild(renameInp);
+            renameRow.appendChild(renameSave);
+
+            const actRow = document.createElement("div");
+            actRow.className = "pk-item-actions";
+
+            const enterBtn = document.createElement("button");
+            enterBtn.type = "button";
+            enterBtn.className = "btn-glass primary sm";
+            enterBtn.style.flex = "1";
+            enterBtn.textContent = "🔑 Зайти по ключу";
+            enterBtn.addEventListener("click", async () => {
+              cardNote.style.display = "none";
+              enterBtn.disabled = true;
+              enterBtn.textContent = "Проверяю...";
+              try {
+                const res = await loginWithSavedPasskey(pk);
+                showToast(res.restored ? "Аккаунт восстановлен и открыт по Passkey!" : "Вход по Ключу доступа выполнен!");
+                onEnteredAccount(res);
+              } catch (err) {
+                const msg = (err && err.message) || "Не удалось войти по ключу доступа";
+                cardNote.textContent = "⛔ " + msg;
+                cardNote.style.display = "block";
+                showToast(msg);
+              } finally {
+                enterBtn.disabled = false;
+                enterBtn.textContent = "🔑 Зайти по ключу";
+              }
+            });
+
+            const editBtn = document.createElement("button");
+            editBtn.type = "button";
+            editBtn.className = "btn-glass sm";
+            editBtn.textContent = "✏️";
+            editBtn.title = "Переименовать ключ";
+            editBtn.addEventListener("click", () => {
+              const shown = renameRow.style.display === "flex";
+              renameRow.style.display = shown ? "none" : "flex";
+              if (!shown) renameInp.focus();
+            });
+
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "btn-glass danger sm";
+            delBtn.textContent = "🗑 Удалить";
+            delBtn.addEventListener("click", () => {
+              openConfirm("Удалить Ключ доступа «" + (pk.label || "Ключ") + "»?", "Удалить", async () => {
+                const dRes = await apiFetch("/api/passkeys/" + encodeURIComponent(pk.passkey_id), { method: "DELETE" });
+                renderKeysPayload(dRes);
+                showToast("Ключ доступа удалён");
+              });
+            });
+
+            actRow.appendChild(enterBtn);
+            actRow.appendChild(editBtn);
+            actRow.appendChild(delBtn);
+
+            card.appendChild(top);
+            card.appendChild(ownerPill);
+            card.appendChild(dates);
+            card.appendChild(cardNote);
+            card.appendChild(renameRow);
+            card.appendChild(actRow);
+            listBox.appendChild(card);
+          }
+        };
+
+        if (allowCreate && createHolder._createBtn) {
+          createHolder._createBtn.addEventListener("click", async () => {
+            const cb = createHolder._createBtn;
+            cb.disabled = true;
+            cb.textContent = "Создаю ключ...";
+            try {
+              const toggleChk = createHolder._syncToggle ? createHolder._syncToggle.querySelector("input[type='checkbox']") : null;
+              const syncTg = toggleChk ? !!toggleChk.checked : true;
+              const res = await createPasskeyForAccount(selectedAccId, createHolder._lblField.value, syncTg);
+              renderKeysPayload(res);
+              showToast("Ключ доступа создан и сохранён в базе!");
+            } catch (err) {
+              showToast(err.message);
+            } finally {
+              cb.textContent = "🔑 Создать Ключ доступа";
+              const q = state.passkeysQuota || {};
+              cb.disabled = q.can_add === false;
+            }
+          });
+        }
+
+        const endpoint = selectedAccId
+          ? ("/api/accounts/" + encodeURIComponent(selectedAccId) + "/passkeys")
+          : "/api/passkeys";
+        apiFetch(endpoint)
+          .then(renderKeysPayload)
+          .catch((err) => {
+            listBox.textContent = "";
+            const er = document.createElement("div");
+            er.className = "status-note";
+            er.textContent = err.message || "Не удалось загрузить Ключи доступа";
+            listBox.appendChild(er);
+          });
+      }
+
       function openAccountAction(sub) {
         closeAllModals();
         stopQrPolling();
@@ -11293,6 +11992,7 @@
           ["phone", "📲 По номеру"],
           ["qr", "📷 QR-код"],
           ["files", "📁 Файлы / TData"],
+          ["passkey", "🔑 По ключу доступа"],
         ];
         for (const [mId, mLbl] of addMethods) {
           const b = document.createElement("button");
@@ -11308,6 +12008,18 @@
           mTabs.appendChild(b);
         }
         panel.appendChild(mTabs);
+
+        if (state.addMethod === "passkey") {
+          buildPasskeysWorkspace(panel, {
+            hideCreate: true,
+            onEntered: () => {
+              state.homeSub = "main";
+              onAdded();
+              switchMainTab("chats");
+            },
+          });
+          return;
+        }
 
         const postAddBox = document.createElement("div");
         postAddBox.className = "post-auth-box";
@@ -11762,6 +12474,12 @@
         refBalBtn.className = "btn-glass sm";
         refBalBtn.textContent = "↻ Балансы";
         refBalBtn.addEventListener("click", refreshAllVisibleMetrics);
+        const pkHomeBtn = document.createElement("button");
+        pkHomeBtn.type = "button";
+        pkHomeBtn.className = "btn-glass sm";
+        pkHomeBtn.textContent = "🔑 Ключи доступа";
+        pkHomeBtn.title = "Список Ключей доступа и вход по Passkey";
+        pkHomeBtn.addEventListener("click", () => openAccountAction("passkeys"));
         const autoBtn = document.createElement("button");
         autoBtn.type = "button";
         autoBtn.className = "btn-glass sm";
@@ -11775,6 +12493,7 @@
         addBtn.title = "Добавить аккаунт";
         addBtn.addEventListener("click", () => openAccountAction("add"));
         acts.appendChild(refBalBtn);
+        acts.appendChild(pkHomeBtn);
         acts.appendChild(autoBtn);
         acts.appendChild(addBtn);
 
@@ -11791,12 +12510,17 @@
           emptyBox.style.gap = "10px";
           const note = document.createElement("div");
           note.className = "status-note";
-          note.textContent = "Пока нет добавленных аккаунтов. Добавьте аккаунт по номеру, QR-коду или .session / TData.";
+          note.textContent = "Пока нет добавленных аккаунтов. Добавьте аккаунт по номеру, QR-коду, файлам или войдите по сохранённому Ключу доступа.";
           const goAdd = document.createElement("button");
           goAdd.type = "button";
           goAdd.className = "btn-glass primary";
           goAdd.textContent = "＋ Добавить первый аккаунт";
           goAdd.addEventListener("click", () => openAccountAction("add"));
+          const goPk = document.createElement("button");
+          goPk.type = "button";
+          goPk.className = "btn-glass";
+          goPk.textContent = "🔑 Ключи доступа (Passkey)";
+          goPk.addEventListener("click", () => openAccountAction("passkeys"));
           const goAuto = document.createElement("button");
           goAuto.type = "button";
           goAuto.className = "btn-glass";
@@ -11804,6 +12528,7 @@
           goAuto.addEventListener("click", () => openAccountAction("autosetup"));
           emptyBox.appendChild(note);
           emptyBox.appendChild(goAdd);
+          emptyBox.appendChild(goPk);
           emptyBox.appendChild(goAuto);
           root.appendChild(emptyBox);
           root._homeMeta = { mode: state.homeViewMode, idsSig: "" };
@@ -18711,7 +19436,7 @@
           root.scrollTop = 0;
         };
 
-        if ((!accId || !acc) && state.accountSub !== "support") {
+        if ((!accId || !acc) && state.accountSub !== "support" && state.accountSub !== "passkeys") {
           const sheetEmpty = document.createElement("div");
           sheetEmpty.className = "menu-drawer-sheet";
           const hnd = document.createElement("div");
@@ -18721,7 +19446,7 @@
           const n = document.createElement("div");
           n.className = "status-note";
           n.style.padding = "12px";
-          n.textContent = "Аккаунтов пока нет. Добавьте аккаунт на вкладке «Главная» или напишите в поддержку.";
+          n.textContent = "Аккаунтов пока нет. Добавьте аккаунт на вкладке «Главная», войдите по Ключу доступа или напишите в поддержку.";
           sheetEmpty.appendChild(n);
 
           const grp = document.createElement("div");
@@ -18730,6 +19455,7 @@
           grid.className = "menu-drawer-grid";
           [
             { action: () => switchMainTab("home"), ico: ICONS.home, title: "На Главную", subTxt: "Добавление и автонастройка", featured: true },
+            { sub: "passkeys", ico: ICONS.fingerprint, title: "Ключи доступа", subTxt: "Просмотр и вход по Passkey" },
             { sub: "support", ico: ICONS.support, title: "Поддержка", subTxt: "Чат с админом" },
           ].forEach((t) => {
             const btn = document.createElement("button");
@@ -19007,6 +19733,7 @@
 
           appendDrawerGroup("Быстрые операции", [
             { action: () => openReauthModal(accId), ico: ICONS.reauth, title: "Переавторизация", subTxt: "Новая свежая сессия", featured: true },
+            { sub: "passkeys", ico: ICONS.fingerprint, title: "Ключи доступа", subTxt: "Создать Passkey и вход без SMS", featured: true },
             { sub: "proxy", ico: ICONS.globe, title: "Прокси страны", subTxt: acc.has_proxy ? formatVpnCountryLabel(acc) : "Подключить VPN" },
             { sub: "tag", ico: ICONS.tag, title: "Метка и цвет", subTxt: acc.tag_label ? ("#" + acc.tag_label + " · обводка") : "Тег до 8 букв" },
           ]);
@@ -19034,6 +19761,7 @@
 
         const subTitles = {
           support: "Обращение в поддержку",
+          passkeys: "Ключи доступа (Passkeys)",
           profile: "Профиль",
           tag: "Метка и цвет аккаунта",
           privacy: "Настройки приватности",
@@ -19046,7 +19774,10 @@
           export: "Экспорт аккаунта и данных",
           proxy: "VPN / Прокси аккаунта",
         };
-        const subBar = makeSubHeader(subTitles[state.accountSub] || "Управление", () => goSub("hub"));
+        const subBar = makeSubHeader(subTitles[state.accountSub] || "Управление", () => {
+          if (accId && acc) goSub("hub");
+          else switchMainTab("home");
+        });
         root.appendChild(subBar);
 
         const panel = document.createElement("div");
@@ -19060,6 +19791,20 @@
         }
         root.appendChild(panel);
         const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
+
+        if (state.accountSub === "passkeys") {
+          stopSupportPolling();
+          buildPasskeysWorkspace(panel, {
+            account: acc || null,
+            accountId: accId || null,
+            onEntered: () => {
+              state.accountSub = "hub";
+              switchMainTab("chats");
+            },
+          });
+          restoreScroll();
+          return;
+        }
 
         if (state.accountSub === "support") {
           stopSupportPolling();
@@ -21919,6 +22664,7 @@
               [String(st.online_users_count || 0), "Онлайн сейчас"],
               [String(st.licenses_count || 0), "Активных лицензий"],
               [String(st.total_accounts || 0), "Всего аккаунтов"],
+              [String(st.passkeys_total || 0), "Ключей доступа"],
               [String(st.users_with_accounts || 0), "Юзеров с акками"],
               [String(st.open_tickets || 0) + " / " + String(st.closed_tickets || 0), "Тикеты (откр./закр.)"],
               [String(st.public_proxies_count || 0), "Публичных прокси"],
@@ -22000,7 +22746,10 @@
                 if (bu.user_id) details.push("ID: " + bu.user_id);
                 if (buVip === "queen") details.push("Королева");
                 if (bu.is_owner) details.push("Владелец (безлимит)");
-                else details.push("Аккаунтов: " + (bu.accounts_count || 0) + " / " + (bu.license_limit || 0));
+                else {
+                  details.push("Аккаунтов: " + (bu.accounts_count || 0) + " / " + (bu.license_limit || 0));
+                  details.push("Ключей доступа: " + (bu.passkeys_count || 0) + " / " + (bu.passkey_limit ?? 1));
+                }
                 if (bu.active_clients > 0 || bu.ws_count > 0) {
                   details.push("В работе: " + bu.active_clients + " сесс." + (bu.ws_count > 0 ? ", WS: " + bu.ws_count : ""));
                 }
@@ -22026,13 +22775,16 @@
 
             const formPanel = document.createElement("div"); formPanel.className = "lg-panel";
             formPanel.style.display = "flex"; formPanel.style.flexDirection = "column"; formPanel.style.gap = "9px";
-            const ft = document.createElement("div"); ft.className = "lg-section-title"; ft.textContent = "Лицензии: выдача и изменение лимита на сумму";
+            const ft = document.createElement("div"); ft.className = "lg-section-title"; ft.textContent = "Лицензии: лимит аккаунтов и Ключей доступа";
 
             const tLbl = document.createElement("label"); tLbl.className = "field-lbl"; tLbl.textContent = "Пользователь (@username или Telegram ID)";
             const tInp = document.createElement("input"); tInp.className = "field-inp"; tInp.placeholder = "@username или числовой user_id";
 
-            const lLbl = document.createElement("label"); lLbl.className = "field-lbl"; lLbl.textContent = "Сумма (количество аккаунтов для добавления, уменьшения или точного лимита)";
+            const lLbl = document.createElement("label"); lLbl.className = "field-lbl"; lLbl.textContent = "Лимит аккаунтов (сумма для добавления, уменьшения или точный лимит)";
             const lInp = document.createElement("input"); lInp.type = "number"; lInp.min = "0"; lInp.max = "10000"; lInp.className = "field-inp"; lInp.placeholder = "Например, 5 или 10"; lInp.value = "5";
+
+            const pkLbl = document.createElement("label"); pkLbl.className = "field-lbl"; pkLbl.textContent = "Лимит Ключей доступа (Passkeys, по умолчанию 1)";
+            const pkInp = document.createElement("input"); pkInp.type = "number"; pkInp.min = "0"; pkInp.max = "10000"; pkInp.className = "field-inp"; pkInp.placeholder = "По умолчанию: 1"; pkInp.value = "1";
 
             const adjRow = document.createElement("div");
             adjRow.style.display = "grid";
@@ -22044,13 +22796,16 @@
             plusBtn.addEventListener("click", async () => {
               const target = tInp.value.trim();
               const amount = Math.floor(Number(lInp.value));
+              const pkLim = Math.floor(Number(pkInp.value));
               if (!target) return showToast("Укажите @username или user_id");
               if (!Number.isFinite(amount) || amount <= 0) return showToast("Укажите положительную сумму");
               plusBtn.disabled = true;
               try {
+                const payload = { action: "adjust", target, delta: amount };
+                if (Number.isFinite(pkLim) && pkLim >= 0) payload.passkey_limit = pkLim;
                 const r = await apiFetch("/api/admin/licenses", {
                   method: "POST", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ action: "adjust", target, delta: amount }),
+                  body: JSON.stringify(payload),
                 });
                 const lic = r.license || {};
                 showToast(r.created ? ("Выдана лицензия: " + lic.limit + " акк.") : ("Лимит увеличен: " + lic.old_limit + " → " + lic.limit));
@@ -22088,19 +22843,21 @@
             adjRow.appendChild(plusBtn);
             adjRow.appendChild(minusBtn);
 
-            const addBtn = document.createElement("button"); addBtn.type = "button"; addBtn.className = "btn-glass"; addBtn.textContent = "💾 Установить точный лимит (= указанной сумме)";
+            const addBtn = document.createElement("button"); addBtn.type = "button"; addBtn.className = "btn-glass"; addBtn.textContent = "💾 Сохранить точный лимит аккаунтов и ключей";
             addBtn.addEventListener("click", async () => {
               const target = tInp.value.trim();
               const amount = Math.floor(Number(lInp.value));
+              const pkLim = Math.floor(Number(pkInp.value));
               if (!target) return showToast("Укажите @username или user_id");
               if (!Number.isFinite(amount) || amount < 0 || amount > 10000) return showToast("Укажите лимит от 0 до 10000");
+              if (!Number.isFinite(pkLim) || pkLim < 0 || pkLim > 10000) return showToast("Укажите лимит ключей от 0 до 10000");
               addBtn.disabled = true;
               try {
                 const r = await apiFetch("/api/admin/licenses", {
                   method: "POST", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ action: "upsert", target, limit: amount }),
+                  body: JSON.stringify({ action: "upsert", target, limit: amount, passkey_limit: pkLim }),
                 });
-                showToast(r.created ? "Лицензия выдана" : "Точный лимит сохранён");
+                showToast(r.created ? "Лицензия выдана" : "Лимиты лицензии сохранены");
                 renderAdminTab();
               } catch (err) {
                 showToast(err.message);
@@ -22109,13 +22866,40 @@
               }
             });
 
+            const setPkOnlyBtn = document.createElement("button");
+            setPkOnlyBtn.type = "button";
+            setPkOnlyBtn.className = "btn-glass";
+            setPkOnlyBtn.textContent = "🔑 Обновить только лимит Ключей доступа";
+            setPkOnlyBtn.addEventListener("click", async () => {
+              const target = tInp.value.trim();
+              const pkLim = Math.floor(Number(pkInp.value));
+              if (!target) return showToast("Укажите @username или user_id");
+              if (!Number.isFinite(pkLim) || pkLim < 0 || pkLim > 10000) return showToast("Укажите лимит ключей от 0 до 10000");
+              setPkOnlyBtn.disabled = true;
+              try {
+                await apiFetch("/api/admin/licenses", {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: "set_passkey_limit", target, passkey_limit: pkLim }),
+                });
+                showToast("Лимит Ключей доступа обновлён: " + pkLim);
+                renderAdminTab();
+              } catch (err) {
+                showToast(err.message);
+              } finally {
+                setPkOnlyBtn.disabled = false;
+              }
+            });
+
             formPanel.appendChild(ft);
             formPanel.appendChild(tLbl);
             formPanel.appendChild(tInp);
             formPanel.appendChild(lLbl);
             formPanel.appendChild(lInp);
+            formPanel.appendChild(pkLbl);
+            formPanel.appendChild(pkInp);
             formPanel.appendChild(adjRow);
             formPanel.appendChild(addBtn);
+            formPanel.appendChild(setPkOnlyBtn);
             body.appendChild(formPanel);
 
             const lics = res.licenses || [];
@@ -22145,14 +22929,20 @@
                 const cs = document.createElement("div"); cs.className = "lg-card-sub";
                 const usedCnt = Number(lic.used || 0);
                 const limCnt = Number(lic.limit || 0);
-                cs.textContent = "Лимит: " + limCnt + " • Использовано: " + usedCnt + " • Свободно: " + Math.max(0, limCnt - usedCnt);
+                const pkUsed = Number(lic.passkeys_used || 0);
+                const pkLim = lic.passkey_limit !== undefined && lic.passkey_limit !== null ? Number(lic.passkey_limit) : 1;
+                cs.textContent =
+                  "Аккаунты: " + usedCnt + "/" + limCnt +
+                  " • Ключи доступа: " + pkUsed + "/" + pkLim;
                 cb.appendChild(ct); cb.appendChild(cs);
 
                 const pickBtn = document.createElement("button"); pickBtn.type = "button"; pickBtn.className = "btn-glass sm";
                 pickBtn.textContent = "✏️ Выбрать";
                 pickBtn.addEventListener("click", () => {
                   tInp.value = targetVal;
-                  lInp.focus();
+                  lInp.value = String(limCnt);
+                  pkInp.value = String(pkLim);
+                  pkInp.focus();
                   formPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
                   showToast("Выбран: " + targetVal);
                 });
@@ -22176,7 +22966,7 @@
                         body: JSON.stringify({ action: "adjust", target: targetVal, delta: dVal }),
                       });
                       const uLic = r.license || {};
-                      showToast("Лимит: " + uLic.old_limit + " → " + uLic.limit);
+                      showToast("Лимит акк.: " + uLic.old_limit + " → " + uLic.limit);
                       renderAdminTab();
                     } catch (err) {
                       showToast(err.message);
@@ -22197,7 +22987,41 @@
                 }));
                 qRow.appendChild(delBtn);
 
+                const pkRow = document.createElement("div");
+                pkRow.className = "lic-quick-row";
+                pkRow.style.marginTop = "4px";
+                const pkTag = document.createElement("span");
+                pkTag.style.fontSize = "11px";
+                pkTag.style.color = "var(--text-sec)";
+                pkTag.style.marginRight = "4px";
+                pkTag.textContent = "🔑 Ключи:";
+                pkRow.appendChild(pkTag);
+                for (const dPk of [-1, 1, 5]) {
+                  const pqb = document.createElement("button");
+                  pqb.type = "button";
+                  pqb.className = "lic-delta-btn " + (dPk > 0 ? "plus" : "minus");
+                  pqb.textContent = dPk > 0 ? ("+" + dPk) : String(dPk);
+                  pqb.addEventListener("click", async () => {
+                    pqb.disabled = true;
+                    try {
+                      const r = await apiFetch("/api/admin/licenses", {
+                        method: "POST", headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ action: "adjust_passkey", target: targetVal, delta: dPk }),
+                      });
+                      const uLic = r.license || {};
+                      showToast("Ключи доступа: " + uLic.old_passkey_limit + " → " + uLic.passkey_limit);
+                      renderAdminTab();
+                    } catch (err) {
+                      showToast(err.message);
+                    } finally {
+                      pqb.disabled = false;
+                    }
+                  });
+                  pkRow.appendChild(pqb);
+                }
+
                 card.appendChild(qRow);
+                card.appendChild(pkRow);
                 list.appendChild(card);
               }
               body.appendChild(list);
@@ -24078,14 +24902,19 @@
           renderHeaderAndCapsules();
           renderAnnouncementBanner();
 
+          const startTab = qs.get("tab") || "";
           const fallback =
             state.accounts.find((a) => a.account_id === startAcc) ||
             state.accounts.find((a) => a.session_active) ||
             state.accounts[0] || null;
-          if (fallback) selectAccount(fallback.account_id);
-          else {
+          if (fallback) {
+            await selectAccount(fallback.account_id);
+          } else {
             renderHomeTab();
             renderDialogs();
+          }
+          if (startTab === "passkeys") {
+            openAccountAction("passkeys");
           }
         } catch (err) {
           showGate("Доступ ограничен", err.message || "Не удалось пройти проверку Telegram.");

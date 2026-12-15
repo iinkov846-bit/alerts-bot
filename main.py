@@ -1,10 +1,15 @@
 import asyncio
+import base64
+import hashlib
+import hmac
 import html
 import io
 import logging
 import math
 import re
 import shutil
+import struct
+import tempfile
 import time
 import uuid
 import zipfile
@@ -47,6 +52,7 @@ from keyboards import (
     admin_license_limit_presets_kb,
     admin_licenses_menu_kb,
     admin_panel_kb,
+    admin_passkey_limit_presets_kb,
     admin_public_proxy_kb,
     admin_ticket_card_kb,
     admin_ticket_notify_kb,
@@ -75,6 +81,7 @@ from keyboards import (
     monitor_settings_kb,
     new_password_kb,
     pack_account_kb,
+    passkeys_menu_kb,
     phone_wait_code_kb,
     privacy_settings_kb,
     profile_edit_kb,
@@ -109,6 +116,7 @@ from states import (
     AdminSupportState,
     BulkActionState,
     DatabaseUploadState,
+    PasskeyManageState,
     SettingsAutoSetupState,
     SettingsProxyState,
     SupportUserState,
@@ -334,11 +342,27 @@ async def safe_edit_or_send(
             raise
 
 
-def format_main_menu_text(user_id: int, used: int, limit: Optional[int]) -> str:
+def format_main_menu_text(
+    user_id: int,
+    used: int,
+    limit: Optional[int],
+    pk_used: int = 0,
+    pk_limit: Optional[int] = None,
+) -> str:
     if user_id == cfg.owner_id or limit is None:
-        limit_line = f"👑 Статус: <b>Владелец (Безлимит)</b>\n📊 Добавлено аккаунтов: <b>{used}</b>"
+        limit_line = (
+            f"👑 Статус: <b>Владелец (Безлимит)</b>\n"
+            f"📊 Добавлено аккаунтов: <b>{used}</b>\n"
+            f"🔑 Ключи доступа: <b>{pk_used}</b> (безлимит)"
+        )
     else:
-        limit_line = f"📊 Добавлено аккаунтов: <b>{used} из {limit}</b>"
+        pk_lim_val = (
+            storage.DEFAULT_PASSKEY_LIMIT if pk_limit is None else int(pk_limit)
+        )
+        limit_line = (
+            f"📊 Добавлено аккаунтов: <b>{used} из {limit}</b>\n"
+            f"🔑 Ключи доступа: <b>{pk_used} из {pk_lim_val}</b>"
+        )
 
     return (
         "🤖 <b>Менеджер аккаунтов Telegram</b>\n\n"
@@ -393,8 +417,10 @@ async def show_main_menu_msg(message: Message, lic: dict[str, Any]) -> None:
     uid = message.from_user.id
     used = storage.count_user_accounts(uid)
     limit = lic.get("limit")
+    pk_used = storage.count_user_passkeys(uid)
+    pk_limit = lic.get("passkey_limit")
     await message.answer(
-        format_main_menu_text(uid, used, limit),
+        format_main_menu_text(uid, used, limit, pk_used=pk_used, pk_limit=pk_limit),
         reply_markup=main_menu_kb(
             is_owner=(uid == cfg.owner_id),
             webapp_url=get_webapp_url(),
@@ -406,9 +432,11 @@ async def show_main_menu_cb(callback: CallbackQuery, lic: dict[str, Any]) -> Non
     uid = callback.from_user.id
     used = storage.count_user_accounts(uid)
     limit = lic.get("limit")
+    pk_used = storage.count_user_passkeys(uid)
+    pk_limit = lic.get("passkey_limit")
     await safe_edit_or_send(
         callback,
-        format_main_menu_text(uid, used, limit),
+        format_main_menu_text(uid, used, limit, pk_used=pk_used, pk_limit=pk_limit),
         reply_markup=main_menu_kb(
             is_owner=(uid == cfg.owner_id),
             webapp_url=get_webapp_url(),
@@ -717,6 +745,7 @@ async def cmd_license(message: Message) -> None:
             "ℹ️ <b>Управление лицензиями:</b>\n"
             "• <code>/license add &lt;ID или @username&gt; &lt;лимит&gt;</code>\n"
             "• <code>/license del &lt;ID или @username&gt; &lt;новый_лимит&gt;</code> — изменить лимит\n"
+            "• <code>/license passkeys &lt;ID или @username&gt; &lt;лимит&gt;</code> — лимит Ключей доступа\n"
             "• <code>/license del &lt;ID или @username&gt;</code> — удалить доступ\n"
             "• <code>/license list</code> — список лицензий"
         )
@@ -750,9 +779,44 @@ async def cmd_license(message: Message) -> None:
             if record.get("username")
             else f"<code>{record['user_id']}</code>"
         )
+        pk_lim = record.get("passkey_limit", storage.DEFAULT_PASSKEY_LIMIT)
         verb = "Выдан доступ" if created else "Лицензия обновлена"
         await message.answer(
-            f"✅ {verb} для {ident}.\nМаксимум аккаунтов: <b>{record['limit']}</b>"
+            f"✅ {verb} для {ident}.\n"
+            f"Максимум аккаунтов: <b>{record['limit']}</b>\n"
+            f"Максимум Ключей доступа: <b>{pk_lim}</b>"
+        )
+        return
+
+    if action in ("passkeys", "passkey", "pk"):
+        if len(parts) != 4:
+            await message.answer(
+                "⚠️ Формат: <code>/license passkeys &lt;ID или @username&gt; &lt;лимит&gt;</code>"
+            )
+            return
+        target, pk_raw = parts[2], parts[3]
+        try:
+            pk_lim = int(pk_raw)
+            if pk_lim < 0:
+                raise ValueError
+        except ValueError:
+            await message.answer("⚠️ Лимит Ключей доступа должен быть целым числом от 0.")
+            return
+        try:
+            updated = await storage.update_license_passkey_limit(target, pk_lim)
+        except ValueError as exc:
+            await message.answer(f"⚠️ {html.escape(str(exc))}")
+            return
+        if not updated:
+            await message.answer("❌ Пользователь не найден в списке лицензий.")
+            return
+        ident = (
+            f"@{html.escape(updated['username'])}"
+            if updated.get("username")
+            else f"<code>{updated['user_id']}</code>"
+        )
+        await message.answer(
+            f"✅ Лимит Ключей доступа для {ident} изменён на <b>{updated.get('passkey_limit', pk_lim)}</b>."
         )
         return
 
@@ -828,6 +892,8 @@ async def cmd_license(message: Message) -> None:
             uid = item.get("user_id")
             used = item.get("used", 0)
             limit = item.get("limit", 0)
+            pk_used = item.get("passkeys_used", 0)
+            pk_lim = item.get("passkey_limit", storage.DEFAULT_PASSKEY_LIMIT)
 
             if uname and uid:
                 label = f"@{html.escape(uname)} (ID: <code>{uid}</code>)"
@@ -835,7 +901,9 @@ async def cmd_license(message: Message) -> None:
                 label = f"@{html.escape(uname)} (ID: <i>ожидается вход</i>)"
             else:
                 label = f"ID: <code>{uid}</code>"
-            lines.append(f"{i}. {label} — <b>{used}/{limit}</b> акк.")
+            lines.append(
+                f"{i}. {label} — <b>{used}/{limit}</b> акк. · 🔑 <b>{pk_used}/{pk_lim}</b> ключей"
+            )
 
         text = "\n".join(lines)
         for offset in range(0, len(text), 4000):
@@ -843,7 +911,7 @@ async def cmd_license(message: Message) -> None:
         return
 
     await message.answer(
-        "⚠️ Неизвестная подкоманда. Доступно: <code>add</code>, <code>del</code>, <code>list</code>."
+        "⚠️ Неизвестная подкоманда. Доступно: <code>add</code>, <code>del</code>, <code>passkeys</code>, <code>list</code>."
     )
 
 
@@ -890,13 +958,16 @@ def format_license_card_text(entry: dict[str, Any]) -> str:
     uid = entry.get("user_id")
     used = entry.get("used", 0)
     limit = entry.get("limit", 0)
+    pk_used = entry.get("passkeys_used", 0)
+    pk_lim = entry.get("passkey_limit", storage.DEFAULT_PASSKEY_LIMIT)
     uname_str = f"@{html.escape(str(uname))}" if uname else "<i>не указан</i>"
     uid_str = f"<code>{uid}</code>" if uid is not None else "<i>ожидается вход</i>"
     return (
         "🔑 <b>Карточка лицензии</b>\n\n"
         f"🔗 <b>Юзернейм:</b> {uname_str}\n"
         f"🆔 <b>Telegram ID:</b> {uid_str}\n"
-        f"📊 <b>Аккаунты:</b> <b>{used} / {limit}</b>"
+        f"📊 <b>Аккаунты:</b> <b>{used} / {limit}</b>\n"
+        f"🔑 <b>Ключи доступа (Passkey):</b> <b>{pk_used} / {pk_lim}</b>"
     )
 
 
@@ -2113,6 +2184,116 @@ async def handle_adm_lic_limit_msg(message: Message, state: FSMContext) -> None:
 
     await message.answer(
         "✅ <b>Лицензия сохранена!</b>\n\n" + format_license_card_text(entry),
+        reply_markup=admin_license_card_kb(storage.license_key(entry), page),
+    )
+
+
+@router.callback_query(F.data.startswith("adm:lic:pk_edit:"))
+async def cb_adm_lic_pk_edit(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    rest = callback.data[len("adm:lic:pk_edit:") :]
+    try:
+        lic_key, page_str = rest.rsplit(":", 1)
+        page = int(page_str)
+    except ValueError:
+        await callback.answer("Некорректные данные.", show_alert=True)
+        return
+
+    target = storage.parse_license_key(lic_key)
+    entry = await storage.get_license(target)
+    if not entry:
+        await callback.answer("Лицензия не найдена.", show_alert=True)
+        await show_admin_licenses_list_cb(callback, page=page)
+        return
+
+    return_cb = f"adm:lic:view:{lic_key}:{page}"
+    await state.set_state(AdminLicenseState.waiting_passkey_limit)
+    await state.update_data(
+        target=target,
+        lic_key=lic_key,
+        page=page,
+        return_cb=return_cb,
+    )
+    await callback.answer()
+    cur_pk = entry.get("passkey_limit", storage.DEFAULT_PASSKEY_LIMIT)
+    await safe_edit_or_send(
+        callback,
+        "🔑 <b>Лимит Ключей доступа (Passkey)</b>\n\n"
+        f"Текущий лимит: <b>{cur_pk}</b>\n"
+        "Выберите пресет кнопкой или отправьте целое число (от 0):",
+        reply_markup=admin_passkey_limit_presets_kb(return_cb),
+    )
+
+
+@router.callback_query(
+    AdminLicenseState.waiting_passkey_limit, F.data.startswith("adm:lic:pk_setval:")
+)
+async def cb_adm_lic_pk_setval(callback: CallbackQuery, state: FSMContext) -> None:
+    if not await check_owner_cb(callback):
+        return
+    try:
+        pk_lim = int(callback.data.split(":")[3])
+        if pk_lim < 0:
+            raise ValueError
+    except (IndexError, ValueError):
+        await callback.answer("Некорректное значение.", show_alert=True)
+        return
+
+    data = await state.get_data()
+    target = str(data.get("target") or "")
+    page = int(data.get("page") or 0)
+    await state.clear()
+
+    updated = await storage.update_license_passkey_limit(target, pk_lim)
+    entry = (await storage.get_license(target)) or updated
+    if not entry:
+        await callback.answer("Пользователь не найден.", show_alert=True)
+        await show_admin_licenses_list_cb(callback, page=page)
+        return
+
+    await callback.answer("✅ Лимит Ключей доступа обновлён!")
+    await safe_edit_or_send(
+        callback,
+        "✅ <b>Лимит Ключей доступа обновлён!</b>\n\n" + format_license_card_text(entry),
+        reply_markup=admin_license_card_kb(storage.license_key(entry), page),
+    )
+
+
+@router.message(AdminLicenseState.waiting_passkey_limit)
+async def handle_adm_lic_pk_limit_msg(message: Message, state: FSMContext) -> None:
+    if not message.from_user or message.from_user.id != cfg.owner_id:
+        await state.clear()
+        return
+    data = await state.get_data()
+    return_cb = str(data.get("return_cb") or "adm:lic:list:0")
+    raw = (message.text or "").strip()
+    try:
+        pk_lim = int(raw)
+        if pk_lim < 0:
+            raise ValueError
+    except ValueError:
+        await message.answer(
+            "⚠️ Введите целое число (от 0) или выберите пресет:",
+            reply_markup=admin_passkey_limit_presets_kb(return_cb),
+        )
+        return
+
+    target = str(data.get("target") or "")
+    page = int(data.get("page") or 0)
+    await state.clear()
+
+    updated = await storage.update_license_passkey_limit(target, pk_lim)
+    entry = (await storage.get_license(target)) or updated
+    if not entry:
+        await message.answer(
+            "❌ Пользователь не найден в списке лицензий.",
+            reply_markup=admin_cancel_kb("adm:lic:list:0"),
+        )
+        return
+
+    await message.answer(
+        "✅ <b>Лимит Ключей доступа обновлён!</b>\n\n" + format_license_card_text(entry),
         reply_markup=admin_license_card_kb(storage.license_key(entry), page),
     )
 
@@ -9840,6 +10021,423 @@ async def cb_acc_priv_set(callback: CallbackQuery) -> None:
             f"❌ <b>Ошибка обновления приватности:</b>\n{html.escape(str(exc))}",
             reply_markup=privacy_settings_kb(account_id, page),
         )
+
+
+# ==============================================================================
+# КЛЮЧИ ДОСТУПА (PASSKEYS)
+# ==============================================================================
+
+
+def _unseal_passkey_secret(uid: int, token: str) -> str:
+    s = str(token or "").strip()
+    if not s:
+        raise ValueError("Пустой запечатанный снимок ключа доступа.")
+    pad = "=" * ((4 - len(s) % 4) % 4)
+    blob = base64.urlsafe_b64decode(s + pad)
+    if len(blob) < 32:
+        raise ValueError("Повреждённый запечатанный снимок ключа доступа.")
+    nonce, mac, cipher = blob[:16], blob[16:32], blob[32:]
+    key = hashlib.sha256(f"{cfg.bot_token}:passkey:{int(uid)}".encode("utf-8")).digest()
+    expected = hmac.new(key, b"pk1:" + nonce + cipher, hashlib.sha256).digest()[:16]
+    if not hmac.compare_digest(mac, expected):
+        raise ValueError("Недействительная подпись снимка ключа доступа.")
+    stream = bytearray()
+    counter = 0
+    while len(stream) < len(cipher):
+        block = hmac.new(
+            key,
+            nonce + struct.pack("<I", counter),
+            hashlib.sha256,
+        ).digest()
+        stream.extend(block)
+        counter += 1
+    plain = bytes(a ^ b for a, b in zip(cipher, stream[: len(cipher)]))
+    return plain.decode("utf-8")
+
+
+def _find_live_account_for_passkey_bot(
+    uid: int, pk: dict[str, Any]
+) -> Optional[dict[str, Any]]:
+    acc_id = str(pk.get("account_id") or "").strip()
+    if acc_id:
+        direct = storage.get_account(uid, acc_id)
+        if direct is not None:
+            return direct
+    tg_uid = str(pk.get("account_user_id") or pk.get("account_tg_id") or "").strip()
+    if tg_uid:
+        for item in storage.list_user_accounts(uid):
+            if str(item.get("user_id") or "").strip() == tg_uid:
+                return item
+    return None
+
+
+async def _render_passkeys_cb(
+    callback: CallbackQuery | Message,
+    lic: dict[str, Any],
+    account_id: Optional[str] = None,
+    page: int = 0,
+    notice: str = "",
+) -> None:
+    user = callback.from_user
+    uid = user.id
+    all_keys = storage.list_user_passkeys(uid)
+    filtered = (
+        [k for k in all_keys if str(k.get("account_id") or "") == str(account_id)]
+        if account_id
+        else list(all_keys)
+    )
+    _, total_used, total_limit = await storage.can_add_passkey(
+        uid, user.username
+    )
+    quota_str = (
+        f"<b>{total_used}</b> (безлимит)"
+        if total_limit is None
+        else f"<b>{total_used} из {total_limit}</b>"
+    )
+
+    acc_header = ""
+    if account_id:
+        acc_obj = storage.get_account(uid, account_id)
+        if acc_obj:
+            fn = html.escape(str(acc_obj.get("first_name") or "Аккаунт").strip())
+            ln = html.escape(str(acc_obj.get("last_name") or "").strip())
+            full = f"{fn} {ln}".strip()
+            un = acc_obj.get("username")
+            un_part = f" (@{html.escape(str(un))})" if un else ""
+            acc_header = f"👤 <b>Аккаунт:</b> {full}{un_part}\n"
+
+    explanation = (
+        "🛡 <i><b>Ключ доступа (Passkey) в Telegram</b> — это способ войти в аккаунт "
+        "без ожидания SMS-кодов и кодов из других сессий, подтверждая вход отпечатком, "
+        "Face ID, PIN-кодом устройства или криптоключом MiniApp.</i>"
+    )
+
+    lines: list[str] = []
+    if notice:
+        lines.append(f"{notice}\n")
+    lines.append("🔑 <b>Ключи доступа (Passkeys)</b>\n")
+    if acc_header:
+        lines.append(acc_header.rstrip())
+    lines.append(f"📊 <b>Сохранено ключей по лицензии:</b> {quota_str}")
+    lines.append(f"\n{explanation}\n")
+
+    if not filtered:
+        if account_id:
+            lines.append(
+                "У этого аккаунта пока нет сохранённых Ключей доступа.\n"
+                "Нажмите <b>«➕ Создать Ключ доступа в MiniApp»</b> ниже, чтобы создать новый ключ."
+            )
+        else:
+            lines.append(
+                "У вас пока нет сохранённых Ключей доступа.\n"
+                "Откройте любой аккаунт и нажмите <b>«🔑 Ключи доступа (Passkey)»</b> или создайте ключ через MiniApp."
+            )
+    else:
+        lines.append(f"<b>Список ключей ({len(filtered)}):</b>")
+        for idx, pk in enumerate(filtered[:12], start=1):
+            lbl = html.escape(str(pk.get("label") or "Ключ доступа"))
+            aid = str(pk.get("account_id") or "")
+            live = _find_live_account_for_passkey_bot(uid, pk)
+            acc_name = html.escape(
+                str(
+                    (live or {}).get("first_name")
+                    or pk.get("account_name")
+                    or "Аккаунт"
+                ).strip()
+            )
+            acc_un = (live or {}).get("username") or pk.get("account_username")
+            acc_phone = (live or {}).get("phone") or pk.get("account_phone")
+            tg_uid = (live or {}).get("user_id") or pk.get("account_user_id") or pk.get("account_tg_id") or aid
+            if live is None:
+                status_lbl = (
+                    "📦 нет в боте (можно войти)"
+                    if pk.get("encrypted_session")
+                    else "⚠️ удалён (нет снимка)"
+                )
+            elif live.get("session_active") is False:
+                status_lbl = "⚠️ невалиден (можно войти)"
+            else:
+                status_lbl = "🟢 в боте (валиден)"
+            extra_parts = [f"<code>{html.escape(str(tg_uid))}</code>"]
+            if acc_un:
+                extra_parts.append(f"@{html.escape(str(acc_un))}")
+            if acc_phone:
+                extra_parts.append(html.escape(str(acc_phone)))
+            created_str = _format_ts(pk.get("created_at"))
+            used_str = (
+                _format_ts(pk.get("last_used_at"))
+                if pk.get("last_used_at")
+                else "ещё не использовался"
+            )
+            lines.append(
+                f"\n<b>{idx}. {lbl}</b>\n"
+                f"   👤 Аккаунт: <b>{acc_name}</b> ({', '.join(extra_parts)}) · {status_lbl}\n"
+                f"   🕒 Создан: {created_str} · Вход: {used_str}"
+            )
+
+    webapp_pk_url = get_webapp_url(account_id=account_id, tab="passkeys")
+    kb = passkeys_menu_kb(
+        filtered,
+        webapp_passkeys_url=webapp_pk_url,
+        account_id=account_id,
+        page=page,
+    )
+    text_out = "\n".join(lines)
+    if isinstance(callback, CallbackQuery):
+        await safe_edit_or_send(callback, text_out, reply_markup=kb)
+    else:
+        await callback.answer(text_out, reply_markup=kb)
+
+
+@router.callback_query(F.data == "menu:passkeys")
+async def cb_menu_passkeys(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    await state.clear()
+    await callback.answer()
+    await _render_passkeys_cb(callback, lic, account_id=None, page=0)
+
+
+@router.callback_query(F.data.startswith("acc:passkeys:"))
+async def cb_acc_passkeys(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    await state.clear()
+    parts = callback.data.split(":")
+    if len(parts) < 4:
+        await callback.answer("Некорректные данные.", show_alert=True)
+        return
+    account_id = parts[2]
+    page = int(parts[3]) if parts[3].isdigit() else 0
+    await callback.answer()
+    await _render_passkeys_cb(callback, lic, account_id=account_id, page=page)
+
+
+@router.callback_query(F.data.startswith("pk:login:"))
+async def cb_pk_login(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    uid = callback.from_user.id
+    pk_id = callback.data[len("pk:login:") :].strip()
+    rec = storage.get_user_passkey(uid, pk_id)
+    if not rec:
+        await callback.answer("❌ Ключ доступа не найден.", show_alert=True)
+        return
+
+    acc_id = str(rec.get("account_id") or "").strip()
+    if not acc_id:
+        await callback.answer("❌ Ключ не привязан к аккаунту.", show_alert=True)
+        return
+
+    live_acc = _find_live_account_for_passkey_bot(uid, rec)
+    if live_acc is not None:
+        target_acc_id = str(live_acc.get("account_id") or acc_id)
+        marked_invalid = live_acc.get("session_active") is False
+        if not marked_invalid:
+            session_path, _ = storage.get_account_paths(uid, target_acc_id)
+            probe = await tg_manager.quick_check_session(
+                session_path, live_acc, f"{uid}:{target_acc_id}"
+            )
+            if probe.get("updates"):
+                updated_meta = storage.update_account_metadata(
+                    uid, target_acc_id, probe["updates"]
+                )
+                if updated_meta:
+                    live_acc = updated_meta
+            # Если сессия жива (или не подтверждена потеря) — отклоняем вход по ключу
+            if probe.get("session_active") is not False:
+                await callback.answer(
+                    "⛔ Аккаунт уже добавлен в бота и является валидным.",
+                    show_alert=True,
+                )
+                await _render_passkeys_cb(
+                    callback,
+                    lic,
+                    account_id=None,
+                    page=0,
+                    notice="⛔ <b>Вход отклонён:</b> Аккаунт уже добавлен в бота и является валидным.",
+                )
+                return
+
+    await callback.answer("🔑 Вхожу в аккаунт по Ключу доступа...")
+    restored = False
+
+    try:
+        if live_acc is None:
+            enc_ss = str(rec.get("encrypted_session") or "").strip()
+            if not enc_ss:
+                raise ValueError(
+                    "Аккаунт отсутствует в боте, а резервный снимок сессии в ключе не найден."
+                )
+            can_add, cur_cnt, acc_limit = await storage.can_add_account(
+                uid, callback.from_user.username
+            )
+            if not can_add:
+                raise ValueError(
+                    f"Не удалось восстановить аккаунт по ключу: лимит лицензии исчерпан ({cur_cnt}/{acc_limit})."
+                )
+            ss_str = _unseal_passkey_secret(uid, enc_ss)
+            acc_meta = dict(rec.get("account_meta") or {})
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp_sess = Path(tmpdir) / f"{acc_id}.session"
+                profile = await tg_manager.restore_session_from_string(
+                    ss_str, tmp_sess, acc_meta
+                )
+                profile["session_active"] = True
+                storage.save_account(uid, acc_id, tmp_sess, profile)
+                storage.append_account_event(
+                    uid, acc_id, "Вход по Ключу доступа", str(rec.get("label") or "")
+                )
+            restored = True
+        else:
+            acc_id = str(live_acc.get("account_id") or acc_id)
+            session_path, _ = storage.get_account_paths(uid, acc_id)
+            enc_ss = str(rec.get("encrypted_session") or "").strip()
+            if not enc_ss:
+                raise ValueError(
+                    "Аккаунт отмечен как невалидный, но резервный снимок сессии в ключе отсутствует."
+                )
+            ss_str = _unseal_passkey_secret(uid, enc_ss)
+            profile = await tg_manager.restore_session_from_string(
+                ss_str, session_path, live_acc
+            )
+            profile["session_active"] = True
+            storage.update_account_metadata(uid, acc_id, profile)
+            if webapp_pool is not None:
+                await webapp_pool.drop_client(uid, acc_id)
+            restored = True
+            storage.append_account_event(
+                uid, acc_id, "Вход по Ключу доступа", str(rec.get("label") or "")
+            )
+
+        await storage.update_user_passkey(
+            uid, pk_id, {"last_used_at": int(time.time()), "account_id": acc_id}
+        )
+        if restored and webapp_pool is not None:
+            await webapp_pool.drop_client(uid, acc_id)
+    except Exception as exc:
+        await safe_edit_or_send(
+            callback,
+            f"❌ <b>Не удалось выполнить вход по Ключу доступа:</b>\n{html.escape(str(exc))}",
+            reply_markup=passkeys_menu_kb(
+                storage.list_user_passkeys(uid),
+                webapp_passkeys_url=get_webapp_url(tab="passkeys"),
+                account_id=None,
+                page=0,
+            ),
+        )
+        return
+
+    await show_account_card_cb(callback, uid, acc_id, page=0)
+
+
+@router.callback_query(F.data.startswith("pk:rename:"))
+async def cb_pk_rename(callback: CallbackQuery, state: FSMContext) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) < 5:
+        await callback.answer("Некорректные данные.", show_alert=True)
+        return
+    pk_id = parts[2]
+    acc_id = parts[3] or None
+    page = int(parts[4]) if parts[4].isdigit() else 0
+    uid = callback.from_user.id
+
+    rec = storage.get_user_passkey(uid, pk_id)
+    if not rec:
+        await callback.answer("❌ Ключ доступа не найден.", show_alert=True)
+        return
+
+    await state.set_state(PasskeyManageState.waiting_label)
+    await state.update_data(passkey_id=pk_id, account_id=acc_id, page=page)
+    cancel_cb = f"acc:passkeys:{acc_id}:{page}" if acc_id else "menu:passkeys"
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        f"✏️ <b>Переименование Ключа доступа</b>\n\n"
+        f"Текущее название: <b>{html.escape(str(rec.get('label') or 'Ключ доступа'))}</b>\n"
+        "Отправьте новое название (до 64 символов):",
+        reply_markup=admin_cancel_kb(cancel_cb),
+    )
+
+
+@router.message(PasskeyManageState.waiting_label)
+async def handle_pk_rename_msg(message: Message, state: FSMContext) -> None:
+    lic = await check_user_access_msg(message)
+    if lic is None:
+        await state.clear()
+        return
+    data = await state.get_data()
+    pk_id = str(data.get("passkey_id") or "")
+    acc_id = data.get("account_id") or None
+    page = int(data.get("page") or 0)
+    cancel_cb = f"acc:passkeys:{acc_id}:{page}" if acc_id else "menu:passkeys"
+
+    new_label = (message.text or "").strip()[:64]
+    if not new_label or new_label.startswith("/"):
+        await message.answer(
+            "⚠️ Введите текстовое название для Ключа доступа (до 64 символов):",
+            reply_markup=admin_cancel_kb(cancel_cb),
+        )
+        return
+
+    await state.clear()
+    updated = await storage.update_user_passkey(
+        message.from_user.id, pk_id, {"label": new_label}
+    )
+    if not updated:
+        await message.answer("❌ Ключ доступа не найден.")
+        return
+
+    await _render_passkeys_cb(
+        message,
+        lic,
+        account_id=acc_id,
+        page=page,
+        notice=f"✅ Название Ключа доступа обновлено на <b>{html.escape(new_label)}</b>.",
+    )
+
+
+@router.callback_query(F.data.startswith("pk:del:"))
+async def cb_pk_del(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) < 5:
+        await callback.answer("Некорректные данные.", show_alert=True)
+        return
+    pk_id = parts[2]
+    acc_id = parts[3] or None
+    page = int(parts[4]) if parts[4].isdigit() else 0
+    uid = callback.from_user.id
+
+    removed = await storage.delete_user_passkey(uid, pk_id)
+    if not removed:
+        await callback.answer("Ключ доступа уже удалён.", show_alert=True)
+    else:
+        tg_pk_id = str(removed.get("telegram_passkey_id") or "").strip()
+        target_acc_id = str(removed.get("account_id") or "")
+        live_acc = storage.get_account(uid, target_acc_id) if target_acc_id else None
+        if tg_pk_id and live_acc is not None:
+            try:
+                sess_path, _ = storage.get_account_paths(uid, target_acc_id)
+                await tg_manager.delete_telegram_passkey(sess_path, live_acc, tg_pk_id)
+            except Exception:
+                pass
+        await callback.answer("🗑 Ключ доступа удалён.")
+    await _render_passkeys_cb(
+        callback,
+        lic,
+        account_id=acc_id,
+        page=page,
+        notice="🗑 Ключ доступа удалён из локальной базы.",
+    )
 
 
 # ==============================================================================

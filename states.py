@@ -41,6 +41,7 @@ class AccountEmailState(StatesGroup):
 class AdminLicenseState(StatesGroup):
     waiting_target = State()
     waiting_limit = State()
+    waiting_passkey_limit = State()
 
 
 class AdminSupportState(StatesGroup):
@@ -82,3 +83,8 @@ class AccountMetaState(StatesGroup):
 
 class BulkActionState(StatesGroup):
     waiting_2fa_password = State()
+
+
+class PasskeyManageState(StatesGroup):
+    waiting_label = State()
+
