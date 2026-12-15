@@ -18926,7 +18926,12 @@
             let photosList = Array.isArray(p.photos) ? p.photos.slice() : [];
             const accUid = p.id || (acc ? acc.user_id : 0);
             const fullNameStr = [p.first_name, p.last_name].filter(Boolean).join(" ").trim() || ("Аккаунт " + accUid);
-            const vipTier = getVipTierMeta(accUid, p.username, acc ? acc.phone : p.phone);
+            const vipTier = getVipTierFromObj(acc || {
+              user_id: accUid,
+              username: p.username,
+              is_owner: state.isOwner,
+              has_license: !!(state.license && state.license.active),
+            });
 
             const openPhotoLightbox = (photoId) => {
               const lb = el("lightbox");
@@ -21912,7 +21917,7 @@
               panel.appendChild(thread);
 
               const replyInp = document.createElement("textarea"); replyInp.className = "field-area"; replyInp.placeholder = "Ответ пользователю (уйдёт и в MiniApp, и в ЛС бота)...";
-              const actRow = document.createElement("div"); actRow.style.display = "flex"; actRow.style.gap = "8px";
+              const actRow = document.createElement("div"); actRow.style.display = "flex"; actRow.style.gap = "8px"; actRow.style.flexWrap = "wrap";
               const rBtn = document.createElement("button"); rBtn.type = "button"; rBtn.className = "btn-glass primary"; rBtn.textContent = "Отправить ответ";
               rBtn.addEventListener("click", async () => {
                 const txt = replyInp.value.trim(); if (!txt) return showToast("Введите ответ");
@@ -21933,6 +21938,25 @@
                 renderAdminTab();
               });
               actRow.appendChild(rBtn); actRow.appendChild(stBtn);
+              if (t.status === "closed") {
+                const delBtn = document.createElement("button");
+                delBtn.type = "button";
+                delBtn.className = "btn-glass danger sm";
+                delBtn.textContent = "🗑 Удалить тикет";
+                delBtn.addEventListener("click", () => {
+                  openConfirm("Удалить закрытый тикет #" + t.id + " навсегда?", "Удалить", async () => {
+                    try {
+                      await apiFetch("/api/admin/tickets/" + encodeURIComponent(t.id) + "/delete", { method: "POST" });
+                      state.adminSelectedTicketId = null;
+                      showToast("Тикет #" + t.id + " удалён");
+                      renderAdminTab();
+                    } catch (err) {
+                      showToast(err.message);
+                    }
+                  });
+                });
+                actRow.appendChild(delBtn);
+              }
               panel.appendChild(replyInp); panel.appendChild(actRow);
               body.appendChild(panel);
               return;
@@ -21958,18 +21982,52 @@
               const list = document.createElement("div"); list.style.display = "flex"; list.style.flexDirection = "column"; list.style.gap = "8px";
               for (const tk of tickets) {
                 const last = (tk.messages && tk.messages.length) ? tk.messages[tk.messages.length - 1].text : "";
-                const card = document.createElement("button"); card.type = "button"; card.className = "lg-card";
+                const card = document.createElement("div"); card.className = "lg-card"; card.style.cursor = "pointer"; card.setAttribute("role", "button"); card.tabIndex = 0;
                 const cb = document.createElement("div"); cb.className = "lg-card-body";
                 const ch = document.createElement("div"); ch.className = "lg-card-head";
                 const ct = document.createElement("div"); ct.className = "lg-card-title";
                 ct.textContent = "#" + tk.id + " • " + (tk.username ? "@" + tk.username : tk.full_name || ("ID " + tk.user_id));
+                const rightMeta = document.createElement("div");
+                rightMeta.style.display = "inline-flex";
+                rightMeta.style.alignItems = "center";
+                rightMeta.style.gap = "6px";
                 const tag = document.createElement("span"); tag.className = "lg-selected-tag";
                 tag.textContent = tk.status === "open" ? "ОТКРЫТ" : "ЗАКРЫТ";
                 tag.style.color = tk.status === "open" ? "var(--ok)" : "var(--text-sec)";
-                ch.appendChild(ct); ch.appendChild(tag);
+                rightMeta.appendChild(tag);
+                if (tk.status === "closed") {
+                  const delOneBtn = document.createElement("button");
+                  delOneBtn.type = "button";
+                  delOneBtn.className = "btn-glass danger sm";
+                  delOneBtn.style.padding = "3px 8px";
+                  delOneBtn.style.minHeight = "26px";
+                  delOneBtn.title = "Удалить закрытый тикет";
+                  delOneBtn.textContent = "🗑";
+                  delOneBtn.addEventListener("click", (ev) => {
+                    ev.stopPropagation();
+                    openConfirm("Удалить закрытый тикет #" + tk.id + " навсегда?", "Удалить", async () => {
+                      try {
+                        await apiFetch("/api/admin/tickets/" + encodeURIComponent(tk.id) + "/delete", { method: "POST" });
+                        showToast("Тикет #" + tk.id + " удалён");
+                        renderAdminTab();
+                      } catch (err) {
+                        showToast(err.message);
+                      }
+                    });
+                  });
+                  rightMeta.appendChild(delOneBtn);
+                }
+                ch.appendChild(ct); ch.appendChild(rightMeta);
                 const cs = document.createElement("div"); cs.className = "lg-card-sub"; cs.textContent = last;
                 cb.appendChild(ch); cb.appendChild(cs); card.appendChild(cb);
                 card.addEventListener("click", () => { state.adminSelectedTicketId = tk.id; renderAdminTab(); });
+                card.addEventListener("keydown", (ev) => {
+                  if (ev.key === "Enter" || ev.key === " ") {
+                    ev.preventDefault();
+                    state.adminSelectedTicketId = tk.id;
+                    renderAdminTab();
+                  }
+                });
                 list.appendChild(card);
               }
               body.appendChild(list);

@@ -546,6 +546,16 @@ class LocalStorage:
                     return json.loads(json.dumps(t))
             return None
 
+    async def delete_ticket(self, ticket_id: int) -> Optional[dict[str, Any]]:
+        async with self._lock:
+            tickets = self._tickets.get("tickets") or []
+            for idx, t in enumerate(tickets):
+                if int(t.get("id", 0)) == int(ticket_id):
+                    removed = tickets.pop(idx)
+                    self._save_tickets_sync()
+                    return json.loads(json.dumps(removed))
+            return None
+
     def get_user_accounts_dir(self, user_id: int) -> Path:
         path = self.users_dir / str(user_id) / "accounts"
         path.mkdir(parents=True, exist_ok=True)

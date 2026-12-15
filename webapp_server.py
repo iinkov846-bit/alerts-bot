@@ -2795,6 +2795,8 @@ class WebAppServer:
         app.router.add_get("/api/admin/tickets/{ticket_id}", self.handle_admin_ticket_detail)
         app.router.add_post("/api/admin/tickets/{ticket_id}/reply", self.handle_admin_ticket_reply)
         app.router.add_post("/api/admin/tickets/{ticket_id}/status", self.handle_admin_ticket_status)
+        app.router.add_delete("/api/admin/tickets/{ticket_id}", self.handle_admin_ticket_delete)
+        app.router.add_post("/api/admin/tickets/{ticket_id}/delete", self.handle_admin_ticket_delete)
         app.router.add_get("/api/admin/proxies", self.handle_admin_proxies_get)
         app.router.add_post("/api/admin/proxies/add", self.handle_admin_proxies_add)
         app.router.add_post("/api/admin/proxies/check", self.handle_admin_proxies_check)
@@ -13849,6 +13851,33 @@ class WebAppServer:
         )
         asyncio.create_task(self._send_bot_text(int(updated["user_id"]), notice))
         return web.json_response({"ok": True, "ticket": updated})
+
+    async def handle_admin_ticket_delete(self, request: web.Request) -> web.Response:
+        try:
+            await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        try:
+            tid = int(request.match_info["ticket_id"])
+        except ValueError:
+            return web.json_response({"ok": False, "error": "Некорректный ID тикета."}, status=400)
+
+        t = await self.storage.get_ticket(tid)
+        if t is None:
+            return web.json_response({"ok": False, "error": "Тикет не найден."}, status=404)
+        if t.get("status") != "closed":
+            return web.json_response(
+                {"ok": False, "error": "Удалить можно только закрытый (решённый) тикет."},
+                status=400,
+            )
+
+        removed = await self.storage.delete_ticket(tid)
+        if removed is None:
+            return web.json_response({"ok": False, "error": "Тикет не найден."}, status=404)
+        return web.json_response({"ok": True, "deleted_id": tid})
 
     async def handle_admin_proxies_get(self, request: web.Request) -> web.Response:
         try:
