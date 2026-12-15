@@ -6185,54 +6185,321 @@
     }
 
     /* Account full Telegram-style profile editor */
+    .acc-prof-root {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      width: 100%;
+      max-width: 560px;
+      margin: 0 auto;
+      padding-bottom: 18px;
+    }
+    .acc-prof-head-save {
+      margin-left: auto;
+      min-height: 34px;
+      padding: 6px 13px;
+      border-radius: 11px;
+      font-size: 12.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid rgba(167, 139, 250, 0.52);
+      background: rgba(167, 139, 250, 0.18);
+      color: #F5F3FF;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.12s ease, opacity 0.15s ease;
+      font-family: inherit;
+    }
+    .acc-prof-head-save:hover { background: rgba(167, 139, 250, 0.28); }
+    .acc-prof-head-save:active { transform: scale(0.97); }
+    .acc-prof-head-save:disabled { opacity: 0.5; pointer-events: none; }
+    .acc-prof-head-save.is-dirty {
+      background: #A78BFA;
+      border-color: #A78BFA;
+      color: #06090B;
+      box-shadow: 0 6px 18px -6px rgba(167, 139, 250, 0.65);
+    }
+    .acc-prof-hero {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 4px 8px 2px;
+      gap: 8px;
+    }
     .acc-prof-ava-wrap {
       position: relative;
       display: inline-flex;
       align-items: center;
       justify-content: center;
     }
+    .acc-prof-hero-ava {
+      width: 92px;
+      height: 92px;
+      font-size: 32px;
+    }
     .acc-prof-cam-btn {
       position: absolute;
-      right: -4px;
+      right: -2px;
       bottom: -2px;
-      width: 30px;
-      height: 30px;
+      width: 32px;
+      height: 32px;
       border-radius: 50%;
-      border: 2px solid var(--bg-deep, #0B0A10);
-      background: linear-gradient(135deg, #8b5cf6, #6d28d9);
-      color: #fff;
+      border: 2.5px solid #040308;
+      background: #A78BFA;
+      color: #06090B;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      font-size: 13px;
       cursor: pointer;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+      transition: transform 0.14s ease, background 0.14s ease;
+    }
+    .acc-prof-cam-btn:hover { background: #B8A0FC; }
+    .acc-prof-cam-btn:active { transform: scale(0.92); }
+    .acc-prof-cam-btn svg { width: 15px; height: 15px; }
+    .acc-prof-actbar {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .acc-prof-actbar .tg-prof-act {
+      min-height: 62px;
+      padding: 10px 4px;
+      border-radius: 15px;
+      background: #100E19;
+      border: 1px solid #231F36;
+      gap: 6px;
+    }
+    .acc-prof-actbar .tg-prof-act span {
+      display: block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 11px;
+      line-height: 1.2;
+    }
+    .acc-prof-actbar .tg-prof-act.is-primary {
+      background: rgba(167, 139, 250, 0.14);
+      border-color: rgba(167, 139, 250, 0.42);
+      color: #FAF8FF;
+    }
+    .acc-prof-actbar .tg-prof-act:disabled {
+      opacity: 0.36;
+      pointer-events: none;
+    }
+    .acc-prof-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 2px 6px 0;
+      margin-bottom: -7px;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--text-sec);
+      font-variant-numeric: tabular-nums;
+    }
+    .acc-prof-sec-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-transform: none;
+      letter-spacing: 0;
+    }
+    .acc-prof-text-btn {
+      background: transparent;
+      border: none;
+      padding: 4px 2px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #A78BFA;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .acc-prof-text-btn:hover { color: #C4B5FD; }
+    .acc-prof-text-btn.is-danger { color: #FB7185; }
+    .acc-prof-text-btn.is-danger:hover { color: #FDA4AF; }
+    .acc-prof-sec-hint {
+      padding: 0 6px;
+      margin-top: -7px;
+      font-size: 12px;
+      line-height: 1.42;
+      color: var(--text-sec);
+    }
+    .acc-prof-group {
+      border-radius: 18px;
+      background: #100E19;
+      border: 1px solid #231F36;
+      overflow: hidden;
+    }
+    .acc-prof-field-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 48px;
+      padding: 4px 14px;
+      transition: background 0.14s ease;
+    }
+    .acc-prof-field-row:focus-within {
+      background: rgba(167, 139, 250, 0.045);
+    }
+    .acc-prof-field-row + .acc-prof-field-row,
+    .acc-prof-stack-row + .acc-prof-stack-row,
+    .acc-prof-info-row + .acc-prof-info-row {
+      border-top: 1px solid rgba(255, 255, 255, 0.065);
+    }
+    .acc-prof-field-lbl {
+      width: 90px;
+      flex-shrink: 0;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text-sec);
+    }
+    .acc-prof-inline-inp {
+      flex: 1;
+      min-width: 0;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: #FAF8FF;
+      font-size: 14px;
+      font-weight: 500;
+      font-family: inherit;
+      padding: 10px 0;
+    }
+    .acc-prof-inline-inp::placeholder { color: rgba(165, 158, 184, 0.48); }
+    .acc-prof-at-pfx {
+      color: #A78BFA;
+      font-size: 14px;
+      font-weight: 600;
+      margin-right: -6px;
+      user-select: none;
+    }
+    .acc-prof-clear-mini {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-sec);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .acc-prof-clear-mini:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+    .acc-prof-clear-mini svg { width: 13px; height: 13px; }
+    .acc-prof-area {
+      display: block;
+      width: 100%;
+      min-height: 78px;
+      padding: 12px 14px;
+      background: transparent;
+      border: none;
+      outline: none;
+      resize: vertical;
+      color: #FAF8FF;
+      font-size: 14px;
+      line-height: 1.48;
+      font-family: inherit;
+    }
+    .acc-prof-area::placeholder { color: rgba(165, 158, 184, 0.48); }
+    .acc-prof-stack-row {
+      padding: 11px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .acc-prof-stack-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .acc-prof-stack-lbl {
+      font-size: 13.5px;
+      font-weight: 550;
+      color: var(--text);
+    }
+    .acc-prof-stack-sub {
+      font-size: 11.5px;
+      color: var(--text-sec);
+    }
+    .acc-prof-sel {
+      width: 100%;
+      height: 38px;
+      padding: 0 30px 0 11px;
+      border-radius: 11px;
+      background-color: #0B0913;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      color: #FAF8FF;
+      color-scheme: dark;
+      font-size: 13.5px;
+      font-family: inherit;
+      -webkit-appearance: none;
+      appearance: none;
+      background-image: linear-gradient(45deg, transparent 50%, #A59EB8 50%), linear-gradient(135deg, #A59EB8 50%, transparent 50%);
+      background-position: calc(100% - 15px) center, calc(100% - 10px) center;
+      background-size: 5px 5px, 5px 5px;
+      background-repeat: no-repeat;
+    }
+    .acc-prof-sel:focus {
+      outline: none;
+      border-color: rgba(167, 139, 250, 0.62);
+    }
+    .acc-prof-bday-row {
+      display: grid;
+      grid-template-columns: 74px 1fr 84px;
+      gap: 8px;
+    }
+    .acc-prof-bday-row input {
+      width: 100%;
+      height: 38px;
+      padding: 0 11px;
+      border-radius: 11px;
+      background-color: #0B0913;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      color: #FAF8FF;
+      color-scheme: dark;
+      font-size: 13.5px;
+      font-family: inherit;
+    }
+    .acc-prof-bday-row input:focus {
+      outline: none;
+      border-color: rgba(167, 139, 250, 0.62);
     }
     .acc-prof-gallery {
       display: flex;
       gap: 10px;
       overflow-x: auto;
-      padding: 4px 2px 6px;
+      padding: 12px 14px;
       scrollbar-width: thin;
     }
     .acc-prof-photo-card {
       position: relative;
       flex: 0 0 auto;
-      width: 92px;
-      border-radius: 13px;
+      width: 82px;
+      border-radius: 14px;
       overflow: hidden;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1.5px solid rgba(255, 255, 255, 0.1);
+      background: #0B0913;
+      border: 1.5px solid rgba(255, 255, 255, 0.10);
       display: flex;
       flex-direction: column;
     }
     .acc-prof-photo-card.is-primary {
       border-color: rgba(167, 139, 250, 0.72);
-      box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.28);
+      box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.24);
     }
     .acc-prof-photo-img {
-      width: 92px;
-      height: 92px;
+      width: 82px;
+      height: 82px;
       object-fit: cover;
       display: block;
       cursor: pointer;
@@ -6244,11 +6511,10 @@
       left: 5px;
       padding: 2px 6px;
       border-radius: 6px;
-      background: rgba(109, 40, 217, 0.88);
+      background: rgba(109, 40, 217, 0.9);
       color: #fff;
       font-size: 9.5px;
       font-weight: 700;
-      letter-spacing: 0.01em;
     }
     .acc-prof-photo-del {
       position: absolute;
@@ -6258,43 +6524,39 @@
       height: 22px;
       border-radius: 50%;
       border: none;
-      background: rgba(15, 15, 20, 0.78);
-      color: #fda4af;
-      font-size: 11px;
-      font-weight: 700;
+      background: rgba(10, 8, 16, 0.80);
+      color: #FDA4AF;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      transition: background 0.14s ease, color 0.14s ease;
     }
-    .acc-prof-photo-del:hover { background: rgba(225, 29, 72, 0.85); color: #fff; }
+    .acc-prof-photo-del:hover { background: rgba(225, 29, 72, 0.9); color: #fff; }
+    .acc-prof-photo-del svg { width: 11px; height: 11px; }
     .acc-prof-photo-foot {
-      padding: 5px;
+      padding: 4px;
       display: flex;
       justify-content: center;
-      background: rgba(0, 0, 0, 0.25);
+      background: rgba(255, 255, 255, 0.03);
     }
     .acc-prof-photo-foot button {
       width: 100%;
       border: none;
-      border-radius: 7px;
-      padding: 4px 5px;
+      border-radius: 8px;
+      padding: 4px 4px;
       font-size: 10.5px;
       font-weight: 600;
       font-family: inherit;
       cursor: pointer;
-      background: rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.06);
       color: var(--text);
+      transition: background 0.14s ease;
     }
-    .acc-prof-photo-foot button:hover { background: rgba(167, 139, 250, 0.25); }
-    .acc-prof-bday-row {
-      display: grid;
-      grid-template-columns: 70px 1fr 84px;
-      gap: 8px;
-    }
+    .acc-prof-photo-foot button:hover { background: rgba(167, 139, 250, 0.24); }
     .acc-prof-color-row {
       display: flex;
-      gap: 8px;
+      gap: 9px;
       flex-wrap: wrap;
       align-items: center;
     }
@@ -6304,13 +6566,62 @@
       border-radius: 50%;
       border: 2px solid transparent;
       cursor: pointer;
-      transition: transform 0.14s ease, border-color 0.14s ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
     }
     .acc-prof-color-dot.is-active {
       border-color: #fff;
-      transform: scale(1.14);
+      transform: scale(1.12);
       box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.55);
     }
+    .acc-prof-info-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 14px;
+      min-height: 54px;
+      cursor: pointer;
+      transition: background 0.14s ease;
+    }
+    .acc-prof-info-row:hover { background: rgba(255, 255, 255, 0.038); }
+    .acc-prof-info-row:active { background: rgba(167, 139, 250, 0.08); }
+    .acc-prof-info-ico {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: rgba(167, 139, 250, 0.11);
+      color: #A78BFA;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .acc-prof-info-ico svg { width: 17px; height: 17px; }
+    .acc-prof-info-body { flex: 1; min-width: 0; }
+    .acc-prof-info-val {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .acc-prof-info-lbl {
+      font-size: 11.5px;
+      color: var(--text-sec);
+      margin-top: 1px;
+    }
+    .acc-prof-info-copy {
+      color: var(--text-sec);
+      opacity: 0.65;
+      display: inline-flex;
+      flex-shrink: 0;
+    }
+    .acc-prof-info-copy svg { width: 15px; height: 15px; }
     .acc-crop-stage {
       position: relative;
       width: 264px;
@@ -18735,13 +19046,18 @@
           export: "Экспорт аккаунта и данных",
           proxy: "VPN / Прокси аккаунта",
         };
-        root.appendChild(makeSubHeader(subTitles[state.accountSub] || "Управление", () => goSub("hub")));
+        const subBar = makeSubHeader(subTitles[state.accountSub] || "Управление", () => goSub("hub"));
+        root.appendChild(subBar);
 
         const panel = document.createElement("div");
-        panel.className = "lg-panel";
-        panel.style.display = "flex";
-        panel.style.flexDirection = "column";
-        panel.style.gap = "10px";
+        if (state.accountSub === "profile") {
+          panel.className = "acc-prof-root";
+        } else {
+          panel.className = "lg-panel";
+          panel.style.display = "flex";
+          panel.style.flexDirection = "column";
+          panel.style.gap = "10px";
+        }
         root.appendChild(panel);
         const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
 
@@ -18916,7 +19232,9 @@
         }
 
         if (state.accountSub === "profile") {
-          const note = document.createElement("div"); note.className = "status-note"; note.textContent = "Загружаю профиль Telegram...";
+          const note = document.createElement("div");
+          note.className = "status-note";
+          note.textContent = "Загружаю профиль Telegram...";
           panel.appendChild(note);
           try {
             const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile", { signal: accSignal });
@@ -18932,6 +19250,21 @@
               is_owner: state.isOwner,
               has_license: !!(state.license && state.license.active),
             });
+
+            const mkProfSvg = (kind) => {
+              const svgs = {
+                cam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
+                photo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>',
+                trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
+                lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+                close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+                check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+                phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>',
+                id: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="7" y1="10" x2="11" y2="10"/><line x1="7" y1="14" x2="17" y2="14"/><circle cx="15.5" cy="10" r="1.5"/></svg>',
+                copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+              };
+              return makeSvgFromMarkup(svgs[kind] || svgs.check);
+            };
 
             const openPhotoLightbox = (photoId) => {
               const lb = el("lightbox");
@@ -18992,19 +19325,17 @@
               });
             });
 
-            // 1. Telegram Hero Header
-            const profWrap = document.createElement("div");
-            profWrap.className = "tg-prof-wrap";
+            // 1. Clean Telegram Hero Header
             const hero = document.createElement("div");
-            hero.className = "tg-prof-hero";
+            hero.className = "acc-prof-hero";
 
             const avaWrap = document.createElement("div");
             avaWrap.className = "acc-prof-ava-wrap";
             const heroAv = document.createElement("div");
-            heroAv.className = "avatar tg-prof-avatar";
+            heroAv.className = "avatar acc-prof-hero-ava";
             renderAvatar(heroAv, accUid || 0, fullNameStr, false, true, accId);
             applyVipAvatarRing(heroAv, vipTier);
-            heroAv.title = photosList.length ? "Открыть фото профиля" : "Нажмите 📷 для установки фото";
+            heroAv.title = photosList.length ? "Открыть фото профиля" : "Нажмите для установки фото";
             heroAv.addEventListener("click", () => {
               if (photosList.length) openPhotoLightbox(photosList[0].id);
               else avaInp.click();
@@ -19012,8 +19343,8 @@
             const camBtn = document.createElement("button");
             camBtn.type = "button";
             camBtn.className = "acc-prof-cam-btn";
-            camBtn.title = "Установить новое фото";
-            camBtn.textContent = "📷";
+            camBtn.title = "Выбрать новое фото";
+            camBtn.appendChild(mkProfSvg("cam"));
             camBtn.addEventListener("click", (ev) => {
               ev.stopPropagation();
               avaInp.click();
@@ -19027,56 +19358,43 @@
 
             const hSub = document.createElement("div");
             hSub.className = "tg-prof-sub";
-            const subParts = [];
-            if (p.username) subParts.push("@" + p.username);
-            if (p.phone) subParts.push("+" + String(p.phone).replace(/^\+/, ""));
-            subParts.push("ID " + accUid);
-            hSub.textContent = subParts.join(" · ");
-
-            const badges = document.createElement("div");
-            badges.className = "tg-prof-badges";
-            if (p.is_premium) {
-              const b = document.createElement("span");
-              b.className = "tg-prof-badge is-prem";
-              b.textContent = "💎 Premium";
-              badges.appendChild(b);
-            }
-            const bCnt = document.createElement("span");
-            bCnt.className = "tg-prof-badge";
-            bCnt.textContent = "📷 Фото: " + photosList.length;
-            badges.appendChild(bCnt);
+            const renderHeroSub = (unameVal) => {
+              const subParts = [];
+              const cleanUn = String(unameVal || "").trim().replace(/^@+/, "");
+              if (cleanUn) subParts.push("@" + cleanUn);
+              if (p.phone) subParts.push("+" + String(p.phone).replace(/^\+/, ""));
+              subParts.push("ID " + accUid);
+              if (p.is_premium) subParts.push("Premium");
+              hSub.textContent = subParts.join(" · ");
+            };
+            renderHeroSub(p.username || "");
 
             hero.appendChild(avaWrap);
             hero.appendChild(hName);
             hero.appendChild(hSub);
-            hero.appendChild(badges);
-            profWrap.appendChild(hero);
+            panel.appendChild(hero);
 
-            // 2. Quick Photo & Profile Actions (like official Telegram)
+            // 2. Crisp 4-Column Quick Action Grid (Telegram Native Layout)
             const actBar = document.createElement("div");
-            actBar.className = "tg-prof-actions";
-            const mkActBtn = (ico, lbl, cls, fn, disabled) => {
+            actBar.className = "tg-prof-actbar acc-prof-actbar";
+            const mkActBtn = (svgKey, lbl, cls, fn, disabled) => {
               const b = document.createElement("button");
               b.type = "button";
               b.className = "tg-prof-act" + (cls ? (" " + cls) : "");
               if (disabled) b.disabled = true;
-              const ic = document.createElement("div");
-              ic.className = "tg-prof-act-ico";
-              ic.textContent = ico;
-              const lb = document.createElement("div");
-              lb.className = "tg-prof-act-lbl";
-              lb.textContent = lbl;
-              b.appendChild(ic);
-              b.appendChild(lb);
+              b.appendChild(mkProfSvg(svgKey));
+              const sp = document.createElement("span");
+              sp.textContent = lbl;
+              b.appendChild(sp);
               b.addEventListener("click", fn);
               return b;
             };
-            actBar.appendChild(mkActBtn("📷", "Задать фото", "is-primary", () => avaInp.click(), false));
-            actBar.appendChild(mkActBtn("🖼", "Открыть фото", "", () => {
+            actBar.appendChild(mkActBtn("cam", "Задать фото", "is-primary", () => avaInp.click(), false));
+            actBar.appendChild(mkActBtn("photo", "Открыть", "", () => {
               if (!photosList.length) return showToast("У аккаунта пока нет фотографий");
               openPhotoLightbox(photosList[0].id);
             }, !photosList.length));
-            actBar.appendChild(mkActBtn("🗑", "Удалить фото", "is-danger", () => {
+            actBar.appendChild(mkActBtn("trash", "Удалить", "is-danger", () => {
               if (!photosList.length) return showToast("Нет фотографий для удаления");
               openConfirm("Удалить текущую главную фотографию профиля?", "Удалить", async () => {
                 try {
@@ -19093,67 +19411,52 @@
                 }
               });
             }, !photosList.length));
-            actBar.appendChild(mkActBtn("🔒", "Приватность", "", () => goSub("privacy"), false));
-            profWrap.appendChild(actBar);
-            panel.appendChild(profWrap);
+            actBar.appendChild(mkActBtn("lock", "Приватность", "", () => goSub("privacy"), false));
+            panel.appendChild(actBar);
 
-            // 3. Profile Photos Gallery (add / set primary / delete individual / delete all)
-            const galleryCard = document.createElement("div");
-            galleryCard.className = "tg-prof-card";
-            galleryCard.style.padding = "10px 12px";
-            const galHead = document.createElement("div");
-            galHead.style.display = "flex";
-            galHead.style.alignItems = "center";
-            galHead.style.justifyContent = "space-between";
-            galHead.style.gap = "8px";
-            galHead.style.marginBottom = "8px";
-            const galTitle = document.createElement("div");
-            galTitle.style.fontSize = "12.5px";
-            galTitle.style.fontWeight = "700";
-            galTitle.textContent = "Фотографии профиля (" + photosList.length + ")";
-            const galCtrl = document.createElement("div");
-            galCtrl.style.display = "flex";
-            galCtrl.style.gap = "6px";
-            const addGalBtn = document.createElement("button");
-            addGalBtn.type = "button";
-            addGalBtn.className = "btn-glass sm";
-            addGalBtn.textContent = "+ Добавить";
-            addGalBtn.addEventListener("click", () => avaInp.click());
-            galCtrl.appendChild(addGalBtn);
-            if (photosList.length > 1) {
-              const delAllBtn = document.createElement("button");
-              delAllBtn.type = "button";
-              delAllBtn.className = "btn-glass danger sm";
-              delAllBtn.textContent = "Удалить все";
-              delAllBtn.addEventListener("click", () => {
-                openConfirm("Удалить ВСЕ (" + photosList.length + ") фотографии профиля?", "Удалить все", async () => {
-                  try {
-                    await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile/photo/delete", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ all: true }),
-                    });
-                    bumpAccountAvatarCache(accId, accUid);
-                    showToast("Все фотографии профиля удалены");
-                    await renderAccountTab({ preserveScroll: true });
-                  } catch (err) {
-                    showToast(err.message);
-                  }
+            // 3. Profile Photos Strip (shown cleanly when photos exist)
+            if (photosList.length) {
+              const galSecHead = document.createElement("div");
+              galSecHead.className = "acc-prof-sec-head";
+              const galSecLbl = document.createElement("span");
+              galSecLbl.textContent = "Фотографии профиля · " + photosList.length;
+              const galCtrl = document.createElement("div");
+              galCtrl.className = "acc-prof-sec-actions";
+              const addGalBtn = document.createElement("button");
+              addGalBtn.type = "button";
+              addGalBtn.className = "acc-prof-text-btn";
+              addGalBtn.textContent = "+ Добавить";
+              addGalBtn.addEventListener("click", () => avaInp.click());
+              galCtrl.appendChild(addGalBtn);
+              if (photosList.length > 1) {
+                const delAllBtn = document.createElement("button");
+                delAllBtn.type = "button";
+                delAllBtn.className = "acc-prof-text-btn is-danger";
+                delAllBtn.textContent = "Удалить все";
+                delAllBtn.addEventListener("click", () => {
+                  openConfirm("Удалить ВСЕ (" + photosList.length + ") фотографии профиля?", "Удалить все", async () => {
+                    try {
+                      await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/profile/photo/delete", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ all: true }),
+                      });
+                      bumpAccountAvatarCache(accId, accUid);
+                      showToast("Все фотографии профиля удалены");
+                      await renderAccountTab({ preserveScroll: true });
+                    } catch (err) {
+                      showToast(err.message);
+                    }
+                  });
                 });
-              });
-              galCtrl.appendChild(delAllBtn);
-            }
-            galHead.appendChild(galTitle);
-            galHead.appendChild(galCtrl);
-            galleryCard.appendChild(galHead);
+                galCtrl.appendChild(delAllBtn);
+              }
+              galSecHead.appendChild(galSecLbl);
+              galSecHead.appendChild(galCtrl);
+              panel.appendChild(galSecHead);
 
-            if (!photosList.length) {
-              const emptyGal = document.createElement("div");
-              emptyGal.style.fontSize = "12px";
-              emptyGal.style.color = "var(--text-sec)";
-              emptyGal.textContent = "Фотографии отсутствуют. Нажмите «+ Добавить», чтобы загрузить аватар как в Telegram.";
-              galleryCard.appendChild(emptyGal);
-            } else {
+              const galGroup = document.createElement("div");
+              galGroup.className = "acc-prof-group";
               const galRow = document.createElement("div");
               galRow.className = "acc-prof-gallery";
               const galBust = (state.avatarBust && state.avatarBust[accId]) || Date.now();
@@ -19175,7 +19478,7 @@
                 if (idx === 0) {
                   const badge = document.createElement("div");
                   badge.className = "acc-prof-photo-badge";
-                  badge.textContent = "★ Главное";
+                  badge.textContent = "Главное";
                   card.appendChild(badge);
                 }
 
@@ -19183,7 +19486,7 @@
                 delOne.type = "button";
                 delOne.className = "acc-prof-photo-del";
                 delOne.title = "Удалить это фото";
-                delOne.textContent = "✕";
+                delOne.appendChild(mkProfSvg("close"));
                 delOne.addEventListener("click", (ev) => {
                   ev.stopPropagation();
                   openConfirm("Удалить эту фотографию профиля?", "Удалить", async () => {
@@ -19208,10 +19511,10 @@
                 const footBtn = document.createElement("button");
                 footBtn.type = "button";
                 if (idx === 0) {
-                  footBtn.textContent = "👁 Просмотр";
+                  footBtn.textContent = "Открыть";
                   footBtn.addEventListener("click", () => openPhotoLightbox(ph.id));
                 } else {
-                  footBtn.textContent = "⭐ Главной";
+                  footBtn.textContent = "Главной";
                   footBtn.addEventListener("click", async () => {
                     footBtn.disabled = true;
                     try {
@@ -19233,136 +19536,127 @@
                 card.appendChild(foot);
                 galRow.appendChild(card);
               });
-              galleryCard.appendChild(galRow);
+              galGroup.appendChild(galRow);
+              panel.appendChild(galGroup);
             }
-            panel.appendChild(galleryCard);
 
-            // 4. Main Info Card (Name, Last Name, Bio with live Telegram limit, @username)
-            const bioLimit = Number(p.bio_limit || (p.is_premium ? 140 : 70));
-            const mainCard = document.createElement("div");
-            mainCard.className = "rule-card";
-            mainCard.style.display = "flex";
-            mainCard.style.flexDirection = "column";
-            mainCard.style.gap = "8px";
+            // 4. Section 1: Name & @username (Telegram Grouped Inputs)
+            const idHead = document.createElement("div");
+            idHead.className = "acc-prof-sec-head";
+            const idLbl = document.createElement("span");
+            idLbl.textContent = "Имя и ссылка";
+            idHead.appendChild(idLbl);
+            panel.appendChild(idHead);
 
-            const mkFieldIn = (parentNode, lblTxt, val, maxLen, placeholder) => {
-              const wrap = document.createElement("div");
-              const l = document.createElement("label");
-              l.className = "field-lbl";
-              l.textContent = lblTxt;
+            const idGroup = document.createElement("div");
+            idGroup.className = "acc-prof-group";
+
+            const mkInlineRow = (lblText, val, maxLen, placeholder, opts) => {
+              const row = document.createElement("div");
+              row.className = "acc-prof-field-row";
+              const lbl = document.createElement("label");
+              lbl.className = "acc-prof-field-lbl";
+              lbl.textContent = lblText;
+              row.appendChild(lbl);
+              if (opts && opts.prefix) {
+                const pfx = document.createElement("span");
+                pfx.className = "acc-prof-at-pfx";
+                pfx.textContent = opts.prefix;
+                row.appendChild(pfx);
+              }
               const inp = document.createElement("input");
-              inp.className = "field-inp";
+              inp.className = "acc-prof-inline-inp";
               inp.value = val || "";
               inp.maxLength = maxLen;
-              if (placeholder) inp.placeholder = placeholder;
-              wrap.appendChild(l);
-              wrap.appendChild(inp);
-              parentNode.appendChild(wrap);
-              return inp;
+              inp.placeholder = placeholder || "";
+              inp.autocomplete = "off";
+              row.appendChild(inp);
+              idGroup.appendChild(row);
+              return { row, inp };
             };
 
-            const fn = mkFieldIn(mainCard, "Имя *", p.first_name, 64, "Обязательно");
-            const ln = mkFieldIn(mainCard, "Фамилия", p.last_name, 64, "Необязательно");
+            const fnRow = mkInlineRow("Имя *", p.first_name, 64, "Обязательное поле");
+            const lnRow = mkInlineRow("Фамилия", p.last_name, 64, "Необязательно");
+            const unRowObj = mkInlineRow("Username", String(p.username || "").replace(/^@+/, ""), 32, "username", { prefix: "@" });
+            const fn = fnRow.inp;
+            const ln = lnRow.inp;
+            const un = unRowObj.inp;
 
-            const unWrap = document.createElement("div");
-            const unHead = document.createElement("div");
-            unHead.style.display = "flex";
-            unHead.style.justifyContent = "space-between";
-            unHead.style.alignItems = "center";
-            const unLbl = document.createElement("label");
-            unLbl.className = "field-lbl";
-            unLbl.style.margin = "0";
-            unLbl.textContent = "Имя пользователя (@username)";
-            const unLinkPrev = document.createElement("span");
-            unLinkPrev.style.fontSize = "11px";
-            unLinkPrev.style.color = "var(--text-sec)";
-            unHead.appendChild(unLbl);
-            unHead.appendChild(unLinkPrev);
-            const unRow = document.createElement("div");
-            unRow.style.display = "flex";
-            unRow.style.gap = "6px";
-            unRow.style.marginTop = "4px";
-            const un = document.createElement("input");
-            un.className = "field-inp";
-            un.value = p.username || "";
-            un.maxLength = 32;
-            un.placeholder = "username";
             const unClearBtn = document.createElement("button");
             unClearBtn.type = "button";
-            unClearBtn.className = "btn-glass sm";
+            unClearBtn.className = "acc-prof-clear-mini";
             unClearBtn.title = "Убрать @username";
-            unClearBtn.textContent = "✕";
-            const syncUnPreview = () => {
-              const clean = un.value.trim().replace(/^@+/, "");
-              unLinkPrev.textContent = clean ? ("t.me/" + clean) : "не задан";
-            };
-            un.addEventListener("input", syncUnPreview);
-            unClearBtn.addEventListener("click", () => { un.value = ""; syncUnPreview(); });
-            syncUnPreview();
-            unRow.appendChild(un);
-            unRow.appendChild(unClearBtn);
-            unWrap.appendChild(unHead);
-            unWrap.appendChild(unRow);
-            mainCard.appendChild(unWrap);
+            unClearBtn.appendChild(mkProfSvg("close"));
+            unRowObj.row.appendChild(unClearBtn);
 
+            const idHint = document.createElement("div");
+            idHint.className = "acc-prof-sec-hint";
+
+            panel.appendChild(idGroup);
+            panel.appendChild(idHint);
+
+            // 5. Section 2: Bio
+            const bioLimit = Number(p.bio_limit || (p.is_premium ? 140 : 70));
             const bioHead = document.createElement("div");
-            bioHead.style.display = "flex";
-            bioHead.style.justifyContent = "space-between";
-            bioHead.style.alignItems = "center";
-            const bioLbl = document.createElement("label");
-            bioLbl.className = "field-lbl";
-            bioLbl.style.margin = "0";
-            bioLbl.textContent = "О себе (Bio)";
+            bioHead.className = "acc-prof-sec-head";
+            const bioLbl = document.createElement("span");
+            bioLbl.textContent = "О себе";
             const bioCnt = document.createElement("span");
-            bioCnt.style.fontSize = "11px";
-            bioCnt.style.color = "var(--text-sec)";
+            bioCnt.textContent = "0 / " + bioLimit;
             bioHead.appendChild(bioLbl);
             bioHead.appendChild(bioCnt);
+            panel.appendChild(bioHead);
+
+            const bioGroup = document.createElement("div");
+            bioGroup.className = "acc-prof-group";
             const bio = document.createElement("textarea");
-            bio.className = "field-area";
+            bio.className = "acc-prof-area";
             bio.maxLength = bioLimit;
             bio.value = p.bio || "";
-            bio.placeholder = "Расскажите немного о себе...";
-            const syncBioCnt = () => {
-              bioCnt.textContent = bio.value.length + " / " + bioLimit;
-            };
-            bio.addEventListener("input", syncBioCnt);
-            syncBioCnt();
-            mainCard.appendChild(bioHead);
-            mainCard.appendChild(bio);
-            panel.appendChild(mainCard);
+            bio.placeholder = "Расскажите о себе (возраст, интересы, контакты)...";
+            bioGroup.appendChild(bio);
+            panel.appendChild(bioGroup);
 
-            // 5. Birthday & Personal Channel Card (official Telegram features)
-            const extraCard = document.createElement("div");
-            extraCard.className = "rule-card";
-            extraCard.style.display = "flex";
-            extraCard.style.flexDirection = "column";
-            extraCard.style.gap = "10px";
+            const bioHint = document.createElement("div");
+            bioHint.className = "acc-prof-sec-hint";
+            bioHint.textContent = "Лимит для этого аккаунта: " + bioLimit + " символов.";
+            panel.appendChild(bioHint);
 
-            const bdHead = document.createElement("div");
-            bdHead.style.display = "flex";
-            bdHead.style.justifyContent = "space-between";
-            bdHead.style.alignItems = "center";
-            const bdLbl = document.createElement("label");
-            bdLbl.className = "field-lbl";
-            bdLbl.style.margin = "0";
-            bdLbl.textContent = "🎂 День рождения";
+            // 6. Section 3: Personalization (Birthday, Personal Channel, Name Color)
+            const extraHead = document.createElement("div");
+            extraHead.className = "acc-prof-sec-head";
+            const extraLbl = document.createElement("span");
+            extraLbl.textContent = "Дополнительно";
+            extraHead.appendChild(extraLbl);
+            panel.appendChild(extraHead);
+
+            const extraGroup = document.createElement("div");
+            extraGroup.className = "acc-prof-group";
+
+            // Birthday row
+            const bdWrap = document.createElement("div");
+            bdWrap.className = "acc-prof-stack-row";
+            const bdHeadRow = document.createElement("div");
+            bdHeadRow.className = "acc-prof-stack-head";
+            const bdLbl = document.createElement("span");
+            bdLbl.className = "acc-prof-stack-lbl";
+            bdLbl.textContent = "День рождения";
             const bdClearBtn = document.createElement("button");
             bdClearBtn.type = "button";
-            bdClearBtn.className = "btn-glass sm";
-            bdClearBtn.textContent = "Убрать дату";
-            bdHead.appendChild(bdLbl);
-            bdHead.appendChild(bdClearBtn);
-            extraCard.appendChild(bdHead);
+            bdClearBtn.className = "acc-prof-text-btn";
+            bdClearBtn.textContent = "Сбросить";
+            bdHeadRow.appendChild(bdLbl);
+            bdHeadRow.appendChild(bdClearBtn);
+            bdWrap.appendChild(bdHeadRow);
 
             const bdRow = document.createElement("div");
             bdRow.className = "acc-prof-bday-row";
             const bdDay = document.createElement("select");
-            bdDay.className = "field-inp";
+            bdDay.className = "acc-prof-sel";
             bdDay.appendChild(new Option("День", ""));
             for (let d = 1; d <= 31; d++) bdDay.appendChild(new Option(String(d), String(d)));
             const bdMonth = document.createElement("select");
-            bdMonth.className = "field-inp";
+            bdMonth.className = "acc-prof-sel";
             bdMonth.appendChild(new Option("Месяц", ""));
             ["Января", "Февраля", "Марта", "Апреля", "Мая", "Июня", "Июля", "Августа", "Сентября", "Октября", "Ноября", "Декабря"].forEach((mName, idx) => {
               bdMonth.appendChild(new Option(mName, String(idx + 1)));
@@ -19371,35 +19665,44 @@
             bdYear.type = "number";
             bdYear.min = "1900";
             bdYear.max = "2025";
-            bdYear.className = "field-inp";
             bdYear.placeholder = "Год";
             if (p.birthday && p.birthday.day && p.birthday.month) {
               bdDay.value = String(p.birthday.day);
               bdMonth.value = String(p.birthday.month);
               if (p.birthday.year) bdYear.value = String(p.birthday.year);
             }
-            bdClearBtn.addEventListener("click", () => {
-              bdDay.value = "";
-              bdMonth.value = "";
-              bdYear.value = "";
-            });
+            const syncBdClearVis = () => {
+              bdClearBtn.style.display = (bdDay.value || bdMonth.value || bdYear.value) ? "" : "none";
+            };
+            syncBdClearVis();
             bdRow.appendChild(bdDay);
             bdRow.appendChild(bdMonth);
             bdRow.appendChild(bdYear);
-            extraCard.appendChild(bdRow);
+            bdWrap.appendChild(bdRow);
+            extraGroup.appendChild(bdWrap);
 
-            // Personal Channel selector
-            const chLbl = document.createElement("label");
-            chLbl.className = "field-lbl";
-            chLbl.style.margin = "0";
-            chLbl.textContent = "📢 Личный канал в профиле";
-            const chSel = document.createElement("select");
-            chSel.className = "field-inp";
-            chSel.appendChild(new Option("— Не привязан —", ""));
+            // Personal Channel row
+            const chWrap = document.createElement("div");
+            chWrap.className = "acc-prof-stack-row";
+            const chHeadRow = document.createElement("div");
+            chHeadRow.className = "acc-prof-stack-head";
+            const chLbl = document.createElement("span");
+            chLbl.className = "acc-prof-stack-lbl";
+            chLbl.textContent = "Личный канал";
+            const chCountHint = document.createElement("span");
+            chCountHint.className = "acc-prof-stack-sub";
             const admChannels = Array.isArray(p.admin_channels) ? p.admin_channels.slice() : [];
             if (p.personal_channel && p.personal_channel.channel_id && !admChannels.some((c) => String(c.channel_id) === String(p.personal_channel.channel_id))) {
               admChannels.unshift(p.personal_channel);
             }
+            chCountHint.textContent = admChannels.length ? ("Доступно: " + admChannels.length) : "Нет каналов";
+            chHeadRow.appendChild(chLbl);
+            chHeadRow.appendChild(chCountHint);
+            chWrap.appendChild(chHeadRow);
+
+            const chSel = document.createElement("select");
+            chSel.className = "acc-prof-sel";
+            chSel.appendChild(new Option("— Не привязан —", ""));
             admChannels.forEach((ch) => {
               const titleTxt = ch.title + (ch.username ? (" (@" + ch.username + ")") : "");
               chSel.appendChild(new Option(titleTxt, String(ch.channel_id)));
@@ -19407,27 +19710,25 @@
             if (p.personal_channel && p.personal_channel.channel_id) {
               chSel.value = String(p.personal_channel.channel_id);
             }
-            extraCard.appendChild(chLbl);
-            extraCard.appendChild(chSel);
+            chWrap.appendChild(chSel);
+            extraGroup.appendChild(chWrap);
 
-            // Accent Color (if supported)
+            // Accent Color row
             let selectedColorId = (p.color_id !== null && p.color_id !== undefined) ? Number(p.color_id) : null;
             let colorTouched = false;
+            const colWrap = document.createElement("div");
+            colWrap.className = "acc-prof-stack-row";
             const colHead = document.createElement("div");
-            colHead.style.display = "flex";
-            colHead.style.justifyContent = "space-between";
-            colHead.style.alignItems = "center";
+            colHead.className = "acc-prof-stack-head";
             const colLbl = document.createElement("span");
-            colLbl.className = "field-lbl";
-            colLbl.style.margin = "0";
-            colLbl.textContent = "🎨 Цвет имени в профиле";
+            colLbl.className = "acc-prof-stack-lbl";
+            colLbl.textContent = "Цвет имени";
             const colNote = document.createElement("span");
-            colNote.style.fontSize = "11px";
-            colNote.style.color = "var(--text-sec)";
+            colNote.className = "acc-prof-stack-sub";
             colNote.textContent = p.is_premium ? "Telegram Premium" : "Нужен Premium";
             colHead.appendChild(colLbl);
             colHead.appendChild(colNote);
-            extraCard.appendChild(colHead);
+            colWrap.appendChild(colHead);
 
             const colRow = document.createElement("div");
             colRow.className = "acc-prof-color-row";
@@ -19441,10 +19742,23 @@
               { id: 6, hex: "#ec4899" },
             ];
             const colorDots = [];
+            const syncColorDots = () => {
+              colorDots.forEach((d, i) => {
+                const isAct = tgColors[i].id === selectedColorId;
+                d.classList.toggle("is-active", isAct);
+                d.textContent = "";
+                if (isAct) {
+                  const chk = mkProfSvg("check");
+                  chk.style.width = "13px";
+                  chk.style.height = "13px";
+                  d.appendChild(chk);
+                }
+              });
+            };
             tgColors.forEach((cObj) => {
               const dot = document.createElement("button");
               dot.type = "button";
-              dot.className = "acc-prof-color-dot" + (selectedColorId === cObj.id ? " is-active" : "");
+              dot.className = "acc-prof-color-dot";
               dot.style.background = cObj.hex;
               dot.title = "Цвет #" + (cObj.id + 1);
               dot.addEventListener("click", () => {
@@ -19454,22 +19768,107 @@
                 }
                 selectedColorId = cObj.id;
                 colorTouched = true;
-                colorDots.forEach((d, i) => d.classList.toggle("is-active", tgColors[i].id === selectedColorId));
+                syncColorDots();
+                checkDirty();
               });
               colorDots.push(dot);
               colRow.appendChild(dot);
             });
-            extraCard.appendChild(colRow);
-            panel.appendChild(extraCard);
+            syncColorDots();
+            colWrap.appendChild(colRow);
+            extraGroup.appendChild(colWrap);
+            panel.appendChild(extraGroup);
 
-            // 6. Save Profile Button
+            // 7. Sticky/Top-Bar Save Button + Bottom Full-Width Primary CTA
+            const headSaveBtn = document.createElement("button");
+            headSaveBtn.type = "button";
+            headSaveBtn.className = "acc-prof-head-save";
+            headSaveBtn.appendChild(mkProfSvg("check"));
+            const headSaveTxt = document.createElement("span");
+            headSaveTxt.textContent = "Сохранить";
+            headSaveBtn.appendChild(headSaveTxt);
+            subBar.appendChild(headSaveBtn);
+
             const saveBtn = document.createElement("button");
             saveBtn.type = "button";
             saveBtn.className = "btn-glass primary";
-            saveBtn.textContent = "💾 Сохранить изменения профиля";
-            saveBtn.addEventListener("click", async () => {
+            saveBtn.style.minHeight = "46px";
+            saveBtn.style.borderRadius = "15px";
+            const saveSvg = mkProfSvg("check");
+            saveSvg.style.width = "16px";
+            saveSvg.style.height = "16px";
+            const saveTxt = document.createElement("span");
+            saveTxt.textContent = "Сохранить изменения";
+            saveBtn.appendChild(saveSvg);
+            saveBtn.appendChild(saveTxt);
+
+            const initialSnap = {
+              fn: p.first_name || "",
+              ln: p.last_name || "",
+              un: String(p.username || "").replace(/^@+/, ""),
+              bio: p.bio || "",
+              bdDay: bdDay.value,
+              bdMonth: bdMonth.value,
+              bdYear: bdYear.value,
+              ch: chSel.value,
+            };
+
+            const checkDirty = () => {
+              const dirty =
+                fn.value !== initialSnap.fn ||
+                ln.value !== initialSnap.ln ||
+                un.value.trim().replace(/^@+/, "") !== initialSnap.un ||
+                bio.value !== initialSnap.bio ||
+                bdDay.value !== initialSnap.bdDay ||
+                bdMonth.value !== initialSnap.bdMonth ||
+                bdYear.value !== initialSnap.bdYear ||
+                chSel.value !== initialSnap.ch ||
+                colorTouched;
+              headSaveBtn.classList.toggle("is-dirty", dirty);
+            };
+
+            const syncIdentityPreview = () => {
+              const liveFull = [fn.value.trim(), ln.value.trim()].filter(Boolean).join(" ") || ("Аккаунт " + accUid);
+              hName.textContent = "";
+              appendVipInlineName(hName, liveFull, vipTier);
+              const cleanUn = un.value.trim().replace(/^@+/, "");
+              unClearBtn.style.display = cleanUn ? "" : "none";
+              idHint.textContent = cleanUn
+                ? ("Ссылка на профиль: t.me/" + cleanUn)
+                : "Публичный @username не задан — вас можно найти только по номеру или ID.";
+              renderHeroSub(cleanUn);
+              checkDirty();
+            };
+
+            const syncBioCnt = () => {
+              bioCnt.textContent = bio.value.length + " / " + bioLimit;
+              checkDirty();
+            };
+
+            fn.addEventListener("input", syncIdentityPreview);
+            ln.addEventListener("input", syncIdentityPreview);
+            un.addEventListener("input", syncIdentityPreview);
+            unClearBtn.addEventListener("click", () => { un.value = ""; syncIdentityPreview(); });
+            bio.addEventListener("input", syncBioCnt);
+            bdDay.addEventListener("change", () => { syncBdClearVis(); checkDirty(); });
+            bdMonth.addEventListener("change", () => { syncBdClearVis(); checkDirty(); });
+            bdYear.addEventListener("input", () => { syncBdClearVis(); checkDirty(); });
+            bdClearBtn.addEventListener("click", () => {
+              bdDay.value = "";
+              bdMonth.value = "";
+              bdYear.value = "";
+              syncBdClearVis();
+              checkDirty();
+            });
+            chSel.addEventListener("change", checkDirty);
+
+            syncIdentityPreview();
+            syncBioCnt();
+
+            const submitProfileSave = async () => {
               if (!fn.value.trim()) {
                 showToast("Имя не может быть пустым");
+                fn.focus();
                 return;
               }
               let bdPayload = null;
@@ -19485,6 +19884,9 @@
                 };
               }
               saveBtn.disabled = true;
+              headSaveBtn.disabled = true;
+              saveTxt.textContent = "Сохранение...";
+              headSaveTxt.textContent = "Сохраняю...";
               try {
                 const payload = {
                   first_name: fn.value,
@@ -19502,35 +19904,61 @@
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify(payload),
                 });
-                showToast("Профиль Telegram обновлён");
+                showToast("Профиль Telegram обновлён", "success");
                 await refreshAccountsList({ skipDialogs: true });
                 await renderAccountTab({ preserveScroll: true });
               } catch (err) {
                 showToast(err.message);
               } finally {
                 saveBtn.disabled = false;
+                headSaveBtn.disabled = false;
+                saveTxt.textContent = "Сохранить изменения";
+                headSaveTxt.textContent = "Сохранить";
               }
-            });
+            };
+
+            saveBtn.addEventListener("click", submitProfileSave);
+            headSaveBtn.addEventListener("click", submitProfileSave);
             panel.appendChild(saveBtn);
 
-            // 7. Read-only Telegram info rows (Phone / ID)
-            const infoCard = document.createElement("div");
-            infoCard.className = "tg-prof-card";
-            const mkCopyRow = (ico, kTxt, vTxt) => {
+            // 8. Account Technical Data (Tap-to-copy)
+            const infoHead = document.createElement("div");
+            infoHead.className = "acc-prof-sec-head";
+            const infoLbl = document.createElement("span");
+            infoLbl.textContent = "Данные аккаунта";
+            infoHead.appendChild(infoLbl);
+            panel.appendChild(infoHead);
+
+            const infoGroup = document.createElement("div");
+            infoGroup.className = "acc-prof-group";
+            const mkCopyRow = (svgKey, kTxt, vTxt) => {
               const row = document.createElement("div");
-              row.className = "tg-prof-row is-clickable";
-              const rIco = document.createElement("div"); rIco.className = "tg-prof-row-ico"; rIco.textContent = ico;
-              const rBody = document.createElement("div"); rBody.className = "tg-prof-row-body";
-              const rVal = document.createElement("div"); rVal.className = "tg-prof-row-val"; rVal.textContent = vTxt;
-              const rLbl = document.createElement("div"); rLbl.className = "tg-prof-row-lbl"; rLbl.textContent = kTxt;
-              rBody.appendChild(rVal); rBody.appendChild(rLbl);
-              row.appendChild(rIco); row.appendChild(rBody);
+              row.className = "acc-prof-info-row";
+              const rIco = document.createElement("div");
+              rIco.className = "acc-prof-info-ico";
+              rIco.appendChild(mkProfSvg(svgKey));
+              const rBody = document.createElement("div");
+              rBody.className = "acc-prof-info-body";
+              const rVal = document.createElement("div");
+              rVal.className = "acc-prof-info-val";
+              rVal.textContent = vTxt;
+              const rLbl = document.createElement("div");
+              rLbl.className = "acc-prof-info-lbl";
+              rLbl.textContent = kTxt;
+              const rCopy = document.createElement("div");
+              rCopy.className = "acc-prof-info-copy";
+              rCopy.appendChild(mkProfSvg("copy"));
+              rBody.appendChild(rVal);
+              rBody.appendChild(rLbl);
+              row.appendChild(rIco);
+              row.appendChild(rBody);
+              row.appendChild(rCopy);
               row.addEventListener("click", () => copyText(vTxt, kTxt));
               return row;
             };
-            if (p.phone) infoCard.appendChild(mkCopyRow("📱", "Телефон (нажмите чтобы скопировать)", "+" + String(p.phone).replace(/^\+/, "")));
-            infoCard.appendChild(mkCopyRow("🆔", "Telegram ID (нажмите чтобы скопировать)", String(accUid)));
-            panel.appendChild(infoCard);
+            if (p.phone) infoGroup.appendChild(mkCopyRow("phone", "Номер телефона", "+" + String(p.phone).replace(/^\+/, "")));
+            infoGroup.appendChild(mkCopyRow("id", "Telegram ID", String(accUid)));
+            panel.appendChild(infoGroup);
           } catch (err) { renderProxyOrErrorNote(panel, accId, err, "Не удалось загрузить профиль"); }
           return;
         }
