@@ -110,6 +110,20 @@ from telethon.tl.types import (
     User,
 )
 try:
+    from telethon.tl.functions.contacts import GetBlockedRequest  # type: ignore
+except ImportError:
+    GetBlockedRequest = None  # type: ignore
+try:
+    from telethon.tl.types import (  # type: ignore
+        InputPeerChannel,
+        InputPeerChat,
+        InputPeerUser,
+    )
+except ImportError:
+    InputPeerChannel = None  # type: ignore
+    InputPeerChat = None  # type: ignore
+    InputPeerUser = None  # type: ignore
+try:
     from telethon.tl.types import CodeSettings  # type: ignore
 except ImportError:
     CodeSettings = None  # type: ignore
@@ -3808,6 +3822,148 @@ class TgManager:
             finally:
                 await client.disconnect()
 
+    async def delete_all_full(
+        self, session_path: Path, meta: dict[str, Any], lock_key: str
+    ) -> dict[str, Any]:
+        """Удаляет все чаты (кроме 777000), все контакты и очищает чёрный список за один проход."""
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError(
+                        "Сессия не авторизована. Полная очистка невозможна."
+                    )
+
+                # 1. Все чаты (кроме 777000)
+                chats_res = await self._delete_chats_with_client(client, mode="all")
+                dialogs_deleted = int(chats_res.get("deleted") or 0)
+                dialogs_failed = int(chats_res.get("failed") or 0)
+                kept_notifications = bool(chats_res.get("kept_notifications"))
+
+                # 2. Все контакты
+                c_res = await client(GetContactsRequest(hash=0))
+                contacts = list(getattr(c_res, "contacts", []) or [])
+                users = list(getattr(c_res, "users", []) or [])
+                users_by_id = {
+                    int(u.id): u
+                    for u in users
+                    if getattr(u, "id", None) is not None
+                }
+                seen_ids: set[int] = set()
+                input_users: list[Any] = []
+                for c in contacts:
+                    uid = getattr(c, "user_id", None)
+                    if uid is None:
+                        continue
+                    uid_int = int(uid)
+                    if uid_int in seen_ids:
+                        continue
+                    seen_ids.add(uid_int)
+                    u = users_by_id.get(uid_int)
+                    if u is not None:
+                        input_users.append(
+                            InputUser(
+                                user_id=int(u.id),
+                                access_hash=int(getattr(u, "access_hash", 0) or 0),
+                            )
+                        )
+                    else:
+                        try:
+                            input_users.append(await client.get_input_entity(uid_int))
+                        except Exception:
+                            pass
+
+                contacts_deleted = 0
+                contacts_failed = 0
+                for start in range(0, len(input_users), 50):
+                    batch = input_users[start : start + 50]
+                    try:
+                        await client(DeleteContactsRequest(id=batch))
+                        contacts_deleted += len(batch)
+                        await asyncio.sleep(0.05)
+                    except Exception:
+                        for item in batch:
+                            try:
+                                await client(DeleteContactsRequest(id=[item]))
+                                contacts_deleted += 1
+                            except Exception:
+                                contacts_failed += 1
+                try:
+                    await client(ResetSavedRequest())
+                except Exception:
+                    pass
+
+                # 3. Чёрный список (заблокированные пользователи)
+                blacklist_unblocked = 0
+                blacklist_failed = 0
+                if GetBlockedRequest is not None:
+                    seen_pids: set[int] = set()
+                    for _ in range(25):
+                        b_res = await client(GetBlockedRequest(offset=0, limit=100))
+                        blocked_items = list(getattr(b_res, "blocked", None) or [])
+                        if not blocked_items:
+                            break
+                        b_users = {
+                            int(u_obj.id): u_obj
+                            for u_obj in (getattr(b_res, "users", None) or [])
+                            if getattr(u_obj, "id", None) is not None
+                        }
+                        b_chats = {
+                            int(c_obj.id): c_obj
+                            for c_obj in (getattr(b_res, "chats", None) or [])
+                            if getattr(c_obj, "id", None) is not None
+                        }
+                        progressed = False
+                        for blk in blocked_items:
+                            peer_obj = getattr(blk, "peer_id", None)
+                            pid = None
+                            for attr in ("user_id", "channel_id", "chat_id"):
+                                val = getattr(peer_obj, attr, None)
+                                if val is not None:
+                                    pid = int(val)
+                                    break
+                            if pid is None or pid in seen_pids:
+                                continue
+                            seen_pids.add(pid)
+                            progressed = True
+                            try:
+                                inp: Any = None
+                                ent = b_users.get(abs(pid)) or b_chats.get(abs(pid))
+                                if ent is not None and InputPeerUser is not None and isinstance(ent, User):
+                                    inp = InputPeerUser(
+                                        user_id=int(ent.id),
+                                        access_hash=int(getattr(ent, "access_hash", 0) or 0),
+                                    )
+                                elif ent is not None and InputPeerChannel is not None and isinstance(ent, Channel):
+                                    inp = InputPeerChannel(
+                                        channel_id=int(ent.id),
+                                        access_hash=int(getattr(ent, "access_hash", 0) or 0),
+                                    )
+                                elif ent is not None and InputPeerChat is not None and isinstance(ent, Chat):
+                                    inp = InputPeerChat(chat_id=int(ent.id))
+                                else:
+                                    inp = await client.get_input_entity(peer_obj)
+                                await client(UnblockRequest(id=inp))
+                                blacklist_unblocked += 1
+                            except Exception:
+                                blacklist_failed += 1
+                        if not progressed or len(blocked_items) < 100:
+                            break
+
+                return {
+                    "dialogs_deleted": dialogs_deleted,
+                    "dialogs_failed": dialogs_failed,
+                    "contacts_deleted": contacts_deleted,
+                    "contacts_failed": contacts_failed,
+                    "blacklist_unblocked": blacklist_unblocked,
+                    "blacklist_failed": blacklist_failed,
+                    "kept_notifications": kept_notifications,
+                }
+            finally:
+                await self._safe_disconnect(client)
+
     async def get_auth_key_hex(
         self, session_path: Path, lock_key: str
     ) -> dict[str, Any]:
@@ -4054,19 +4210,28 @@ class TgManager:
         meta: dict[str, Any],
         lock_key: str,
         auto_cfg: dict[str, Any],
+        phase: str = "all",
     ) -> dict[str, Any]:
-        reset_sessions = bool(auto_cfg.get("reset_sessions"))
-        clear_mode = str(auto_cfg.get("clear_chats_mode") or "none")
-        clear_contacts = bool(auto_cfg.get("clear_contacts"))
-        hide_privacy = bool(auto_cfg.get("hide_privacy"))
-        new_2fa = str(auto_cfg.get("set_2fa_password") or "").strip()
+        """Выполняет шаги автонастройки в строгой последовательности:
+        pre_reauth: reset_sessions -> set_2fa_password
+        post_reauth: clear_chats_mode -> clear_contacts -> hide_privacy
+        all: оба этапа подряд.
+        """
+        run_pre = phase in ("all", "pre_reauth")
+        run_post = phase in ("all", "post_reauth")
+
+        reset_sessions = bool(auto_cfg.get("reset_sessions")) if run_pre else False
+        new_2fa = str(auto_cfg.get("set_2fa_password") or "").strip() if run_pre else ""
+        clear_mode = str(auto_cfg.get("clear_chats_mode") or "none") if run_post else "none"
+        clear_contacts = bool(auto_cfg.get("clear_contacts")) if run_post else False
+        hide_privacy = bool(auto_cfg.get("hide_privacy")) if run_post else False
 
         if not (
             reset_sessions
-            or clear_mode != "none"
+            or new_2fa
+            or clear_mode in ("all", "groups", "bots", "users")
             or clear_contacts
             or hide_privacy
-            or new_2fa
         ):
             return {"actions": [], "warnings": [], "updates": {}}
 
@@ -4082,6 +4247,7 @@ class TgManager:
                 if not await client.is_user_authorized():
                     return {"actions": [], "warnings": ["сессия не авторизована"], "updates": {}}
 
+                # Шаг 1 (pre_reauth): Сброс остальных сессий
                 if reset_sessions:
                     try:
                         await client(ResetAuthorizationsRequest())
@@ -4092,6 +4258,38 @@ class TgManager:
                         else:
                             warnings.append(f"сброс сессий: {type(exc).__name__}")
 
+                # Шаг 2 (pre_reauth): Установка пароля 2FA
+                if new_2fa:
+                    try:
+                        pwd = await client(GetPasswordRequest())
+                        if getattr(pwd, "has_password", False):
+                            existing_pwd = str(
+                                meta.get("twoFA")
+                                or meta.get("password_2fa")
+                                or meta.get("password")
+                                or ""
+                            ).strip()
+                            if existing_pwd and existing_pwd != new_2fa:
+                                await client.edit_2fa(
+                                    current_password=existing_pwd,
+                                    new_password=new_2fa,
+                                )
+                                updates["twoFA"] = new_2fa
+                                updates["password_2fa"] = new_2fa
+                                updates["has_2fa"] = True
+                                actions.append("обновлён пароль 2FA")
+                            else:
+                                warnings.append("2FA уже установлен")
+                        else:
+                            await client.edit_2fa(new_password=new_2fa)
+                            updates["twoFA"] = new_2fa
+                            updates["password_2fa"] = new_2fa
+                            updates["has_2fa"] = True
+                            actions.append("установлен пароль 2FA")
+                    except Exception as exc:
+                        warnings.append(f"2FA: {type(exc).__name__}")
+
+                # Шаг 3 (post_reauth): Очистка чатов
                 if clear_mode in ("all", "groups", "bots", "users"):
                     try:
                         res = await self._delete_chats_with_client(client, mode=clear_mode)
@@ -4099,6 +4297,7 @@ class TgManager:
                     except Exception as exc:
                         warnings.append(f"очистка чатов: {type(exc).__name__}")
 
+                # Шаг 4 (post_reauth): Очистка контактов
                 if clear_contacts:
                     try:
                         c_res = await client(GetContactsRequest(hash=0))
@@ -4133,6 +4332,7 @@ class TgManager:
                     except Exception as exc:
                         warnings.append(f"контакты: {type(exc).__name__}")
 
+                # Шаг 5 (post_reauth): Скрытие приватности
                 if hide_privacy:
                     try:
                         nobody = [InputPrivacyValueDisallowAll()]
@@ -4145,27 +4345,6 @@ class TgManager:
                         actions.append("скрыт номер/инвайты/звонки")
                     except Exception as exc:
                         warnings.append(f"приватность: {type(exc).__name__}")
-
-                if new_2fa:
-                    try:
-                        pwd = await client(GetPasswordRequest())
-                        if getattr(pwd, "has_password", False):
-                            existing_pwd = str(meta.get("twoFA") or "").strip()
-                            if existing_pwd and existing_pwd != new_2fa:
-                                await client.edit_2fa(
-                                    current_password=existing_pwd,
-                                    new_password=new_2fa,
-                                )
-                                updates["twoFA"] = new_2fa
-                                actions.append("обновлён пароль 2FA")
-                            else:
-                                warnings.append("2FA уже установлен")
-                        else:
-                            await client.edit_2fa(new_password=new_2fa)
-                            updates["twoFA"] = new_2fa
-                            actions.append("установлен пароль 2FA")
-                    except Exception as exc:
-                        warnings.append(f"2FA: {type(exc).__name__}")
 
                 return {"actions": actions, "warnings": warnings, "updates": updates}
             finally:

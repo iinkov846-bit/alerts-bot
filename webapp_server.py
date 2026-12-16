@@ -3271,6 +3271,7 @@ class WebAppServer:
             acc_vip_tier = self.pool.resolve_vip_tier(acc_uid, a.get("username"))
 
             acc_proxy_err = self.pool.get_proxy_error(user_id, acc_id, p_uri) if p_uri else None
+            acc_pk = self.storage.get_account_passkey(user_id, acc_id, acc_uid)
 
             out.append(
                 {
@@ -3302,6 +3303,9 @@ class WebAppServer:
                     "recovery_email": str(a.get("recovery_email") or a.get("email") or ""),
                     "has_2fa": bool(a.get("has_2fa")) or bool(self._extract_saved_2fa(a)),
                     "has_saved_password": bool(self._extract_saved_2fa(a)),
+                    "has_passkey": acc_pk is not None,
+                    "passkey_id": str(acc_pk.get("passkey_id") or "") if acc_pk else "",
+                    "passkey_label": str(acc_pk.get("label") or "") if acc_pk else "",
                     "is_premium": bool(a.get("is_premium", False)),
                     "premium_until": a.get("premium_until") or None,
                     "premium_status_text": str(a.get("premium_status_text") or ""),
@@ -6787,6 +6791,9 @@ class WebAppServer:
         except Exception as exc:
             logger.warning("Reauth post-connect check failed (%s): %s", acc_id, exc)
 
+        # Обновляем снимок сессии в Ключе доступа (Passkey) этого аккаунта, чтобы вход по ключу продолжал работать
+        await self._refresh_account_passkey_snapshot(uid, acc_id, saved)
+
         accs = self._serialize_user_accounts(uid)
         acc_item = next((a for a in accs if a["account_id"] == str(acc_id)), None)
 
@@ -6815,6 +6822,241 @@ class WebAppServer:
             "recovery_email": str(saved.get("recovery_email") or saved.get("email") or ""),
             "message": msg,
         }
+
+    async def _refresh_account_passkey_snapshot(
+        self, uid: int, acc_id: str, saved_meta: Optional[dict[str, Any]] = None
+    ) -> None:
+        acc_meta = saved_meta or self.storage.get_account(uid, acc_id)
+        if not acc_meta:
+            return
+        pk = self.storage.get_account_passkey(uid, acc_id, acc_meta.get("user_id"))
+        if not pk:
+            return
+        sess_path, _ = self.storage.get_account_paths(uid, acc_id)
+        if not sess_path.exists():
+            return
+        try:
+            ss_str = self.tg_manager.export_session_string(sess_path)
+            sealed = self._passkey_seal_secret(uid, ss_str)
+            meta_copy = {
+                "app_id": acc_meta.get("app_id"),
+                "app_hash": acc_meta.get("app_hash"),
+                "device": acc_meta.get("device"),
+                "sdk": acc_meta.get("sdk"),
+                "app_version": acc_meta.get("app_version"),
+                "lang_code": acc_meta.get("lang_code"),
+                "system_lang_code": acc_meta.get("system_lang_code"),
+                "proxy": acc_meta.get("proxy"),
+                "proxy_geo": acc_meta.get("proxy_geo"),
+                "twoFA": acc_meta.get("twoFA") or acc_meta.get("password_2fa"),
+            }
+            await self.storage.update_user_passkey(
+                uid,
+                str(pk.get("passkey_id") or ""),
+                {
+                    "account_id": str(acc_id),
+                    "encrypted_session": sealed,
+                    "account_meta": meta_copy,
+                },
+            )
+        except Exception as exc:
+            logger.debug("Passkey snapshot refresh skipped for %s/%s: %s", uid, acc_id, exc)
+
+    async def _start_and_try_headless_reauthorize(
+        self,
+        uid: int,
+        acc_id: str,
+        platform: str = "ios",
+        explicit_pwd: str = "",
+    ) -> dict[str, Any]:
+        """Запускает переавторизацию и пробует завершить её автоматически (код 777000 + 2FA)."""
+        acc_meta = self.storage.get_account(uid, acc_id)
+        if acc_meta is None:
+            raise ValueError("Аккаунт не найден.")
+        plat = "desktop" if str(platform).strip().lower() == "desktop" else "ios"
+        old_entry = await asyncio.wait_for(
+            self.pool.get_entry(uid, acc_id, force_probe=True), timeout=14.0
+        )
+
+        baseline_max_id = 0
+        pre_other_hashes: list[int] = []
+        async with old_entry.op_lock:
+            old_entry.last_used = time.monotonic()
+            me = await asyncio.wait_for(old_entry.client.get_me(), timeout=10.0)
+            if me is None:
+                raise ValueError("Текущая сессия неактивна.")
+            raw_phone = str(getattr(me, "phone", None) or acc_meta.get("phone") or "").strip()
+            if not raw_phone:
+                raise ValueError("У аккаунта не указан номер телефона для переавторизации.")
+            phone = normalize_phone(raw_phone)
+            try:
+                pre_msgs = await asyncio.wait_for(
+                    old_entry.client.get_messages(777000, limit=5), timeout=8.0
+                )
+                for m in pre_msgs or []:
+                    mid = int(getattr(m, "id", 0) or 0)
+                    if mid > baseline_max_id:
+                        baseline_max_id = mid
+            except Exception:
+                baseline_max_id = 0
+            try:
+                auths = await asyncio.wait_for(
+                    old_entry.client(GetAuthorizationsRequest()), timeout=8.0
+                )
+                for a in getattr(auths, "authorizations", None) or []:
+                    if not getattr(a, "current", False) and getattr(a, "hash", None) is not None:
+                        pre_other_hashes.append(int(a.hash))
+            except Exception:
+                pre_other_hashes = []
+
+        api_meta = (
+            self._generate_ios_api_dict()
+            if plat == "ios"
+            else {**generate_desktop_api_dict(), "platform": "desktop"}
+        )
+        proxy_uri = str(acc_meta.get("proxy") or "").strip() or None
+        if proxy_uri:
+            api_meta["proxy"] = proxy_uri
+
+        flow_id = uuid.uuid4().hex[:16]
+        temp_dir = self._flows_root / flow_id
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_session = temp_dir / "reauth.session"
+
+        client = build_client(temp_session, api_meta)
+        try:
+            await asyncio.wait_for(client.connect(), timeout=12.0)
+            sent = await self.tg_manager._send_phone_code_req(client, phone, api_meta)
+            sent_info = self.tg_manager._describe_phone_sent_code(
+                sent, api_meta=api_meta, proxy_uri=proxy_uri
+            )
+            try:
+                client.session.save()
+            except Exception:
+                pass
+        except Exception:
+            await self.tg_manager._safe_disconnect(client)
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise
+        finally:
+            await self.tg_manager._safe_disconnect(client)
+
+        flow: dict[str, Any] = {
+            "flow_id": flow_id,
+            "kind": "reauth",
+            "user_id": uid,
+            "account_id": str(acc_id),
+            "phone": phone,
+            "platform": plat,
+            "phone_code_hash": str(sent.phone_code_hash),
+            "api_meta": api_meta,
+            "proxy_uri": proxy_uri,
+            "temp_dir": temp_dir,
+            "temp_session": temp_session,
+            "pre_other_hashes": pre_other_hashes,
+            "needs_code": True,
+            "needs_2fa": False,
+            "created_at": int(time.time()),
+        }
+        self._auth_flows[flow_id] = flow
+
+        captured_code: Optional[str] = None
+        if sent_info.get("is_app_code"):
+            deadline = time.monotonic() + 16.0
+            while time.monotonic() < deadline:
+                await asyncio.sleep(0.9)
+                try:
+                    msgs = await asyncio.wait_for(
+                        old_entry.client.get_messages(777000, limit=8), timeout=6.0
+                    )
+                    for m in msgs or []:
+                        mid = int(getattr(m, "id", 0) or 0)
+                        if mid <= baseline_max_id:
+                            continue
+                        txt = getattr(m, "message", None) or ""
+                        code_hit = _extract_code_from_text(txt, strict=True) or _extract_code_from_text(txt, strict=False)
+                        if code_hit:
+                            captured_code = code_hit
+                            break
+                    if captured_code:
+                        break
+                except Exception:
+                    break
+
+        if not captured_code:
+            return {
+                "status": "code_required",
+                "flow_id": flow_id,
+                "account_id": str(acc_id),
+                "phone": phone,
+                "device_label": f"{api_meta['device']} ({api_meta['sdk']})",
+                **sent_info,
+            }
+
+        try:
+            res = await self.tg_manager.sign_in_with_code(
+                temp_session, api_meta, phone, captured_code, flow["phone_code_hash"]
+            )
+        except Exception as exc:
+            return {
+                "status": "code_required",
+                "flow_id": flow_id,
+                "account_id": str(acc_id),
+                "phone": phone,
+                "warning": humanize_telegram_error(exc),
+                **sent_info,
+            }
+
+        password_used: Optional[str] = None
+        if res.get("status") == "2fa_required":
+            saved_2fa = (
+                explicit_pwd
+                or str(
+                    acc_meta.get("password_2fa")
+                    or acc_meta.get("twoFA")
+                    or acc_meta.get("twofa")
+                    or acc_meta.get("two_fa")
+                    or acc_meta.get("2fa")
+                    or acc_meta.get("password")
+                    or ""
+                ).strip()
+            )
+            if saved_2fa:
+                try:
+                    res = await self.tg_manager.sign_in_with_2fa(
+                        temp_session, api_meta, saved_2fa
+                    )
+                    password_used = saved_2fa
+                except ValueError as exc:
+                    flow["needs_code"] = False
+                    flow["needs_2fa"] = True
+                    return {
+                        "status": "2fa_required",
+                        "flow_id": flow_id,
+                        "account_id": str(acc_id),
+                        "phone": phone,
+                        "warning": str(exc),
+                    }
+            else:
+                flow["needs_code"] = False
+                flow["needs_2fa"] = True
+                return {
+                    "status": "2fa_required",
+                    "flow_id": flow_id,
+                    "account_id": str(acc_id),
+                    "phone": phone,
+                }
+
+        try:
+            result = await self._finalize_reauthorize(
+                uid, acc_id, flow, dict(res["profile"]), password_used=password_used
+            )
+        except Exception:
+            self._discard_flow(flow_id)
+            raise
+
+        self._discard_flow(flow_id)
+        return {"status": "ok", **result}
 
     async def handle_account_reauthorize(self, request: web.Request) -> web.Response:
         try:
@@ -8085,7 +8327,74 @@ class WebAppServer:
         uid = int(u["user_id"])
         acc_id = request.match_info["account_id"]
         try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        try:
             entry = await self.pool.get_entry(uid, acc_id)
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+
+        if bool(body.get("async_job")):
+            self._prune_clear_jobs()
+            job_id = uuid.uuid4().hex
+            job: dict[str, Any] = {
+                "id": job_id,
+                "user_id": uid,
+                "account_id": acc_id,
+                "mode": "blacklist",
+                "status": "scanning",
+                "total": 0,
+                "processed": 0,
+                "deleted": 0,
+                "failed": 0,
+                "current_label": "Проверяю чёрный список...",
+                "kept_notifications": True,
+                "error": "",
+                "is_proxy_error": False,
+                "created_at": time.monotonic(),
+                "updated_at": time.monotonic(),
+            }
+            self._clear_jobs[job_id] = job
+
+            async def _run_blk_job() -> None:
+                try:
+                    async with entry.op_lock:
+                        entry.last_used = time.monotonic()
+                        job["status"] = "running"
+                        job["current_label"] = "Разблокирую пользователей из ЧС..."
+                        job["updated_at"] = time.monotonic()
+                        unblocked, failed = await self._clear_account_blacklist(entry)
+                        job["deleted"] = unblocked
+                        job["failed"] = failed
+                        job["processed"] = unblocked + failed
+                        job["total"] = unblocked + failed
+                    job["status"] = "done"
+                    job["current_label"] = "Чёрный список очищен"
+                    job["updated_at"] = time.monotonic()
+                except Exception as exc:
+                    acc_meta = self.storage.get_account(uid, acc_id) or {}
+                    has_proxy = bool(str(acc_meta.get("proxy") or "").strip())
+                    is_p_err = isinstance(exc, ProxyUnavailableError) or _is_proxy_exception(
+                        exc, has_proxy=has_proxy
+                    )
+                    job["status"] = "error"
+                    job["is_proxy_error"] = is_p_err
+                    job["error"] = (
+                        str(exc)
+                        if isinstance(exc, ProxyUnavailableError)
+                        else (
+                            f"Ваш прокси завис или не отвечает ({humanize_telegram_error(exc)})."
+                            if is_p_err
+                            else humanize_telegram_error(exc)
+                        )
+                    )
+                    job["updated_at"] = time.monotonic()
+
+            asyncio.create_task(_run_blk_job())
+            return web.json_response({"ok": True, "job_id": job_id})
+
+        try:
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
                 unblocked, failed = await self._clear_account_blacklist(entry)
@@ -8105,9 +8414,169 @@ class WebAppServer:
         uid = int(u["user_id"])
         acc_id = request.match_info["account_id"]
         try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        try:
             entry = await self.pool.get_entry(uid, acc_id)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
+
+        async def _collect_contacts_inputs() -> list[Any]:
+            c_res = await asyncio.wait_for(entry.client(GetContactsRequest(hash=0)), timeout=15)
+            contacts = list(getattr(c_res, "contacts", []) or [])
+            users = list(getattr(c_res, "users", []) or [])
+            users_by_id = {int(cu.id): cu for cu in users if getattr(cu, "id", None) is not None}
+            seen_ids: set[int] = set()
+            input_users: list[Any] = []
+            for c in contacts:
+                cuid = getattr(c, "user_id", None)
+                if cuid is None or int(cuid) in seen_ids:
+                    continue
+                seen_ids.add(int(cuid))
+                cu = users_by_id.get(int(cuid))
+                if cu is not None:
+                    input_users.append(
+                        InputUser(
+                            user_id=int(cu.id),
+                            access_hash=int(getattr(cu, "access_hash", 0) or 0),
+                        )
+                    )
+            return input_users
+
+        if bool(body.get("async_job")):
+            self._prune_clear_jobs()
+            job_id = uuid.uuid4().hex
+            job: dict[str, Any] = {
+                "id": job_id,
+                "user_id": uid,
+                "account_id": acc_id,
+                "mode": "all_full",
+                "status": "scanning",
+                "total": 0,
+                "processed": 0,
+                "deleted": 0,
+                "failed": 0,
+                "current_label": "Собираю чаты, контакты и чёрный список...",
+                "kept_notifications": False,
+                "dialogs_deleted": 0,
+                "contacts_deleted": 0,
+                "blacklist_unblocked": 0,
+                "error": "",
+                "is_proxy_error": False,
+                "created_at": time.monotonic(),
+                "updated_at": time.monotonic(),
+            }
+            self._clear_jobs[job_id] = job
+
+            async def _run_all_job() -> None:
+                try:
+                    async with entry.op_lock:
+                        entry.last_used = time.monotonic()
+                        dialogs = await asyncio.wait_for(entry.client.get_dialogs(limit=250), timeout=25)
+                        d_targets: list[tuple[Any, bool, str]] = []
+                        kept_777000 = False
+                        for dialog in dialogs:
+                            ent = getattr(dialog, "entity", None)
+                            if ent is None:
+                                continue
+                            ent_id = getattr(ent, "id", None)
+                            if ent_id == 777000 or int(dialog.id) == 777000:
+                                kept_777000 = True
+                                continue
+                            is_user = isinstance(ent, User)
+                            label = _entity_display_name(ent) or str(getattr(dialog, "name", "") or "Чат")
+                            d_targets.append((dialog, is_user, label))
+
+                        input_users = await _collect_contacts_inputs()
+
+                        # Считаем заблокированных (приблизительно для прогресс-бара)
+                        blocked_count_est = 0
+                        if GetBlockedRequest is not None:
+                            try:
+                                b_peek = await asyncio.wait_for(
+                                    entry.client(GetBlockedRequest(offset=0, limit=100)), timeout=10
+                                )
+                                blocked_count_est = len(list(getattr(b_peek, "blocked", None) or []))
+                            except Exception:
+                                blocked_count_est = 0
+
+                        job["kept_notifications"] = kept_777000
+                        job["total"] = len(d_targets) + len(input_users) + blocked_count_est
+                        job["status"] = "running"
+                        job["updated_at"] = time.monotonic()
+
+                        # 1. Чаты
+                        for dialog, is_user, label in d_targets:
+                            job["current_label"] = "Чат: " + label
+                            job["updated_at"] = time.monotonic()
+                            try:
+                                await self._delete_single_dialog(entry, dialog, is_user)
+                                job["deleted"] += 1
+                                job["dialogs_deleted"] += 1
+                            except Exception:
+                                job["failed"] += 1
+                            job["processed"] += 1
+                            job["updated_at"] = time.monotonic()
+
+                        # 2. Контакты
+                        for start in range(0, len(input_users), 50):
+                            batch = input_users[start : start + 50]
+                            job["current_label"] = f"Удаляю контакты ({min(start + len(batch), len(input_users))}/{len(input_users)})..."
+                            job["updated_at"] = time.monotonic()
+                            try:
+                                await asyncio.wait_for(
+                                    entry.client(DeleteContactsRequest(id=batch)), timeout=12
+                                )
+                                job["deleted"] += len(batch)
+                                job["contacts_deleted"] += len(batch)
+                            except Exception:
+                                job["failed"] += len(batch)
+                            job["processed"] += len(batch)
+                            job["updated_at"] = time.monotonic()
+                        try:
+                            await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
+                        except Exception:
+                            pass
+
+                        # 3. Чёрный список
+                        job["current_label"] = "Очищаю чёрный список (ЧС)..."
+                        job["updated_at"] = time.monotonic()
+                        b_unblocked, b_failed = await self._clear_account_blacklist(entry)
+                        job["deleted"] += b_unblocked
+                        job["blacklist_unblocked"] = b_unblocked
+                        job["failed"] += b_failed
+                        job["processed"] = max(job["total"], job["processed"] + b_unblocked + b_failed)
+                        job["total"] = max(job["total"], job["processed"])
+
+                    job["status"] = "refreshing"
+                    job["current_label"] = "Обновляю аккаунт и чаты..."
+                    job["updated_at"] = time.monotonic()
+                    await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
+                    job["status"] = "done"
+                    job["current_label"] = "Полная очистка завершена"
+                    job["updated_at"] = time.monotonic()
+                except Exception as exc:
+                    acc_meta = self.storage.get_account(uid, acc_id) or {}
+                    has_proxy = bool(str(acc_meta.get("proxy") or "").strip())
+                    is_p_err = isinstance(exc, ProxyUnavailableError) or _is_proxy_exception(
+                        exc, has_proxy=has_proxy
+                    )
+                    job["status"] = "error"
+                    job["is_proxy_error"] = is_p_err
+                    job["error"] = (
+                        str(exc)
+                        if isinstance(exc, ProxyUnavailableError)
+                        else (
+                            f"Ваш прокси завис или не отвечает ({humanize_telegram_error(exc)})."
+                            if is_p_err
+                            else humanize_telegram_error(exc)
+                        )
+                    )
+                    job["updated_at"] = time.monotonic()
+
+            asyncio.create_task(_run_all_job())
+            return web.json_response({"ok": True, "job_id": job_id})
 
         dialogs_deleted = 0
         dialogs_failed = 0
@@ -8138,25 +8607,7 @@ class WebAppServer:
                         dialogs_failed += 1
 
                 # 2. Контакты
-                c_res = await asyncio.wait_for(entry.client(GetContactsRequest(hash=0)), timeout=15)
-                contacts = list(getattr(c_res, "contacts", []) or [])
-                users = list(getattr(c_res, "users", []) or [])
-                users_by_id = {int(cu.id): cu for cu in users if getattr(cu, "id", None) is not None}
-                seen_ids: set[int] = set()
-                input_users: list[Any] = []
-                for c in contacts:
-                    cuid = getattr(c, "user_id", None)
-                    if cuid is None or int(cuid) in seen_ids:
-                        continue
-                    seen_ids.add(int(cuid))
-                    cu = users_by_id.get(int(cuid))
-                    if cu is not None:
-                        input_users.append(
-                            InputUser(
-                                user_id=int(cu.id),
-                                access_hash=int(getattr(cu, "access_hash", 0) or 0),
-                            )
-                        )
+                input_users = await _collect_contacts_inputs()
                 for start in range(0, len(input_users), 50):
                     batch = input_users[start : start + 50]
                     try:
@@ -11114,6 +11565,10 @@ class WebAppServer:
                 auto_upd["hide_privacy"] = bool(raw_auto["hide_privacy"])
             if "set_2fa_password" in raw_auto:
                 auto_upd["set_2fa_password"] = str(raw_auto["set_2fa_password"] or "").strip()[:100]
+            if "auto_passkey" in raw_auto:
+                auto_upd["auto_passkey"] = bool(raw_auto["auto_passkey"])
+            if "reauthorize" in raw_auto:
+                auto_upd["reauthorize"] = bool(raw_auto["reauthorize"])
             if "bind_login_email" in raw_auto:
                 auto_upd["bind_login_email"] = bool(raw_auto["bind_login_email"])
             if "bind_recovery_email" in raw_auto:
@@ -11179,6 +11634,189 @@ class WebAppServer:
         self.storage.update_user_settings(uid, updates)
         return await self.handle_settings_get(request)
 
+    async def _create_auto_passkey_for_account(
+        self, uid: int, uname: Optional[str], acc_id: str
+    ) -> dict[str, Any]:
+        acc = self.storage.get_account(uid, acc_id)
+        if not acc:
+            return {"created": False, "warning": "Passkey: аккаунт не найден"}
+        existing_pk = self.storage.get_account_passkey(uid, acc_id, acc.get("user_id"))
+        if existing_pk is not None:
+            await self._refresh_account_passkey_snapshot(uid, acc_id, acc)
+            return {"created": False, "already_exists": True, "passkey": existing_pk}
+        can_add, used, limit = await self.storage.can_add_passkey(uid, uname)
+        if not can_add:
+            return {
+                "created": False,
+                "warning": f"Passkey не создан: лимит ({used}/{limit})",
+            }
+        sess_path, _ = self.storage.get_account_paths(uid, acc_id)
+        encrypted_session = ""
+        if sess_path.exists():
+            try:
+                ss_str = self.tg_manager.export_session_string(sess_path)
+                encrypted_session = self._passkey_seal_secret(uid, ss_str)
+            except Exception as exc:
+                logger.warning("Auto passkey session export failed (%s/%s): %s", uid, acc_id, exc)
+        fn = str(acc.get("first_name") or "").strip()
+        ln = str(acc.get("last_name") or "").strip()
+        acc_name = f"{fn} {ln}".strip() or f"ID {acc_id}"
+        label = f"Passkey · {fn or acc_id}"[:64]
+        cred_id = "pk_" + uuid.uuid4().hex
+        pk_id = uuid.uuid4().hex[:16]
+        record = {
+            "passkey_id": pk_id,
+            "owner_user_id": uid,
+            "account_id": str(acc_id),
+            "account_user_id": acc.get("user_id") or acc_id,
+            "account_name": acc_name,
+            "account_username": acc.get("username"),
+            "account_phone": acc.get("phone") or "",
+            "account_meta": {
+                "app_id": acc.get("app_id"),
+                "app_hash": acc.get("app_hash"),
+                "device": acc.get("device"),
+                "sdk": acc.get("sdk"),
+                "app_version": acc.get("app_version"),
+                "lang_code": acc.get("lang_code"),
+                "system_lang_code": acc.get("system_lang_code"),
+                "proxy": acc.get("proxy"),
+                "proxy_geo": acc.get("proxy_geo"),
+                "twoFA": acc.get("twoFA") or acc.get("password_2fa"),
+            },
+            "label": label,
+            "mode": "device",
+            "credential_id": cred_id,
+            "raw_id": cred_id,
+            "public_key_spki": "",
+            "rp_id": "miniapp",
+            "transports": [],
+            "telegram_passkey_id": None,
+            "encrypted_session": encrypted_session,
+            "created_at": int(time.time()),
+            "last_used_at": None,
+        }
+        saved = await self.storage.add_user_passkey(uid, record)
+        self.storage.append_account_event(
+            uid, acc_id, "Ключ доступа создан (Автонастройка)", label
+        )
+        return {"created": True, "passkey": saved}
+
+    async def _run_auto_setup_pipeline(
+        self,
+        uid: int,
+        uname: Optional[str],
+        acc_id: str,
+        auto_cfg: dict[str, Any],
+        phase: str = "all",
+        defer_post_email: bool = False,
+    ) -> dict[str, Any]:
+        """Последовательность автонастройки при входе:
+        Вход > Сброс остальных сессий > Установка пароля > Passkey > Переавторизация > Смена почты > Очистка чатов > Приватность
+        """
+        actions: list[str] = []
+        warnings: list[str] = []
+        reauth_flow: Optional[dict[str, Any]] = None
+        pending_post_reauth = False
+
+        acc_meta = self.storage.get_account(uid, acc_id) or {}
+        session_path, _ = self.storage.get_account_paths(uid, acc_id)
+
+        if phase in ("post_reauth", "post_email"):
+            await self.pool.evict(uid, acc_id)
+            res_post = await self.tg_manager.run_auto_setup(
+                session_path, acc_meta, f"{uid}:{acc_id}", auto_cfg, phase="post_reauth"
+            )
+            if res_post.get("updates"):
+                self.storage.update_account_metadata(uid, acc_id, res_post["updates"])
+            actions.extend(res_post.get("actions") or [])
+            warnings.extend(res_post.get("warnings") or [])
+            return {
+                "actions": actions,
+                "warnings": warnings,
+                "reauth_flow": None,
+                "pending_post_reauth": False,
+                "post_reauth_deferred": False,
+            }
+
+        # 1-2. Сброс остальных сессий > Установка пароля 2FA
+        if bool(auto_cfg.get("reset_sessions")) or bool(str(auto_cfg.get("set_2fa_password") or "").strip()):
+            await self.pool.evict(uid, acc_id)
+            try:
+                res_pre = await self.tg_manager.run_auto_setup(
+                    session_path, acc_meta, f"{uid}:{acc_id}", auto_cfg, phase="pre_reauth"
+                )
+                if res_pre.get("updates"):
+                    updated = self.storage.update_account_metadata(uid, acc_id, res_pre["updates"])
+                    if updated:
+                        acc_meta = updated
+                actions.extend(res_pre.get("actions") or [])
+                warnings.extend(res_pre.get("warnings") or [])
+            except Exception as exc:
+                warnings.append(f"предварительная настройка: {humanize_telegram_error(exc)}")
+
+        # 3. Создание Passkey (до переавторизации, далее снимок обновится автоматически после переавторизации)
+        if bool(auto_cfg.get("auto_passkey")):
+            try:
+                pk_res = await self._create_auto_passkey_for_account(uid, uname, acc_id)
+                if pk_res.get("created"):
+                    actions.append("создан Passkey")
+                elif pk_res.get("already_exists"):
+                    actions.append("Passkey уже установлен")
+                elif pk_res.get("warning"):
+                    warnings.append(str(pk_res["warning"]))
+            except Exception as exc:
+                warnings.append(f"Passkey: {humanize_telegram_error(exc)}")
+
+        # 4. Переавторизация (если включена)
+        if bool(auto_cfg.get("reauthorize")):
+            settings = self.storage.get_user_settings(uid)
+            reauth_prefs = dict(settings.get("reauth_prefs") or {})
+            plat = str(reauth_prefs.get("platform") or acc_meta.get("platform") or "ios")
+            pwd_hint = str(auto_cfg.get("set_2fa_password") or "").strip()
+            try:
+                re_res = await self._start_and_try_headless_reauthorize(
+                    uid, acc_id, platform=plat, explicit_pwd=pwd_hint
+                )
+                st = re_res.get("status")
+                if st == "ok":
+                    actions.append("выполнена переавторизация")
+                    acc_meta = self.storage.get_account(uid, acc_id) or acc_meta
+                    session_path, _ = self.storage.get_account_paths(uid, acc_id)
+                elif st in ("code_required", "2fa_required"):
+                    reauth_flow = re_res
+                    pending_post_reauth = True
+                    warnings.append("переавторизация ожидает подтверждения")
+            except Exception as exc:
+                warnings.append(f"переавторизация: {humanize_telegram_error(exc)}")
+
+        # 5-6. Очистка чатов/контактов > Приватность (после переавторизации и после пошаговой почты)
+        has_post_ops = (
+            str(auto_cfg.get("clear_chats_mode") or "none") in ("all", "groups", "bots", "users")
+            or bool(auto_cfg.get("clear_contacts"))
+            or bool(auto_cfg.get("hide_privacy"))
+        )
+        post_deferred = bool(defer_post_email and has_post_ops and not pending_post_reauth)
+        if not pending_post_reauth and not defer_post_email and has_post_ops:
+            await self.pool.evict(uid, acc_id)
+            try:
+                res_post = await self.tg_manager.run_auto_setup(
+                    session_path, acc_meta, f"{uid}:{acc_id}", auto_cfg, phase="post_reauth"
+                )
+                if res_post.get("updates"):
+                    self.storage.update_account_metadata(uid, acc_id, res_post["updates"])
+                actions.extend(res_post.get("actions") or [])
+                warnings.extend(res_post.get("warnings") or [])
+            except Exception as exc:
+                warnings.append(f"очистка/приватность: {humanize_telegram_error(exc)}")
+
+        return {
+            "actions": actions,
+            "warnings": warnings,
+            "reauth_flow": reauth_flow,
+            "pending_post_reauth": pending_post_reauth,
+            "post_reauth_deferred": post_deferred,
+        }
 
     async def handle_account_autosetup(self, request: web.Request) -> web.Response:
         try:
@@ -11188,6 +11826,7 @@ class WebAppServer:
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=401)
         uid = int(u["user_id"])
+        uname = u.get("username")
         acc_id = str(request.match_info["account_id"])
         acc_meta = self.storage.get_account(uid, acc_id)
         if acc_meta is None:
@@ -11200,16 +11839,15 @@ class WebAppServer:
         auto_cfg = dict(settings.get("auto_setup") or {})
         if isinstance(body.get("auto_setup"), dict):
             auto_cfg.update(body["auto_setup"])
+        phase = str(body.get("phase") or "all").strip().lower()
+        if phase not in ("all", "pre_reauth", "post_reauth", "post_email"):
+            phase = "all"
+        defer_post_email = bool(body.get("defer_post_email"))
 
-        await self.pool.evict(uid, acc_id)
-        session_path, _ = self.storage.get_account_paths(uid, acc_id)
         try:
-            res = await self.tg_manager.run_auto_setup(
-                session_path, acc_meta, f"{uid}:{acc_id}", auto_cfg
+            res = await self._run_auto_setup_pipeline(
+                uid, uname, acc_id, auto_cfg, phase=phase, defer_post_email=defer_post_email
             )
-            updates = dict(res.get("updates") or {})
-            if updates:
-                self.storage.update_account_metadata(uid, acc_id, updates)
         except Exception as exc:
             return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
@@ -11218,6 +11856,9 @@ class WebAppServer:
                 "ok": True,
                 "actions": list(res.get("actions") or []),
                 "warnings": list(res.get("warnings") or []),
+                "reauth_flow": res.get("reauth_flow"),
+                "pending_post_reauth": bool(res.get("pending_post_reauth")),
+                "post_reauth_deferred": bool(res.get("post_reauth_deferred")),
                 "accounts": self._serialize_user_accounts(uid),
             }
         )
@@ -14838,6 +15479,8 @@ class WebAppServer:
         profile: dict[str, Any],
         event_action: str,
         event_details: str,
+        defer_post_email: bool = False,
+        auto_out: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         allowed, current_cnt, limit = await self.storage.can_add_account(uid, uname)
         account_id = str(profile.get("user_id") or "")
@@ -14909,25 +15552,38 @@ class WebAppServer:
 
         settings = self.storage.get_user_settings(uid)
         auto_cfg = dict(settings.get("auto_setup") or {})
-        session_path, _ = self.storage.get_account_paths(uid, account_id)
-        if any(
+        effective_defer = bool(
+            defer_post_email
+            or auto_cfg.get("bind_login_email")
+            or auto_cfg.get("bind_recovery_email")
+        )
+        has_any_auto = any(
             [
                 bool(auto_cfg.get("reset_sessions")),
+                bool(str(auto_cfg.get("set_2fa_password") or "").strip()),
+                bool(auto_cfg.get("auto_passkey")),
+                bool(auto_cfg.get("reauthorize")),
                 str(auto_cfg.get("clear_chats_mode") or "none") != "none",
                 bool(auto_cfg.get("clear_contacts")),
                 bool(auto_cfg.get("hide_privacy")),
-                bool(str(auto_cfg.get("set_2fa_password") or "").strip()),
             ]
-        ):
+        )
+        if has_any_auto:
             try:
-                auto_res = await self.tg_manager.run_auto_setup(
-                    session_path, saved, f"{uid}:{account_id}", auto_cfg
+                auto_res = await self._run_auto_setup_pipeline(
+                    uid,
+                    uname,
+                    account_id,
+                    auto_cfg,
+                    phase="all",
+                    defer_post_email=effective_defer,
                 )
-                updates = dict(auto_res.get("updates") or {})
-                if updates:
-                    self.storage.update_account_metadata(uid, account_id, updates)
+                if auto_out is not None and isinstance(auto_res, dict):
+                    auto_out.update(auto_res)
             except Exception as exc:
                 logger.debug("Auto-setup skipped/partial for %s: %s", account_id, exc)
+                if auto_out is not None:
+                    auto_out["warnings"] = [str(exc)]
 
         accs = self._serialize_user_accounts(uid)
         match = next((a for a in accs if a["account_id"] == account_id), None)
@@ -15184,6 +15840,8 @@ class WebAppServer:
             profile["platform"] = flow["platform"]
         if flow.get("proxy_geo"):
             profile["proxy_geo"] = flow["proxy_geo"]
+        defer_post_email = bool(body.get("defer_post_email"))
+        auto_info: dict[str, Any] = {}
         try:
             acc = await self._finalize_saved_account(
                 uid,
@@ -15192,13 +15850,23 @@ class WebAppServer:
                 profile,
                 "Вход по номеру",
                 f"{flow.get('platform', 'ios')} · {flow.get('proxy_geo') or 'без гео'}",
+                defer_post_email=defer_post_email,
+                auto_out=auto_info,
             )
         except ValueError as exc:
             self._discard_flow(flow["flow_id"])
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         self._discard_flow(flow["flow_id"])
-        return web.json_response({"ok": True, "status": "ok", "account": acc})
+        return web.json_response(
+            {
+                "ok": True,
+                "status": "ok",
+                "account": acc,
+                "auto_setup": auto_info or None,
+                "accounts": self._serialize_user_accounts(uid),
+            }
+        )
 
     async def handle_add_verify_2fa(self, request: web.Request) -> web.Response:
         try:
@@ -15233,6 +15901,8 @@ class WebAppServer:
             profile["platform"] = flow["platform"]
         if flow.get("proxy_geo"):
             profile["proxy_geo"] = flow["proxy_geo"]
+        defer_post_email = bool(body.get("defer_post_email") or flow.get("defer_post_email"))
+        auto_info: dict[str, Any] = {}
         try:
             acc = await self._finalize_saved_account(
                 uid,
@@ -15241,13 +15911,23 @@ class WebAppServer:
                 profile,
                 "Вход с 2FA",
                 str(flow.get("kind") or "auth"),
+                defer_post_email=defer_post_email,
+                auto_out=auto_info,
             )
         except ValueError as exc:
             self._discard_flow(flow["flow_id"])
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         self._discard_flow(flow["flow_id"])
-        return web.json_response({"ok": True, "status": "ok", "account": acc})
+        return web.json_response(
+            {
+                "ok": True,
+                "status": "ok",
+                "account": acc,
+                "auto_setup": auto_info or None,
+                "accounts": self._serialize_user_accounts(uid),
+            }
+        )
 
     async def handle_add_qr_start(self, request: web.Request) -> web.Response:
         try:
@@ -15276,6 +15956,7 @@ class WebAppServer:
         proxy_ref = str(body.get("proxy_ref") or "").strip()
         custom_proxy = str(body.get("custom_proxy") or "").strip()
         save_proxy = bool(body.get("save_proxy", True))
+        defer_post_email = bool(body.get("defer_post_email"))
 
         try:
             proxy_uri, proxy_geo, _ = await self._resolve_flow_proxy(
@@ -15308,6 +15989,7 @@ class WebAppServer:
             "api_meta": api_meta,
             "proxy_uri": proxy_uri,
             "proxy_geo": proxy_geo,
+            "defer_post_email": defer_post_email,
             "temp_dir": temp_dir,
             "temp_session": temp_session,
             "status": "pending",
@@ -15317,6 +15999,7 @@ class WebAppServer:
             "qr_png": None,
             "error": None,
             "account": None,
+            "auto_setup": None,
             "needs_2fa": False,
             "created_at": int(time.time()),
         }
@@ -15352,6 +16035,7 @@ class WebAppServer:
                     profile["platform"] = "desktop"
                     if proxy_geo:
                         profile["proxy_geo"] = proxy_geo
+                    auto_info: dict[str, Any] = {}
                     acc = await self._finalize_saved_account(
                         uid,
                         uname,
@@ -15359,8 +16043,11 @@ class WebAppServer:
                         profile,
                         "QR-вход",
                         proxy_geo or "без гео",
+                        defer_post_email=bool(flow.get("defer_post_email")),
+                        auto_out=auto_info,
                     )
                     flow["account"] = acc
+                    flow["auto_setup"] = auto_info or None
                     flow["status"] = "ok"
                 else:
                     flow["status"] = "error"
@@ -15442,7 +16129,10 @@ class WebAppServer:
             "has_image": flow.get("qr_png") is not None,
             "error": flow.get("error"),
             "account": flow.get("account"),
+            "auto_setup": flow.get("auto_setup"),
         }
+        if flow["status"] == "ok":
+            payload["accounts"] = self._serialize_user_accounts(uid)
         if flow["status"] in ("ok", "expired", "error"):
             self._discard_flow(fid)
         return web.json_response(payload)
@@ -15474,6 +16164,7 @@ class WebAppServer:
         proxy_ref = ""
         custom_proxy = ""
         save_proxy = True
+        defer_post_email = False
         uploaded: list[tuple[str, bytes]] = []
         total_bytes = 0
         max_total_bytes = 80 * 1024 * 1024
@@ -15484,7 +16175,7 @@ class WebAppServer:
             if part is None:
                 break
             pname = part.name or ""
-            if pname in ("proxy_mode", "proxy_ref", "custom_proxy", "save_proxy"):
+            if pname in ("proxy_mode", "proxy_ref", "custom_proxy", "save_proxy", "defer_post_email"):
                 val = (await part.text()).strip()
                 if pname == "proxy_mode":
                     proxy_mode = val or "none"
@@ -15494,6 +16185,8 @@ class WebAppServer:
                     custom_proxy = val
                 elif pname == "save_proxy":
                     save_proxy = val.lower() not in ("0", "false", "no")
+                elif pname == "defer_post_email":
+                    defer_post_email = val.lower() in ("1", "true", "yes")
                 continue
 
             if pname in ("files", "file"):
@@ -15538,6 +16231,7 @@ class WebAppServer:
                 return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         added_accs: list[dict[str, Any]] = []
+        auto_setups: list[dict[str, Any]] = []
         errors: list[str] = []
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -15598,10 +16292,20 @@ class WebAppServer:
                             profile["proxy"] = assign_proxy
                             if assign_geo:
                                 profile["proxy_geo"] = assign_geo
+                        a_out: dict[str, Any] = {}
                         acc = await self._finalize_saved_account(
-                            uid, uname, p_item["session_path"], profile, "Импорт файлов", p_item["label"]
+                            uid,
+                            uname,
+                            p_item["session_path"],
+                            profile,
+                            "Импорт файлов",
+                            p_item["label"],
+                            defer_post_email=defer_post_email,
+                            auto_out=a_out,
                         )
                         added_accs.append(acc)
+                        if a_out:
+                            auto_setups.append({"account_id": acc.get("account_id"), **a_out})
                     except Exception as exc:
                         errors.append(f"{p_item['label']}: {exc}")
 
@@ -15640,10 +16344,20 @@ class WebAppServer:
                                     profile["proxy"] = assign_proxy
                                     if assign_geo:
                                         profile["proxy_geo"] = assign_geo
+                                a_out = {}
                                 acc = await self._finalize_saved_account(
-                                    uid, uname, p_item["session_path"], profile, "Импорт ZIP", p_item["label"]
+                                    uid,
+                                    uname,
+                                    p_item["session_path"],
+                                    profile,
+                                    "Импорт ZIP",
+                                    p_item["label"],
+                                    defer_post_email=defer_post_email,
+                                    auto_out=a_out,
                                 )
                                 added_accs.append(acc)
+                                if a_out:
+                                    auto_setups.append({"account_id": acc.get("account_id"), **a_out})
                             except Exception as exc:
                                 errors.append(f"{arc.name}/{p_item['label']}: {exc}")
                     except ValueError as exc:
@@ -15667,10 +16381,20 @@ class WebAppServer:
                                 profile["proxy"] = assign_proxy
                                 if assign_geo:
                                     profile["proxy_geo"] = assign_geo
+                            a_out = {}
                             acc = await self._finalize_saved_account(
-                                uid, uname, item["session_path"], profile, "Импорт TData", arc.name
+                                uid,
+                                uname,
+                                item["session_path"],
+                                profile,
+                                "Импорт TData",
+                                arc.name,
+                                defer_post_email=defer_post_email,
+                                auto_out=a_out,
                             )
                             added_accs.append(acc)
+                            if a_out:
+                                auto_setups.append({"account_id": acc.get("account_id"), **a_out})
                     except Exception as exc:
                         errors.append(f"{arc.name}: {exc}")
 
@@ -15688,6 +16412,8 @@ class WebAppServer:
                 "ok": True,
                 "added_count": len(added_accs),
                 "added": added_accs,
+                "auto_setup": auto_setups[0] if len(auto_setups) == 1 else None,
+                "auto_setups": auto_setups,
                 "errors": errors,
                 "accounts": self._serialize_user_accounts(uid),
             }
@@ -15849,19 +16575,35 @@ class WebAppServer:
         can_add, used, limit = await self.storage.can_add_passkey(uid, uname)
         all_items = self.storage.list_user_passkeys(uid)
         serialized = [self._serialize_passkey_public(uid, it) for it in all_items]
+        account_has_passkey = False
+        account_passkey = None
         if account_id is not None:
-            account_items = [x for x in serialized if x["account_id"] == str(account_id)]
+            acc = self.storage.get_account(uid, str(account_id))
+            tg_uid = str((acc or {}).get("user_id") or "").strip()
+            account_items = [
+                x
+                for x in serialized
+                if x["account_id"] == str(account_id)
+                or (tg_uid and str(x.get("account_user_id") or "").strip() == tg_uid)
+            ]
+            if account_items:
+                account_has_passkey = True
+                account_passkey = account_items[0]
         else:
             account_items = serialized
         remaining = None if limit is None else max(0, int(limit) - int(used))
         return {
             "passkeys": serialized,
             "account_passkeys": account_items,
+            "account_has_passkey": account_has_passkey,
+            "account_passkey": account_passkey,
+            "max_per_account": 1,
             "quota": {
                 "used": int(used),
                 "limit": limit,
                 "remaining": remaining,
-                "can_add": bool(can_add),
+                "can_add": bool(can_add) and not account_has_passkey,
+                "quota_can_add": bool(can_add),
             },
         }
 
@@ -15933,6 +16675,17 @@ class WebAppServer:
         acc = self.storage.get_account(uid, acc_id)
         if not acc:
             return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+
+        existing_for_acc = self.storage.get_account_passkey(uid, acc_id, acc.get("user_id"))
+        if existing_for_acc is not None:
+            return web.json_response(
+                {
+                    "ok": False,
+                    "code": "account_passkey_exists",
+                    "error": "Для этого аккаунта уже создан Ключ доступа (максимум 1 ключ на аккаунт). Удалите текущий ключ, чтобы создать новый.",
+                },
+                status=409,
+            )
 
         can_add, used, limit = await self.storage.can_add_passkey(uid, uname)
         if not can_add:
@@ -16030,6 +16783,17 @@ class WebAppServer:
         acc = self.storage.get_account(uid, acc_id)
         if not acc:
             return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+
+        existing_for_acc = self.storage.get_account_passkey(uid, acc_id, acc.get("user_id"))
+        if existing_for_acc is not None:
+            return web.json_response(
+                {
+                    "ok": False,
+                    "code": "account_passkey_exists",
+                    "error": "Для этого аккаунта уже создан Ключ доступа (максимум 1 ключ на аккаунт).",
+                },
+                status=409,
+            )
 
         can_add, used, limit = await self.storage.can_add_passkey(uid, uname)
         if not can_add:
@@ -16158,7 +16922,13 @@ class WebAppServer:
             "created_at": int(time.time()),
             "last_used_at": None,
         }
-        saved = await self.storage.add_user_passkey(uid, record)
+        try:
+            saved = await self.storage.add_user_passkey(uid, record)
+        except ValueError as exc:
+            return web.json_response(
+                {"ok": False, "code": "account_passkey_exists", "error": str(exc)},
+                status=409,
+            )
         self.storage.append_account_event(
             uid, acc_id, "Ключ доступа создан", f"{label} ({mode})"
         )
@@ -16167,6 +16937,7 @@ class WebAppServer:
             {
                 "ok": True,
                 "passkey": self._serialize_passkey_public(uid, saved),
+                "accounts": self._serialize_user_accounts(uid),
                 **payload,
             }
         )
@@ -16450,6 +17221,7 @@ class WebAppServer:
             {
                 "ok": True,
                 "passkey": self._serialize_passkey_public(uid, updated or rec),
+                "accounts": self._serialize_user_accounts(uid),
                 **payload,
             }
         )
@@ -16490,6 +17262,13 @@ class WebAppServer:
             )
 
         payload = await self._build_passkeys_payload(uid, uname)
-        return web.json_response({"ok": True, "removed": pk_id, **payload})
+        return web.json_response(
+            {
+                "ok": True,
+                "removed": pk_id,
+                "accounts": self._serialize_user_accounts(uid),
+                **payload,
+            }
+        )
 
 

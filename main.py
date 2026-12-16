@@ -65,6 +65,7 @@ from keyboards import (
     bulk_del_dead_confirm_kb,
     cancel_kb,
     cancel_to_account_kb,
+    clear_all_confirm_kb,
     clear_chats_confirm_kb,
     clear_chats_mode_kb,
     clear_contacts_confirm_kb,
@@ -195,6 +196,7 @@ storage: LocalStorage
 lock_manager: AccountLockManager
 tg_manager: TgManager
 webapp_pool: Optional[WebAppClientPool] = None
+webapp_server_ref: Optional[WebAppServer] = None
 upload_locks: dict[int, asyncio.Lock] = {}
 qr_tasks: dict[int, asyncio.Task] = {}
 wait_code_tasks: dict[str, asyncio.Task] = {}
@@ -593,7 +595,16 @@ async def show_accounts_list_cb(
         page = 0
 
     counts = _compute_filter_counts(accounts)
+    pk_list = storage.list_user_passkeys(user_id)
+    passkey_ids: set[str] = set()
+    for pk_item in pk_list:
+        for k_field in ("account_id", "account_user_id", "account_tg_id"):
+            val = str(pk_item.get(k_field) or "").strip()
+            if val:
+                passkey_ids.add(val)
+
     filter_title = _filter_display_title(filter_code, active_tag)
+    pk_legend = "\n🔑 — для аккаунта установлен Ключ доступа (Passkey)." if passkey_ids else ""
     if filtered:
         total_pages = max(1, math.ceil(len(filtered) / page_size))
         page = max(0, min(page, total_pages - 1))
@@ -604,7 +615,7 @@ async def show_accounts_list_cb(
         )
         text = (
             f"📋 <b>Список аккаунтов</b> (всего: {len(accounts)}){filter_note}\n\n"
-            "Выберите нужный аккаунт для управления:"
+            f"Выберите нужный аккаунт для управления:{pk_legend}"
         )
     else:
         text = (
@@ -621,6 +632,7 @@ async def show_accounts_list_cb(
             page_size=page_size,
             filter_code=filter_code,
             counts=counts,
+            passkey_ids=passkey_ids,
         ),
     )
 
@@ -698,8 +710,17 @@ async def show_account_card_cb(
     else:
         twofa_display = "⚠️"
 
+    acc_pk = storage.get_account_passkey(user_id, account_id, acc.get("user_id"))
+    has_passkey = acc_pk is not None
+    pk_title_badge = " · 🔑 Passkey" if has_passkey else ""
+    pk_line = (
+        f"▫️ 🔑 <b>Passkey:</b> ✅ Установлен (<code>{html.escape(str(acc_pk.get('label') or 'Ключ доступа'))}</code>)\n"
+        if acc_pk is not None
+        else "▫️ 🔑 <b>Passkey:</b> ❎ Не создан\n"
+    )
+
     text = (
-        "👤 <b>Карточка аккаунта</b>\n"
+        f"👤 <b>Карточка аккаунта{pk_title_badge}</b>\n"
         "\n"
         f"▫️ 🪪 <b>Имя:</b> {full_name}\n"
         f"▫️ 🔗 <b>Юзернейм:</b> {username_str}\n"
@@ -711,6 +732,7 @@ async def show_account_card_cb(
         f"▫️ 🛡 <b>СпамБлок:</b> {spb_display}\n"
         f"▫️ 💬 <b>{chats_str}</b> | 📞 <b>{contacts_str}</b>\n"
         f"▫️ 📧 <b>Mail:</b> {mail_display} | 🔐 <b>2FA:</b> {twofa_display}\n"
+        f"{pk_line}"
         f"</b>\n"
         "👇 <i>Выберите действие:</i>"
     )
@@ -724,6 +746,7 @@ async def show_account_card_cb(
             has_recovery_email=has_recovery,
             has_proxy=bool(acc.get("proxy")),
             webapp_url=get_webapp_url(account_id),
+            has_passkey=has_passkey,
         ),
     )
 
@@ -2695,10 +2718,12 @@ async def cb_acc_tools(callback: CallbackQuery) -> None:
         return
 
     first_name = html.escape(str(acc.get("first_name") or "Без имени"))
+    acc_pk = storage.get_account_passkey(user_id, account_id, acc.get("user_id"))
+    pk_note = "\n🔑 <i>Для этого аккаунта установлен Passkey.</i>" if acc_pk else ""
     await callback.answer()
     await safe_edit_or_send(
         callback,
-        f"🧰 <b>Инструменты аккаунта — {first_name}</b>\n\n"
+        f"🧰 <b>Инструменты аккаунта — {first_name}</b>{pk_note}\n\n"
         "Выберите дополнительное действие:",
         reply_markup=account_tools_kb(account_id, page),
     )
@@ -3891,6 +3916,95 @@ async def cb_acc_clearcontacts_yes(callback: CallbackQuery) -> None:
         logger.exception("Error deleting contacts for account %s", account_id)
         _maybe_mark_session_lost(user_id, account_id, exc)
         text = f"❌ <b>Ошибка при удалении контактов:</b>\n{html.escape(str(exc))}"
+
+    await safe_edit_or_send(
+        callback,
+        text,
+        reply_markup=back_to_account_kb(account_id, page),
+    )
+
+
+@router.callback_query(F.data.startswith("acc:clearall_ask:"))
+async def cb_acc_clearall_ask(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    await callback.answer()
+    await safe_edit_or_send(
+        callback,
+        "💥 <b>Полная очистка аккаунта одной кнопкой</b>\n\n"
+        "Будут безвозвратно выполнены следующие действия:\n"
+        "• 🧹 Удалены/покинуты <b>все чаты, группы и каналы</b> (сервисный чат <code>777000</code> сохранится)\n"
+        "• 👥 Удалены <b>все контакты</b>\n"
+        "• 🚫 Полностью очищен <b>чёрный список (ЧС)</b>\n\n"
+        "Вы уверены, что хотите выполнить полную очистку?",
+        reply_markup=clear_all_confirm_kb(account_id, page),
+    )
+
+
+@router.callback_query(F.data.startswith("acc:clearall_yes:"))
+async def cb_acc_clearall_yes(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) != 4:
+        return
+    _, _, account_id, page_raw = parts
+    page = int(page_raw) if page_raw.isdigit() else 0
+    user_id = callback.from_user.id
+
+    acc = storage.get_account(user_id, account_id)
+    if acc is None:
+        await callback.answer("Аккаунт не найден.", show_alert=True)
+        await show_accounts_list_cb(callback, user_id, page)
+        return
+
+    session_path, _ = storage.get_account_paths(user_id, account_id)
+    await callback.answer("Выполняю полную очистку...")
+    await safe_edit_or_send(
+        callback,
+        "⏳ <b>Выполняю полную очистку (чаты + контакты + ЧС)...</b>\n\n"
+        "Это может занять от нескольких секунд до минуты.",
+    )
+
+    try:
+        res = await tg_manager.delete_all_full(
+            session_path, acc, lock_key=f"{user_id}:{account_id}"
+        )
+        ch = res.get("chats") or {}
+        co = res.get("contacts") or {}
+        bl = res.get("blacklist") or {}
+        storage.append_account_event(
+            user_id,
+            account_id,
+            "Полная очистка",
+            f"чаты {ch.get('deleted', 0)}, контакты {co.get('deleted', 0)}, ЧС {bl.get('unblocked', 0)}",
+        )
+        text = (
+            "✅ <b>Полная очистка завершена!</b>\n\n"
+            f"💬 Чатов удалено/покинуто: <b>{ch.get('deleted', 0)}</b> из <b>{ch.get('total', 0)}</b>"
+            f" (777000 сохранён: {ch.get('kept_service', 0)})\n"
+            f"👥 Контактов удалено: <b>{co.get('deleted', 0)}</b> из <b>{co.get('total', 0)}</b>\n"
+            f"🚫 Разблокировано в ЧС: <b>{bl.get('unblocked', 0)}</b> из <b>{bl.get('total', 0)}</b>"
+        )
+    except Exception as exc:
+        logger.exception("Error performing full clear for account %s", account_id)
+        _maybe_mark_session_lost(user_id, account_id, exc)
+        text = f"❌ <b>Ошибка полной очистки:</b>\n{html.escape(str(exc))}"
 
     await safe_edit_or_send(
         callback,
@@ -5600,11 +5714,21 @@ async def _apply_post_import_addons(
     auto_cfg = settings.get("auto_setup") or {}
     session_path, _ = storage.get_account_paths(user_id, account_id)
     try:
-        auto_res = await tg_manager.run_auto_setup(
-            session_path, saved_meta, f"{user_id}:{account_id}", auto_cfg
-        )
-        if auto_res.get("updates"):
-            storage.update_account_metadata(user_id, account_id, auto_res["updates"])
+        if webapp_server_ref is not None:
+            auto_res = await webapp_server_ref._run_auto_setup_pipeline(
+                user_id,
+                None,
+                account_id,
+                dict(auto_cfg),
+                phase="all",
+                defer_post_email=False,
+            )
+        else:
+            auto_res = await tg_manager.run_auto_setup(
+                session_path, saved_meta, f"{user_id}:{account_id}", auto_cfg
+            )
+            if auto_res.get("updates"):
+                storage.update_account_metadata(user_id, account_id, auto_res["updates"])
         actions = auto_res.get("actions") or []
         warnings = auto_res.get("warnings") or []
         if actions:
@@ -9240,7 +9364,8 @@ async def _render_auto_setup(
         f"{notice}\n\n" if notice else ""
     ) + (
         "⚡ <b>Автонастройка при добавлении аккаунта</b>\n\n"
-        "Включённые действия будут автоматически выполняться сразу после добавления каждого нового аккаунта:\n\n"
+        "Действия выполняются строго по порядку:\n"
+        "<i>Вход → 1. Сброс сессий → 2. Пароль 2FA → 3. Passkey → 4. Переавторизация → 5. Смена почты (в MiniApp) и Очистка → 6. Приватность</i>\n\n"
         f"🔐 <b>Авто-2FA пароль:</b> {'<code>установлен</code>' if pwd else '<i>не задан</i>'}"
     )
     kb = auto_setup_kb(auto_cfg)
@@ -9269,6 +9394,34 @@ async def cb_set_auto_toggle_reset(callback: CallbackQuery) -> None:
     auto = (storage.get_user_settings(uid).get("auto_setup") or {}).copy()
     new_val = not bool(auto.get("reset_sessions"))
     storage.update_user_settings(uid, {"auto_setup": {"reset_sessions": new_val}})
+    await callback.answer()
+    await _render_auto_setup(callback, uid)
+
+
+@router.callback_query(F.data == "set:auto:toggle_passkey")
+async def cb_set_auto_toggle_passkey(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    uid = callback.from_user.id
+    auto = storage.get_user_settings(uid).get("auto_setup") or {}
+    storage.update_user_settings(
+        uid, {"auto_setup": {"auto_passkey": not bool(auto.get("auto_passkey"))}}
+    )
+    await callback.answer()
+    await _render_auto_setup(callback, uid)
+
+
+@router.callback_query(F.data == "set:auto:toggle_reauth")
+async def cb_set_auto_toggle_reauth(callback: CallbackQuery) -> None:
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    uid = callback.from_user.id
+    auto = storage.get_user_settings(uid).get("auto_setup") or {}
+    storage.update_user_settings(
+        uid, {"auto_setup": {"reauthorize": not bool(auto.get("reauthorize"))}}
+    )
     await callback.answer()
     await _render_auto_setup(callback, uid)
 
@@ -10096,20 +10249,29 @@ async def _render_passkeys_cb(
     )
 
     acc_header = ""
+    acc_has_passkey = False
     if account_id:
         acc_obj = storage.get_account(uid, account_id)
+        acc_pk = storage.get_account_passkey(
+            uid, account_id, (acc_obj or {}).get("user_id")
+        )
+        acc_has_passkey = acc_pk is not None
+        if not filtered and acc_pk is not None:
+            filtered = [acc_pk]
+        pk_tag = " · 🔑 Passkey ✅" if acc_has_passkey else ""
         if acc_obj:
             fn = html.escape(str(acc_obj.get("first_name") or "Аккаунт").strip())
             ln = html.escape(str(acc_obj.get("last_name") or "").strip())
             full = f"{fn} {ln}".strip()
             un = acc_obj.get("username")
             un_part = f" (@{html.escape(str(un))})" if un else ""
-            acc_header = f"👤 <b>Аккаунт:</b> {full}{un_part}\n"
+            acc_header = f"👤 <b>Аккаунт:</b> {full}{un_part}{pk_tag}\n"
 
     explanation = (
         "🛡 <i><b>Ключ доступа (Passkey) в Telegram</b> — это способ войти в аккаунт "
         "без ожидания SMS-кодов и кодов из других сессий, подтверждая вход отпечатком, "
-        "Face ID, PIN-кодом устройства или криптоключом MiniApp.</i>"
+        "Face ID, PIN-кодом устройства или криптоключом MiniApp.\n"
+        "На один аккаунт можно создать только 1 Ключ доступа.</i>"
     )
 
     lines: list[str] = []
@@ -10124,8 +10286,8 @@ async def _render_passkeys_cb(
     if not filtered:
         if account_id:
             lines.append(
-                "У этого аккаунта пока нет сохранённых Ключей доступа.\n"
-                "Нажмите <b>«➕ Создать Ключ доступа в MiniApp»</b> ниже, чтобы создать новый ключ."
+                "У этого аккаунта пока нет сохранённого Ключа доступа.\n"
+                "Нажмите <b>«➕ Создать Ключ доступа в MiniApp»</b> ниже, чтобы создать ключ (1 на аккаунт)."
             )
         else:
             lines.append(
@@ -10133,6 +10295,8 @@ async def _render_passkeys_cb(
                 "Откройте любой аккаунт и нажмите <b>«🔑 Ключи доступа (Passkey)»</b> или создайте ключ через MiniApp."
             )
     else:
+        if account_id and acc_has_passkey:
+            lines.append("✅ <i>Для этого аккаунта уже установлен Ключ доступа (максимум 1 на аккаунт). Чтобы создать новый, удалите текущий.</i>")
         lines.append(f"<b>Список ключей ({len(filtered)}):</b>")
         for idx, pk in enumerate(filtered[:12], start=1):
             lbl = html.escape(str(pk.get("label") or "Ключ доступа"))
@@ -10170,7 +10334,7 @@ async def _render_passkeys_cb(
                 else "ещё не использовался"
             )
             lines.append(
-                f"\n<b>{idx}. {lbl}</b>\n"
+                f"\n<b>{idx}. 🔑 {lbl}</b>\n"
                 f"   👤 Аккаунт: <b>{acc_name}</b> ({', '.join(extra_parts)}) · {status_lbl}\n"
                 f"   🕒 Создан: {created_str} · Вход: {used_str}"
             )
@@ -10181,6 +10345,7 @@ async def _render_passkeys_cb(
         webapp_passkeys_url=webapp_pk_url,
         account_id=account_id,
         page=page,
+        account_has_passkey=acc_has_passkey,
     )
     text_out = "\n".join(lines)
     if isinstance(callback, CallbackQuery):
@@ -10446,7 +10611,7 @@ async def cb_pk_del(callback: CallbackQuery) -> None:
 
 
 async def main() -> None:
-    global cfg, storage, lock_manager, tg_manager, webapp_pool
+    global cfg, storage, lock_manager, tg_manager, webapp_pool, webapp_server_ref
 
     cfg = load_config()
     cfg.tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -10460,6 +10625,7 @@ async def main() -> None:
         owner_id=cfg.owner_id,
         client_pool=webapp_pool,
     )
+    webapp_server_ref = webapp_server
 
     bot = Bot(
         token=cfg.bot_token,
@@ -10494,6 +10660,7 @@ async def main() -> None:
         except asyncio.CancelledError:
             pass
         await webapp_server.stop()
+        webapp_server_ref = None
         webapp_pool = None
         for uid in list(qr_tasks.keys()):
             cancel_qr_task(uid)

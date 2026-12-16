@@ -934,6 +934,31 @@ class LocalStorage:
                 return dict(item)
         return None
 
+    def get_account_passkey(
+        self,
+        user_id: int,
+        account_id: str,
+        tg_user_id: Any = None,
+    ) -> Optional[dict[str, Any]]:
+        acc_id = str(account_id or "").strip()
+        tg_uid = str(tg_user_id or "").strip()
+        for item in self.list_user_passkeys(user_id):
+            it_acc = str(item.get("account_id") or "").strip()
+            it_tg = str(item.get("account_user_id") or item.get("account_tg_id") or "").strip()
+            if acc_id and (it_acc == acc_id or (it_tg and it_tg == acc_id)):
+                return dict(item)
+            if tg_uid and (it_tg == tg_uid or it_acc == tg_uid):
+                return dict(item)
+        return None
+
+    def has_account_passkey(
+        self,
+        user_id: int,
+        account_id: str,
+        tg_user_id: Any = None,
+    ) -> bool:
+        return self.get_account_passkey(user_id, account_id, tg_user_id=tg_user_id) is not None
+
     async def add_user_passkey(
         self, user_id: int, record: dict[str, Any]
     ) -> dict[str, Any]:
@@ -943,6 +968,20 @@ class LocalStorage:
             clean["owner_user_id"] = int(user_id)
             clean.setdefault("created_at", int(time.time()))
             pid = str(clean.get("passkey_id") or "").strip()
+            new_acc_id = str(clean.get("account_id") or "").strip()
+            new_tg_uid = str(clean.get("account_user_id") or clean.get("account_tg_id") or "").strip()
+            for existing in items:
+                ex_pid = str(existing.get("passkey_id") or "").strip()
+                if pid and ex_pid == pid:
+                    continue
+                ex_acc = str(existing.get("account_id") or "").strip()
+                ex_tg = str(existing.get("account_user_id") or existing.get("account_tg_id") or "").strip()
+                same_acc = bool(new_acc_id and (ex_acc == new_acc_id or (ex_tg and ex_tg == new_acc_id)))
+                same_tg = bool(new_tg_uid and (ex_tg == new_tg_uid or ex_acc == new_tg_uid))
+                if same_acc or same_tg:
+                    raise ValueError(
+                        "Для этого аккаунта уже создан Ключ доступа (максимум 1 ключ на аккаунт)."
+                    )
             items = [x for x in items if str(x.get("passkey_id") or "") != pid]
             items.append(clean)
             self._save_user_passkeys_sync(user_id, items)
@@ -1002,6 +1041,8 @@ class LocalStorage:
                 "clear_contacts": False,
                 "hide_privacy": False,
                 "set_2fa_password": "",
+                "auto_passkey": False,
+                "reauthorize": False,
                 "bind_login_email": False,
                 "bind_recovery_email": False,
             },

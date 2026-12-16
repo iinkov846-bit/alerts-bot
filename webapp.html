@@ -5177,6 +5177,35 @@
       box-shadow: 0 0 10px rgba(161, 161, 170, 0.22);
       flex-shrink: 0;
     }
+    .acc-passkey-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.015em;
+      color: #FEF3C7;
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(167, 139, 250, 0.22));
+      border: 1px solid rgba(251, 191, 36, 0.52);
+      box-shadow: 0 0 12px rgba(245, 158, 11, 0.22);
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .acc-passkey-badge.compact {
+      padding: 1.5px 6px;
+      font-size: 10px;
+    }
+    .autosetup-pipeline-banner {
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(167, 139, 250, 0.12), rgba(52, 211, 153, 0.08));
+      border: 1px solid rgba(167, 139, 250, 0.34);
+      font-size: 12px;
+      line-height: 1.45;
+      color: #F3E8FF;
+    }
     .acc-mass-panel {
       display: flex;
       flex-direction: column;
@@ -6794,6 +6823,7 @@
             <button type="button" class="acc-pill-btn" id="accSwitchBtn" title="Выбрать аккаунт">
               <div class="avatar sm" id="activeAccAvatar">?</div>
               <span class="acc-pill-name" id="activeAccName">Аккаунт</span>
+              <span class="acc-passkey-badge compact" id="accPasskeyIndicator" style="display:none" title="Установлен Ключ доступа (Passkey)">🔑</span>
               <span class="acc-island-dot" id="accIslandDot" aria-hidden="true"></span>
               <span class="unread-badge" id="otherUnreadBadge" style="display:none">0</span>
             </button>
@@ -7714,12 +7744,15 @@
         dismissedAnnouncementId: (function () { try { return localStorage.getItem("tgmgr_dismissed_ann_id") || ""; } catch (_) { return ""; } })(),
         emailAwaitingConfirm: false,
         loginEmailPending: null,
+        pendingPostEmailCb: null,
         autoSetup: {
           reset_sessions: false,
           clear_chats_mode: "none",
           clear_contacts: false,
           hide_privacy: false,
           set_2fa_password: "",
+          auto_passkey: false,
+          reauthorize: false,
           bind_login_email: false,
           bind_recovery_email: false,
         },
@@ -9341,6 +9374,11 @@
             body: JSON.stringify({ flow_id: fid }),
           }).catch(() => {});
         }
+        if (typeof state.pendingPostEmailCb === "function") {
+          const cb = state.pendingPostEmailCb;
+          state.pendingPostEmailCb = null;
+          try { cb(); } catch (_) {}
+        }
       }
 
       function closeModal(id) {
@@ -9616,6 +9654,8 @@
         nm.className = "lg-card-title";
         appendVipInlineName(nm, full, accVip);
         tRow.appendChild(nm);
+        const pkBadgeQ = buildPasskeyBadge(acc, true);
+        if (pkBadgeQ) tRow.appendChild(pkBadgeQ);
         const tChip = buildTagChip(acc.tag_label, acc.tag_color);
         if (tChip) tRow.appendChild(tChip);
         const sub = document.createElement("div");
@@ -9754,6 +9794,17 @@
       function applyInvalidAccountState(cardEl, isInvalid) {
         if (!cardEl) return;
         cardEl.classList.toggle("acc-invalid-card", !!isInvalid);
+      }
+
+      function buildPasskeyBadge(acc, compact) {
+        if (!acc || !acc.has_passkey) return null;
+        const b = document.createElement("span");
+        b.className = "acc-passkey-badge" + (compact ? " compact" : "");
+        b.textContent = compact ? "🔑 Passkey" : "🔑 Passkey установлен";
+        b.title = acc.passkey_label
+          ? ("Установлен Ключ доступа: " + acc.passkey_label)
+          : "Для этого аккаунта установлен Ключ доступа (Passkey)";
+        return b;
       }
 
       async function deleteAccountById(accId) {
@@ -10029,8 +10080,10 @@
         const capBtn = el("proxyCapsuleBtn");
         const islandDot = el("accIslandDot");
         const islandPill = el("dynamicIslandPill");
+        const pkHeaderInd = el("accPasskeyIndicator");
 
         if (!acc) {
+          if (pkHeaderInd) pkHeaderInd.style.display = "none";
           if (roleSubEl) {
             roleSubEl.textContent = (state.user && state.user.username) ? ("@" + state.user.username) : "Нет активных аккаунтов";
           }
@@ -10062,12 +10115,20 @@
         const accVip = getVipTierFromObj(acc);
         const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
         const isAccInvalid = acc.session_active === false;
+        const hasPasskey = !!acc.has_passkey;
         activeNameEl.textContent = "";
         appendVipInlineName(activeNameEl, isAccInvalid ? (full + " · Невалиден") : full, accVip);
+        if (pkHeaderInd) {
+          pkHeaderInd.style.display = hasPasskey ? "inline-flex" : "none";
+          pkHeaderInd.title = acc.passkey_label
+            ? ("Установлен Ключ доступа: " + acc.passkey_label)
+            : "Для этого аккаунта установлен Ключ доступа (Passkey)";
+        }
         if (accCapBtn) {
           applyCardTagStyle(accCapBtn, "", false);
           applyVipBorderClass(accCapBtn, "");
-          accCapBtn.title = isAccInvalid ? (full + " · Невалиден") : (acc.tag_label ? (full + " · " + acc.tag_label) : full);
+          const pkTitleSuffix = hasPasskey ? " · 🔑 Passkey" : "";
+          accCapBtn.title = (isAccInvalid ? (full + " · Невалиден") : (acc.tag_label ? (full + " · " + acc.tag_label) : full)) + pkTitleSuffix;
         }
         renderAvatar(el("activeAccAvatar"), acc.account_id, full, false, acc.session_active);
         applyVipAvatarRing(el("activeAccAvatar"), accVip);
@@ -10080,6 +10141,7 @@
 
         const phoneStr = formatPhoneWithFlag(acc);
         const subParts = [];
+        if (hasPasskey) subParts.push("🔑 Passkey");
         if (phoneStr) subParts.push(phoneStr);
         if (acc.username) subParts.push("@" + acc.username);
         if (roleSubEl) roleSubEl.textContent = subParts.join(" • ") || ("ID " + acc.account_id);
@@ -10509,10 +10571,24 @@
         });
         state.passkeys = Array.isArray(saveRes.passkeys) ? saveRes.passkeys : state.passkeys;
         state.passkeysQuota = saveRes.quota || state.passkeysQuota;
+        if (Array.isArray(saveRes.accounts)) {
+          state.accounts = saveRes.accounts;
+        } else {
+          const target = state.accounts.find((a) => a.account_id === accountId);
+          if (target) {
+            target.has_passkey = true;
+            if (saveRes.passkey) {
+              target.passkey_id = saveRes.passkey.passkey_id || "";
+              target.passkey_label = saveRes.passkey.label || "";
+            }
+          }
+        }
         if (state.license && saveRes.quota) {
           state.license.passkeys_used = saveRes.quota.used;
           state.license.passkey_limit = saveRes.quota.limit;
         }
+        renderHeaderAndCapsules();
+        if (state.mainTab === "home") refreshHomeCardsInPlace(accountId);
         return saveRes;
       }
 
@@ -10679,7 +10755,15 @@
           const tName = document.createElement("div");
           tName.style.fontWeight = "650";
           tName.style.fontSize = "13px";
-          tName.textContent = accFull;
+          tName.style.display = "flex";
+          tName.style.alignItems = "center";
+          tName.style.gap = "6px";
+          tName.style.flexWrap = "wrap";
+          const tNameSpan = document.createElement("span");
+          tNameSpan.textContent = accFull;
+          tName.appendChild(tNameSpan);
+          const targetPkBadge = buildPasskeyBadge(selectedAcc, true);
+          if (targetPkBadge) tName.appendChild(targetPkBadge);
           const tSub = document.createElement("div");
           tSub.style.fontSize = "11.5px";
           tSub.style.color = "var(--text-sec)";
@@ -10728,6 +10812,7 @@
           createHolder._limitWarn = limitWarn;
           createHolder._lblField = lblField;
           createHolder._syncToggle = syncRow;
+          createHolder._targetName = tName;
         }
 
         const listHeader = document.createElement("div");
@@ -10774,19 +10859,55 @@
           const q = data.quota || {};
           state.passkeys = items;
           state.passkeysQuota = q;
+          if (Array.isArray(data.accounts)) {
+            state.accounts = data.accounts;
+          } else if (selectedAccId) {
+            const target = state.accounts.find((a) => a.account_id === selectedAccId);
+            if (target) {
+              target.has_passkey = !!(data.account_has_passkey || items.some((x) => x.account_id === selectedAccId));
+            }
+          }
+          renderHeaderAndCapsules();
+          if (state.mainTab === "home") refreshHomeCardsInPlace(selectedAccId);
+
           const usedCnt = Number(q.used || 0);
           const limVal = q.limit;
-          quotaRight.textContent = limVal === null || limVal === undefined
+          quotaRight.textContent = (limVal === null || limVal === undefined
             ? (usedCnt + " / ∞ (Безлимит)")
-            : (usedCnt + " из " + limVal);
+            : (usedCnt + " из " + limVal)) + " · макс. 1 на аккаунт";
 
+          const accHasKey = !!(
+            data.account_has_passkey ||
+            (selectedAccId && items.some((x) =>
+              x.account_id === selectedAccId ||
+              (selectedAcc && selectedAcc.user_id && x.account_user_id && String(x.account_user_id) === String(selectedAcc.user_id))
+            ))
+          );
           if (allowCreate && createHolder._createBtn) {
-            const canAdd = q.can_add !== false;
+            const quotaOk = q.can_add !== false;
+            const canAdd = quotaOk && !accHasKey;
             createHolder._createBtn.disabled = !canAdd;
+            createHolder._createBtn.dataset.accountHasKey = accHasKey ? "1" : "0";
+            createHolder._lblField.disabled = accHasKey;
             createHolder._limitWarn.style.display = canAdd ? "none" : "block";
-            if (!canAdd) {
+            if (accHasKey) {
+              createHolder._createBtn.textContent = "✅ Ключ доступа уже установлен (1/1)";
+              createHolder._limitWarn.textContent =
+                "🔑 Для этого аккаунта уже создан Ключ доступа (на 1 аккаунт допускается только 1 Passkey). Чтобы создать новый, сначала удалите текущий ключ в списке ниже.";
+            } else if (!quotaOk) {
+              createHolder._createBtn.textContent = "🔑 Создать Ключ доступа";
               createHolder._limitWarn.textContent =
                 "Достигнут лимит Ключей доступа (" + usedCnt + "/" + limVal + "). Увеличьте лимит в Админ-панели или удалите старый ключ.";
+            } else {
+              createHolder._createBtn.textContent = "🔑 Создать Ключ доступа";
+            }
+            if (createHolder._targetName) {
+              const oldB = createHolder._targetName.querySelector(".acc-passkey-badge");
+              if (oldB) oldB.remove();
+              if (accHasKey) {
+                const nb = buildPasskeyBadge({ has_passkey: true, passkey_label: (data.account_passkey && data.account_passkey.label) || "" }, true);
+                if (nb) createHolder._targetName.appendChild(nb);
+              }
             }
           }
 
@@ -10846,7 +10967,7 @@
             const oTitle = document.createElement("div");
             oTitle.style.fontSize = "12.5px";
             oTitle.style.fontWeight = "650";
-            oTitle.textContent = "Принадлежит: " + (pk.account_name || ("ID " + pk.account_id));
+            oTitle.textContent = "🔑 Принадлежит: " + (pk.account_name || ("ID " + pk.account_id));
             const oSub = document.createElement("div");
             oSub.style.fontSize = "11.5px";
             oSub.style.color = "var(--text-sec)";
@@ -10978,6 +11099,10 @@
         if (allowCreate && createHolder._createBtn) {
           createHolder._createBtn.addEventListener("click", async () => {
             const cb = createHolder._createBtn;
+            if (cb.dataset.accountHasKey === "1") {
+              showToast("Для 1 аккаунта можно создать только 1 Ключ доступа");
+              return;
+            }
             cb.disabled = true;
             cb.textContent = "Создаю ключ...";
             try {
@@ -10988,10 +11113,14 @@
               showToast("Ключ доступа создан и сохранён в базе!");
             } catch (err) {
               showToast(err.message);
-            } finally {
-              cb.textContent = "🔑 Создать Ключ доступа";
               const q = state.passkeysQuota || {};
-              cb.disabled = q.can_add === false;
+              if (cb.dataset.accountHasKey === "1") {
+                cb.textContent = "✅ Ключ доступа уже установлен (1/1)";
+                cb.disabled = true;
+              } else {
+                cb.textContent = "🔑 Создать Ключ доступа";
+                cb.disabled = q.can_add === false;
+              }
             }
           });
         }
@@ -11774,45 +11903,79 @@
           clear_contacts: false,
           hide_privacy: false,
           set_2fa_password: "",
+          auto_passkey: false,
+          reauthorize: false,
           bind_login_email: false,
           bind_recovery_email: false,
         }, state.autoSetup);
 
         const desc = document.createElement("div");
-        desc.className = "info-row";
-        desc.textContent = "Автоматически выполняется при входе в новый аккаунт, а выбранные действия с почтой предлагаются пошагово после авторизации и переавторизации.";
+        desc.className = "autosetup-pipeline-banner";
+        desc.innerHTML =
+          "<strong>Последовательность работы автонастройки при входе:</strong><br>" +
+          "1. Вход → 2. Сброс остальных сессий → 3. Установка пароля 2FA → 4. Passkey → 5. Переавторизация → 6. Смена почты → 7. Очистка чатов и контактов → 8. Приватность";
         panel.appendChild(desc);
+
+        const secPreTitle = document.createElement("div");
+        secPreTitle.className = "lg-section-title";
+        secPreTitle.style.marginTop = "4px";
+        secPreTitle.textContent = "Этап 1: Сессии, 2FA, Passkey и Переавторизация";
+        panel.appendChild(secPreTitle);
+
+        panel.appendChild(makeToggleRow("2. Сбросить остальные сессии", !!draft.reset_sessions, async (v) => {
+          draft.reset_sessions = v;
+        }, "Завершает чужие устройства сразу после входа", "sessionsReset"));
+
+        const pLblWrap = document.createElement("div");
+        pLblWrap.className = "field-lbl-with-ico";
+        const pIco = makeAnimatedIconBox("lock2fa", !!(draft.set_2fa_password && draft.set_2fa_password.trim()), true);
+        const pLbl = document.createElement("label");
+        pLbl.className = "field-lbl";
+        pLbl.textContent = "3. Авто-пароль 2FA при входе (оставьте пустым, чтобы не менять)";
+        pLblWrap.appendChild(pIco);
+        pLblWrap.appendChild(pLbl);
+        const pInp = document.createElement("input");
+        pInp.type = "text";
+        pInp.className = "field-inp";
+        pInp.placeholder = "Например: MySecret2FA";
+        pInp.value = draft.set_2fa_password || "";
+        pInp.addEventListener("input", () => {
+          const wasActive = pIco.classList.contains("is-active");
+          draft.set_2fa_password = pInp.value.trim();
+          const nowActive = !!draft.set_2fa_password;
+          pIco.classList.toggle("is-active", nowActive);
+          if (wasActive !== nowActive) pulseIconEl(pIco);
+        });
+        panel.appendChild(pLblWrap);
+        panel.appendChild(pInp);
+
+        panel.appendChild(makeToggleRow("4. Создавать Passkey автоматически при входе", !!draft.auto_passkey, async (v) => {
+          draft.auto_passkey = v;
+        }, "Создаёт до 1 Ключа доступа на аккаунт и сохраняет в БД бота", "keyCheck"));
+
+        panel.appendChild(makeToggleRow("5. Переавторизация при входе", !!draft.reauthorize, async (v) => {
+          draft.reauthorize = v;
+        }, "Создаёт свежую сессию и обновляет Passkey. Почта, очистка и приватность сработают после неё", "reauth"));
 
         const secMailTitle = document.createElement("div");
         secMailTitle.className = "lg-section-title";
-        secMailTitle.textContent = "Пошаговая привязка одной почты";
+        secMailTitle.style.marginTop = "6px";
+        secMailTitle.textContent = "Этап 2: Пошаговая привязка одной почты (после переавторизации)";
         panel.appendChild(secMailTitle);
 
-        panel.appendChild(makeToggleRow("Привязка почты для входа", !!draft.bind_login_email, async (v) => {
+        panel.appendChild(makeToggleRow("6a. Привязка почты для входа", !!draft.bind_login_email, async (v) => {
           draft.bind_login_email = v;
-        }, "После входа или переавторизации откроет ввод email и кода", "mailLogin"));
+        }, "После авторизации и переавторизации откроет ввод email и кода", "mailLogin"));
 
-        panel.appendChild(makeToggleRow("Привязка почты восстановления (2FA)", !!draft.bind_recovery_email, async (v) => {
+        panel.appendChild(makeToggleRow("6b. Привязка почты восстановления (2FA)", !!draft.bind_recovery_email, async (v) => {
           draft.bind_recovery_email = v;
         }, "Привяжет ту же введённую почту к облачному паролю 2FA", "mailShield"));
 
-        const secSysTitle = document.createElement("div");
-        secSysTitle.className = "lg-section-title";
-        secSysTitle.style.marginTop = "6px";
-        secSysTitle.textContent = "Действия при входе в новый аккаунт";
-        panel.appendChild(secSysTitle);
-
-        panel.appendChild(makeToggleRow("Сбросить остальные сессии", !!draft.reset_sessions, async (v) => {
-          draft.reset_sessions = v;
-        }, "Завершает чужие устройства после добавления", "sessionsReset"));
-
-        panel.appendChild(makeToggleRow("Скрыть приватность (Никто)", !!draft.hide_privacy, async (v) => {
-          draft.hide_privacy = v;
-        }, "Скрывает телефон, онлайн, фото, звонки и приглашения", "privacyHide"));
-
-        panel.appendChild(makeToggleRow("Очистить контакты", !!draft.clear_contacts, async (v) => {
-          draft.clear_contacts = v;
-        }, "Удаляет все контакты аккаунта", "contactsClear"));
+        const secPostTitle = document.createElement("div");
+        secPostTitle.className = "lg-section-title";
+        secPostTitle.style.marginTop = "6px";
+        secPostTitle.textContent = "Этап 3: Очистка и приватность (после переавторизации и почты)";
+        panel.appendChild(secPostTitle);
 
         const clrCard = document.createElement("div");
         clrCard.className = "rule-card";
@@ -11825,7 +11988,7 @@
         clrTitle.style.gap = "9px";
         clrTitle.appendChild(clrIco);
         const clrTitleTxt = document.createElement("span");
-        clrTitleTxt.textContent = "Очистка чатов при входе";
+        clrTitleTxt.textContent = "7a. Очистка чатов при входе";
         clrTitle.appendChild(clrTitleTxt);
         clrHead.appendChild(clrTitle);
         const clrPills = document.createElement("div"); clrPills.className = "rule-pills";
@@ -11856,28 +12019,13 @@
         clrCard.appendChild(clrPills);
         panel.appendChild(clrCard);
 
-        const pLblWrap = document.createElement("div");
-        pLblWrap.className = "field-lbl-with-ico";
-        const pIco = makeAnimatedIconBox("lock2fa", !!(draft.set_2fa_password && draft.set_2fa_password.trim()), true);
-        const pLbl = document.createElement("label");
-        pLbl.className = "field-lbl";
-        pLbl.textContent = "Авто-пароль 2FA при входе (оставьте пустым, чтобы не менять)";
-        pLblWrap.appendChild(pIco);
-        pLblWrap.appendChild(pLbl);
-        const pInp = document.createElement("input");
-        pInp.type = "text";
-        pInp.className = "field-inp";
-        pInp.placeholder = "Например: MySecret2FA";
-        pInp.value = draft.set_2fa_password || "";
-        pInp.addEventListener("input", () => {
-          const wasActive = pIco.classList.contains("is-active");
-          draft.set_2fa_password = pInp.value.trim();
-          const nowActive = !!draft.set_2fa_password;
-          pIco.classList.toggle("is-active", nowActive);
-          if (wasActive !== nowActive) pulseIconEl(pIco);
-        });
-        panel.appendChild(pLblWrap);
-        panel.appendChild(pInp);
+        panel.appendChild(makeToggleRow("7b. Очистить контакты", !!draft.clear_contacts, async (v) => {
+          draft.clear_contacts = v;
+        }, "Удаляет все контакты аккаунта", "contactsClear"));
+
+        panel.appendChild(makeToggleRow("8. Скрыть приватность (Никто)", !!draft.hide_privacy, async (v) => {
+          draft.hide_privacy = v;
+        }, "Скрывает телефон, онлайн, фото, звонки и приглашения", "privacyHide"));
 
         const setBtnWithIcon = (btnEl, icoKey, text) => {
           btnEl.textContent = "";
@@ -11934,24 +12082,28 @@
                 body: JSON.stringify({ auto_setup: draft }),
               });
               state.autoSetup = Object.assign({}, draft);
+              const wantsEmail = !!(draft.bind_login_email || draft.bind_recovery_email);
               const r = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/autosetup", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ auto_setup: draft }),
-                timeoutMs: 45000,
+                body: JSON.stringify({ auto_setup: draft, defer_post_email: wantsEmail }),
+                timeoutMs: 65000,
               });
               if (r && Array.isArray(r.accounts)) state.accounts = r.accounts;
               renderHeaderAndCapsules();
+              if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
               const acts = (r && r.actions) || [];
               const warns = (r && r.warnings) || [];
               showToast(acts.length ? ("Готово: " + acts.join(", ")) : (warns[0] || "Автонастройка завершена"));
-              if (draft.bind_login_email || draft.bind_recovery_email) {
-                openPostAuthEmailWizard(accId, {
-                  bindLogin: !!draft.bind_login_email,
-                  bindRecovery: !!draft.bind_recovery_email,
-                  title: "📧 Пошаговая привязка почты (Автонастройка)",
-                });
-              }
+              const curAcc = state.accounts.find((a) => a.account_id === accId) || acc;
+              runOrderedPostAuthContinuation(accId, r, {
+                bindLogin: !!draft.bind_login_email,
+                bindRecovery: !!draft.bind_recovery_email,
+                autoSetup: draft,
+                account: curAcc,
+                emailTitle: "📧 Пошаговая привязка почты (Автонастройка)",
+                preStatusText: "Автонастройка применена!",
+              });
             } catch (err) {
               showToast(err.message);
             } finally {
@@ -11961,6 +12113,79 @@
           });
           panel.appendChild(applyNowBtn);
         }
+      }
+
+      async function runPostEmailCleanupPhase(accId, autoCfg) {
+        if (!accId) return;
+        try {
+          const r = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/autosetup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ phase: "post_email", auto_setup: autoCfg || state.autoSetup }),
+            timeoutMs: 55000,
+          });
+          if (r && Array.isArray(r.accounts)) state.accounts = r.accounts;
+          renderHeaderAndCapsules();
+          if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
+          if (state.mainTab === "account" && state.activeAccountId === accId) renderAccountTab({ preserveScroll: true });
+          const acts = (r && r.actions) || [];
+          const warns = (r && r.warnings) || [];
+          if (acts.length) showToast("После почты: " + acts.join(", "));
+          else if (warns.length) showToast(warns[0]);
+        } catch (err) {
+          showToast((err && err.message) || "Ошибка финальной очистки после почты");
+        }
+      }
+
+      function runOrderedPostAuthContinuation(accId, autoRes, opts) {
+        const cfg = opts || {};
+        if (!accId) return false;
+        const bindLogin = !!cfg.bindLogin;
+        const bindRecovery = !!cfg.bindRecovery;
+        const accObj = cfg.account || state.accounts.find((a) => a.account_id === accId) || null;
+        const reauthFlow = autoRes && autoRes.reauth_flow ? autoRes.reauth_flow : null;
+        const deferred = !!(autoRes && autoRes.post_reauth_deferred);
+        const autoCfg = cfg.autoSetup || state.autoSetup;
+
+        const afterReauthDone = () => {
+          if (bindLogin || bindRecovery) {
+            openPostAuthEmailWizard(accId, {
+              bindLogin,
+              bindRecovery,
+              title: cfg.emailTitle || "📧 Пошаговая привязка почты после переавторизации",
+              account: accObj,
+              preStatusText: cfg.preStatusText || "Автонастройка и переавторизация выполнены!",
+              onDone: deferred ? (() => runPostEmailCleanupPhase(accId, autoCfg)) : undefined,
+            });
+          } else if (deferred) {
+            runPostEmailCleanupPhase(accId, autoCfg);
+          }
+        };
+
+        if (reauthFlow && reauthFlow.flow_id && (reauthFlow.status === "code_required" || reauthFlow.status === "2fa_required")) {
+          openReauthModal(accId, {
+            resumeFlow: reauthFlow,
+            title: "🔄 Переавторизация (Автонастройка)",
+            onDone: () => afterReauthDone(),
+          });
+          return true;
+        }
+        if (bindLogin || bindRecovery) {
+          openPostAuthEmailWizard(accId, {
+            bindLogin,
+            bindRecovery,
+            title: cfg.emailTitle || "📧 Пошаговая привязка почты после входа",
+            account: accObj,
+            preStatusText: cfg.preStatusText || "Аккаунт добавлен!",
+            onDone: deferred ? (() => runPostEmailCleanupPhase(accId, autoCfg)) : undefined,
+          });
+          return true;
+        }
+        if (deferred) {
+          runPostEmailCleanupPhase(accId, autoCfg);
+          return true;
+        }
+        return false;
       }
 
       function renderAddAccountPanel(panel, ctx) {
@@ -11973,17 +12198,21 @@
             recovery: !!(state.autoSetup && state.autoSetup.bind_recovery_email),
           };
         }
-        const launchPostAddEmailIfSelected = (newAccObj) => {
+        const getWantsPostEmail = () => {
           const pe = state.addPostEmail || {};
-          if ((!pe.login && !pe.recovery) || !newAccObj || !newAccObj.account_id) return false;
-          openPostAuthEmailWizard(newAccObj.account_id, {
+          return !!(pe.login || pe.recovery);
+        };
+        const launchPostAddContinuation = (newAccObj, autoSetupRes) => {
+          const pe = state.addPostEmail || {};
+          if (!newAccObj || !newAccObj.account_id) return false;
+          return runOrderedPostAuthContinuation(newAccObj.account_id, autoSetupRes, {
             bindLogin: !!pe.login,
             bindRecovery: !!pe.recovery,
-            title: "📧 Пошаговая привязка почты после входа",
+            autoSetup: state.autoSetup,
             account: newAccObj,
+            emailTitle: "📧 Пошаговая привязка почты после входа",
             preStatusText: "Аккаунт добавлен!",
           });
-          return true;
         };
 
         const mTabs = document.createElement("div");
@@ -12025,7 +12254,7 @@
         postAddBox.className = "post-auth-box";
         const postAddTitle = document.createElement("div");
         postAddTitle.className = "post-auth-box-title";
-        postAddTitle.textContent = "Действия после авторизации (одна почта пошагово):";
+        postAddTitle.textContent = "Действия после входа и переавторизации (одна почта пошагово):";
         postAddBox.appendChild(postAddTitle);
         const mkAddPostOpt = (lblTxt, key, iconKey) => {
           const optRow = makeToggleRow(lblTxt, !!state.addPostEmail[key], (val) => {
@@ -12114,15 +12343,17 @@
                 try {
                   const res = await apiFetch("/api/accounts/add/verify_2fa", {
                     method: "POST", headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ flow_id: pf.flow_id, password: pwd }),
+                    body: JSON.stringify({ flow_id: pf.flow_id, password: pwd, defer_post_email: getWantsPostEmail() }),
+                    timeoutMs: 65000,
                   });
                   state.addPhoneFlow = null;
                   state.homeSub = "main";
-                  await refreshAccountsList();
+                  if (Array.isArray(res.accounts)) state.accounts = res.accounts;
+                  else await refreshAccountsList();
                   if (res.account && res.account.account_id) await selectAccount(res.account.account_id);
                   onAdded();
                   showToast("Аккаунт добавлен!");
-                  launchPostAddEmailIfSelected(res.account);
+                  launchPostAddContinuation(res.account, res.auto_setup);
                 } catch (err) { showToast(err.message); }
                 finally { b2fa.disabled = false; }
               });
@@ -12138,7 +12369,8 @@
                 try {
                   const res = await apiFetch("/api/accounts/add/phone/verify_code", {
                     method: "POST", headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ flow_id: pf.flow_id, code }),
+                    body: JSON.stringify({ flow_id: pf.flow_id, code, defer_post_email: getWantsPostEmail() }),
+                    timeoutMs: 65000,
                   });
                   if (res.status === "2fa_required") {
                     state.addPhoneFlow.needs2FA = true;
@@ -12148,11 +12380,12 @@
                   }
                   state.addPhoneFlow = null;
                   state.homeSub = "main";
-                  await refreshAccountsList();
+                  if (Array.isArray(res.accounts)) state.accounts = res.accounts;
+                  else await refreshAccountsList();
                   if (res.account && res.account.account_id) await selectAccount(res.account.account_id);
                   onAdded();
                   showToast("Аккаунт успешно добавлен!");
-                  launchPostAddEmailIfSelected(res.account);
+                  launchPostAddContinuation(res.account, res.auto_setup);
                 } catch (err) { showToast(err.message); }
                 finally { vBtn.disabled = false; }
               });
@@ -12194,7 +12427,7 @@
               try {
                 const res = await apiFetch("/api/accounts/add/qr/start", {
                   method: "POST", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify(proxyPicker.getPayload()),
+                  body: JSON.stringify(Object.assign({ defer_post_email: getWantsPostEmail() }, proxyPicker.getPayload())),
                 });
                 state.qrFlow = res;
                 rerender();
@@ -12218,16 +12451,18 @@
               try {
                 const res = await apiFetch("/api/accounts/add/verify_2fa", {
                   method: "POST", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ flow_id: qf.flow_id, password: pwd }),
+                  body: JSON.stringify({ flow_id: qf.flow_id, password: pwd, defer_post_email: getWantsPostEmail() }),
+                  timeoutMs: 65000,
                 });
                 stopQrPolling();
                 state.qrFlow = null;
                 state.homeSub = "main";
-                await refreshAccountsList();
+                if (Array.isArray(res.accounts)) state.accounts = res.accounts;
+                else await refreshAccountsList();
                 if (res.account && res.account.account_id) await selectAccount(res.account.account_id);
                 onAdded();
                 showToast("Аккаунт добавлен по QR!");
-                launchPostAddEmailIfSelected(res.account);
+                launchPostAddContinuation(res.account, res.auto_setup);
               } catch (err) { showToast(err.message); }
               finally { okBtn.disabled = false; }
             });
@@ -12276,7 +12511,7 @@
                 return;
               }
               try {
-                const st = await apiFetch("/api/accounts/add/qr/" + encodeURIComponent(state.qrFlow.flow_id) + "/status");
+                const st = await apiFetch("/api/accounts/add/qr/" + encodeURIComponent(state.qrFlow.flow_id) + "/status?defer_post_email=" + (getWantsPostEmail() ? "1" : "0"));
                 if (st.attempt && st.attempt !== state.qrFlow.attempt) {
                   state.qrFlow.attempt = st.attempt;
                   state.qrFlow.qr_url = st.qr_url || state.qrFlow.qr_url;
@@ -12287,11 +12522,12 @@
                   stopQrPolling();
                   state.qrFlow = null;
                   state.homeSub = "main";
-                  await refreshAccountsList();
+                  if (Array.isArray(st.accounts)) state.accounts = st.accounts;
+                  else await refreshAccountsList();
                   if (st.account && st.account.account_id) await selectAccount(st.account.account_id);
                   onAdded();
                   showToast("Аккаунт успешно добавлен по QR!");
-                  launchPostAddEmailIfSelected(st.account);
+                  launchPostAddContinuation(st.account, st.auto_setup);
                 } else if (st.status === "2fa_required") {
                   stopQrPolling();
                   state.qrFlow.status = "2fa_required";
@@ -12360,20 +12596,25 @@
             if (pCfg.proxy_ref) fd.append("proxy_ref", pCfg.proxy_ref);
             if (pCfg.custom_proxy) fd.append("custom_proxy", pCfg.custom_proxy);
             fd.append("save_proxy", pCfg.save_proxy ? "true" : "false");
+            fd.append("defer_post_email", getWantsPostEmail() ? "true" : "false");
             for (const f of selectedFiles) fd.append("files", f, f.name);
 
             upBtn.disabled = true;
             upBtn.textContent = "Импортирую...";
             try {
-              const res = await apiFetch("/api/accounts/add/files", { method: "POST", body: fd });
+              const res = await apiFetch("/api/accounts/add/files", { method: "POST", body: fd, timeoutMs: 90000 });
               state.homeSub = "main";
-              await refreshAccountsList();
+              if (Array.isArray(res.accounts)) state.accounts = res.accounts;
+              else await refreshAccountsList();
               const firstAdded = res.added && res.added[0];
               if (firstAdded && firstAdded.account_id) await selectAccount(firstAdded.account_id);
               onAdded();
               const errSuffix = res.errors && res.errors.length ? " (ошибок: " + res.errors.length + ")" : "";
               showToast("Добавлено аккаунтов: " + (res.added_count || 0) + errSuffix);
-              launchPostAddEmailIfSelected(firstAdded);
+              const firstAutoRes = res.auto_setups && firstAdded && firstAdded.account_id
+                ? (res.auto_setups[firstAdded.account_id] || null)
+                : null;
+              launchPostAddContinuation(firstAdded, firstAutoRes);
             } catch (err) {
               showToast(err.message);
             } finally {
@@ -12600,6 +12841,14 @@
 
             const badges = document.createElement("div");
             badges.className = "lg-card-badges";
+            const pkBadge = document.createElement("span");
+            pkBadge.className = "acc-passkey-badge compact";
+            pkBadge.textContent = "🔑 Passkey";
+            pkBadge.title = acc.passkey_label
+              ? ("Установлен Ключ доступа: " + acc.passkey_label)
+              : "Для этого аккаунта установлен Ключ доступа (Passkey)";
+            pkBadge.style.display = acc.has_passkey ? "inline-flex" : "none";
+            badges.appendChild(pkBadge);
             const invBadge = document.createElement("span");
             invBadge.className = "acc-invalid-badge";
             invBadge.textContent = "Невалиден";
@@ -12678,7 +12927,7 @@
             cardActs.appendChild(detBtn);
             slide.appendChild(cardActs);
 
-            cardRefs.set(acc.account_id, { slide, activePill, invBadge, sub, metricsHost, chatBtn, refBtn, detBtn });
+            cardRefs.set(acc.account_id, { slide, activePill, invBadge, pkBadge, sub, metricsHost, chatBtn, refBtn, detBtn });
             track.appendChild(slide);
             slides.push(slide);
           });
@@ -12900,6 +13149,12 @@
                 ref.activePill.className = "acc-active-pill" + (isSelected ? " is-on" : "");
                 ref.activePill.textContent = isSelected ? "✓ Активен" : "Выбрать";
                 if (ref.invBadge) ref.invBadge.style.display = isInvalid ? "inline-flex" : "none";
+                if (ref.pkBadge) {
+                  ref.pkBadge.style.display = acc.has_passkey ? "inline-flex" : "none";
+                  ref.pkBadge.title = acc.passkey_label
+                    ? ("Установлен Ключ доступа: " + acc.passkey_label)
+                    : "Для этого аккаунта установлен Ключ доступа (Passkey)";
+                }
                 ref.sub.textContent = buildHomeSubLineText(acc);
                 populateHomeCardButtons(ref.chatBtn, ref.refBtn, null, acc);
                 const accVip = getVipTierFromObj(acc);
@@ -13051,6 +13306,8 @@
 
             const bdg = document.createElement("div");
             bdg.className = "lg-card-badges";
+            const pkBdgList = buildPasskeyBadge(acc, true);
+            if (pkBdgList) bdg.appendChild(pkBdgList);
             if (isInvalid) {
               const invB = document.createElement("span");
               invB.className = "acc-invalid-badge";
@@ -13079,6 +13336,14 @@
 
             const chips = document.createElement("div");
             chips.className = "acc-mini-badges";
+            if (acc.has_passkey) {
+              const cPk = document.createElement("span");
+              cPk.className = "mini-stat-chip";
+              cPk.style.borderColor = "rgba(251, 191, 36, 0.5)";
+              cPk.style.color = "#FEF3C7";
+              cPk.textContent = "🔑 Passkey установлен";
+              chips.appendChild(cPk);
+            }
             const sb = getSpamblockBadgeMeta(acc);
             const cSpb = document.createElement("span"); cSpb.className = "mini-stat-chip";
             cSpb.textContent = "🛡 " + sb.icon + " " + sb.label;
@@ -13152,8 +13417,17 @@
         const acc = state.accounts.find((a) => a.account_id === accId);
         if (!acc) return;
         const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Аккаунт";
-        if (titleEl) titleEl.textContent = "💎 " + full;
+        if (titleEl) titleEl.textContent = (acc.has_passkey ? "🔑 " : "💎 ") + full;
 
+        if (acc.has_passkey) {
+          const pkBanner = document.createElement("div");
+          pkBanner.className = "info-row";
+          pkBanner.style.borderColor = "rgba(251, 191, 36, 0.45)";
+          pkBanner.style.background = "rgba(245, 158, 11, 0.08)";
+          pkBanner.style.color = "#FEF3C7";
+          pkBanner.textContent = "🔑 Passkey установлен" + (acc.passkey_label ? (" · " + acc.passkey_label) : "");
+          body.appendChild(pkBanner);
+        }
         body.appendChild(buildAccountMetricTiles(acc));
 
         // Внутренний кошелёк Telegram «Деньги» (отображается, если активирован на аккаунте)
@@ -13985,6 +14259,8 @@
 
           const badges = document.createElement("div");
           badges.className = "lg-card-badges";
+          const pkBdgMod = buildPasskeyBadge(acc, true);
+          if (pkBdgMod) badges.appendChild(pkBdgMod);
           if (isInvalid) {
             const invB = document.createElement("span");
             invB.className = "acc-invalid-badge";
@@ -18037,7 +18313,7 @@
       }
 
       // ===== ACCOUNT CONTROL HUB (CLEANED TO REQUESTED FEATURES ONLY) =====
-      function makeSubHeader(titleText, onBack) {
+      function makeSubHeader(titleText, onBack, rightEl) {
         const bar = document.createElement("div");
         bar.className = "sub-back-bar";
         const backBtn = document.createElement("button");
@@ -18048,9 +18324,12 @@
         const h = document.createElement("div");
         h.style.fontWeight = "700";
         h.style.fontSize = "16px";
+        h.style.flex = "1";
+        h.style.minWidth = "0";
         h.textContent = titleText;
         bar.appendChild(backBtn);
         bar.appendChild(h);
+        if (rightEl) bar.appendChild(rightEl);
         return bar;
       }
 
@@ -18557,8 +18836,10 @@
         const bindRecovery = cfg.bindRecovery !== false && !!cfg.bindRecovery;
         if (!bindLogin && !bindRecovery) {
           closeAllModals();
+          if (typeof cfg.onDone === "function") cfg.onDone();
           return;
         }
+        state.pendingPostEmailCb = typeof cfg.onDone === "function" ? cfg.onDone : null;
 
         let sharedEmail = String(cfg.initialEmail || acc.login_email || acc.recovery_email || "").trim();
         let loginCodeRequested = false;
@@ -18583,7 +18864,15 @@
           cb.className = "lg-card-body";
           const ct = document.createElement("div");
           ct.className = "lg-card-title";
-          appendVipInlineName(ct, full, accVip);
+          ct.style.display = "flex";
+          ct.style.alignItems = "center";
+          ct.style.gap = "6px";
+          ct.style.flexWrap = "wrap";
+          const ctSpan = document.createElement("span");
+          appendVipInlineName(ctSpan, full, accVip);
+          ct.appendChild(ctSpan);
+          const pkB = buildPasskeyBadge(acc, true);
+          if (pkB) ct.appendChild(pkB);
           const cs = document.createElement("div");
           cs.className = "lg-card-sub";
           cs.textContent = [formatPhoneWithFlag(acc), acc.username ? "@" + acc.username : "", formatVpnCountryLabel(acc)].filter(Boolean).join(" · ");
@@ -19005,9 +19294,11 @@
           doneBtn.className = "btn-glass primary";
           doneBtn.textContent = "Готово";
           doneBtn.addEventListener("click", () => {
+            const cb = state.pendingPostEmailCb || cfg.onDone;
+            state.pendingPostEmailCb = null;
             closeAllModals();
             refreshAccountsList({ skipDialogs: true });
-            if (typeof cfg.onDone === "function") cfg.onDone();
+            if (typeof cb === "function") cb();
           });
           body.appendChild(doneBtn);
         };
@@ -19017,7 +19308,8 @@
         updateBackButton();
       }
 
-      function openReauthModal(targetAccId) {
+      function openReauthModal(targetAccId, opts) {
+        const cfg = opts || {};
         const accId = targetAccId || state.activeAccountId;
         const acc = state.accounts.find((a) => a.account_id === accId);
         if (!accId || !acc) {
@@ -19028,7 +19320,7 @@
         const modal = el("reauthModal");
         const body = el("reauthModalBody");
         const titleEl = el("reauthModalTitle");
-        if (titleEl) titleEl.textContent = "🔄 Переавторизация аккаунта";
+        if (titleEl) titleEl.textContent = cfg.title || "🔄 Переавторизация аккаунта";
         const savedReauthPrefs = getEffectiveReauthPrefs();
         let platform = savedReauthPrefs.platform === "desktop" ? "desktop" : "ios";
         let passwordHint = "";
@@ -19061,6 +19353,11 @@
         };
 
         const finishOrStartEmailWizard = (res) => {
+          if (typeof cfg.onDone === "function") {
+            closeAllModals();
+            cfg.onDone(res);
+            return;
+          }
           if (bindLoginEmail || bindRecoveryEmail) {
             openPostAuthEmailWizard(accId, {
               keepOpen: true,
@@ -19091,7 +19388,15 @@
           cb.className = "lg-card-body";
           const ct = document.createElement("div");
           ct.className = "lg-card-title";
-          appendVipInlineName(ct, full, accVip);
+          ct.style.display = "flex";
+          ct.style.alignItems = "center";
+          ct.style.gap = "6px";
+          ct.style.flexWrap = "wrap";
+          const ctSpan = document.createElement("span");
+          appendVipInlineName(ctSpan, full, accVip);
+          ct.appendChild(ctSpan);
+          const pkReauthB = buildPasskeyBadge(acc, true);
+          if (pkReauthB) ct.appendChild(pkReauthB);
           const cs = document.createElement("div");
           cs.className = "lg-card-sub";
           cs.textContent = [formatPhoneWithFlag(acc), acc.username ? "@" + acc.username : "", formatVpnCountryLabel(acc)].filter(Boolean).join(" · ");
@@ -19406,7 +19711,13 @@
           body.appendChild(retryBtn);
         };
 
-        renderStep("ready");
+        if (cfg.resumeFlow && cfg.resumeFlow.flow_id) {
+          state.reauthFlowId = cfg.resumeFlow.flow_id;
+          state.reauthAccId = accId;
+          renderStep(cfg.resumeFlow.status === "2fa_required" ? "2fa" : "code", cfg.resumeFlow);
+        } else {
+          renderStep("ready");
+        }
         modal.classList.add("visible");
         updateBackButton();
       }
@@ -19513,6 +19824,8 @@
           nmSpan.style.textOverflow = "ellipsis";
           appendVipInlineName(nmSpan, full + (acc.is_premium ? " 👑" : ""), accVip);
           topName.appendChild(nmSpan);
+          const topPkBadge = buildPasskeyBadge(acc, true);
+          if (topPkBadge) topName.appendChild(topPkBadge);
           const hchip = buildTagChip(acc.tag_label, acc.tag_color);
           if (hchip) topName.appendChild(hchip);
 
@@ -19563,7 +19876,15 @@
           sumMeta.className = "mgmt-sum-meta";
           const sumName = document.createElement("div");
           sumName.className = "mgmt-sum-name";
-          appendVipInlineName(sumName, full, accVip);
+          sumName.style.display = "flex";
+          sumName.style.alignItems = "center";
+          sumName.style.gap = "7px";
+          sumName.style.flexWrap = "wrap";
+          const sumNmSpan = document.createElement("span");
+          appendVipInlineName(sumNmSpan, full, accVip);
+          sumName.appendChild(sumNmSpan);
+          const sumPkBadge = buildPasskeyBadge(acc, true);
+          if (sumPkBadge) sumName.appendChild(sumPkBadge);
           const sumSub = document.createElement("div");
           sumSub.className = "mgmt-sum-sub";
           const subPieces = [];
@@ -19733,7 +20054,13 @@
 
           appendDrawerGroup("Быстрые операции", [
             { action: () => openReauthModal(accId), ico: ICONS.reauth, title: "Переавторизация", subTxt: "Новая свежая сессия", featured: true },
-            { sub: "passkeys", ico: ICONS.fingerprint, title: "Ключи доступа", subTxt: "Создать Passkey и вход без SMS", featured: true },
+            {
+              sub: "passkeys",
+              ico: ICONS.fingerprint,
+              title: acc.has_passkey ? "🔑 Ключи доступа ✅" : "Ключи доступа",
+              subTxt: acc.has_passkey ? "Passkey установлен (1/1)" : "Создать Passkey и вход без SMS",
+              featured: true,
+            },
             { sub: "proxy", ico: ICONS.globe, title: "Прокси страны", subTxt: acc.has_proxy ? formatVpnCountryLabel(acc) : "Подключить VPN" },
             { sub: "tag", ico: ICONS.tag, title: "Метка и цвет", subTxt: acc.tag_label ? ("#" + acc.tag_label + " · обводка") : "Тег до 8 букв" },
           ]);
@@ -19774,10 +20101,11 @@
           export: "Экспорт аккаунта и данных",
           proxy: "VPN / Прокси аккаунта",
         };
+        const subHeaderPkBadge = (acc && acc.has_passkey) ? buildPasskeyBadge(acc, true) : null;
         const subBar = makeSubHeader(subTitles[state.accountSub] || "Управление", () => {
           if (accId && acc) goSub("hub");
           else switchMainTab("home");
-        });
+        }, subHeaderPkBadge);
         root.appendChild(subBar);
 
         const panel = document.createElement("div");
@@ -21794,6 +22122,34 @@
             );
           }));
           panel.appendChild(cBtn);
+
+          const blBtn = document.createElement("button"); blBtn.type = "button";
+          blBtn.className = "btn-glass danger";
+          blBtn.textContent = "🚫 Очистить чёрный список (ЧС)";
+          blBtn.addEventListener("click", () => openConfirm("Разблокировать всех пользователей из чёрного списка?", "Очистить ЧС", () => {
+            runClearWithProgress(
+              "Очистка чёрного списка",
+              "/api/accounts/" + encodeURIComponent(accId) + "/clear_blacklist",
+              { async_job: true }
+            );
+          }));
+          panel.appendChild(blBtn);
+
+          const fullBtn = document.createElement("button"); fullBtn.type = "button";
+          fullBtn.className = "btn-glass danger";
+          fullBtn.textContent = "💥 Удалить всё: чаты, контакты и ЧС";
+          fullBtn.addEventListener("click", () => openConfirm(
+            "Удалить ВСЕ диалоги (кроме 777000), ВСЕ контакты и полностью очистить чёрный список на этом аккаунте?",
+            "Удалить всё",
+            () => {
+              runClearWithProgress(
+                "Полное удаление (чаты + контакты + ЧС)",
+                "/api/accounts/" + encodeURIComponent(accId) + "/clear_all",
+                { async_job: true }
+              );
+            }
+          ));
+          panel.appendChild(fullBtn);
           return;
         }
 

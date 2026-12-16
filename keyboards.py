@@ -342,6 +342,7 @@ def accounts_list_kb(
     page_size: int = 5,
     filter_code: str = "all",
     counts: Optional[dict[str, int]] = None,
+    passkey_ids: Optional[set[str]] = None,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     c = counts or {}
@@ -393,6 +394,11 @@ def accounts_list_kb(
         lost_prefix = "❌ " if is_lost else ""
         username = acc.get("username")
         tg_id = acc.get("user_id") or account_id
+        has_pk = bool(
+            acc.get("_has_passkey")
+            or (passkey_ids and (account_id in passkey_ids or str(tg_id) in passkey_ids))
+        )
+        pk_prefix = "🔑 " if has_pk else ""
         country_badge = _format_phone_country_badge(acc.get("phone")) or f"🆔 {tg_id}"
 
         spb_state = acc.get("spamblock_state")
@@ -423,9 +429,9 @@ def accounts_list_kb(
             spb_badge = "➖"
 
         if username:
-            label = f"{lost_prefix}{country_badge} | {first_name} | @{username} | СП: {spb_badge}"
+            label = f"{lost_prefix}{pk_prefix}{country_badge} | {first_name} | @{username} | СП: {spb_badge}"
         else:
-            label = f"{lost_prefix}{country_badge} | {first_name} | СП: {spb_badge}"
+            label = f"{lost_prefix}{pk_prefix}{country_badge} | {first_name} | СП: {spb_badge}"
 
         builder.row(
             InlineKeyboardButton(
@@ -580,6 +586,7 @@ def account_card_kb(
     has_recovery_email: Optional[bool] = None,
     has_proxy: bool = False,
     webapp_url: Optional[str] = None,
+    has_passkey: bool = False,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if webapp_url:
@@ -620,9 +627,12 @@ def account_card_kb(
             text=email_text, callback_data=f"acc:email:{account_id}:{page}"
         ),
     )
+    pk_btn_text = (
+        "🔑 Ключ доступа (Passkey) ✅" if has_passkey else "🔑 Ключи доступа (Passkey)"
+    )
     builder.row(
         InlineKeyboardButton(
-            text="🔑 Ключи доступа (Passkey)",
+            text=pk_btn_text,
             callback_data=f"acc:passkeys:{account_id}:{page}",
         )
     )
@@ -681,6 +691,12 @@ def account_tools_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
             text="👥 Очистить контакты",
             callback_data=f"acc:clearcontacts_ask:{account_id}:{page}",
         ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="💥 Удалить всё (чаты + контакты + ЧС)",
+            callback_data=f"acc:clearall_ask:{account_id}:{page}",
+        )
     )
     builder.row(
         InlineKeyboardButton(
@@ -858,6 +874,22 @@ def clear_contacts_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarku
     builder.row(
         InlineKeyboardButton(
             text="❌ Нет, отмена", callback_data=f"acc:view:{account_id}:{page}"
+        )
+    )
+    return builder.as_markup()
+
+
+def clear_all_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="💥 Да, удалить всё (чаты + контакты + ЧС)",
+            callback_data=f"acc:clearall_yes:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Нет, отмена", callback_data=f"acc:tools:{account_id}:{page}"
         )
     )
     return builder.as_markup()
@@ -1318,14 +1350,18 @@ def passkeys_menu_kb(
     webapp_passkeys_url: Optional[str] = None,
     account_id: Optional[str] = None,
     page: int = 0,
+    account_has_passkey: bool = False,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if webapp_passkeys_url:
-        btn_txt = (
-            "➕ Создать Ключ доступа в MiniApp"
-            if account_id
-            else "🌐 Открыть Ключи доступа в MiniApp"
-        )
+        if account_id:
+            btn_txt = (
+                "🔑 Управлять ключом в MiniApp ✅"
+                if account_has_passkey
+                else "➕ Создать Ключ доступа в MiniApp"
+            )
+        else:
+            btn_txt = "🌐 Открыть Ключи доступа в MiniApp"
         builder.row(
             InlineKeyboardButton(
                 text=btn_txt,
@@ -1731,6 +1767,8 @@ def auto_setup_kb(auto_cfg: dict[str, Any]) -> InlineKeyboardMarkup:
     reset_s = bool(auto_cfg.get("reset_sessions"))
     clear_c = bool(auto_cfg.get("clear_contacts"))
     hide_p = bool(auto_cfg.get("hide_privacy"))
+    auto_pk = bool(auto_cfg.get("auto_passkey"))
+    reauth = bool(auto_cfg.get("reauthorize"))
     pwd_set = bool(str(auto_cfg.get("set_2fa_password") or "").strip())
     chat_mode = str(auto_cfg.get("clear_chats_mode") or "none")
 
@@ -1743,34 +1781,16 @@ def auto_setup_kb(auto_cfg: dict[str, Any]) -> InlineKeyboardMarkup:
 
     builder.row(
         InlineKeyboardButton(
-            text=f"{'✅' if reset_s else '▫️'} Сбросить чужие сессии",
+            text=f"{'✅' if reset_s else '▫️'} 1. Сбросить чужие сессии",
             callback_data="set:auto:toggle_reset",
         )
     )
     builder.row(
         InlineKeyboardButton(
-            text=f"🧹 Чаты: {mode_names.get(chat_mode, 'Не очищать')}",
-            callback_data="set:auto:cycle_chats",
-        )
-    )
-    builder.row(
-        InlineKeyboardButton(
-            text=f"{'✅' if clear_c else '▫️'} Очистить контакты",
-            callback_data="set:auto:toggle_contacts",
-        )
-    )
-    builder.row(
-        InlineKeyboardButton(
-            text=f"{'✅' if hide_p else '▫️'} Скрыть номер и инвайты",
-            callback_data="set:auto:toggle_privacy",
-        )
-    )
-    builder.row(
-        InlineKeyboardButton(
             text=(
-                "🔐 Пароль 2FA: задан (изменить)"
+                "🔐 2. Пароль 2FA: задан (изменить)"
                 if pwd_set
-                else "🔐 Задать пароль 2FA при входе"
+                else "🔐 2. Задать пароль 2FA при входе"
             ),
             callback_data="set:auto:set_pwd",
         )
@@ -1782,6 +1802,36 @@ def auto_setup_kb(auto_cfg: dict[str, Any]) -> InlineKeyboardMarkup:
                 callback_data="set:auto:clear_pwd",
             )
         )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"{'✅' if auto_pk else '▫️'} 3. Создавать Passkey (Ключ доступа)",
+            callback_data="set:auto:toggle_passkey",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"{'✅' if reauth else '▫️'} 4. Переавторизация при входе",
+            callback_data="set:auto:toggle_reauth",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"🧹 5. Чаты: {mode_names.get(chat_mode, 'Не очищать')}",
+            callback_data="set:auto:cycle_chats",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"{'✅' if clear_c else '▫️'} 5. Очистить контакты",
+            callback_data="set:auto:toggle_contacts",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"{'✅' if hide_p else '▫️'} 6. Скрыть номер и инвайты",
+            callback_data="set:auto:toggle_privacy",
+        )
+    )
     builder.row(
         InlineKeyboardButton(text="🔙 Настройки", callback_data="settings:open"),
         InlineKeyboardButton(text="🏠 В главное меню", callback_data="menu:main"),
