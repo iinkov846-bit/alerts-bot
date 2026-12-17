@@ -2714,6 +2714,7 @@ class WebAppServer:
         app.router.add_post("/api/accounts/add/files", self.handle_add_files)
         app.router.add_post("/api/accounts/add/files/start", self.handle_add_files_start)
         app.router.add_get("/api/accounts/add/files/status", self.handle_add_files_status)
+        app.router.add_post("/api/accounts/add/files/cancel", self.handle_add_files_cancel)
         app.router.add_get("/api/templates", self.handle_templates_get)
         app.router.add_post("/api/templates", self.handle_templates_post)
         app.router.add_delete("/api/templates/{tpl_id}", self.handle_templates_delete)
@@ -2767,6 +2768,7 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/clear_blacklist", self.handle_clear_blacklist)
         app.router.add_post("/api/accounts/{account_id}/clear_all", self.handle_clear_all)
         app.router.add_get("/api/accounts/{account_id}/clear/status", self.handle_clear_status)
+        app.router.add_post("/api/accounts/{account_id}/clear/cancel", self.handle_clear_cancel)
         app.router.add_delete("/api/accounts/{account_id}", self.handle_account_delete)
         app.router.add_post("/api/accounts/{account_id}/delete", self.handle_account_delete)
         app.router.add_post("/api/accounts/batch_delete", self.handle_accounts_batch_delete)
@@ -2778,9 +2780,11 @@ class WebAppServer:
         app.router.add_get("/api/accounts/{account_id}/export", self.handle_account_export)
         app.router.add_post("/api/accounts/{account_id}/export/start", self.handle_export_start)
         app.router.add_get("/api/accounts/{account_id}/export/status", self.handle_export_status)
+        app.router.add_post("/api/accounts/{account_id}/export/cancel", self.handle_export_cancel)
         app.router.add_get("/api/accounts/{account_id}/export/download", self.handle_export_download)
         app.router.add_post("/api/accounts/batch_tag_tdata/start", self.handle_batch_tag_tdata_start)
         app.router.add_get("/api/accounts/batch_tag_tdata/status", self.handle_batch_tag_tdata_status)
+        app.router.add_post("/api/accounts/batch_tag_tdata/cancel", self.handle_batch_tag_tdata_cancel)
         app.router.add_get("/api/accounts/batch_tag_tdata/download", self.handle_batch_tag_tdata_download)
         app.router.add_post("/api/accounts/{account_id}/meta", self.handle_account_meta)
         app.router.add_post("/api/accounts/badges/sync", self.handle_accounts_badges_sync)
@@ -8064,9 +8068,32 @@ class WebAppServer:
         safe_job = {
             k: v
             for k, v in job.items()
-            if k not in ("created_at", "updated_at", "user_id")
+            if k not in ("created_at", "updated_at", "user_id", "task")
         }
         return web.json_response({"ok": True, "job": safe_job})
+
+    async def handle_clear_cancel(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        job_id = str(request.query.get("job_id") or "").strip()
+        job = self._clear_jobs.get(job_id)
+        if not job or int(job.get("user_id") or 0) != uid or str(job.get("account_id") or "") != acc_id:
+            return web.json_response({"ok": True, "cancelled": True})
+        job["cancelled"] = True
+        if job.get("status") not in ("done", "error"):
+            job["status"] = "cancelled"
+            job["current_label"] = "Отменено пользователем"
+        job["updated_at"] = time.monotonic()
+        task = job.get("task")
+        if task is not None and not task.done():
+            task.cancel()
+        return web.json_response({"ok": True, "cancelled": True})
 
     async def handle_clear_chats(self, request: web.Request) -> web.Response:
         try:
@@ -8184,7 +8211,7 @@ class WebAppServer:
                     )
                     job["updated_at"] = time.monotonic()
 
-            asyncio.create_task(_run_job())
+            job["task"] = asyncio.create_task(_run_job())
             return web.json_response({"ok": True, "job_id": job_id})
 
         deleted = 0
@@ -8348,7 +8375,7 @@ class WebAppServer:
                     )
                     job["updated_at"] = time.monotonic()
 
-            asyncio.create_task(_run_contacts_job())
+            job["task"] = asyncio.create_task(_run_contacts_job())
             return web.json_response({"ok": True, "job_id": job_id})
 
         try:
@@ -8584,7 +8611,7 @@ class WebAppServer:
                     )
                     job["updated_at"] = time.monotonic()
 
-            asyncio.create_task(_run_blk_job())
+            job["task"] = asyncio.create_task(_run_blk_job())
             return web.json_response({"ok": True, "job_id": job_id})
 
         try:
@@ -8778,7 +8805,7 @@ class WebAppServer:
                     )
                     job["updated_at"] = time.monotonic()
 
-            asyncio.create_task(_run_all_job())
+            job["task"] = asyncio.create_task(_run_all_job())
             return web.json_response({"ok": True, "job_id": job_id})
 
         dialogs_deleted = 0
@@ -10951,7 +10978,7 @@ class WebAppServer:
                 )
                 job["updated_at"] = time.monotonic()
 
-        asyncio.create_task(_runner())
+        job["task"] = asyncio.create_task(_runner())
         return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
 
     async def handle_export_status(self, request: web.Request) -> web.Response:
@@ -10970,9 +10997,32 @@ class WebAppServer:
         safe_job = {
             k: v
             for k, v in job.items()
-            if k not in ("created_at", "updated_at", "user_id", "file_path")
+            if k not in ("created_at", "updated_at", "user_id", "file_path", "task")
         }
         return web.json_response({"ok": True, "job": safe_job})
+
+    async def handle_export_cancel(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        job_id = str(request.query.get("job_id") or "").strip()
+        job = self._export_jobs.get(job_id)
+        if not job or int(job.get("user_id") or 0) != uid or str(job.get("account_id") or "") != acc_id:
+            return web.json_response({"ok": True, "cancelled": True})
+        job["cancelled"] = True
+        if job.get("status") not in ("done", "error"):
+            job["status"] = "cancelled"
+            job["label"] = "Экспорт отменён"
+        job["updated_at"] = time.monotonic()
+        task = job.get("task")
+        if task is not None and not task.done():
+            task.cancel()
+        return web.json_response({"ok": True, "cancelled": True})
 
     async def handle_export_download(self, request: web.Request) -> web.Response:
         try:
@@ -11124,6 +11174,8 @@ class WebAppServer:
             try:
                 total = len(target_ids)
                 for idx, aid in enumerate(target_ids):
+                    if job.get("cancelled"):
+                        break
                     acc = self.storage.get_account(uid, aid)
                     if acc is None:
                         job["items"].append(
@@ -11303,6 +11355,11 @@ class WebAppServer:
                     job["percent"] = int((job["done"] / total) * 100)
                     job["updated_at"] = time.monotonic()
 
+                if job.get("cancelled"):
+                    job["status"] = "cancelled"
+                    job["label"] = "Отменено пользователем"
+                    job["updated_at"] = time.monotonic()
+                    return
                 job["status"] = "done"
                 job["percent"] = 100
                 job["label"] = "Готово!"
@@ -11310,12 +11367,16 @@ class WebAppServer:
                     f" • Ошибок: {job['failed']}" if job["failed"] else ""
                 )
                 job["updated_at"] = time.monotonic()
+            except asyncio.CancelledError:
+                job["status"] = "cancelled"
+                job["label"] = "Отменено пользователем"
+                job["updated_at"] = time.monotonic()
             except Exception as exc:
                 job["status"] = "error"
                 job["error"] = humanize_telegram_error(exc)
                 job["updated_at"] = time.monotonic()
 
-        asyncio.create_task(_runner())
+        job["task"] = asyncio.create_task(_runner())
         return web.json_response({"ok": True, "job_id": job_id, "total": len(target_ids)})
 
     async def handle_batch_tag_tdata_status(self, request: web.Request) -> web.Response:
@@ -11337,13 +11398,35 @@ class WebAppServer:
         safe_job = {
             k: v
             for k, v in job.items()
-            if k not in ("created_at", "updated_at", "user_id", "items")
+            if k not in ("created_at", "updated_at", "user_id", "items", "task")
         }
         safe_job["items"] = safe_items
         payload: dict[str, Any] = {"ok": True, "job": safe_job}
-        if safe_job.get("status") == "done":
+        if safe_job.get("status") in ("done", "cancelled"):
             payload["accounts"] = self._serialize_user_accounts(uid)
         return web.json_response(payload)
+
+    async def handle_batch_tag_tdata_cancel(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        job_id = str(request.query.get("job_id") or "").strip()
+        job = self._batch_jobs.get(job_id)
+        if not job or int(job.get("user_id") or 0) != uid:
+            return web.json_response({"ok": True, "cancelled": True})
+        job["cancelled"] = True
+        if job.get("status") not in ("done", "error"):
+            job["status"] = "cancelled"
+            job["label"] = "Отменено пользователем"
+        job["updated_at"] = time.monotonic()
+        task = job.get("task")
+        if task is not None and not task.done():
+            task.cancel()
+        return web.json_response({"ok": True, "cancelled": True})
 
     async def handle_batch_tag_tdata_download(self, request: web.Request) -> web.Response:
         try:
@@ -17446,7 +17529,7 @@ class WebAppServer:
                 job["detail"] = str(exc)
                 job["updated_at"] = time.monotonic()
 
-        asyncio.create_task(_runner())
+        job["task"] = asyncio.create_task(_runner())
         return web.json_response({"ok": True, "job_id": job_id, "steps": steps})
 
     async def handle_add_files_status(self, request: web.Request) -> web.Response:
@@ -17464,9 +17547,31 @@ class WebAppServer:
         safe_job = {
             k: v
             for k, v in job.items()
-            if k not in ("created_at", "updated_at", "user_id")
+            if k not in ("created_at", "updated_at", "user_id", "task")
         }
         return web.json_response({"ok": True, "job": safe_job})
+
+    async def handle_add_files_cancel(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        job_id = str(request.query.get("job_id") or "").strip()
+        job = self._import_jobs.get(job_id)
+        if not job or int(job.get("user_id") or 0) != uid:
+            return web.json_response({"ok": True, "cancelled": True})
+        job["cancelled"] = True
+        if job.get("status") not in ("done", "error"):
+            job["status"] = "cancelled"
+            job["label"] = "Импорт отменён"
+        job["updated_at"] = time.monotonic()
+        task = job.get("task")
+        if task is not None and not task.done():
+            task.cancel()
+        return web.json_response({"ok": True, "cancelled": True})
 
     async def handle_add_files(self, request: web.Request) -> web.Response:
         try:

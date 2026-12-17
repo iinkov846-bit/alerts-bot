@@ -724,9 +724,9 @@
     .home-tag-chip {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      height: 30px;
-      padding: 0 10px;
+      gap: 6px;
+      min-height: 30px;
+      padding: 3px 10px;
       border-radius: 10px;
       background: rgba(255, 255, 255, 0.04);
       border: 1px solid rgba(255, 255, 255, 0.11);
@@ -7086,6 +7086,7 @@
       </div>
       <div class="clear-progress-sub" id="clearProgressSub">Подготовка к очистке...</div>
       <div class="progress-actions-row">
+        <button type="button" class="btn-glass danger sm" id="clearProgressCancelBtn" style="min-width:110px">Отменить</button>
         <button type="button" class="btn-glass sm" id="clearProgressCloseBtn" style="display:none;min-width:110px">Закрыть</button>
       </div>
     </div>
@@ -7103,9 +7104,10 @@
         <div class="clear-progress-fill" id="exportProgressFill"></div>
       </div>
       <div class="clear-progress-sub" id="exportProgressSub">Подготовка файла...</div>
-      <div class="progress-actions-row" id="exportProgressActions" style="display:none">
+      <div class="progress-actions-row" id="exportProgressActions" style="display:flex">
+        <button type="button" class="btn-glass danger sm" id="exportCancelBtn" style="min-width:110px">Отменить</button>
         <button type="button" class="btn-glass sm" id="exportDownloadBtn" style="display:none">⬇️ Скачать файл</button>
-        <button type="button" class="btn-glass primary sm" id="exportProgressOkBtn" style="min-width:96px">ОК</button>
+        <button type="button" class="btn-glass primary sm" id="exportProgressOkBtn" style="display:none;min-width:96px">ОК</button>
       </div>
     </div>
   </div>
@@ -7123,8 +7125,9 @@
       </div>
       <div class="import-steps-list" id="filesImportStepsList"></div>
       <div class="clear-progress-sub" id="filesImportSub">Подготовка файлов...</div>
-      <div class="progress-actions-row" id="filesImportActions" style="display:none">
-        <button type="button" class="btn-glass primary sm" id="filesImportCloseBtn" style="min-width:100px">Закрыть</button>
+      <div class="progress-actions-row" id="filesImportActions" style="display:flex">
+        <button type="button" class="btn-glass danger sm" id="filesImportCancelBtn" style="min-width:110px">Отменить</button>
+        <button type="button" class="btn-glass primary sm" id="filesImportCloseBtn" style="display:none;min-width:100px">Закрыть</button>
       </div>
     </div>
   </div>
@@ -10555,13 +10558,15 @@
         return saveRes;
       }
 
-      async function loginWithSavedPasskey(pkItem) {
+      async function loginWithSavedPasskey(pkItem, signal) {
         const pkId = pkItem.passkey_id;
         const initRes = await apiFetch("/api/passkeys/" + encodeURIComponent(pkId) + "/login/init", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({}),
+          signal,
         });
+        if (signal && signal.aborted) throw new Error("Вход отменён");
         let verifiedCredId = "";
         if (
           pkItem.mode === "webauthn" &&
@@ -10586,14 +10591,17 @@
                     }))
                   : [],
               },
+              signal,
             });
             if (assertion && assertion.id) {
               verifiedCredId = assertion.id;
             }
-          } catch (_) {
+          } catch (e) {
+            if (signal && signal.aborted) throw new Error("Вход отменён");
             // Если MiniApp открыт на другом устройстве или WebView блокирует WebAuthn, сервер проверит локальную связку
           }
         }
+        if (signal && signal.aborted) throw new Error("Вход отменён");
         const loginRes = await apiFetch("/api/passkeys/" + encodeURIComponent(pkId) + "/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -10601,6 +10609,7 @@
             challenge_id: initRes.challenge_id || "",
             credential_id: verifiedCredId,
           }),
+          signal,
         });
         if (Array.isArray(loginRes.accounts)) {
           state.accounts = loginRes.accounts;
@@ -11003,24 +11012,12 @@
             enterBtn.className = "btn-glass primary sm";
             enterBtn.style.flex = "1";
             enterBtn.textContent = "🔑 Зайти по ключу";
-            enterBtn.addEventListener("click", async () => {
-              cardNote.style.display = "none";
-              enterBtn.disabled = true;
-              enterBtn.textContent = "Проверяю...";
-              try {
-                const res = await loginWithSavedPasskey(pk);
-                showToast(res.restored ? "Аккаунт восстановлен и открыт по Passkey!" : "Вход по Ключу доступа выполнен!");
-                onEnteredAccount(res);
-              } catch (err) {
-                const msg = (err && err.message) || "Не удалось войти по ключу доступа";
-                cardNote.textContent = "⛔ " + msg;
-                cardNote.style.display = "block";
-                showToast(msg);
-              } finally {
-                enterBtn.disabled = false;
-                enterBtn.textContent = "🔑 Зайти по ключу";
-              }
-            });
+
+            const cancelEnterBtn = document.createElement("button");
+            cancelEnterBtn.type = "button";
+            cancelEnterBtn.className = "btn-glass danger sm";
+            cancelEnterBtn.textContent = "Отменить";
+            cancelEnterBtn.style.display = "none";
 
             const editBtn = document.createElement("button");
             editBtn.type = "button";
@@ -11045,7 +11042,45 @@
               });
             });
 
+            let pkLoginAbort = null;
+            cancelEnterBtn.addEventListener("click", () => {
+              if (pkLoginAbort) {
+                try { pkLoginAbort.abort(); } catch (_) {}
+              }
+            });
+            enterBtn.addEventListener("click", async () => {
+              cardNote.style.display = "none";
+              enterBtn.disabled = true;
+              enterBtn.textContent = "Проверяю...";
+              cancelEnterBtn.style.display = "inline-flex";
+              editBtn.style.display = "none";
+              delBtn.style.display = "none";
+              pkLoginAbort = new AbortController();
+              try {
+                const res = await loginWithSavedPasskey(pk, pkLoginAbort.signal);
+                showToast(res.restored ? "Аккаунт восстановлен и открыт по Passkey!" : "Вход по Ключу доступа выполнен!");
+                onEnteredAccount(res);
+              } catch (err) {
+                if ((err && (err.isAbort || err.name === "AbortError")) || (pkLoginAbort && pkLoginAbort.signal.aborted)) {
+                  showToast("Вход по ключу отменён");
+                } else {
+                  const msg = (err && err.message) || "Не удалось войти по ключу доступа";
+                  cardNote.textContent = "⛔ " + msg;
+                  cardNote.style.display = "block";
+                  showToast(msg);
+                }
+              } finally {
+                pkLoginAbort = null;
+                enterBtn.disabled = false;
+                enterBtn.textContent = "🔑 Зайти по ключу";
+                cancelEnterBtn.style.display = "none";
+                editBtn.style.display = "";
+                delBtn.style.display = "";
+              }
+            });
+
             actRow.appendChild(enterBtn);
+            actRow.appendChild(cancelEnterBtn);
             actRow.appendChild(editBtn);
             actRow.appendChild(delBtn);
 
@@ -12188,26 +12223,45 @@
             });
             phInp.addEventListener("input", () => proxyPicker.refreshForPhone(phInp.value));
 
+            let sendAbortCtrl = null;
             const sendBtn = document.createElement("button");
             sendBtn.type = "button"; sendBtn.className = "btn-glass primary";
             sendBtn.textContent = "📲 Получить код входа";
+            const cancelSendBtn = document.createElement("button");
+            cancelSendBtn.type = "button"; cancelSendBtn.className = "btn-glass danger sm";
+            cancelSendBtn.textContent = "Отменить";
+            cancelSendBtn.style.display = "none";
+            cancelSendBtn.addEventListener("click", () => {
+              if (sendAbortCtrl) { try { sendAbortCtrl.abort(); } catch (_) {} }
+              sendAbortCtrl = null;
+              cancelSendBtn.style.display = "none";
+              sendBtn.disabled = false;
+              sendBtn.textContent = "📲 Получить код входа";
+              showToast("Запрос кода отменён");
+            });
             sendBtn.addEventListener("click", async () => {
               const phone = phInp.value.trim();
               if (!phone) return showToast("Введите номер телефона");
+              sendAbortCtrl = new AbortController();
               sendBtn.disabled = true;
               sendBtn.textContent = "Отправляю запрос...";
+              cancelSendBtn.style.display = "inline-flex";
               try {
                 const res = await apiFetch("/api/accounts/add/phone/send_code", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify(Object.assign({ phone, platform: addPlatform }, proxyPicker.getPayload())),
                   timeoutMs: 45000,
+                  signal: sendAbortCtrl.signal,
                 });
                 state.addPhoneFlow = Object.assign({}, res, { needs2FA: false });
                 showToast("Код отправлен");
                 rerender();
-              } catch (err) { showToast(err.message); }
-              finally {
+              } catch (err) {
+                if (!err || (!err.isAbort && err.name !== "AbortError")) showToast(err.message);
+              } finally {
+                sendAbortCtrl = null;
+                cancelSendBtn.style.display = "none";
                 sendBtn.disabled = false;
                 sendBtn.textContent = "📲 Получить код входа";
               }
@@ -12217,6 +12271,7 @@
             panel.appendChild(phLbl); panel.appendChild(phInp);
             panel.appendChild(proxyPicker.element);
             panel.appendChild(sendBtn);
+            panel.appendChild(cancelSendBtn);
           } else {
             const info = document.createElement("div");
             info.className = "info-row";
@@ -12224,18 +12279,29 @@
             panel.appendChild(info);
 
             if (pf.needs2FA) {
+              let phone2faAbort = null;
               const pwdLbl = document.createElement("label"); pwdLbl.className = "field-lbl"; pwdLbl.textContent = "Облачный пароль (2FA)";
               const pwdInp = document.createElement("input"); pwdInp.type = "password"; pwdInp.className = "field-inp"; pwdInp.placeholder = "Введите пароль 2FA";
               const b2fa = document.createElement("button"); b2fa.type = "button"; b2fa.className = "btn-glass primary"; b2fa.textContent = "🔐 Завершить вход";
+              const cancel2faBtn = document.createElement("button"); cancel2faBtn.type = "button"; cancel2faBtn.className = "btn-glass danger sm"; cancel2faBtn.textContent = "Отменить";
+              cancel2faBtn.addEventListener("click", () => {
+                if (phone2faAbort) { try { phone2faAbort.abort(); } catch (_) {} }
+                state.addPhoneFlow = null;
+                rerender();
+                showToast("Вход отменён");
+              });
               b2fa.addEventListener("click", async () => {
                 const pwd = pwdInp.value;
                 if (!pwd) return showToast("Введите пароль 2FA");
+                phone2faAbort = new AbortController();
                 b2fa.disabled = true;
+                b2fa.textContent = "Выполняю вход...";
                 try {
                   const res = await apiFetch("/api/accounts/add/verify_2fa", {
                     method: "POST", headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ flow_id: pf.flow_id, password: pwd, defer_post_email: getWantsPostEmail() }),
                     timeoutMs: 65000,
+                    signal: phone2faAbort.signal,
                   });
                   state.addPhoneFlow = null;
                   state.homeSub = "main";
@@ -12245,23 +12311,32 @@
                   onAdded();
                   showToast("Аккаунт добавлен!");
                   launchPostAddContinuation(res.account, res.auto_setup);
-                } catch (err) { showToast(err.message); }
-                finally { b2fa.disabled = false; }
+                } catch (err) {
+                  if (!err || (!err.isAbort && err.name !== "AbortError")) showToast(err.message);
+                } finally {
+                  phone2faAbort = null;
+                  b2fa.disabled = false;
+                  b2fa.textContent = "🔐 Завершить вход";
+                }
               });
-              panel.appendChild(pwdLbl); panel.appendChild(pwdInp); panel.appendChild(b2fa);
+              panel.appendChild(pwdLbl); panel.appendChild(pwdInp); panel.appendChild(b2fa); panel.appendChild(cancel2faBtn);
             } else {
+              let verifyAbort = null;
               const cLbl = document.createElement("label"); cLbl.className = "field-lbl"; cLbl.textContent = "Код подтверждения";
               const cInp = document.createElement("input"); cInp.className = "field-inp"; cInp.placeholder = "Например: 12345"; cInp.inputMode = "numeric";
               const vBtn = document.createElement("button"); vBtn.type = "button"; vBtn.className = "btn-glass primary"; vBtn.textContent = "✅ Войти";
               vBtn.addEventListener("click", async () => {
                 const code = cInp.value.trim();
                 if (!code) return showToast("Введите код");
+                verifyAbort = new AbortController();
                 vBtn.disabled = true;
+                vBtn.textContent = "Выполняю вход...";
                 try {
                   const res = await apiFetch("/api/accounts/add/phone/verify_code", {
                     method: "POST", headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ flow_id: pf.flow_id, code, defer_post_email: getWantsPostEmail() }),
                     timeoutMs: 65000,
+                    signal: verifyAbort.signal,
                   });
                   if (res.status === "2fa_required") {
                     state.addPhoneFlow.needs2FA = true;
@@ -12277,8 +12352,13 @@
                   onAdded();
                   showToast("Аккаунт успешно добавлен!");
                   launchPostAddContinuation(res.account, res.auto_setup);
-                } catch (err) { showToast(err.message); }
-                finally { vBtn.disabled = false; }
+                } catch (err) {
+                  if (!err || (!err.isAbort && err.name !== "AbortError")) showToast(err.message);
+                } finally {
+                  verifyAbort = null;
+                  vBtn.disabled = false;
+                  vBtn.textContent = "✅ Войти";
+                }
               });
 
               const rowBtns = document.createElement("div"); rowBtns.className = "lg-tile-grid";
@@ -12292,8 +12372,13 @@
                   showToast("Код переотправлен: " + (rr.delivery || "OK"));
                 } catch (err) { showToast(err.message); }
               });
-              const rstBtn = document.createElement("button"); rstBtn.type = "button"; rstBtn.className = "btn-glass danger sm"; rstBtn.textContent = "Назад к номеру";
-              rstBtn.addEventListener("click", () => { state.addPhoneFlow = null; rerender(); });
+              const rstBtn = document.createElement("button"); rstBtn.type = "button"; rstBtn.className = "btn-glass danger sm"; rstBtn.textContent = "Отменить";
+              rstBtn.addEventListener("click", () => {
+                if (verifyAbort) { try { verifyAbort.abort(); } catch (_) {} }
+                state.addPhoneFlow = null;
+                rerender();
+                showToast("Вход отменён");
+              });
               rowBtns.appendChild(resBtn); rowBtns.appendChild(rstBtn);
               panel.appendChild(cLbl); panel.appendChild(cInp); panel.appendChild(vBtn); panel.appendChild(rowBtns);
             }
@@ -12304,6 +12389,7 @@
         if (state.addMethod === "qr") {
           const qf = state.qrFlow;
           if (!qf) {
+            let qrStartAbort = null;
             const proxyPicker = buildFlowProxyPicker({
               allowAutoRr: true,
               defaultMode: "none",
@@ -12313,39 +12399,70 @@
             const startQrBtn = document.createElement("button");
             startQrBtn.type = "button"; startQrBtn.className = "btn-glass primary";
             startQrBtn.textContent = "📷 Сгенерировать QR-код";
+            const cancelQrStartBtn = document.createElement("button");
+            cancelQrStartBtn.type = "button"; cancelQrStartBtn.className = "btn-glass danger sm";
+            cancelQrStartBtn.textContent = "Отменить";
+            cancelQrStartBtn.style.display = "none";
+            cancelQrStartBtn.addEventListener("click", () => {
+              if (qrStartAbort) { try { qrStartAbort.abort(); } catch (_) {} }
+              qrStartAbort = null;
+              cancelQrStartBtn.style.display = "none";
+              startQrBtn.disabled = false;
+              startQrBtn.textContent = "📷 Сгенерировать QR-код";
+              showToast("Создание QR отменено");
+            });
             startQrBtn.addEventListener("click", async () => {
+              qrStartAbort = new AbortController();
               startQrBtn.disabled = true;
               startQrBtn.textContent = "Создаю QR-код...";
+              cancelQrStartBtn.style.display = "inline-flex";
               try {
                 const res = await apiFetch("/api/accounts/add/qr/start", {
                   method: "POST", headers: { "Content-Type": "application/json" },
                   body: JSON.stringify(Object.assign({ defer_post_email: getWantsPostEmail() }, proxyPicker.getPayload())),
                   timeoutMs: 45000,
+                  signal: qrStartAbort.signal,
                 });
                 state.qrFlow = res;
                 rerender();
-              } catch (err) { showToast(err.message); }
-              finally {
+              } catch (err) {
+                if (!err || (!err.isAbort && err.name !== "AbortError")) showToast(err.message);
+              } finally {
+                qrStartAbort = null;
+                cancelQrStartBtn.style.display = "none";
                 startQrBtn.disabled = false;
                 startQrBtn.textContent = "📷 Сгенерировать QR-код";
               }
             });
             panel.appendChild(proxyPicker.element);
             panel.appendChild(startQrBtn);
+            panel.appendChild(cancelQrStartBtn);
           } else if (qf.status === "2fa_required") {
+            let qr2faAbort = null;
             const note = document.createElement("div"); note.className = "info-row";
             note.textContent = "QR-код отсканирован! Введите облачный пароль (2FA).";
             const pInp = document.createElement("input"); pInp.type = "password"; pInp.className = "field-inp"; pInp.placeholder = "Пароль 2FA";
             const okBtn = document.createElement("button"); okBtn.type = "button"; okBtn.className = "btn-glass primary"; okBtn.textContent = "🔐 Подтвердить 2FA";
+            const cancelQr2faBtn = document.createElement("button"); cancelQr2faBtn.type = "button"; cancelQr2faBtn.className = "btn-glass danger sm"; cancelQr2faBtn.textContent = "Отменить";
+            cancelQr2faBtn.addEventListener("click", () => {
+              if (qr2faAbort) { try { qr2faAbort.abort(); } catch (_) {} }
+              stopQrPolling();
+              state.qrFlow = null;
+              rerender();
+              showToast("Вход отменён");
+            });
             okBtn.addEventListener("click", async () => {
               const pwd = pInp.value;
               if (!pwd) return showToast("Введите пароль 2FA");
+              qr2faAbort = new AbortController();
               okBtn.disabled = true;
+              okBtn.textContent = "Выполняю вход...";
               try {
                 const res = await apiFetch("/api/accounts/add/verify_2fa", {
                   method: "POST", headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ flow_id: qf.flow_id, password: pwd, defer_post_email: getWantsPostEmail() }),
                   timeoutMs: 65000,
+                  signal: qr2faAbort.signal,
                 });
                 stopQrPolling();
                 state.qrFlow = null;
@@ -12356,10 +12473,15 @@
                 onAdded();
                 showToast("Аккаунт добавлен по QR!");
                 launchPostAddContinuation(res.account, res.auto_setup);
-              } catch (err) { showToast(err.message); }
-              finally { okBtn.disabled = false; }
+              } catch (err) {
+                if (!err || (!err.isAbort && err.name !== "AbortError")) showToast(err.message);
+              } finally {
+                qr2faAbort = null;
+                okBtn.disabled = false;
+                okBtn.textContent = "🔐 Подтвердить 2FA";
+              }
             });
-            panel.appendChild(note); panel.appendChild(pInp); panel.appendChild(okBtn);
+            panel.appendChild(note); panel.appendChild(pInp); panel.appendChild(okBtn); panel.appendChild(cancelQr2faBtn);
           } else {
             const qrCard = document.createElement("div");
             qrCard.className = "qr-box";
@@ -12542,13 +12664,46 @@
             const impSteps = el("filesImportStepsList");
             const impSub = el("filesImportSub");
             const impActs = el("filesImportActions");
+            const impCancel = el("filesImportCancelBtn");
             const impClose = el("filesImportCloseBtn");
+
+            const abortCtrl = new AbortController();
+            let isCancelled = false;
+            let activeJobId = "";
 
             if (impTitle) impTitle.textContent = "Импорт аккаунта";
             if (impPct) impPct.textContent = "5%";
             if (impFill) impFill.style.width = "5%";
             if (impSub) impSub.textContent = "Отправляю файлы на сервер...";
-            if (impActs) impActs.style.display = "none";
+            if (impActs) impActs.style.display = "flex";
+            if (impCancel) {
+              impCancel.style.display = "inline-flex";
+              impCancel.disabled = false;
+              impCancel.textContent = "Отменить";
+              impCancel.onclick = () => {
+                if (isCancelled) return;
+                isCancelled = true;
+                impCancel.disabled = true;
+                impCancel.textContent = "Отменяю...";
+                try { abortCtrl.abort(); } catch (_) {}
+                if (activeJobId) {
+                  apiFetch("/api/accounts/add/files/cancel?job_id=" + encodeURIComponent(activeJobId), {
+                    method: "POST",
+                    timeoutMs: 4000,
+                  }).catch(() => {});
+                }
+                if (impModal) impModal.classList.remove("visible");
+                upBtn.disabled = false;
+                upBtn.textContent = "⬆️ Загрузить и импортировать";
+                showToast("Импорт отменён");
+              };
+            }
+            if (impClose) {
+              impClose.style.display = "none";
+              impClose.onclick = () => {
+                if (impModal) impModal.classList.remove("visible");
+              };
+            }
             if (impSteps) {
               renderImportSteps(impSteps, [
                 { key: "files", title: "Распаковка файлов / TData", status: "running", detail: "Загрузка архива на сервер..." },
@@ -12556,24 +12711,30 @@
                 { key: "save", title: "Сохранение аккаунта", status: "pending", detail: "" },
               ]);
             }
-            if (impClose) {
-              impClose.onclick = () => {
-                if (impModal) impModal.classList.remove("visible");
-              };
-            }
             if (impModal) impModal.classList.add("visible");
 
             upBtn.disabled = true;
             upBtn.textContent = "Импортирую...";
             try {
-              const startRes = await apiFetch("/api/accounts/add/files/start", { method: "POST", body: fd, timeoutMs: 60000 });
-              const jobId = startRes && startRes.job_id ? String(startRes.job_id) : "";
-              if (!jobId) throw new Error("Не удалось запустить импорт");
+              const startRes = await apiFetch("/api/accounts/add/files/start", {
+                method: "POST",
+                body: fd,
+                timeoutMs: 60000,
+                signal: abortCtrl.signal,
+              });
+              if (isCancelled) return;
+              activeJobId = startRes && startRes.job_id ? String(startRes.job_id) : "";
+              if (!activeJobId) throw new Error("Не удалось запустить импорт");
 
               let finalJob = null;
-              while (true) {
+              while (!isCancelled) {
                 await new Promise((r) => setTimeout(r, 350));
-                const stRes = await apiFetch("/api/accounts/add/files/status?job_id=" + encodeURIComponent(jobId), { timeoutMs: 15000 });
+                if (isCancelled) return;
+                const stRes = await apiFetch("/api/accounts/add/files/status?job_id=" + encodeURIComponent(activeJobId), {
+                  timeoutMs: 15000,
+                  signal: abortCtrl.signal,
+                });
+                if (isCancelled) return;
                 const job = stRes && stRes.job;
                 if (!job) throw new Error("Потерян статус импорта");
 
@@ -12583,15 +12744,18 @@
                 if (impSub) impSub.textContent = job.error || job.detail || "Обработка...";
                 if (impSteps && Array.isArray(job.steps)) renderImportSteps(impSteps, job.steps);
 
-                if (job.status === "done" || job.status === "error") {
+                if (job.status === "done" || job.status === "error" || job.status === "cancelled") {
                   finalJob = job;
                   break;
                 }
               }
+              if (isCancelled || !finalJob || finalJob.status === "cancelled") return;
 
               if (finalJob.status === "error") {
                 if (impPct) impPct.textContent = "Ошибка";
                 if (impSub) impSub.textContent = finalJob.error || "Ошибка импорта";
+                if (impCancel) impCancel.style.display = "none";
+                if (impClose) impClose.style.display = "inline-flex";
                 if (impActs) impActs.style.display = "flex";
                 showToast(finalJob.error || "Ошибка импорта");
                 return;
@@ -12619,8 +12783,11 @@
               }
               launchPostAddContinuation(firstAdded, firstAutoRes);
             } catch (err) {
+              if (isCancelled || (err && (err.isAbort || err.name === "AbortError"))) return;
               if (impPct) impPct.textContent = "Ошибка";
               if (impSub) impSub.textContent = (err && err.message) || "Ошибка импорта";
+              if (impCancel) impCancel.style.display = "none";
+              if (impClose) impClose.style.display = "inline-flex";
               if (impActs) impActs.style.display = "flex";
               showToast((err && err.message) || "Ошибка импорта");
             } finally {
@@ -12832,38 +12999,33 @@
         });
         listWrap.appendChild(fltStrip);
 
-        // Фильтр по шаблонам меток и назначенным тегам
+        // Фильтр по назначенным меткам из «Метка и цвет» (показываются только реально установленные на аккаунтах метки)
         const tagMap = new Map();
-        const addTagOption = (rawLbl, rawColor) => {
+        const addAccTagOption = (rawLbl, rawColor) => {
           const clean = String(rawLbl || "").trim().replace(/^#+/, "");
           if (!clean) return;
           const key = clean.toLowerCase();
           const ex = tagMap.get(key);
           if (ex) {
-            if (!ex.color && rawColor) ex.color = rawColor;
+            ex.count += 1;
+            if ((!ex.color || ex.color === "#38bdf8") && rawColor) ex.color = rawColor;
             return;
           }
-          tagMap.set(key, { key, label: clean, color: rawColor || "#38bdf8", count: 0 });
+          tagMap.set(key, { key, label: clean, color: rawColor || "#38bdf8", count: 1 });
         };
-        if (Array.isArray(state.tagPresets)) {
-          for (const pr of state.tagPresets) {
-            if (pr && pr.label) addTagOption(pr.label, pr.color);
-          }
-        }
         for (const a of state.accounts) {
           if (a && a.tag_label) {
-            addTagOption(a.tag_label, a.tag_color);
-            const item = tagMap.get(String(a.tag_label).trim().replace(/^#+/, "").toLowerCase());
-            if (item) item.count += 1;
+            addAccTagOption(a.tag_label, a.tag_color);
           }
           if (a && Array.isArray(a.tags)) {
             for (const tgItem of a.tags) {
               const tLbl = typeof tgItem === "string" ? tgItem : (tgItem && tgItem.label);
-              const tCol = typeof tgItem === "object" && tgItem ? tgItem.color : "";
+              const tCol = typeof tgItem === "object" && tgItem ? tgItem.color : (a.tag_color || "");
               if (tLbl) {
-                addTagOption(tLbl, tCol);
-                const item = tagMap.get(String(tLbl).trim().replace(/^#+/, "").toLowerCase());
-                if (item) item.count += 1;
+                if (a.tag_label && String(a.tag_label).trim().replace(/^#+/, "").toLowerCase() === String(tLbl).trim().replace(/^#+/, "").toLowerCase()) {
+                  continue;
+                }
+                addAccTagOption(tLbl, tCol);
               }
             }
           }
@@ -12874,7 +13036,7 @@
           const allTagsBtn = document.createElement("button");
           allTagsBtn.type = "button";
           allTagsBtn.className = "home-tag-chip" + (!state.homeTagFilter ? " active" : "");
-          allTagsBtn.textContent = "🏷️ Все метки";
+          allTagsBtn.textContent = "🎨 Все метки";
           allTagsBtn.addEventListener("click", () => {
             state.homeTagFilter = "";
             renderHomeTab();
@@ -12885,13 +13047,20 @@
             const tb = document.createElement("button");
             tb.type = "button";
             tb.className = "home-tag-chip" + (state.homeTagFilter === item.key ? " active" : "");
-            const dot = document.createElement("span");
-            dot.className = "home-tag-dot";
-            dot.style.background = tagColorCss(item.color || "#38bdf8");
-            const tx = document.createElement("span");
-            tx.textContent = "#" + item.label + (item.count ? (" (" + item.count + ")") : "");
-            tb.appendChild(dot);
-            tb.appendChild(tx);
+            tb.style.padding = "0 6px";
+            const tChip = buildTagChip(item.label, item.color || "#38bdf8");
+            if (tChip) {
+              tb.appendChild(tChip);
+            } else {
+              const tx = document.createElement("span");
+              tx.textContent = item.label;
+              tb.appendChild(tx);
+            }
+            const cntEl = document.createElement("span");
+            cntEl.style.fontSize = "11px";
+            cntEl.style.opacity = "0.78";
+            cntEl.textContent = String(item.count || 0);
+            tb.appendChild(cntEl);
             tb.addEventListener("click", () => {
               state.homeTagFilter = state.homeTagFilter === item.key ? "" : item.key;
               renderHomeTab();
@@ -18533,8 +18702,10 @@
         let tagColor = prefs.tag_color || "#38bdf8";
         let createTdata = !!prefs.create_tdata;
         let sendToBot = !!prefs.send_to_bot;
-        let searchFilter = "";
+        let nameFilter = "";
         let isRunning = false;
+        let isCancelled = false;
+        let batchAbortCtrl = null;
         let runningJobId = "";
         let lastJobState = null;
 
@@ -18557,12 +18728,60 @@
         const renderModal = () => {
           body.textContent = "";
 
-          const intro = document.createElement("div");
-          intro.className = "info-row";
-          intro.textContent = "Выберите несколько аккаунтов, назначьте метку из шаблонов и выгрузите отдельную TData (.zip) по каждому аккаунту (не в общем архиве).";
-          body.appendChild(intro);
+          // ШАГ 1 (СРАЗУ НАВЕРХУ): Прямой выбор аккаунтов
+          const accHead = document.createElement("div");
+          accHead.style.display = "flex";
+          accHead.style.alignItems = "center";
+          accHead.style.justifyContent = "space-between";
+          accHead.style.gap = "8px";
+          accHead.style.flexWrap = "wrap";
+          const accLbl = document.createElement("span");
+          accLbl.className = "field-lbl";
+          accLbl.style.margin = "0";
+          accLbl.textContent = "1. Выберите аккаунты (" + selectedIds.size + " из " + state.accounts.length + ")";
+          const selBtns = document.createElement("div");
+          selBtns.style.display = "flex";
+          selBtns.style.gap = "6px";
+          const bAll = document.createElement("button"); bAll.type = "button"; bAll.className = "seg-btn sm"; bAll.textContent = "Все";
+          bAll.addEventListener("click", () => {
+            selectedIds = new Set(state.accounts.map((a) => String(a.account_id)));
+            persist();
+            renderModal();
+          });
+          const bVal = document.createElement("button"); bVal.type = "button"; bVal.className = "seg-btn sm"; bVal.textContent = "Валидные";
+          bVal.addEventListener("click", () => {
+            selectedIds = new Set(state.accounts.filter((a) => a.session_active !== false).map((a) => String(a.account_id)));
+            persist();
+            renderModal();
+          });
+          const bClr = document.createElement("button"); bClr.type = "button"; bClr.className = "seg-btn sm"; bClr.textContent = "Снять";
+          bClr.addEventListener("click", () => {
+            selectedIds = new Set();
+            persist();
+            renderModal();
+          });
+          selBtns.appendChild(bAll);
+          selBtns.appendChild(bVal);
+          selBtns.appendChild(bClr);
+          accHead.appendChild(accLbl);
+          accHead.appendChild(selBtns);
+          body.appendChild(accHead);
 
-          // Step 1: Tag settings + saved presets
+          let accSearchInp = null;
+          if (state.accounts.length > 5) {
+            accSearchInp = document.createElement("input");
+            accSearchInp.type = "search";
+            accSearchInp.className = "field-inp";
+            accSearchInp.placeholder = "Фильтр по имени или номеру...";
+            accSearchInp.value = nameFilter;
+            body.appendChild(accSearchInp);
+          }
+
+          const listBox = document.createElement("div");
+          listBox.className = "batch-acc-list";
+          body.appendChild(listBox);
+
+          // ШАГ 2: Выбор метки и цвета из раздела «Метка и цвет»
           const tagRow = document.createElement("label");
           tagRow.style.display = "flex";
           tagRow.style.alignItems = "center";
@@ -18582,7 +18801,7 @@
             renderModal();
           });
           const tagCbTxt = document.createElement("span");
-          tagCbTxt.textContent = "Ставить метку из шаблона на выбранные аккаунты";
+          tagCbTxt.textContent = "2. Установить метку из «Метка и цвет»";
           tagRow.appendChild(tagCb);
           tagRow.appendChild(tagCbTxt);
           body.appendChild(tagRow);
@@ -18591,7 +18810,9 @@
             const presets = Array.isArray(state.tagPresets) ? state.tagPresets : [];
             const tplLbl = document.createElement("div");
             tplLbl.className = "field-lbl";
-            tplLbl.textContent = presets.length ? "Сохранённые шаблоны меток" : "Метка (сохранённых шаблонов пока нет)";
+            tplLbl.textContent = presets.length
+              ? "Шаблоны из «Управление → Метка и цвет»"
+              : "Шаблоны «Метка и цвет» (создайте в Управлении или введите ниже)";
             body.appendChild(tplLbl);
 
             if (presets.length) {
@@ -18599,26 +18820,25 @@
               chips.className = "batch-tpl-chips";
               for (const pr of presets) {
                 const isAct = (tagLabel.toLowerCase() === String(pr.label || "").toLowerCase()) && (String(tagColor) === String(pr.color || ""));
-                const chip = document.createElement("button");
-                chip.type = "button";
-                chip.className = "batch-tpl-chip" + (isAct ? " active" : "");
-                const dot = document.createElement("span");
-                dot.style.width = "10px";
-                dot.style.height = "10px";
-                dot.style.borderRadius = "50%";
-                dot.style.background = tagColorCss(pr.color || "#38bdf8");
-                dot.style.flexShrink = "0";
-                const txt = document.createElement("span");
-                txt.textContent = "#" + pr.label;
-                chip.appendChild(dot);
-                chip.appendChild(txt);
-                chip.addEventListener("click", () => {
+                const chipBtn = document.createElement("button");
+                chipBtn.type = "button";
+                chipBtn.className = "batch-tpl-chip" + (isAct ? " active" : "");
+                chipBtn.style.padding = "4px 6px";
+                const styledChip = buildTagChip(pr.label, pr.color || "#38bdf8");
+                if (styledChip) {
+                  chipBtn.appendChild(styledChip);
+                } else {
+                  const txt = document.createElement("span");
+                  txt.textContent = pr.label || "Метка";
+                  chipBtn.appendChild(txt);
+                }
+                chipBtn.addEventListener("click", () => {
                   tagLabel = pr.label;
                   tagColor = pr.color || "#38bdf8";
                   persist();
                   renderModal();
                 });
-                chips.appendChild(chip);
+                chips.appendChild(chipBtn);
               }
               body.appendChild(chips);
             }
@@ -18631,7 +18851,7 @@
             const manualInp = document.createElement("input");
             manualInp.className = "field-inp";
             manualInp.maxLength = 8;
-            manualInp.placeholder = "Или введите тег (до 8 символов)";
+            manualInp.placeholder = "Название метки (до 8 символов)";
             manualInp.value = tagLabel;
             manualInp.style.flex = "1";
             manualInp.addEventListener("input", () => {
@@ -18639,14 +18859,29 @@
               persist();
             });
 
+            const colorPickInp = document.createElement("input");
+            colorPickInp.type = "color";
+            colorPickInp.title = "Цвет метки";
+            colorPickInp.value = parseSingleHexColor(tagColor) || "#38bdf8";
+            colorPickInp.style.width = "38px";
+            colorPickInp.style.height = "38px";
+            colorPickInp.style.border = "1px solid rgba(255,255,255,0.16)";
+            colorPickInp.style.borderRadius = "10px";
+            colorPickInp.style.background = "transparent";
+            colorPickInp.style.cursor = "pointer";
+            colorPickInp.addEventListener("input", () => {
+              tagColor = colorPickInp.value || "#38bdf8";
+              persist();
+            });
+
             const saveTplBtn = document.createElement("button");
             saveTplBtn.type = "button";
             saveTplBtn.className = "btn-glass sm";
             saveTplBtn.textContent = "+ Шаблон";
-            saveTplBtn.title = "Сохранить введённый тег в шаблоны";
+            saveTplBtn.title = "Сохранить в шаблоны «Метка и цвет»";
             saveTplBtn.addEventListener("click", async () => {
               const clean = manualInp.value.replace(/^#+/, "").trim().slice(0, 8);
-              if (!clean) return showToast("Введите тег (до 8 символов)");
+              if (!clean) return showToast("Введите название метки (до 8 символов)");
               tagLabel = clean;
               saveTplBtn.disabled = true;
               try {
@@ -18661,7 +18896,7 @@
                 }
                 persist();
                 renderModal();
-                showToast("Шаблон #" + clean + " сохранён");
+                showToast("Шаблон «" + clean + "» сохранён в «Метка и цвет»");
               } catch (err) {
                 showToast((err && err.message) || "Не удалось сохранить шаблон");
               } finally {
@@ -18670,11 +18905,12 @@
             });
 
             manualRow.appendChild(manualInp);
+            manualRow.appendChild(colorPickInp);
             manualRow.appendChild(saveTplBtn);
             body.appendChild(manualRow);
           }
 
-          // Step 2: TData options
+          // ШАГ 3: Отдельная TData на каждый выбранный аккаунт
           const tdRow = document.createElement("label");
           tdRow.style.display = "flex";
           tdRow.style.alignItems = "center";
@@ -18694,7 +18930,7 @@
             renderModal();
           });
           const tdTxt = document.createElement("span");
-          tdTxt.textContent = "Создать отдельную TData (.zip) для каждого аккаунта";
+          tdTxt.textContent = "3. Создать отдельную TData (.zip) для каждого выбранного аккаунта";
           tdRow.appendChild(tdCb);
           tdRow.appendChild(tdTxt);
           body.appendChild(tdRow);
@@ -18724,72 +18960,43 @@
             body.appendChild(botRow);
           }
 
-          // Step 3: Account selection + Search
-          const accHead = document.createElement("div");
-          accHead.style.display = "flex";
-          accHead.style.alignItems = "center";
-          accHead.style.justifyContent = "space-between";
-          accHead.style.gap = "8px";
-          accHead.style.flexWrap = "wrap";
-          const accLbl = document.createElement("span");
-          accLbl.className = "field-lbl";
-          accLbl.style.margin = "0";
-          accLbl.textContent = "Аккаунты (" + selectedIds.size + " из " + state.accounts.length + ")";
-          const selBtns = document.createElement("div");
-          selBtns.style.display = "flex";
-          selBtns.style.gap = "6px";
-          const bAll = document.createElement("button"); bAll.type = "button"; bAll.className = "seg-btn sm"; bAll.textContent = "Все";
-          bAll.addEventListener("click", () => {
-            selectedIds = new Set(state.accounts.map((a) => String(a.account_id)));
-            persist();
-            renderModal();
-          });
-          const bVal = document.createElement("button"); bVal.type = "button"; bVal.className = "seg-btn sm"; bVal.textContent = "Валидные";
-          bVal.addEventListener("click", () => {
-            selectedIds = new Set(state.accounts.filter((a) => a.session_active !== false).map((a) => String(a.account_id)));
-            persist();
-            renderModal();
-          });
-          const bClr = document.createElement("button"); bClr.type = "button"; bClr.className = "seg-btn sm"; bClr.textContent = "Снять";
-          bClr.addEventListener("click", () => {
-            selectedIds = new Set();
-            persist();
-            renderModal();
-          });
-          selBtns.appendChild(bAll);
-          selBtns.appendChild(bVal);
-          selBtns.appendChild(bClr);
-          accHead.appendChild(accLbl);
-          accHead.appendChild(selBtns);
-          body.appendChild(accHead);
+          const resBox = document.createElement("div");
+          resBox.style.display = "flex";
+          resBox.style.flexDirection = "column";
+          resBox.style.gap = "6px";
+          body.appendChild(resBox);
 
-          const accSearchInp = document.createElement("input");
-          accSearchInp.type = "search";
-          accSearchInp.className = "field-inp";
-          accSearchInp.placeholder = "Быстрый поиск аккаунта...";
-          accSearchInp.value = searchFilter;
-          body.appendChild(accSearchInp);
+          const btnActions = document.createElement("div");
+          btnActions.style.display = "flex";
+          btnActions.style.gap = "8px";
+          btnActions.style.alignItems = "center";
 
-          const listBox = document.createElement("div");
-          listBox.className = "batch-acc-list";
-          body.appendChild(listBox);
+          const startBtn = document.createElement("button");
+          startBtn.type = "button";
+          startBtn.className = "btn-glass primary";
+          startBtn.style.flex = "1";
+
+          const cancelModalBtn = document.createElement("button");
+          cancelModalBtn.type = "button";
+          cancelModalBtn.className = "btn-glass danger";
 
           const updateStartBtnState = () => {
-            if (!startBtn) return;
             const actionText = (applyTag && createTdata)
-              ? "🚀 Установить метку и создать TData"
-              : (applyTag ? "🏷️ Установить метку" : (createTdata ? "🖥 Создать отдельные TData" : "🚀 Выполнить"));
-            startBtn.textContent = isRunning ? "Обработка..." : (actionText + " (" + selectedIds.size + ")");
+              ? "🚀 Метка и TData"
+              : (applyTag ? "🏷️ Установить метку" : (createTdata ? "🖥 Создать TData" : "🚀 Выполнить"));
+            startBtn.textContent = isRunning ? "Выполняю..." : (actionText + " (" + selectedIds.size + ")");
             startBtn.disabled = isRunning;
-            accLbl.textContent = "Аккаунты (" + selectedIds.size + " из " + state.accounts.length + ")";
+            cancelModalBtn.textContent = "Отменить";
+            cancelModalBtn.disabled = false;
+            accLbl.textContent = "1. Выберите аккаунты (" + selectedIds.size + " из " + state.accounts.length + ")";
           };
 
           const renderAccRows = () => {
             listBox.textContent = "";
-            const sq = searchFilter.trim().toLowerCase();
+            const sq = nameFilter.trim().toLowerCase();
             const matched = state.accounts.filter((a) => {
               if (!sq) return true;
-              const hay = [a.first_name, a.last_name, a.username, a.phone, a.account_id, a.tag_label].filter(Boolean).join(" ").toLowerCase();
+              const hay = [a.first_name, a.last_name, a.username, a.phone, a.account_id].filter(Boolean).join(" ").toLowerCase();
               return hay.includes(sq);
             });
             if (!matched.length) {
@@ -18822,12 +19029,19 @@
               info.style.minWidth = "0";
               info.style.flex = "1";
               const tLine = document.createElement("div");
+              tLine.style.display = "flex";
+              tLine.style.alignItems = "center";
+              tLine.style.gap = "6px";
+              tLine.style.flexWrap = "wrap";
               tLine.style.fontSize = "12.5px";
               tLine.style.fontWeight = "600";
-              tLine.style.overflow = "hidden";
-              tLine.style.textOverflow = "ellipsis";
-              tLine.style.whiteSpace = "nowrap";
-              tLine.textContent = nm + (a.tag_label ? (" · #" + a.tag_label) : "") + (a.has_passkey ? " · 🔑" : "");
+              const nmSp = document.createElement("span");
+              nmSp.textContent = nm + (a.has_passkey ? " · 🔑" : "");
+              tLine.appendChild(nmSp);
+              if (a.tag_label) {
+                const curTagChip = buildTagChip(a.tag_label, a.tag_color);
+                if (curTagChip) tLine.appendChild(curTagChip);
+              }
               const sLine = document.createElement("div");
               sLine.style.fontSize = "11px";
               sLine.style.color = "var(--text-sec)";
@@ -18839,6 +19053,7 @@
               row.appendChild(av);
               row.appendChild(info);
               row.addEventListener("click", () => {
+                if (isRunning) return;
                 if (selectedIds.has(aid)) selectedIds.delete(aid);
                 else selectedIds.add(aid);
                 cb.checked = selectedIds.has(aid);
@@ -18850,17 +19065,12 @@
             }
           };
 
-          accSearchInp.addEventListener("input", () => {
-            searchFilter = accSearchInp.value;
-            renderAccRows();
-          });
-
-          // Progress & Results box if running or completed
-          const resBox = document.createElement("div");
-          resBox.style.display = "flex";
-          resBox.style.flexDirection = "column";
-          resBox.style.gap = "6px";
-          body.appendChild(resBox);
+          if (accSearchInp) {
+            accSearchInp.addEventListener("input", () => {
+              nameFilter = accSearchInp.value;
+              renderAccRows();
+            });
+          }
 
           const triggerZipItemDownload = (jobIdVal, it) => {
             const relPath =
@@ -18895,7 +19105,7 @@
 
             const items = Array.isArray(job.items) ? job.items : [];
             const dlItems = items.filter((it) => it && it.ok && it.filename);
-            if (job.status === "done" && dlItems.length > 1) {
+            if ((job.status === "done" || job.status === "cancelled") && dlItems.length > 1) {
               const dlAllBtn = document.createElement("button");
               dlAllBtn.type = "button";
               dlAllBtn.className = "btn-glass sm";
@@ -18922,10 +19132,17 @@
               left.style.flex = "1";
               const l1 = document.createElement("div");
               l1.style.fontWeight = "600";
-              l1.style.overflow = "hidden";
-              l1.style.textOverflow = "ellipsis";
-              l1.style.whiteSpace = "nowrap";
-              l1.textContent = (it.ok ? "✅ " : "❌ ") + (it.title || it.account_id) + (it.tag_applied && tagLabel ? (" · #" + tagLabel) : "");
+              l1.style.display = "flex";
+              l1.style.alignItems = "center";
+              l1.style.gap = "6px";
+              l1.style.flexWrap = "wrap";
+              const l1Name = document.createElement("span");
+              l1Name.textContent = (it.ok ? "✅ " : "❌ ") + (it.title || it.account_id);
+              l1.appendChild(l1Name);
+              if (it.tag_applied && tagLabel) {
+                const resChip = buildTagChip(tagLabel, tagColor);
+                if (resChip) l1.appendChild(resChip);
+              }
               const l2 = document.createElement("div");
               l2.style.fontSize = "11px";
               l2.style.color = it.ok ? "var(--text-sec)" : "#fca5a5";
@@ -18955,20 +19172,38 @@
             }
           };
 
-          const startBtn = document.createElement("button");
-          startBtn.type = "button";
-          startBtn.className = "btn-glass primary";
           renderAccRows();
           updateStartBtnState();
           if (lastJobState) renderJobBox(lastJobState);
+
+          cancelModalBtn.addEventListener("click", () => {
+            if (isRunning) {
+              isCancelled = true;
+              if (batchAbortCtrl) { try { batchAbortCtrl.abort(); } catch (_) {} }
+              if (runningJobId) {
+                apiFetch("/api/accounts/batch_tag_tdata/cancel?job_id=" + encodeURIComponent(runningJobId), {
+                  method: "POST",
+                  timeoutMs: 4000,
+                }).catch(() => {});
+              }
+              isRunning = false;
+              updateStartBtnState();
+              showToast("Операция отменена");
+            } else {
+              modal.classList.remove("visible");
+              updateBackButton();
+            }
+          });
 
           startBtn.addEventListener("click", async () => {
             if (isRunning) return;
             if (!applyTag && !createTdata) return showToast("Включите хотя бы одно действие: метка или TData");
             if (!selectedIds.size) return showToast("Выберите хотя бы один аккаунт");
-            if (applyTag && !tagLabel) return showToast("Выберите шаблон метки или введите тег (до 8 символов)");
+            if (applyTag && !tagLabel) return showToast("Выберите метку из «Метка и цвет» или введите название (до 8 символов)");
             persist();
             isRunning = true;
+            isCancelled = false;
+            batchAbortCtrl = new AbortController();
             updateStartBtnState();
             try {
               const startRes = await apiFetch("/api/accounts/batch_tag_tdata/start", {
@@ -18983,19 +19218,25 @@
                   send_to_bot: sendToBot,
                 }),
                 timeoutMs: 30000,
+                signal: batchAbortCtrl.signal,
               });
+              if (isCancelled) return;
               runningJobId = startRes && startRes.job_id ? startRes.job_id : "";
               if (!runningJobId) throw new Error("Не удалось запустить задачу");
               let updatedAccounts = null;
-              while (true) {
+              while (!isCancelled) {
                 await new Promise((r) => setTimeout(r, 420));
-                if (!el("batchTagTdataModal").classList.contains("visible")) break;
-                const stRes = await apiFetch("/api/accounts/batch_tag_tdata/status?job_id=" + encodeURIComponent(runningJobId), { timeoutMs: 15000 });
+                if (isCancelled || !el("batchTagTdataModal").classList.contains("visible")) break;
+                const stRes = await apiFetch("/api/accounts/batch_tag_tdata/status?job_id=" + encodeURIComponent(runningJobId), {
+                  timeoutMs: 15000,
+                  signal: batchAbortCtrl.signal,
+                });
+                if (isCancelled) break;
                 if (stRes && stRes.job) {
                   lastJobState = stRes.job;
                   renderJobBox(lastJobState);
                   if (Array.isArray(stRes.accounts)) updatedAccounts = stRes.accounts;
-                  if (stRes.job.status === "done" || stRes.job.status === "error") break;
+                  if (stRes.job.status === "done" || stRes.job.status === "error" || stRes.job.status === "cancelled") break;
                 }
               }
               if (updatedAccounts) {
@@ -19004,20 +19245,25 @@
                 renderHeaderAndCapsules();
                 renderBottomDock();
                 if (state.mainTab === "home") renderHomeTab();
-              } else {
+              } else if (!isCancelled) {
                 await refreshAccountsList({ skipDialogs: true });
               }
-              if (lastJobState && lastJobState.status === "done") {
+              if (!isCancelled && lastJobState && lastJobState.status === "done") {
                 showToast("Готово: " + (lastJobState.detail || "выполнено"), "success");
               }
             } catch (err) {
-              showToast((err && err.message) || "Ошибка запуска");
+              if (!isCancelled && (!err || (!err.isAbort && err.name !== "AbortError"))) {
+                showToast((err && err.message) || "Ошибка запуска");
+              }
             } finally {
+              batchAbortCtrl = null;
               isRunning = false;
               updateStartBtnState();
             }
           });
-          body.appendChild(startBtn);
+          btnActions.appendChild(startBtn);
+          btnActions.appendChild(cancelModalBtn);
+          body.appendChild(btnActions);
         };
 
         renderModal();
@@ -19770,6 +20016,7 @@
             }, "mailShield");
             body.appendChild(postBox);
 
+            let reauthAbort = null;
             const goBtn = document.createElement("button");
             goBtn.type = "button";
             goBtn.className = "btn-glass primary";
@@ -19778,13 +20025,23 @@
             goBtnTxt.textContent = "Переавторизовать сейчас";
             goBtn.appendChild(goBtnTxt);
             goBtn.addEventListener("click", async () => {
-              renderStep("loading", { text: "Запрашиваю код входа и создаю новую сессию..." });
+              reauthAbort = new AbortController();
+              renderStep("loading", {
+                text: "Запрашиваю код входа и создаю новую сессию...",
+                onCancel: () => {
+                  if (reauthAbort) { try { reauthAbort.abort(); } catch (_) {} }
+                  cancelPendingReauthFlow();
+                  closeAllModals();
+                  showToast("Переавторизация отменена");
+                },
+              });
               try {
                 const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/reauthorize", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ platform, password: passwordHint.trim() }),
                   timeoutMs: 45000,
+                  signal: reauthAbort.signal,
                 });
                 if (res.flow_id) {
                   state.reauthFlowId = res.flow_id;
@@ -19801,10 +20058,20 @@
                   renderStep("error", { error: res.error || "Неизвестный ответ сервера" });
                 }
               } catch (err) {
+                if (err && (err.isAbort || err.name === "AbortError")) return;
                 renderStep("error", { error: err && err.message ? err.message : "Ошибка переавторизации" });
               }
             });
+            const cancelReadyBtn = document.createElement("button");
+            cancelReadyBtn.type = "button";
+            cancelReadyBtn.className = "btn-glass danger sm";
+            cancelReadyBtn.textContent = "Отменить";
+            cancelReadyBtn.addEventListener("click", () => {
+              cancelPendingReauthFlow();
+              closeAllModals();
+            });
             body.appendChild(goBtn);
+            body.appendChild(cancelReadyBtn);
             return;
           }
 
@@ -19829,6 +20096,19 @@
             box.appendChild(tx);
             box.appendChild(sub);
             body.appendChild(box);
+            const cLoadBtn = document.createElement("button");
+            cLoadBtn.type = "button";
+            cLoadBtn.className = "btn-glass danger sm";
+            cLoadBtn.textContent = "Отменить";
+            cLoadBtn.addEventListener("click", () => {
+              if (typeof info.onCancel === "function") info.onCancel();
+              else {
+                cancelPendingReauthFlow();
+                closeAllModals();
+                showToast("Операция отменена");
+              }
+            });
+            body.appendChild(cLoadBtn);
             return;
           }
 
@@ -19856,6 +20136,7 @@
             body.appendChild(cLbl);
             body.appendChild(cInp);
 
+            let codeAbort = null;
             const sendCodeBtn = document.createElement("button");
             sendCodeBtn.type = "button";
             sendCodeBtn.className = "btn-glass primary";
@@ -19863,13 +20144,23 @@
             sendCodeBtn.addEventListener("click", async () => {
               const code = cInp.value.trim();
               if (!code) return showToast("Введите код подтверждения");
-              renderStep("loading", { text: "Создаю новую сессию и удаляю старые..." });
+              codeAbort = new AbortController();
+              renderStep("loading", {
+                text: "Создаю новую сессию и удаляю старые...",
+                onCancel: () => {
+                  if (codeAbort) { try { codeAbort.abort(); } catch (_) {} }
+                  cancelPendingReauthFlow();
+                  closeAllModals();
+                  showToast("Переавторизация отменена");
+                },
+              });
               try {
                 const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/reauthorize/confirm", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ flow_id: state.reauthFlowId, code, password: passwordHint.trim() }),
                   timeoutMs: 35000,
+                  signal: codeAbort.signal,
                 });
                 if (res.status === "ok") {
                   await applySuccessResult(res);
@@ -19880,6 +20171,7 @@
                   renderStep("code", Object.assign({}, info, { warning: res.warning || "Проверьте код и попробуйте снова" }));
                 }
               } catch (err) {
+                if (err && (err.isAbort || err.name === "AbortError")) return;
                 renderStep("code", Object.assign({}, info, { warning: err && err.message ? err.message : "Неверный код" }));
               }
             });
@@ -19904,8 +20196,19 @@
               }
             });
 
+            const cancelCodeBtn = document.createElement("button");
+            cancelCodeBtn.type = "button";
+            cancelCodeBtn.className = "btn-glass danger sm";
+            cancelCodeBtn.textContent = "Отменить";
+            cancelCodeBtn.addEventListener("click", () => {
+              cancelPendingReauthFlow();
+              closeAllModals();
+              showToast("Переавторизация отменена");
+            });
+
             body.appendChild(sendCodeBtn);
             body.appendChild(resendBtn);
+            body.appendChild(cancelCodeBtn);
             setTimeout(() => cInp.focus(), 60);
             return;
           }
@@ -19929,6 +20232,7 @@
             body.appendChild(pLbl);
             body.appendChild(pInp);
 
+            let reauth2faAbort = null;
             const ok2faBtn = document.createElement("button");
             ok2faBtn.type = "button";
             ok2faBtn.className = "btn-glass primary";
@@ -19936,13 +20240,23 @@
             ok2faBtn.addEventListener("click", async () => {
               const pwd = pInp.value.trim();
               if (!pwd) return showToast("Введите облачный пароль");
-              renderStep("loading", { text: "Завершаю вход и удаляю старые сессии..." });
+              reauth2faAbort = new AbortController();
+              renderStep("loading", {
+                text: "Завершаю вход и удаляю старые сессии...",
+                onCancel: () => {
+                  if (reauth2faAbort) { try { reauth2faAbort.abort(); } catch (_) {} }
+                  cancelPendingReauthFlow();
+                  closeAllModals();
+                  showToast("Переавторизация отменена");
+                },
+              });
               try {
                 const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/reauthorize/confirm", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ flow_id: state.reauthFlowId, password: pwd }),
                   timeoutMs: 35000,
+                  signal: reauth2faAbort.signal,
                 });
                 if (res.status === "ok") {
                   await applySuccessResult(res);
@@ -19951,10 +20265,21 @@
                   renderStep("2fa", { warning: res.warning || "Неверный пароль 2FA" });
                 }
               } catch (err) {
+                if (err && (err.isAbort || err.name === "AbortError")) return;
                 renderStep("2fa", { warning: err && err.message ? err.message : "Ошибка проверки пароля" });
               }
             });
+            const cancel2faReauthBtn = document.createElement("button");
+            cancel2faReauthBtn.type = "button";
+            cancel2faReauthBtn.className = "btn-glass danger sm";
+            cancel2faReauthBtn.textContent = "Отменить";
+            cancel2faReauthBtn.addEventListener("click", () => {
+              cancelPendingReauthFlow();
+              closeAllModals();
+              showToast("Переавторизация отменена");
+            });
             body.appendChild(ok2faBtn);
+            body.appendChild(cancel2faReauthBtn);
             setTimeout(() => pInp.focus(), 60);
             return;
           }
@@ -22268,13 +22593,38 @@
             const counterEl = el("clearProgressCounter");
             const fillEl = el("clearProgressFill");
             const subEl = el("clearProgressSub");
+            const cancelBtn = el("clearProgressCancelBtn");
             const closeBtn = el("clearProgressCloseBtn");
+
+            const abortCtrl = new AbortController();
+            let isCancelled = false;
+            let activeJobId = "";
 
             titleEl.textContent = titleLabel;
             counterEl.textContent = "Поиск...";
             fillEl.style.width = "8%";
             subEl.textContent = "Собираю список элементов для очистки...";
             closeBtn.style.display = "none";
+            if (cancelBtn) {
+              cancelBtn.style.display = "inline-flex";
+              cancelBtn.disabled = false;
+              cancelBtn.textContent = "Отменить";
+              cancelBtn.onclick = () => {
+                if (isCancelled) return;
+                isCancelled = true;
+                cancelBtn.disabled = true;
+                cancelBtn.textContent = "Отменяю...";
+                try { abortCtrl.abort(); } catch (_) {}
+                if (activeJobId) {
+                  apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/clear/cancel?job_id=" + encodeURIComponent(activeJobId), {
+                    method: "POST",
+                    timeoutMs: 4000,
+                  }).catch(() => {});
+                }
+                modal.classList.remove("visible");
+                showToast("Очистка отменена");
+              };
+            }
             modal.classList.add("visible");
 
             try {
@@ -22282,17 +22632,21 @@
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(Object.assign({}, bodyObj || {}, { async_job: true })),
+                signal: abortCtrl.signal,
               });
-              const jobId = startRes && startRes.job_id;
-              if (!jobId) throw new Error("Не удалось запустить задачу очистки");
+              if (isCancelled) return;
+              activeJobId = startRes && startRes.job_id ? String(startRes.job_id) : "";
+              if (!activeJobId) throw new Error("Не удалось запустить задачу очистки");
 
               let finalJob = null;
-              while (true) {
+              while (!isCancelled) {
                 await new Promise((r) => setTimeout(r, 340));
+                if (isCancelled) return;
                 const stRes = await apiFetch(
-                  "/api/accounts/" + encodeURIComponent(accId) + "/clear/status?job_id=" + encodeURIComponent(jobId),
-                  { timeoutMs: 12000 }
+                  "/api/accounts/" + encodeURIComponent(accId) + "/clear/status?job_id=" + encodeURIComponent(activeJobId),
+                  { timeoutMs: 12000, signal: abortCtrl.signal }
                 );
+                if (isCancelled) return;
                 const job = stRes && stRes.job;
                 if (!job) throw new Error("Потерян статус очистки");
 
@@ -22314,15 +22668,17 @@
                   }
                 }
 
-                if (job.status === "done" || job.status === "error") {
+                if (job.status === "done" || job.status === "error" || job.status === "cancelled") {
                   finalJob = job;
                   break;
                 }
               }
+              if (isCancelled || !finalJob || finalJob.status === "cancelled") return;
 
               if (finalJob.status === "error") {
                 if (finalJob.is_proxy_error) markAccountProxyError(accId, finalJob.error);
                 subEl.textContent = finalJob.error || "Ошибка при очистке";
+                if (cancelBtn) cancelBtn.style.display = "none";
                 closeBtn.style.display = "inline-flex";
                 return;
               }
@@ -22366,16 +22722,20 @@
                 : ("Готово! Очищено " + delCount + " из " + totalDone + (failCount ? (" • осталось: " + failCount) : ""));
 
               setTimeout(() => {
-                modal.classList.remove("visible");
-                showToast("Очищено: " + delCount + " из " + totalDone);
+                if (!isCancelled) {
+                  modal.classList.remove("visible");
+                  showToast("Очищено: " + delCount + " из " + totalDone);
+                }
               }, 850);
             } catch (err) {
+              if (isCancelled || (err && (err.isAbort || err.name === "AbortError"))) return;
               if (err && err.isProxyError) {
                 modal.classList.remove("visible");
                 showToast(err.message);
                 return;
               }
               subEl.textContent = (err && err.message) || "Ошибка очистки";
+              if (cancelBtn) cancelBtn.style.display = "none";
               closeBtn.style.display = "inline-flex";
             }
           };
@@ -22449,16 +22809,41 @@
             const fillEl = el("exportProgressFill");
             const subEl = el("exportProgressSub");
             const actionsRow = el("exportProgressActions");
+            const cancelBtn = el("exportCancelBtn");
             const dlBtn = el("exportDownloadBtn");
             const okBtn = el("exportProgressOkBtn");
+
+            const abortCtrl = new AbortController();
+            let isCancelled = false;
+            let activeJobId = "";
 
             titleEl.textContent = titleLabel;
             pctEl.textContent = "0%";
             fillEl.style.width = "4%";
             subEl.textContent = "Запускаю подготовку архива...";
-            actionsRow.style.display = "none";
+            actionsRow.style.display = "flex";
             dlBtn.style.display = "none";
-            okBtn.style.display = "inline-flex";
+            okBtn.style.display = "none";
+            if (cancelBtn) {
+              cancelBtn.style.display = "inline-flex";
+              cancelBtn.disabled = false;
+              cancelBtn.textContent = "Отменить";
+              cancelBtn.onclick = () => {
+                if (isCancelled) return;
+                isCancelled = true;
+                cancelBtn.disabled = true;
+                cancelBtn.textContent = "Отменяю...";
+                try { abortCtrl.abort(); } catch (_) {}
+                if (activeJobId) {
+                  apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/export/cancel?job_id=" + encodeURIComponent(activeJobId), {
+                    method: "POST",
+                    timeoutMs: 4000,
+                  }).catch(() => {});
+                }
+                modal.classList.remove("visible");
+                showToast("Экспорт отменён");
+              };
+            }
             modal.classList.add("visible");
 
             try {
@@ -22469,19 +22854,23 @@
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ type: kind, send_to_bot: true }),
                   timeoutMs: 30000,
+                  signal: abortCtrl.signal,
                 }
               );
-              const jobId = startRes && startRes.job_id;
-              if (!jobId) throw new Error("Не удалось запустить экспорт");
+              if (isCancelled) return;
+              activeJobId = startRes && startRes.job_id ? String(startRes.job_id) : "";
+              if (!activeJobId) throw new Error("Не удалось запустить экспорт");
 
               let finalJob = null;
               let shownPct = 5;
-              while (true) {
+              while (!isCancelled) {
                 await new Promise((r) => setTimeout(r, 300));
+                if (isCancelled) return;
                 const stRes = await apiFetch(
-                  "/api/accounts/" + encodeURIComponent(accId) + "/export/status?job_id=" + encodeURIComponent(jobId),
-                  { timeoutMs: 12000 }
+                  "/api/accounts/" + encodeURIComponent(accId) + "/export/status?job_id=" + encodeURIComponent(activeJobId),
+                  { timeoutMs: 12000, signal: abortCtrl.signal }
                 );
+                if (isCancelled) return;
                 const job = stRes && stRes.job;
                 if (!job) throw new Error("Потерян статус экспорта");
 
@@ -22491,17 +22880,20 @@
                 fillEl.style.width = Math.max(4, shownPct) + "%";
                 subEl.textContent = [job.label, job.detail].filter(Boolean).join(" • ") || "Обработка...";
 
-                if (job.status === "done" || job.status === "error") {
+                if (job.status === "done" || job.status === "error" || job.status === "cancelled") {
                   finalJob = job;
                   break;
                 }
               }
+              if (isCancelled || !finalJob || finalJob.status === "cancelled") return;
 
               if (finalJob.status === "error") {
                 if (finalJob.is_proxy_error) markAccountProxyError(accId, finalJob.error);
                 pctEl.textContent = "Ошибка";
                 subEl.textContent = finalJob.error || "Не удалось выполнить экспорт";
                 actionsRow.style.display = "flex";
+                if (cancelBtn) cancelBtn.style.display = "none";
+                okBtn.style.display = "inline-flex";
                 dlBtn.style.display = "none";
                 return;
               }
@@ -22511,19 +22903,22 @@
               const filename = finalJob.filename || ("export_" + accId + ".zip");
               const dlPath =
                 "/api/accounts/" + encodeURIComponent(accId) +
-                "/export/download?job_id=" + encodeURIComponent(jobId);
+                "/export/download?job_id=" + encodeURIComponent(activeJobId);
 
               subEl.textContent = finalJob.sent_to_bot
                 ? ("Готово! Архив «" + filename + "» отправлен в чат с ботом" + (finalJob.detail ? " (" + finalJob.detail + ")" : ""))
                 : ("Файл «" + filename + "» готов" + (finalJob.detail ? " • " + finalJob.detail : ""));
 
               actionsRow.style.display = "flex";
+              if (cancelBtn) cancelBtn.style.display = "none";
+              okBtn.style.display = "inline-flex";
               dlBtn.style.display = "inline-flex";
               dlBtn.onclick = () => downloadWithAuth(dlPath, filename).catch((e) => showToast((e && e.message) || "Ошибка загрузки"));
               if (!tg || !tg.initData || (typeof tg.downloadFile === "function" && (!tg.isVersionAtLeast || tg.isVersionAtLeast("8.0")))) {
                 downloadWithAuth(dlPath, filename).catch(() => {});
               }
             } catch (err) {
+              if (isCancelled || (err && (err.isAbort || err.name === "AbortError"))) return;
               if (err && err.isProxyError) {
                 modal.classList.remove("visible");
                 showToast(err.message);
@@ -22532,6 +22927,8 @@
               pctEl.textContent = "Ошибка";
               subEl.textContent = (err && err.message) || "Не удалось выполнить экспорт";
               actionsRow.style.display = "flex";
+              if (cancelBtn) cancelBtn.style.display = "none";
+              okBtn.style.display = "inline-flex";
               dlBtn.style.display = "none";
             }
           };
