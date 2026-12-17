@@ -1640,8 +1640,17 @@ class WebAppClientPool:
         async with self._pool_lock:
             entries = list(self._clients.values())
             self._clients.clear()
-        for entry in entries:
-            await self._close_entry(entry)
+        if entries:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(
+                        *(self._close_entry(entry) for entry in entries),
+                        return_exceptions=True,
+                    ),
+                    timeout=4.0,
+                )
+            except asyncio.TimeoutError:
+                logger.warning("Pool stop timed out closing %s clients", len(entries))
 
     async def evict(self, user_id: int, account_id: str) -> None:
         key = (int(user_id), str(account_id))
@@ -2933,9 +2942,15 @@ class WebAppServer:
         self._troll_tasks.clear()
         for fid in list(self._auth_flows.keys()):
             self._discard_flow(fid)
-        await self.pool.stop()
+        try:
+            await asyncio.wait_for(self.pool.stop(), timeout=5.0)
+        except Exception:
+            pass
         if self._runner is not None:
-            await self._runner.cleanup()
+            try:
+                await asyncio.wait_for(self._runner.cleanup(), timeout=3.0)
+            except Exception:
+                pass
             self._runner = None
             self._sites = []
 

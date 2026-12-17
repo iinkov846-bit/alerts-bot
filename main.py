@@ -21,7 +21,11 @@ from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
+from aiogram.exceptions import (
+    TelegramBadRequest,
+    TelegramConflictError,
+    TelegramNetworkError,
+)
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -10652,14 +10656,33 @@ async def main() -> None:
     logger.info("Starting Telegram Account Manager Bot (OWNER_ID=%s)", cfg.owner_id)
     try:
         await bot.delete_webhook(drop_pending_updates=True)
-        await dp.start_polling(bot)
+        for attempt in range(10):
+            try:
+                await bot.get_updates(offset=-1, limit=1, timeout=0)
+                break
+            except TelegramConflictError:
+                if attempt == 0:
+                    logger.info(
+                        "Another bot instance is still shutting down; waiting for polling slot..."
+                    )
+                elif attempt >= 9:
+                    logger.warning(
+                        "Polling conflict persists — make sure only 1 replica is active on Railway and no local copy is running."
+                    )
+                await asyncio.sleep(2.5)
+            except Exception:
+                break
+        await dp.start_polling(bot, polling_timeout=10)
     finally:
         monitor_task.cancel()
         try:
             await monitor_task
         except asyncio.CancelledError:
             pass
-        await webapp_server.stop()
+        try:
+            await asyncio.wait_for(webapp_server.stop(), timeout=5.0)
+        except Exception:
+            pass
         webapp_server_ref = None
         webapp_pool = None
         for uid in list(qr_tasks.keys()):
@@ -10669,7 +10692,10 @@ async def main() -> None:
             if t is not None and not t.done():
                 t.cancel()
         wait_code_context.clear()
-        await bot.session.close()
+        try:
+            await asyncio.wait_for(bot.session.close(), timeout=3.0)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
