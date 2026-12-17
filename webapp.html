@@ -8749,6 +8749,12 @@
         };
       }
 
+      function tagColorCss(rawColor) {
+        const spec = parseTagStyleSpec(rawColor);
+        if (!spec) return "#38bdf8";
+        return spec.mode === "solid" ? spec.c1 : (spec.borderGrad || spec.c1 || "#38bdf8");
+      }
+
       function applyCardTagStyle(cardEl, tagColor, selected) {
         if (!cardEl) return;
         const spec = parseTagStyleSpec(tagColor);
@@ -9927,7 +9933,7 @@
             state.allDialogsCache = [];
             renderHeaderAndCapsules();
             renderBottomDock();
-            if (state.mainTab === "chats") renderDialogList();
+            if (state.mainTab === "chats") renderDialogs();
             if (state.mainTab === "account") renderAccountTab();
           }
         } else {
@@ -10058,8 +10064,8 @@
 
       function fireDockHaptic() {
         try {
-          if (typeof haptic === "function") {
-            haptic("light");
+          if (typeof triggerHaptic === "function") {
+            triggerHaptic("light");
             return;
           }
           if (tg && tg.HapticFeedback) {
