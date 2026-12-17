@@ -761,7 +761,7 @@ def build_client(session_path: Path, meta: Optional[dict[str, Any]] = None) -> T
         "connection_retries": 2,
         "request_retries": 2,
         "timeout": 15,
-        "flood_sleep_threshold": 5,
+        "flood_sleep_threshold": 30,
     }
     if proxy_arg is not None:
         kwargs["proxy"] = proxy_arg
@@ -1085,7 +1085,9 @@ class TgManager:
         client = build_client(temp_session_path, api_meta)
         try:
             await client.connect()
-            sent = await self._send_phone_code_req(client, str(phone), api_meta)
+            sent = await self._retry_on_short_flood(
+                lambda: self._send_phone_code_req(client, str(phone), api_meta)
+            )
             info = self._describe_phone_sent_code(
                 sent, api_meta=api_meta, proxy_uri=proxy_uri
             )
@@ -1128,10 +1130,12 @@ class TgManager:
         client = build_client(temp_session_path, api_meta)
         try:
             await client.connect()
-            sent = await client(
-                ResendCodeRequest(
-                    phone_number=str(phone),
-                    phone_code_hash=str(phone_code_hash),
+            sent = await self._retry_on_short_flood(
+                lambda: client(
+                    ResendCodeRequest(
+                        phone_number=str(phone),
+                        phone_code_hash=str(phone_code_hash),
+                    )
                 )
             )
             info = self._describe_phone_sent_code(
@@ -1177,11 +1181,13 @@ class TgManager:
         try:
             await client.connect()
             try:
-                res = await client(
-                    SignInRequest(
-                        phone_number=str(phone),
-                        phone_code_hash=str(phone_code_hash),
-                        phone_code=str(code),
+                res = await self._retry_on_short_flood(
+                    lambda: client(
+                        SignInRequest(
+                            phone_number=str(phone),
+                            phone_code_hash=str(phone_code_hash),
+                            phone_code=str(code),
+                        )
                     )
                 )
             except SessionPasswordNeededError:
@@ -1224,7 +1230,7 @@ class TgManager:
                     "Сначала создайте аккаунт в официальном приложении Telegram, затем войдите здесь."
                 )
 
-            me = await client.get_me()
+            me = await self._retry_on_short_flood(lambda: client.get_me())
             if me is None:
                 me = getattr(res, "user", None)
             if me is None:
@@ -1252,7 +1258,7 @@ class TgManager:
         try:
             await client.connect()
             try:
-                await client.sign_in(password=password)
+                await self._retry_on_short_flood(lambda: client.sign_in(password=password))
             except PasswordHashInvalidError as exc:
                 raise ValueError("Неверный облачный пароль (2FA). Попробуйте ещё раз.") from exc
             except FloodWaitError as exc:
@@ -1260,7 +1266,7 @@ class TgManager:
                     f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
                 ) from exc
 
-            me = await client.get_me()
+            me = await self._retry_on_short_flood(lambda: client.get_me())
             if me is None:
                 raise ValueError("Не удалось получить данные аккаунта после ввода 2FA.")
             spb_status = await self._check_spamblock_best_effort(client)
@@ -1288,7 +1294,7 @@ class TgManager:
         try:
             await client.connect()
             try:
-                qr_login = await client.qr_login()
+                qr_login = await self._retry_on_short_flood(lambda: client.qr_login())
             except FloodWaitError as exc:
                 raise ValueError(
                     f"Слишком много попыток входа. Повторите через {exc.seconds} сек."
@@ -1301,12 +1307,14 @@ class TgManager:
             for attempt in range(1, max_attempts + 1):
                 await on_qr_url(qr_login.url, attempt, max_attempts)
                 try:
-                    user = await qr_login.wait(timeout=step_timeout)
+                    user = await self._retry_on_short_flood(
+                        lambda: qr_login.wait(timeout=step_timeout)
+                    )
                 except asyncio.TimeoutError:
                     if attempt >= max_attempts:
                         return {"status": "expired"}
                     try:
-                        await qr_login.recreate()
+                        await self._retry_on_short_flood(lambda: qr_login.recreate())
                     except FloodWaitError as exc:
                         raise ValueError(
                             f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
@@ -1331,7 +1339,7 @@ class TgManager:
                         f"Ошибка авторизации по QR-коду: {exc}"
                     ) from exc
 
-                me = await client.get_me()
+                me = await self._retry_on_short_flood(lambda: client.get_me())
                 if me is None:
                     me = user
                 if me is None:
@@ -1543,6 +1551,24 @@ class TgManager:
         return f"Ошибка проверки {source}: {exc}"
 
     @staticmethod
+    async def _retry_on_short_flood(
+        coro_factory: Callable[[], Awaitable[Any]],
+        max_wait: int = 30,
+        max_retries: int = 2,
+    ) -> Any:
+        attempt = 0
+        while True:
+            try:
+                return await coro_factory()
+            except FloodWaitError as exc:
+                wait_sec = int(getattr(exc, "seconds", 0) or 0)
+                if attempt < max_retries and wait_sec <= max_wait:
+                    attempt += 1
+                    await asyncio.sleep(max(1, wait_sec + 1))
+                    continue
+                raise
+
+    @staticmethod
     async def _get_me_strict(client: TelegramClient) -> Optional[User]:
         users = await client(GetUsersRequest([InputUserSelf()]))
         if users and isinstance(users[0], User):
@@ -1577,13 +1603,16 @@ class TgManager:
             client_meta["proxy"] = raw_px
         client = build_client(session_path, client_meta)
         try:
-            async def _check() -> Optional[User]:
-                await client.connect()
+            await asyncio.wait_for(client.connect(), timeout=15)
+
+            async def _check_me() -> Optional[User]:
                 if not await client.is_user_authorized():
                     raise AuthKeyUnregisteredError(request=None)
                 return await self._get_me_strict(client)
 
-            me = await asyncio.wait_for(_check(), timeout=20)
+            me = await asyncio.wait_for(
+                self._retry_on_short_flood(_check_me), timeout=48
+            )
             if me is None:
                 raise ValueError(
                     "Сессия не авторизована или была сброшена. Аккаунт не добавлен."
@@ -1612,7 +1641,7 @@ class TgManager:
             return profile
         except asyncio.TimeoutError as exc:
             raise ValueError(
-                "Сервер Telegram не ответил вовремя (таймаут 20 сек.). Попробуйте снова."
+                "Сервер Telegram не ответил вовремя (таймаут). Попробуйте снова."
             ) from exc
         except (
             AuthKeyDuplicatedError,
@@ -2637,11 +2666,11 @@ class TgManager:
                     client_meta["proxy"] = proxy_uri
                 client = build_client(sess_path, client_meta)
                 try:
-                    async def _check() -> Optional[User]:
-                        await client.connect()
-                        return await self._get_me_strict(client)
-
-                    me = await asyncio.wait_for(_check(), timeout=16)
+                    await asyncio.wait_for(client.connect(), timeout=14)
+                    me = await asyncio.wait_for(
+                        self._retry_on_short_flood(lambda: self._get_me_strict(client)),
+                        timeout=45,
+                    )
                     if me is not None:
                         try:
                             client.session.save()
@@ -2696,12 +2725,11 @@ class TgManager:
                 self._unlink_session_files(sess_path)
                 return None
 
-        probed = await asyncio.gather(
-            *[
-                _probe_candidate(idx, uid_hint, dc_id, key_bytes)
-                for idx, (uid_hint, dc_id, key_bytes) in enumerate(candidates)
-            ]
-        )
+        probed: list[Optional[dict[str, Any]]] = []
+        for idx, (uid_hint, dc_id, key_bytes) in enumerate(candidates):
+            probed.append(await _probe_candidate(idx, uid_hint, dc_id, key_bytes))
+            if idx + 1 < len(candidates):
+                await asyncio.sleep(1.5)
 
         valid_accounts: list[dict[str, Any]] = []
         seen_uids: set[str] = set()
@@ -2984,65 +3012,63 @@ class TgManager:
                 self._unlink_session_files(src_copy)
                 raise ValueError("В файле .session отсутствует валидный auth_key для создания TData.")
 
-            params = extract_api_params(meta)
-            proxy_arg = resolve_telethon_proxy((meta or {}).get("proxy"))
-            ot_kwargs: dict[str, Any] = {
-                "device_model": str(params["device"]),
-                "system_version": str(params["sdk"]),
-                "app_version": str(params["app_version"]),
-                "lang_code": str(params["lang_code"]),
-                "system_lang_code": str(params["system_lang_code"]),
-                "connection_retries": 1,
-                "request_retries": 1,
-                "timeout": 7,
-            }
-            if proxy_arg is not None:
-                ot_kwargs["proxy"] = proxy_arg
-            client = OpenTeleClient(
-                str(src_copy),
-                int(params["app_id"]),
-                str(params["app_hash"]),
-                **ot_kwargs,
-            )
-            _sanitize_client_types(client, params)
-
             tdata_dir = work_dir / "tdata"
             tdata_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                async def _convert() -> Any:
-                    await client.connect()
-                    if not await client.is_user_authorized():
-                        raise AuthKeyUnregisteredError(None)
-                    return await client.ToTDesktop(flag=UseCurrentSession)
-
-                tdesk = await asyncio.wait_for(_convert(), timeout=11.0)
-                await asyncio.to_thread(tdesk.SaveTData, str(tdata_dir))
-            except (
-                AuthKeyUnregisteredError,
-                AuthKeyDuplicatedError,
-                SessionRevokedError,
-                SessionExpiredError,
-                UserDeactivatedError,
-                UserDeactivatedBanError,
-            ) as exc:
-                raise ValueError(
-                    "Сессия не авторизована или заблокирована. Невозможно конвертировать в TData."
-                ) from exc
-            except (Exception, OpenTeleException) as exc:
-                if uid_val > 0 and dc_id in _PRODUCTION_DC_HOSTS and len(auth_bytes) == 256:
-                    logger.warning(
-                        "Онлайн-конвертация TData не удалась (%s), использую локальную сборку TDF для user_id=%s",
-                        exc,
-                        uid_val,
-                    )
+            if uid_val > 0 and dc_id in _PRODUCTION_DC_HOSTS and len(auth_bytes) == 256:
+                try:
                     await asyncio.to_thread(
                         self._write_tdata_offline, tdata_dir, uid_val, dc_id, auth_bytes
                     )
-                else:
+                finally:
+                    self._unlink_session_files(src_copy)
+            else:
+                params = extract_api_params(meta)
+                proxy_arg = resolve_telethon_proxy((meta or {}).get("proxy"))
+                ot_kwargs: dict[str, Any] = {
+                    "device_model": str(params["device"]),
+                    "system_version": str(params["sdk"]),
+                    "app_version": str(params["app_version"]),
+                    "lang_code": str(params["lang_code"]),
+                    "system_lang_code": str(params["system_lang_code"]),
+                    "connection_retries": 1,
+                    "request_retries": 1,
+                    "timeout": 7,
+                    "flood_sleep_threshold": 30,
+                }
+                if proxy_arg is not None:
+                    ot_kwargs["proxy"] = proxy_arg
+                client = OpenTeleClient(
+                    str(src_copy),
+                    int(params["app_id"]),
+                    str(params["app_hash"]),
+                    **ot_kwargs,
+                )
+                _sanitize_client_types(client, params)
+                try:
+                    async def _convert() -> Any:
+                        await client.connect()
+                        if not await client.is_user_authorized():
+                            raise AuthKeyUnregisteredError(None)
+                        return await client.ToTDesktop(flag=UseCurrentSession)
+
+                    tdesk = await asyncio.wait_for(_convert(), timeout=40.0)
+                    await asyncio.to_thread(tdesk.SaveTData, str(tdata_dir))
+                except (
+                    AuthKeyUnregisteredError,
+                    AuthKeyDuplicatedError,
+                    SessionRevokedError,
+                    SessionExpiredError,
+                    UserDeactivatedError,
+                    UserDeactivatedBanError,
+                ) as exc:
+                    raise ValueError(
+                        "Сессия не авторизована или заблокирована. Невозможно конвертировать в TData."
+                    ) from exc
+                except (Exception, OpenTeleException) as exc:
                     raise ValueError(f"Ошибка конвертации в TData: {exc}") from exc
-            finally:
-                await self._safe_disconnect(client)
-                self._unlink_session_files(src_copy)
+                finally:
+                    await self._safe_disconnect(client)
+                    self._unlink_session_files(src_copy)
 
             def _zip_tdata() -> Path:
                 out_zip_path.parent.mkdir(parents=True, exist_ok=True)
@@ -3129,40 +3155,43 @@ class TgManager:
         self, client: TelegramClient, max_polls: int = 7
     ) -> str:
         try:
-            spambot = await client.get_input_entity("SpamBot")
-            try:
-                sent = await client.send_message(spambot, "/start")
-            except RPCError as exc:
-                msg_upper = str(exc).upper()
-                if (
-                    "YOU_BLOCKED_USER" in msg_upper
-                    or type(exc).__name__ == "YouBlockedUserError"
-                ):
-                    await client(UnblockRequest(id=spambot))
+            async def _run_check() -> str:
+                spambot = await client.get_input_entity("SpamBot")
+                try:
                     sent = await client.send_message(spambot, "/start")
-                else:
-                    raise
+                except RPCError as exc:
+                    msg_upper = str(exc).upper()
+                    if (
+                        "YOU_BLOCKED_USER" in msg_upper
+                        or type(exc).__name__ == "YouBlockedUserError"
+                    ):
+                        await client(UnblockRequest(id=spambot))
+                        sent = await client.send_message(spambot, "/start")
+                    else:
+                        raise
 
-            reply_msg = None
-            for _ in range(max_polls):
-                await asyncio.sleep(0.5)
-                msgs = await client.get_messages(spambot, limit=3)
-                for m in msgs:
-                    if not getattr(m, "out", False) and m.id > sent.id:
-                        reply_msg = m
+                reply_msg = None
+                for _ in range(max_polls):
+                    await asyncio.sleep(0.5)
+                    msgs = await client.get_messages(spambot, limit=3)
+                    for m in msgs:
+                        if not getattr(m, "out", False) and m.id > sent.id:
+                            reply_msg = m
+                            break
+                    if reply_msg is not None:
                         break
-                if reply_msg is not None:
-                    break
 
-            if reply_msg is None:
-                return "⚠️ Нет ответа от @SpamBot"
+                if reply_msg is None:
+                    return "⚠️ Нет ответа от @SpamBot"
 
-            status = self._parse_spambot_reply(reply_msg.message or "")
-            try:
-                await client.delete_messages(spambot, [sent.id, reply_msg.id])
-            except Exception:
-                pass
-            return status
+                status = self._parse_spambot_reply(reply_msg.message or "")
+                try:
+                    await client.delete_messages(spambot, [sent.id, reply_msg.id])
+                except Exception:
+                    pass
+                return status
+
+            return await self._retry_on_short_flood(_run_check)
         except FloodWaitError as exc:
             return f"⚠️ FloodWait ({exc.seconds} сек.)"
         except RPCError as exc:
@@ -3222,13 +3251,17 @@ class TgManager:
         async with lock:
             client = build_client(session_path, meta)
             try:
-                async def _probe() -> Optional[User]:
-                    await client.connect()
+                await asyncio.wait_for(client.connect(), timeout=timeout)
+
+                async def _probe_me() -> Optional[User]:
                     if not await client.is_user_authorized():
                         return None
                     return await client.get_me()
 
-                me = await asyncio.wait_for(_probe(), timeout=timeout)
+                me = await asyncio.wait_for(
+                    self._retry_on_short_flood(_probe_me),
+                    timeout=max(float(timeout), 38.0),
+                )
                 if me is None:
                     return {
                         "session_active": False,
@@ -3538,12 +3571,14 @@ class TgManager:
                 await client.connect()
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована.")
-                pwd = await client(GetPasswordRequest())
+                pwd = await self._retry_on_short_flood(lambda: client(GetPasswordRequest()))
                 if not getattr(pwd, "has_password", False):
                     return
                 try:
                     srp = compute_check(pwd, current_password)
-                    await client(GetTmpPasswordRequest(password=srp, period=60))
+                    await self._retry_on_short_flood(
+                        lambda: client(GetTmpPasswordRequest(password=srp, period=60))
+                    )
                 except PasswordHashInvalidError as exc:
                     raise ValueError("Неверный текущий пароль 2FA. Попробуйте ещё раз.") from exc
                 except FloodWaitError as exc:
@@ -3574,10 +3609,12 @@ class TgManager:
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована.")
                 try:
-                    await client.edit_2fa(
-                        current_password=current_password,
-                        new_password=new_password,
-                        hint=hint,
+                    await self._retry_on_short_flood(
+                        lambda: client.edit_2fa(
+                            current_password=current_password,
+                            new_password=new_password,
+                            hint=hint,
+                        )
                     )
                 except PasswordHashInvalidError as exc:
                     raise ValueError("Неверный текущий пароль 2FA.") from exc
@@ -3608,9 +3645,11 @@ class TgManager:
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована.")
                 try:
-                    await client.edit_2fa(
-                        current_password=current_password,
-                        new_password=None,
+                    await self._retry_on_short_flood(
+                        lambda: client.edit_2fa(
+                            current_password=current_password,
+                            new_password=None,
+                        )
                     )
                 except PasswordHashInvalidError as exc:
                     raise ValueError("Неверный текущий пароль 2FA.") from exc
@@ -3643,17 +3682,19 @@ class TgManager:
                 await client.connect()
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована.")
-                pwd = await client(GetPasswordRequest())
+                pwd = await self._retry_on_short_flood(lambda: client(GetPasswordRequest()))
                 if not getattr(pwd, "has_password", False):
                     raise ValueError(
                         "На аккаунте не установлен облачный пароль (2FA). Сначала установите пароль."
                     )
                 try:
                     check = compute_check(pwd, current_password)
-                    await client(
-                        UpdatePasswordSettingsRequest(
-                            password=check,
-                            new_settings=PasswordInputSettings(email=new_email),
+                    await self._retry_on_short_flood(
+                        lambda: client(
+                            UpdatePasswordSettingsRequest(
+                                password=check,
+                                new_settings=PasswordInputSettings(email=new_email),
+                            )
                         )
                     )
                     return {"status": "confirmed"}
@@ -3699,7 +3740,9 @@ class TgManager:
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована.")
                 try:
-                    await client(ConfirmPasswordEmailRequest(code=code.strip()))
+                    await self._retry_on_short_flood(
+                        lambda: client(ConfirmPasswordEmailRequest(code=code.strip()))
+                    )
                 except FloodWaitError as exc:
                     raise ValueError(
                         f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
@@ -3727,7 +3770,7 @@ class TgManager:
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована.")
                 try:
-                    await client(ResendPasswordEmailRequest())
+                    await self._retry_on_short_flood(lambda: client(ResendPasswordEmailRequest()))
                 except FloodWaitError as exc:
                     raise ValueError(
                         f"Повторная отправка доступна через {exc.seconds} сек."
@@ -3814,7 +3857,9 @@ class TgManager:
                 await client.connect()
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована. Сброс невозможен.")
-                await client(ResetAuthorizationsRequest())
+                await self._retry_on_short_flood(
+                    lambda: client(ResetAuthorizationsRequest())
+                )
                 return "✅ Все остальные активные сессии успешно завершены! Осталась только текущая сессия бота."
             except FloodWaitError as exc:
                 return f"⚠️ Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
@@ -3965,7 +4010,7 @@ class TgManager:
             for dialog, is_user in targets:
                 entity = getattr(dialog, "entity", None)
                 did = int(getattr(dialog, "id", 0) or getattr(entity, "id", 0) or 0)
-                for attempt in range(2):
+                for attempt in range(3):
                     try:
                         await self._delete_single_dialog_client(client, dialog, is_user)
                         if did:
@@ -3973,7 +4018,7 @@ class TgManager:
                         await asyncio.sleep(0.05)
                         break
                     except FloodWaitError as exc:
-                        if attempt == 0 and exc.seconds <= 15:
+                        if attempt < 2 and exc.seconds <= 30:
                             await asyncio.sleep(exc.seconds + 1)
                             continue
                         break
@@ -4069,14 +4114,14 @@ class TgManager:
                 chunk_size = 50
                 for start in range(0, len(input_users), chunk_size):
                     batch = input_users[start : start + chunk_size]
-                    for attempt in range(2):
+                    for attempt in range(3):
                         try:
                             await client(DeleteContactsRequest(id=batch))
                             deleted += len(batch)
                             await asyncio.sleep(0.05)
                             break
                         except FloodWaitError as exc:
-                            if attempt == 0 and exc.seconds <= 15:
+                            if attempt < 2 and exc.seconds <= 30:
                                 await asyncio.sleep(exc.seconds + 1)
                                 continue
                             failed += len(batch)
@@ -4360,10 +4405,12 @@ class TgManager:
                 await client.connect()
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована.")
-                await client(
-                    UpdateProfileRequest(
-                        first_name=first_name.strip()[:64],
-                        last_name=last_name.strip()[:64],
+                await self._retry_on_short_flood(
+                    lambda: client(
+                        UpdateProfileRequest(
+                            first_name=first_name.strip()[:64],
+                            last_name=last_name.strip()[:64],
+                        )
                     )
                 )
                 return {
@@ -4393,7 +4440,9 @@ class TgManager:
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована.")
                 try:
-                    await client(UpdateUsernameRequest(username=clean))
+                    await self._retry_on_short_flood(
+                        lambda: client(UpdateUsernameRequest(username=clean))
+                    )
                 except UsernameNotModifiedError:
                     pass
                 except UsernameOccupiedError as exc:
@@ -4425,7 +4474,9 @@ class TgManager:
                 await client.connect()
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована.")
-                await client(UpdateProfileRequest(about=clean[:70]))
+                await self._retry_on_short_flood(
+                    lambda: client(UpdateProfileRequest(about=clean[:70]))
+                )
                 return clean[:70]
             except FloodWaitError as exc:
                 raise ValueError(f"Ограничение Telegram (FloodWait {exc.seconds} сек.).") from exc
@@ -4446,8 +4497,12 @@ class TgManager:
                 await client.connect()
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована.")
-                uploaded = await client.upload_file(str(photo_path))
-                await client(UploadProfilePhotoRequest(file=uploaded))
+
+                async def _upload_and_set() -> None:
+                    uploaded = await client.upload_file(str(photo_path))
+                    await client(UploadProfilePhotoRequest(file=uploaded))
+
+                await self._retry_on_short_flood(_upload_and_set)
             except FloodWaitError as exc:
                 raise ValueError(f"Ограничение Telegram (FloodWait {exc.seconds} сек.).") from exc
             except RPCError as exc:
@@ -4479,7 +4534,9 @@ class TgManager:
                 if target in ("call", "all_strict"):
                     keys.append(InputPrivacyKeyPhoneCall())
                 for k in keys:
-                    await client(SetPrivacyRequest(key=k, rules=rules))
+                    await self._retry_on_short_flood(
+                        lambda key_obj=k: client(SetPrivacyRequest(key=key_obj, rules=rules))
+                    )
             except FloodWaitError as exc:
                 raise ValueError(f"Ограничение Telegram (FloodWait {exc.seconds} сек.).") from exc
             finally:
@@ -4772,142 +4829,144 @@ class TgManager:
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована.")
 
-                spambot = await client.get_input_entity("SpamBot")
-                try:
-                    sent = await client.send_message(spambot, "/start")
-                except RPCError as exc:
-                    if "YOU_BLOCKED_USER" in str(exc).upper() or type(exc).__name__ == "YouBlockedUserError":
-                        await client(UnblockRequest(id=spambot))
+                async def _run_appeal() -> dict[str, Any]:
+                    spambot = await client.get_input_entity("SpamBot")
+                    try:
                         sent = await client.send_message(spambot, "/start")
-                    else:
-                        raise
+                    except RPCError as exc:
+                        if "YOU_BLOCKED_USER" in str(exc).upper() or type(exc).__name__ == "YouBlockedUserError":
+                            await client(UnblockRequest(id=spambot))
+                            sent = await client.send_message(spambot, "/start")
+                        else:
+                            raise
 
-                async def _wait_reply(after_id: int, polls: int = 8) -> Any:
-                    for _ in range(polls):
-                        await asyncio.sleep(0.6)
-                        msgs = await client.get_messages(spambot, limit=4)
-                        for m in msgs:
-                            if not getattr(m, "out", False) and m.id > after_id:
-                                return m
-                    return None
+                    async def _wait_reply(after_id: int, polls: int = 8) -> Any:
+                        for _ in range(polls):
+                            await asyncio.sleep(0.6)
+                            msgs = await client.get_messages(spambot, limit=4)
+                            for m in msgs:
+                                if not getattr(m, "out", False) and m.id > after_id:
+                                    return m
+                        return None
 
-                cur_msg = await _wait_reply(sent.id)
-                if cur_msg is None:
-                    return {"submitted": False, "clean": False, "reply": "Нет ответа от @SpamBot"}
+                    cur_msg = await _wait_reply(sent.id)
+                    if cur_msg is None:
+                        return {"submitted": False, "clean": False, "reply": "Нет ответа от @SpamBot"}
 
-                def _all_buttons(msg_obj: Any) -> list[Any]:
-                    rows = getattr(msg_obj, "buttons", None) or []
-                    flat = []
-                    for r in rows:
-                        for b in r:
-                            flat.append(b)
-                    return flat
+                    def _all_buttons(msg_obj: Any) -> list[Any]:
+                        rows = getattr(msg_obj, "buttons", None) or []
+                        flat = []
+                        for r in rows:
+                            for b in r:
+                                flat.append(b)
+                        return flat
 
-                def _find_btn(msg_obj: Any, keywords: tuple[str, ...]) -> Any:
-                    for b in _all_buttons(msg_obj):
-                        btxt = str(getattr(b, "text", "") or "").lower()
-                        if any(kw in btxt for kw in keywords):
-                            return b
-                    return None
+                    def _find_btn(msg_obj: Any, keywords: tuple[str, ...]) -> Any:
+                        for b in _all_buttons(msg_obj):
+                            btxt = str(getattr(b, "text", "") or "").lower()
+                            if any(kw in btxt for kw in keywords):
+                                return b
+                        return None
 
-                # Проверяем, не чистый ли уже
-                first_txt = (cur_msg.message or "").strip()
-                first_low = first_txt.lower()
-                if any(
-                    m in first_low
-                    for m in ("good news, no limits", "ограничений нет", "свободен от любых ограничений")
-                ):
+                    first_txt = (cur_msg.message or "").strip()
+                    first_low = first_txt.lower()
+                    if any(
+                        m in first_low
+                        for m in ("good news, no limits", "ограничений нет", "свободен от любых ограничений")
+                    ):
+                        return {
+                            "submitted": False,
+                            "clean": True,
+                            "reply": first_txt,
+                            "updates": {
+                                "spamblock_status": "🟡 Чистый",
+                                "spamblock_state": "clean",
+                                "spamblock_has": False,
+                            },
+                        }
+
+                    steps_log: list[str] = []
+                    sent_reason = False
+                    for _ in range(5):
+                        mtxt = (cur_msg.message or "").strip()
+                        mlow = mtxt.lower()
+                        if any(
+                            m in mlow
+                            for m in (
+                                "successfully submitted",
+                                "request has been sent",
+                                "review your complaint",
+                                "успешно отправлена",
+                                "заявка принята",
+                                "рассмотрена",
+                            )
+                        ):
+                            return {"submitted": True, "clean": False, "reply": mtxt}
+
+                        btn = _find_btn(
+                            cur_msg,
+                            (
+                                "mistake",
+                                "ошибка",
+                                "complaint",
+                                "апелляц",
+                                "обжалов",
+                                "yes",
+                                "да",
+                                "never do",
+                                "никогда",
+                                "details",
+                                "подробн",
+                            ),
+                        )
+                        if btn is not None:
+                            btxt = str(getattr(btn, "text", "") or "")
+                            steps_log.append(btxt)
+                            last_out_id = cur_msg.id
+                            try:
+                                await btn.click()
+                            except Exception:
+                                s_m = await client.send_message(spambot, btxt)
+                                last_out_id = s_m.id
+                            nxt = await _wait_reply(last_out_id, polls=8)
+                            if nxt is None:
+                                break
+                            cur_msg = nxt
+                            continue
+
+                        if not sent_reason and any(
+                            m in mlow
+                            for m in ("explain", "describe", "tell us", "write", "опиш", "причин", "подробн", "сообщени")
+                        ):
+                            s_m = await client.send_message(spambot, reason)
+                            sent_reason = True
+                            nxt = await _wait_reply(s_m.id, polls=8)
+                            if nxt is None:
+                                break
+                            cur_msg = nxt
+                            continue
+                        break
+
+                    final_txt = (cur_msg.message or "").strip()
+                    final_low = final_txt.lower()
+                    is_submitted = sent_reason or any(
+                        m in final_low
+                        for m in (
+                            "submitted",
+                            "sent",
+                            "review",
+                            "отправлен",
+                            "принят",
+                            "провер",
+                        )
+                    )
                     return {
-                        "submitted": False,
-                        "clean": True,
-                        "reply": first_txt,
-                        "updates": {
-                            "spamblock_status": "🟡 Чистый",
-                            "spamblock_state": "clean",
-                            "spamblock_has": False,
-                        },
+                        "submitted": is_submitted,
+                        "clean": False,
+                        "reply": final_txt or "Диалог с @SpamBot завершён.",
                     }
 
-                steps_log: list[str] = []
-                sent_reason = False
-                for _ in range(5):
-                    mtxt = (cur_msg.message or "").strip()
-                    mlow = mtxt.lower()
-                    if any(
-                        m in mlow
-                        for m in (
-                            "successfully submitted",
-                            "request has been sent",
-                            "review your complaint",
-                            "успешно отправлена",
-                            "заявка принята",
-                            "рассмотрена",
-                        )
-                    ):
-                        return {"submitted": True, "clean": False, "reply": mtxt}
-
-                    btn = _find_btn(
-                        cur_msg,
-                        (
-                            "mistake",
-                            "ошибка",
-                            "complaint",
-                            "апелляц",
-                            "обжалов",
-                            "yes",
-                            "да",
-                            "never do",
-                            "никогда",
-                            "details",
-                            "подробн",
-                        ),
-                    )
-                    if btn is not None:
-                        btxt = str(getattr(btn, "text", "") or "")
-                        steps_log.append(btxt)
-                        last_out_id = cur_msg.id
-                        try:
-                            await btn.click()
-                        except Exception:
-                            s_m = await client.send_message(spambot, btxt)
-                            last_out_id = s_m.id
-                        nxt = await _wait_reply(last_out_id, polls=8)
-                        if nxt is None:
-                            break
-                        cur_msg = nxt
-                        continue
-
-                    if not sent_reason and any(
-                        m in mlow
-                        for m in ("explain", "describe", "tell us", "write", "опиш", "причин", "подробн", "сообщени")
-                    ):
-                        s_m = await client.send_message(spambot, reason)
-                        sent_reason = True
-                        nxt = await _wait_reply(s_m.id, polls=8)
-                        if nxt is None:
-                            break
-                        cur_msg = nxt
-                        continue
-                    break
-
-                final_txt = (cur_msg.message or "").strip()
-                final_low = final_txt.lower()
-                is_submitted = sent_reason or any(
-                    m in final_low
-                    for m in (
-                        "submitted",
-                        "sent",
-                        "review",
-                        "отправлен",
-                        "принят",
-                        "провер",
-                    )
-                )
-                return {
-                    "submitted": is_submitted,
-                    "clean": False,
-                    "reply": final_txt or "Диалог с @SpamBot завершён.",
-                }
+                return await self._retry_on_short_flood(_run_appeal)
             except FloodWaitError as exc:
                 raise ValueError(f"Ограничение Telegram (FloodWait {exc.seconds} сек.).") from exc
             finally:
@@ -5448,9 +5507,13 @@ class TgManager:
         client = build_client(dest_session_path, meta)
         try:
             await client.connect()
-            if not await client.is_user_authorized():
-                raise AuthKeyUnregisteredError(request=None)
-            me = await self._get_me_strict(client)
+
+            async def _check_imp() -> Optional[User]:
+                if not await client.is_user_authorized():
+                    raise AuthKeyUnregisteredError(request=None)
+                return await self._get_me_strict(client)
+
+            me = await self._retry_on_short_flood(_check_imp)
             if me is None:
                 raise ValueError("Не удалось получить профиль аккаунта после входа по ключу.")
             try:
@@ -5487,9 +5550,13 @@ class TgManager:
         client = build_client(session_path, meta)
         try:
             await client.connect()
-            if not await client.is_user_authorized():
-                raise AuthKeyUnregisteredError(request=None)
-            me = await self._get_me_strict(client)
+
+            async def _check_ver() -> Optional[User]:
+                if not await client.is_user_authorized():
+                    raise AuthKeyUnregisteredError(request=None)
+                return await self._get_me_strict(client)
+
+            me = await self._retry_on_short_flood(_check_ver)
             if me is None:
                 raise ValueError("Сессия не авторизована.")
             try:

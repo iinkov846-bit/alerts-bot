@@ -1491,6 +1491,24 @@ def _serialize_message(
     }
 
 
+async def _with_short_flood_retry(
+    coro_factory: Callable[[], Awaitable[Any]],
+    max_wait: int = 30,
+    max_retries: int = 2,
+) -> Any:
+    attempt = 0
+    while True:
+        try:
+            return await coro_factory()
+        except FloodWaitError as exc:
+            wait_sec = int(getattr(exc, "seconds", 0) or 0)
+            if attempt < max_retries and wait_sec <= max_wait:
+                attempt += 1
+                await asyncio.sleep(max(1, wait_sec + 1))
+                continue
+            raise
+
+
 class _ManagedClient:
     def __init__(
         self,
@@ -2230,7 +2248,7 @@ class WebAppClientPool:
                 "connection_retries": 1,
                 "request_retries": 1,
                 "timeout": 8,
-                "flood_sleep_threshold": 5,
+                "flood_sleep_threshold": 30,
             }
             if proxy_arg is not None:
                 kwargs["proxy"] = proxy_arg
@@ -2248,27 +2266,48 @@ class WebAppClientPool:
 
             try:
                 await asyncio.wait_for(client.connect(), timeout=8)
-                # Один RTT вместо пары is_user_authorized() + get_me()
-                me = await asyncio.wait_for(client.get_me(), timeout=8)
-                if me is None:
-                    raise ValueError("Сессия аккаунта неактивна или разлогинена.")
-                if acc_meta.get("session_active") is False or acc_meta.get("invalid_reason"):
-                    try:
-                        self.storage.update_account_metadata(
-                            user_id,
-                            account_id,
-                            {"session_active": True, "invalid_reason": ""},
-                        )
-                    except Exception:
-                        pass
-                entry.me_id = int(me.id)
-                entry.entities[int(me.id)] = me
-                self.clear_proxy_error(user_id, account_id)
-                owner_id = int(getattr(self.storage, "owner_id", 0) or 0)
-                if owner_id > 0 and int(me.id) == owner_id and getattr(me, "username", None):
-                    self._owner_username = str(me.username).lstrip("@").lower()
-                if int(me.id) == QUEEN_USER_ID and getattr(me, "username", None):
-                    self._queen_username = str(me.username).lstrip("@").lower()
+                try:
+                    saved_uid = int(acc_meta.get("user_id") or 0)
+                except (TypeError, ValueError):
+                    saved_uid = 0
+                has_local_meta = (
+                    saved_uid > 0
+                    and acc_meta.get("session_active") is not False
+                    and not str(acc_meta.get("invalid_reason") or "").strip()
+                )
+                if not force_probe and has_local_meta:
+                    entry.me_id = saved_uid
+                    self.clear_proxy_error(user_id, account_id)
+                    saved_uname = str(acc_meta.get("username") or "").lstrip("@").lower()
+                    owner_id = int(getattr(self.storage, "owner_id", 0) or 0)
+                    if owner_id > 0 and saved_uid == owner_id and saved_uname:
+                        self._owner_username = saved_uname
+                    if saved_uid == QUEEN_USER_ID and saved_uname:
+                        self._queen_username = saved_uname
+                else:
+                    me = await asyncio.wait_for(
+                        _with_short_flood_retry(lambda: client.get_me()),
+                        timeout=38,
+                    )
+                    if me is None:
+                        raise ValueError("Сессия аккаунта неактивна или разлогинена.")
+                    if acc_meta.get("session_active") is False or acc_meta.get("invalid_reason"):
+                        try:
+                            self.storage.update_account_metadata(
+                                user_id,
+                                account_id,
+                                {"session_active": True, "invalid_reason": ""},
+                            )
+                        except Exception:
+                            pass
+                    entry.me_id = int(me.id)
+                    entry.entities[int(me.id)] = me
+                    self.clear_proxy_error(user_id, account_id)
+                    owner_id = int(getattr(self.storage, "owner_id", 0) or 0)
+                    if owner_id > 0 and int(me.id) == owner_id and getattr(me, "username", None):
+                        self._owner_username = str(me.username).lstrip("@").lower()
+                    if int(me.id) == QUEEN_USER_ID and getattr(me, "username", None):
+                        self._queen_username = str(me.username).lstrip("@").lower()
             except Exception as exc:
                 try:
                     await asyncio.wait_for(client.disconnect(), timeout=2)
@@ -3499,15 +3538,6 @@ class WebAppServer:
         await self._ensure_proxy_geos(uid, priority_acc_id=req_acc or None)
         accounts = self._serialize_user_accounts(uid)
 
-        # Предпрогрев активного аккаунта в фоне для мгновенной загрузки диалогов
-        warm_target = next((a for a in accounts if a["account_id"] == req_acc), None)
-        if warm_target is None:
-            warm_target = next((a for a in accounts if a.get("session_active")), None) or (
-                accounts[0] if accounts else None
-            )
-        if warm_target:
-            asyncio.create_task(self.pool.prewarm(uid, warm_target["account_id"]))
-
         user_settings = self.storage.get_user_settings(uid)
         return web.json_response(
             {
@@ -3644,8 +3674,10 @@ class WebAppServer:
                         entry.unread_total = cached_dlg2[2]
                         archived_count = cached_dlg2[3]
                     else:
-                        dialogs = await self.pool.fetch_dialogs_with_archive(
-                            entry.client, limit=max(limit, 60), timeout=20.0
+                        dialogs = await _with_short_flood_retry(
+                            lambda: self.pool.fetch_dialogs_with_archive(
+                                entry.client, limit=max(limit, 60), timeout=42.0
+                            )
                         )
                         entry.dialogs_warmed = True
                         base_items = []
@@ -4495,26 +4527,31 @@ class WebAppServer:
             entry.last_used = time.monotonic()
             entity = await self.pool.resolve_peer_entity(entry, peer_id_val)
             if file_bytes:
-                buf = io.BytesIO(file_bytes)
-                buf.name = file_name
-                sent = await asyncio.wait_for(
-                    entry.client.send_file(
-                        entity,
-                        buf,
-                        caption=text_val.strip() or None,
-                        reply_to=reply_to,
-                        voice_note=is_voice,
-                    ),
-                    timeout=30,
-                )
+                def _send_file_coro() -> Awaitable[Any]:
+                    buf = io.BytesIO(file_bytes)
+                    buf.name = file_name
+                    return asyncio.wait_for(
+                        entry.client.send_file(
+                            entity,
+                            buf,
+                            caption=text_val.strip() or None,
+                            reply_to=reply_to,
+                            voice_note=is_voice,
+                        ),
+                        timeout=45,
+                    )
+
+                sent = await _with_short_flood_retry(_send_file_coro)
             else:
-                sent = await asyncio.wait_for(
-                    entry.client.send_message(
-                        entity,
-                        text_val.strip(),
-                        reply_to=reply_to,
-                    ),
-                    timeout=15,
+                sent = await _with_short_flood_retry(
+                    lambda: asyncio.wait_for(
+                        entry.client.send_message(
+                            entity,
+                            text_val.strip(),
+                            reply_to=reply_to,
+                        ),
+                        timeout=40,
+                    )
                 )
         except FloodWaitError as exc:
             return web.json_response(
@@ -5268,21 +5305,27 @@ class WebAppServer:
             if invite_hash:
                 if ImportChatInviteRequest is None:
                     raise ValueError("Импорт инвайт-ссылок не поддерживается.")
-                upd = await asyncio.wait_for(
-                    entry.client(ImportChatInviteRequest(hash=invite_hash)),
-                    timeout=15,
+                upd = await _with_short_flood_retry(
+                    lambda: asyncio.wait_for(
+                        entry.client(ImportChatInviteRequest(hash=invite_hash)),
+                        timeout=42,
+                    )
                 )
                 chats = getattr(upd, "chats", None) or []
                 if chats:
                     entity = chats[0]
             else:
-                entity = await asyncio.wait_for(
-                    entry.client.get_entity(target), timeout=12
+                entity = await _with_short_flood_retry(
+                    lambda: asyncio.wait_for(
+                        entry.client.get_entity(target), timeout=38
+                    )
                 )
                 if isinstance(entity, Channel) and JoinChannelRequest is not None:
-                    await asyncio.wait_for(
-                        entry.client(JoinChannelRequest(channel=entity)),
-                        timeout=12,
+                    await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(
+                            entry.client(JoinChannelRequest(channel=entity)),
+                            timeout=38,
+                        )
                     )
             if entity is None:
                 raise ValueError("Не удалось определить чат после вступления.")
@@ -5715,9 +5758,11 @@ class WebAppServer:
             if JoinChannelRequest is None:
                 raise ValueError("Вступление в группу не поддерживается.")
 
-            await asyncio.wait_for(
-                entry.client(JoinChannelRequest(channel=disc_entity)),
-                timeout=12,
+            await _with_short_flood_retry(
+                lambda: asyncio.wait_for(
+                    entry.client(JoinChannelRequest(channel=disc_entity)),
+                    timeout=38,
+                )
             )
             entry.dialogs_cache = None
             if target_pid is not None and isinstance(disc_entity, Channel):
@@ -5790,9 +5835,11 @@ class WebAppServer:
         try:
             entry = await self.pool.get_entry(uid, acc_id)
             entry.last_used = time.monotonic()
-            msgs = await asyncio.wait_for(
-                entry.client.get_messages(777000, limit=10),
-                timeout=12,
+            msgs = await _with_short_flood_retry(
+                lambda: asyncio.wait_for(
+                    entry.client.get_messages(777000, limit=10),
+                    timeout=38,
+                )
             )
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
@@ -5867,10 +5914,27 @@ class WebAppServer:
         try:
             entry = await self.pool.get_entry(uid, acc_id)
             entry.last_used = time.monotonic()
-            me, full = await asyncio.gather(
-                asyncio.wait_for(entry.client.get_me(), timeout=10),
-                asyncio.wait_for(entry.client(GetFullUserRequest(InputUserSelf())), timeout=10),
+            full = await _with_short_flood_retry(
+                lambda: asyncio.wait_for(
+                    entry.client(GetFullUserRequest(InputUserSelf())), timeout=38
+                )
             )
+            me = next(
+                (
+                    u_obj
+                    for u_obj in (getattr(full, "users", None) or [])
+                    if getattr(u_obj, "is_self", False)
+                    or (entry.me_id and int(getattr(u_obj, "id", 0) or 0) == int(entry.me_id))
+                ),
+                None,
+            ) or (entry.entities.get(entry.me_id) if entry.me_id else None)
+            if me is None:
+                me = await _with_short_flood_retry(
+                    lambda: asyncio.wait_for(entry.client.get_me(), timeout=38)
+                )
+            if me is not None and getattr(me, "id", None):
+                entry.me_id = int(me.id)
+                entry.entities[int(me.id)] = me
             photos_raw = await self._fetch_own_photos_raw(entry, limit=30)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
@@ -6012,23 +6076,34 @@ class WebAppServer:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                me_cur = await asyncio.wait_for(entry.client.get_me(), timeout=10)
+                me_cur = entry.entities.get(entry.me_id) if entry.me_id else None
+                if me_cur is None:
+                    me_cur = await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(entry.client.get_me(), timeout=38)
+                    )
+                    if me_cur is not None and getattr(me_cur, "id", None):
+                        entry.me_id = int(me_cur.id)
+                        entry.entities[int(me_cur.id)] = me_cur
                 bio_limit = 140 if getattr(me_cur, "premium", False) else 70
                 bio = bio[:bio_limit]
-                await asyncio.wait_for(
-                    entry.client(
-                        UpdateProfileRequest(
-                            first_name=first_name, last_name=last_name, about=bio
-                        )
-                    ),
-                    timeout=12,
+                await _with_short_flood_retry(
+                    lambda: asyncio.wait_for(
+                        entry.client(
+                            UpdateProfileRequest(
+                                first_name=first_name, last_name=last_name, about=bio
+                            )
+                        ),
+                        timeout=38,
+                    )
                 )
                 cur_username = str(getattr(me_cur, "username", "") or "")
                 if username != cur_username:
                     try:
-                        await asyncio.wait_for(
-                            entry.client(UpdateUsernameRequest(username=username)),
-                            timeout=12,
+                        await _with_short_flood_retry(
+                            lambda: asyncio.wait_for(
+                                entry.client(UpdateUsernameRequest(username=username)),
+                                timeout=38,
+                            )
                         )
                     except UsernameNotModifiedError as exc:
                         logger.debug("Username unchanged (%s/%s): %s", uid, acc_id, exc)
@@ -6040,8 +6115,10 @@ class WebAppServer:
                 if "birthday" in body and UpdateBirthdayRequest is not None:
                     raw_bd = body.get("birthday")
                     if not raw_bd:
-                        await asyncio.wait_for(
-                            entry.client(UpdateBirthdayRequest(birthday=None)), timeout=10
+                        await _with_short_flood_retry(
+                            lambda: asyncio.wait_for(
+                                entry.client(UpdateBirthdayRequest(birthday=None)), timeout=38
+                            )
                         )
                     elif isinstance(raw_bd, dict) and Birthday is not None:
                         try:
@@ -6058,18 +6135,22 @@ class WebAppServer:
                         bd_kwargs = {"day": b_day, "month": b_month}
                         if b_year is not None:
                             bd_kwargs["year"] = b_year
-                        await asyncio.wait_for(
-                            entry.client(UpdateBirthdayRequest(birthday=Birthday(**bd_kwargs))),
-                            timeout=10,
+                        await _with_short_flood_retry(
+                            lambda: asyncio.wait_for(
+                                entry.client(UpdateBirthdayRequest(birthday=Birthday(**bd_kwargs))),
+                                timeout=38,
+                            )
                         )
 
                 if "personal_channel_id" in body and UpdatePersonalChannelRequest is not None:
                     raw_pch = str(body.get("personal_channel_id") or "").strip()
                     if not raw_pch or raw_pch in ("0", "none", "null"):
                         if InputChannelEmpty is not None:
-                            await asyncio.wait_for(
-                                entry.client(UpdatePersonalChannelRequest(channel=InputChannelEmpty())),
-                                timeout=10,
+                            await _with_short_flood_retry(
+                                lambda: asyncio.wait_for(
+                                    entry.client(UpdatePersonalChannelRequest(channel=InputChannelEmpty())),
+                                    timeout=38,
+                                )
                             )
                     else:
                         if raw_pch.lstrip("-").isdigit():
@@ -6078,20 +6159,26 @@ class WebAppServer:
                                 cid_int = int(f"-100{cid_int}")
                             ch_ent = await self.pool.resolve_peer_entity(entry, cid_int)
                         else:
-                            ch_ent = await asyncio.wait_for(
-                                entry.client.get_entity(raw_pch.lstrip("@")), timeout=10
+                            ch_ent = await _with_short_flood_retry(
+                                lambda: asyncio.wait_for(
+                                    entry.client.get_entity(raw_pch.lstrip("@")), timeout=38
+                                )
                             )
-                        inp_ch = await asyncio.wait_for(entry.client.get_input_entity(ch_ent), timeout=8)
-                        await asyncio.wait_for(
-                            entry.client(UpdatePersonalChannelRequest(channel=inp_ch)),
-                            timeout=10,
+                        inp_ch = await asyncio.wait_for(entry.client.get_input_entity(ch_ent), timeout=10)
+                        await _with_short_flood_retry(
+                            lambda: asyncio.wait_for(
+                                entry.client(UpdatePersonalChannelRequest(channel=inp_ch)),
+                                timeout=38,
+                            )
                         )
 
                 if "color_id" in body and body.get("color_id") is not None and UpdateColorRequest is not None:
                     try:
                         c_id = int(body.get("color_id"))
-                        await asyncio.wait_for(
-                            entry.client(UpdateColorRequest(color=c_id)), timeout=8
+                        await _with_short_flood_retry(
+                            lambda: asyncio.wait_for(
+                                entry.client(UpdateColorRequest(color=c_id)), timeout=38
+                            )
                         )
                     except Exception as exc:
                         msg_low = str(exc).upper()
@@ -6404,9 +6491,11 @@ class WebAppServer:
 
             async def _fetch_one(name: str, key_cls: Any) -> tuple[str, Optional[str]]:
                 try:
-                    res = await asyncio.wait_for(
-                        entry.client(GetPrivacyRequest(key=key_cls())),
-                        timeout=8,
+                    res = await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(
+                            entry.client(GetPrivacyRequest(key=key_cls())),
+                            timeout=38,
+                        )
                     )
                     rules = list(getattr(res, "rules", []) or [])
                     return name, self._privacy_rules_to_mode(rules)
@@ -6417,8 +6506,10 @@ class WebAppServer:
                 if GetDefaultHistoryTTLRequest is None:
                     return None
                 try:
-                    res = await asyncio.wait_for(
-                        entry.client(GetDefaultHistoryTTLRequest()), timeout=8
+                    res = await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(
+                            entry.client(GetDefaultHistoryTTLRequest()), timeout=38
+                        )
                     )
                     return int(getattr(res, "period", 0) or 0)
                 except Exception:
@@ -6428,8 +6519,10 @@ class WebAppServer:
                 if GetAccountTTLRequest is None:
                     return None
                 try:
-                    res = await asyncio.wait_for(
-                        entry.client(GetAccountTTLRequest()), timeout=8
+                    res = await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(
+                            entry.client(GetAccountTTLRequest()), timeout=38
+                        )
                     )
                     return int(getattr(res, "days", 0) or 0)
                 except Exception:
@@ -6439,8 +6532,10 @@ class WebAppServer:
                 if GetGlobalPrivacySettingsRequest is None:
                     return {}
                 try:
-                    res = await asyncio.wait_for(
-                        entry.client(GetGlobalPrivacySettingsRequest()), timeout=8
+                    res = await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(
+                            entry.client(GetGlobalPrivacySettingsRequest()), timeout=38
+                        )
                     )
                     out_g: dict[str, bool] = {}
                     for fname in (
@@ -6606,9 +6701,11 @@ class WebAppServer:
                         continue
                     try:
                         tl_rules = self._mode_to_privacy_rules(mode)
-                        res = await asyncio.wait_for(
-                            entry.client(SetPrivacyRequest(key=key_cls(), rules=tl_rules)),
-                            timeout=10,
+                        res = await _with_short_flood_retry(
+                            lambda k_cls=key_cls, rules_obj=tl_rules: asyncio.wait_for(
+                                entry.client(SetPrivacyRequest(key=k_cls(), rules=rules_obj)),
+                                timeout=38,
+                            )
                         )
                         res_rules = list(getattr(res, "rules", []) or [])
                         updated[name] = self._privacy_rules_to_mode(res_rules) if res_rules else mode
@@ -6639,8 +6736,10 @@ class WebAppServer:
         try:
             entry = await self.pool.get_entry(uid, acc_id)
             entry.last_used = time.monotonic()
-            res = await asyncio.wait_for(
-                entry.client(GetAuthorizationsRequest()), timeout=12
+            res = await _with_short_flood_retry(
+                lambda: asyncio.wait_for(
+                    entry.client(GetAuthorizationsRequest()), timeout=38
+                )
             )
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
@@ -7147,7 +7246,7 @@ class WebAppServer:
 
         try:
             old_entry = await asyncio.wait_for(
-                self.pool.get_entry(uid, acc_id, force_probe=True), timeout=14.0
+                self.pool.get_entry(uid, acc_id, force_probe=True), timeout=42.0
             )
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
@@ -7158,10 +7257,19 @@ class WebAppServer:
         try:
             async with old_entry.op_lock:
                 old_entry.last_used = time.monotonic()
-                me = await asyncio.wait_for(old_entry.client.get_me(), timeout=10.0)
-                if me is None:
-                    raise ValueError("Текущая сессия неактивна.")
-                raw_phone = str(getattr(me, "phone", None) or acc_meta.get("phone") or "").strip()
+                me = old_entry.entities.get(old_entry.me_id) if old_entry.me_id else None
+                raw_phone = str(
+                    acc_meta.get("phone")
+                    or getattr(me, "phone", None)
+                    or ""
+                ).strip()
+                if not raw_phone:
+                    me = await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(old_entry.client.get_me(), timeout=38.0)
+                    )
+                    if me is None:
+                        raise ValueError("Текущая сессия неактивна.")
+                    raw_phone = str(getattr(me, "phone", None) or "").strip()
                 if not raw_phone:
                     raise ValueError("У аккаунта не указан номер телефона для переавторизации.")
                 phone = normalize_phone(raw_phone)
@@ -7206,7 +7314,9 @@ class WebAppServer:
         client = build_client(temp_session, api_meta)
         try:
             await asyncio.wait_for(client.connect(), timeout=12.0)
-            sent = await self.tg_manager._send_phone_code_req(client, phone, api_meta)
+            sent = await _with_short_flood_retry(
+                lambda: self.tg_manager._send_phone_code_req(client, phone, api_meta)
+            )
             sent_info = self.tg_manager._describe_phone_sent_code(
                 sent, api_meta=api_meta, proxy_uri=proxy_uri
             )
@@ -7519,43 +7629,47 @@ class WebAppServer:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                spambot = await asyncio.wait_for(
-                    entry.client.get_input_entity("SpamBot"), timeout=8
-                )
-                try:
-                    sent = await entry.client.send_message(spambot, "/start")
-                except RPCError as exc:
-                    if (
-                        UnblockRequest is not None
-                        and (
-                            "YOU_BLOCKED_USER" in str(exc).upper()
-                            or type(exc).__name__ == "YouBlockedUserError"
-                        )
-                    ):
-                        await entry.client(UnblockRequest(id=spambot))
+
+                async def _run_spb_check() -> str:
+                    spambot = await asyncio.wait_for(
+                        entry.client.get_input_entity("SpamBot"), timeout=38
+                    )
+                    try:
                         sent = await entry.client.send_message(spambot, "/start")
-                    else:
-                        raise
-                reply_msg = None
-                for _ in range(7):
-                    await asyncio.sleep(0.5)
-                    msgs = await entry.client.get_messages(spambot, limit=3)
-                    for m in msgs:
-                        if not getattr(m, "out", False) and m.id > sent.id:
-                            reply_msg = m
+                    except RPCError as exc:
+                        if (
+                            UnblockRequest is not None
+                            and (
+                                "YOU_BLOCKED_USER" in str(exc).upper()
+                                or type(exc).__name__ == "YouBlockedUserError"
+                            )
+                        ):
+                            await entry.client(UnblockRequest(id=spambot))
+                            sent = await entry.client.send_message(spambot, "/start")
+                        else:
+                            raise
+                    reply_msg = None
+                    for _ in range(7):
+                        await asyncio.sleep(0.5)
+                        msgs = await entry.client.get_messages(spambot, limit=3)
+                        for m in msgs:
+                            if not getattr(m, "out", False) and m.id > sent.id:
+                                reply_msg = m
+                                break
+                        if reply_msg is not None:
                             break
                     if reply_msg is not None:
-                        break
-                if reply_msg is not None:
-                    spb_status = TgManager._parse_spambot_reply(reply_msg.message or "")
-                    try:
-                        await entry.client.delete_messages(
-                            spambot, [sent.id, reply_msg.id]
-                        )
-                    except Exception as exc:
-                        logger.debug("SpamBot delete_messages skipped (%s): %s", acc_id, exc)
-                else:
-                    spb_status = "⚠️ Нет ответа от @SpamBot"
+                        res_txt = TgManager._parse_spambot_reply(reply_msg.message or "")
+                        try:
+                            await entry.client.delete_messages(
+                                spambot, [sent.id, reply_msg.id]
+                            )
+                        except Exception as exc:
+                            logger.debug("SpamBot delete_messages skipped (%s): %s", acc_id, exc)
+                        return res_txt
+                    return "⚠️ Нет ответа от @SpamBot"
+
+                spb_status = await _with_short_flood_retry(_run_spb_check)
         except FloodWaitError as exc:
             spb_status = f"⚠️ FloodWait ({exc.seconds} сек.)"
         except Exception as exc:
@@ -7621,10 +7735,10 @@ class WebAppServer:
         try:
             entry = await self.pool.get_entry(uid, acc_id)
             entry.last_used = time.monotonic()
-            me, dialogs = await asyncio.gather(
-                asyncio.wait_for(entry.client.get_me(), timeout=10),
-                asyncio.wait_for(entry.client.get_dialogs(limit=180), timeout=20),
+            dialogs = await _with_short_flood_retry(
+                lambda: asyncio.wait_for(entry.client.get_dialogs(limit=180), timeout=42)
             )
+            me = entry.entities.get(entry.me_id) if entry.me_id else None
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
@@ -7641,6 +7755,7 @@ class WebAppServer:
         owned_cnt = 0
         admin_cnt = 0
         items: list[dict[str, Any]] = []
+        me_uid = int(getattr(me, "id", 0) or entry.me_id or acc_meta.get("user_id") or 0)
 
         for dlg in dialogs:
             ent = getattr(dlg, "entity", None)
@@ -7648,6 +7763,9 @@ class WebAppServer:
                 continue
             peer_id = int(dlg.id)
             raw_id = int(getattr(ent, "id", 0) or abs(peer_id))
+            if me is None and me_uid and raw_id == me_uid and isinstance(ent, User):
+                me = ent
+                entry.entities[me_uid] = ent
             title = str(getattr(dlg, "name", "") or getattr(ent, "title", "") or getattr(ent, "first_name", "") or "Без названия")
             uname = getattr(ent, "username", None)
             participants = getattr(ent, "participants_count", None)
@@ -7693,17 +7811,17 @@ class WebAppServer:
                     "kind": kind,
                     "role": role,
                     "participants": int(participants) if participants is not None else None,
-                    "is_self": bool(me is not None and raw_id == int(me.id)),
+                    "is_self": bool(me_uid and raw_id == me_uid),
                 }
             )
 
         me_info = {
-            "id": int(getattr(me, "id", 0) or 0),
-            "first_name": str(getattr(me, "first_name", "") or ""),
-            "last_name": str(getattr(me, "last_name", "") or ""),
-            "username": str(getattr(me, "username", "") or ""),
+            "id": int(getattr(me, "id", 0) or me_uid),
+            "first_name": str(getattr(me, "first_name", "") or acc_meta.get("first_name") or ""),
+            "last_name": str(getattr(me, "last_name", "") or acc_meta.get("last_name") or ""),
+            "username": str(getattr(me, "username", "") or acc_meta.get("username") or ""),
             "phone": str(getattr(me, "phone", "") or acc_meta.get("phone") or ""),
-            "is_premium": bool(getattr(me, "premium", False)),
+            "is_premium": bool(getattr(me, "premium", False) if me is not None else acc_meta.get("is_premium", False)),
             "dc_id": int(dc_id) if dc_id is not None else None,
             "auth_key_fp": key_fp,
         }
@@ -8048,7 +8166,7 @@ class WebAppServer:
                     entry.entities.pop(did, None)
                 return
             except FloodWaitError as exc:
-                if attempt == 0 and exc.seconds <= 15:
+                if attempt < 2 and exc.seconds <= 30:
                     await asyncio.sleep(exc.seconds + 1)
                     continue
                 raise
@@ -9051,8 +9169,11 @@ class WebAppServer:
             if not phone_str:
                 try:
                     entry = await asyncio.wait_for(self.pool.get_entry(uid, acc_id), timeout=5.0)
-                    me = await asyncio.wait_for(entry.client.get_me(), timeout=4.0)
+                    me = entry.entities.get(entry.me_id) if entry.me_id else None
                     phone_str = str(getattr(me, "phone", "") or "").strip()
+                    if not phone_str:
+                        me = await asyncio.wait_for(entry.client.get_me(), timeout=4.0)
+                        phone_str = str(getattr(me, "phone", "") or "").strip()
                     if phone_str:
                         self.storage.update_account_metadata(uid, acc_id, {"phone": phone_str})
                 except Exception:
@@ -9196,12 +9317,29 @@ class WebAppServer:
                         logger.debug("Audit stars fetch skipped (%s): %s", acc_id, exc)
                     return None
 
-                me, full_u, stars_balance, dialogs = await asyncio.gather(
-                    asyncio.wait_for(entry.client.get_me(), timeout=10),
-                    asyncio.wait_for(entry.client(GetFullUserRequest(InputUserSelf())), timeout=10),
-                    _get_stars(),
-                    asyncio.wait_for(entry.client.get_dialogs(limit=250), timeout=20),
+                full_u, stars_balance, dialogs = await _with_short_flood_retry(
+                    lambda: asyncio.gather(
+                        asyncio.wait_for(entry.client(GetFullUserRequest(InputUserSelf())), timeout=38),
+                        _get_stars(),
+                        asyncio.wait_for(entry.client.get_dialogs(limit=250), timeout=42),
+                    )
                 )
+                me = next(
+                    (
+                        u_obj
+                        for u_obj in (getattr(full_u, "users", None) or [])
+                        if getattr(u_obj, "is_self", False)
+                        or (entry.me_id and int(getattr(u_obj, "id", 0) or 0) == int(entry.me_id))
+                    ),
+                    None,
+                ) or (entry.entities.get(entry.me_id) if entry.me_id else None)
+                if me is None:
+                    me = await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(entry.client.get_me(), timeout=38)
+                    )
+                if me is not None and getattr(me, "id", None):
+                    entry.me_id = int(me.id)
+                    entry.entities[int(me.id)] = me
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
@@ -10082,10 +10220,27 @@ class WebAppServer:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                me, full_u = await asyncio.gather(
-                    asyncio.wait_for(entry.client.get_me(), timeout=10),
-                    asyncio.wait_for(entry.client(GetFullUserRequest(InputUserSelf())), timeout=10),
+                full_u = await _with_short_flood_retry(
+                    lambda: asyncio.wait_for(
+                        entry.client(GetFullUserRequest(InputUserSelf())), timeout=38
+                    )
                 )
+                me = next(
+                    (
+                        u_obj
+                        for u_obj in (getattr(full_u, "users", None) or [])
+                        if getattr(u_obj, "is_self", False)
+                        or (entry.me_id and int(getattr(u_obj, "id", 0) or 0) == int(entry.me_id))
+                    ),
+                    None,
+                ) or (entry.entities.get(entry.me_id) if entry.me_id else None)
+                if me is None:
+                    me = await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(entry.client.get_me(), timeout=38)
+                    )
+                if me is not None and getattr(me, "id", None):
+                    entry.me_id = int(me.id)
+                    entry.entities[int(me.id)] = me
                 stars_bal, tg_ton_bal = await self._fetch_account_stars_mtproto(entry)
                 money_wallet = await self._fetch_money_wallet_mtproto(entry)
                 bio = str(getattr(getattr(full_u, "full_user", None), "about", "") or "")
@@ -10350,129 +10505,139 @@ class WebAppServer:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                spambot = await asyncio.wait_for(entry.client.get_input_entity("SpamBot"), timeout=8)
-                try:
-                    sent = await entry.client.send_message(spambot, "/start")
-                except RPCError as exc:
-                    if UnblockRequest is not None and (
-                        "YOU_BLOCKED_USER" in str(exc).upper()
-                        or type(exc).__name__ == "YouBlockedUserError"
-                    ):
-                        await entry.client(UnblockRequest(id=spambot))
+
+                async def _run_appeal_rpc() -> dict[str, Any]:
+                    spambot = await asyncio.wait_for(entry.client.get_input_entity("SpamBot"), timeout=38)
+                    try:
                         sent = await entry.client.send_message(spambot, "/start")
-                    else:
-                        raise
+                    except RPCError as exc:
+                        if UnblockRequest is not None and (
+                            "YOU_BLOCKED_USER" in str(exc).upper()
+                            or type(exc).__name__ == "YouBlockedUserError"
+                        ):
+                            await entry.client(UnblockRequest(id=spambot))
+                            sent = await entry.client.send_message(spambot, "/start")
+                        else:
+                            raise
 
-                async def _wait_reply(after_id: int) -> Any:
-                    for _ in range(8):
-                        await asyncio.sleep(0.55)
-                        msgs = await entry.client.get_messages(spambot, limit=4)
-                        for m in msgs:
-                            if not getattr(m, "out", False) and m.id > after_id:
-                                return m
-                    return None
+                    async def _wait_reply(after_id: int) -> Any:
+                        for _ in range(8):
+                            await asyncio.sleep(0.55)
+                            msgs = await entry.client.get_messages(spambot, limit=4)
+                            for m in msgs:
+                                if not getattr(m, "out", False) and m.id > after_id:
+                                    return m
+                        return None
 
-                cur_msg = await _wait_reply(sent.id)
-                if cur_msg is None:
-                    return web.json_response({"ok": True, "submitted": False, "clean": False, "reply": "Нет ответа от @SpamBot"})
+                    cur_msg = await _wait_reply(sent.id)
+                    if cur_msg is None:
+                        return {"ok": True, "submitted": False, "clean": False, "reply": "Нет ответа от @SpamBot"}
 
-                first_txt = (cur_msg.message or "").strip()
-                first_low = first_txt.lower()
-                if any(m in first_low for m in ("good news, no limits", "ограничений нет", "свободен от любых ограничений")):
+                    first_txt = (cur_msg.message or "").strip()
+                    first_low = first_txt.lower()
+                    if any(m in first_low for m in ("good news, no limits", "ограничений нет", "свободен от любых ограничений")):
+                        return {"ok": True, "submitted": False, "clean": True, "reply": first_txt, "_clean_meta": True}
+
+                    sent_reason = False
+                    for _ in range(5):
+                        mtxt = (cur_msg.message or "").strip()
+                        mlow = mtxt.lower()
+                        if any(m in mlow for m in ("successfully submitted", "request has been sent", "review your complaint", "успешно отправлена", "заявка принята", "рассмотрена")):
+                            return {"ok": True, "submitted": True, "clean": False, "reply": mtxt}
+
+                        rows = getattr(cur_msg, "buttons", None) or []
+                        flat_btns = [b for r in rows for b in r]
+                        btn = None
+                        for b in flat_btns:
+                            btxt = str(getattr(b, "text", "") or "").lower()
+                            if any(skip in btxt for skip in ("назад", "cancel", "отмен", "передумал", "не хочу")):
+                                continue
+                            if any(
+                                kw in btxt
+                                for kw in (
+                                    "mistake",
+                                    "ошибка",
+                                    "ничего подобного",
+                                    "не делал",
+                                    "подтвер",
+                                    "submit",
+                                    "отправ",
+                                    "appeal",
+                                    "review",
+                                    "провер",
+                                    "complaint",
+                                    "апелляц",
+                                    "обжалов",
+                                    "yes",
+                                    "да",
+                                    "never do",
+                                    "никогда",
+                                    "details",
+                                    "подробн",
+                                    "хорошо",
+                                )
+                            ):
+                                btn = b
+                                break
+                        if btn is not None:
+                            btxt = str(getattr(btn, "text", "") or "")
+                            last_out_id = cur_msg.id
+                            try:
+                                await btn.click()
+                            except Exception:
+                                sm = await entry.client.send_message(spambot, btxt)
+                                last_out_id = sm.id
+                            nxt = await _wait_reply(last_out_id)
+                            if nxt is None:
+                                break
+                            cur_msg = nxt
+                            continue
+
+                        if not sent_reason and any(m in mlow for m in ("explain", "describe", "tell us", "write", "опиш", "причин", "подробн", "сообщени")):
+                            sm = await entry.client.send_message(spambot, reason)
+                            sent_reason = True
+                            nxt = await _wait_reply(sm.id)
+                            if nxt is None:
+                                break
+                            cur_msg = nxt
+                            continue
+                        break
+
+                    final_txt = (cur_msg.message or "").strip()
+                    final_low = final_txt.lower()
+                    is_sub = sent_reason or any(
+                        m in final_low
+                        for m in (
+                            "submitted",
+                            "sent",
+                            "review",
+                            "отправлен",
+                            "принят",
+                            "рассмотр",
+                            "провер",
+                        )
+                    )
+                    return {"ok": True, "submitted": is_sub, "clean": False, "reply": final_txt or "Диалог с @SpamBot завершён.", "_append_evt": True}
+
+                res_appeal = await _with_short_flood_retry(_run_appeal_rpc)
+                if res_appeal.pop("_clean_meta", False):
                     self.storage.update_account_metadata(
                         uid,
                         acc_id,
                         {"spamblock_status": "🟡 Чистый", "spamblock_state": "clean", "spamblock_has": False},
                     )
-                    return web.json_response({"ok": True, "submitted": False, "clean": True, "reply": first_txt})
-
-                sent_reason = False
-                for _ in range(5):
-                    mtxt = (cur_msg.message or "").strip()
-                    mlow = mtxt.lower()
-                    if any(m in mlow for m in ("successfully submitted", "request has been sent", "review your complaint", "успешно отправлена", "заявка принята", "рассмотрена")):
-                        return web.json_response({"ok": True, "submitted": True, "clean": False, "reply": mtxt})
-
-                    rows = getattr(cur_msg, "buttons", None) or []
-                    flat_btns = [b for r in rows for b in r]
-                    btn = None
-                    for b in flat_btns:
-                        btxt = str(getattr(b, "text", "") or "").lower()
-                        if any(skip in btxt for skip in ("назад", "cancel", "отмен", "передумал", "не хочу")):
-                            continue
-                        if any(
-                            kw in btxt
-                            for kw in (
-                                "mistake",
-                                "ошибка",
-                                "ничего подобного",
-                                "не делал",
-                                "подтвер",
-                                "submit",
-                                "отправ",
-                                "appeal",
-                                "review",
-                                "провер",
-                                "complaint",
-                                "апелляц",
-                                "обжалов",
-                                "yes",
-                                "да",
-                                "never do",
-                                "никогда",
-                                "details",
-                                "подробн",
-                                "хорошо",
-                            )
-                        ):
-                            btn = b
-                            break
-                    if btn is not None:
-                        btxt = str(getattr(btn, "text", "") or "")
-                        last_out_id = cur_msg.id
-                        try:
-                            await btn.click()
-                        except Exception:
-                            sm = await entry.client.send_message(spambot, btxt)
-                            last_out_id = sm.id
-                        nxt = await _wait_reply(last_out_id)
-                        if nxt is None:
-                            break
-                        cur_msg = nxt
-                        continue
-
-                    if not sent_reason and any(m in mlow for m in ("explain", "describe", "tell us", "write", "опиш", "причин", "подробн", "сообщени")):
-                        sm = await entry.client.send_message(spambot, reason)
-                        sent_reason = True
-                        nxt = await _wait_reply(sm.id)
-                        if nxt is None:
-                            break
-                        cur_msg = nxt
-                        continue
-                    break
-
-                final_txt = (cur_msg.message or "").strip()
-                final_low = final_txt.lower()
-                is_sub = sent_reason or any(
-                    m in final_low
-                    for m in (
-                        "submitted",
-                        "sent",
-                        "review",
-                        "отправлен",
-                        "принят",
-                        "рассмотр",
-                        "провер",
+                    return web.json_response(res_appeal)
+                if res_appeal.pop("_append_evt", False):
+                    is_sub = bool(res_appeal.get("submitted"))
+                    final_txt = str(res_appeal.get("reply") or "")
+                    self.storage.append_account_event(
+                        uid,
+                        acc_id,
+                        "spb_appeal",
+                        f"{'Апелляция в @SpamBot отправлена' if is_sub else 'Ответ @SpamBot'}: {(final_txt or 'готово')[:140]}",
+                        level="ok" if is_sub else "info",
                     )
-                )
-                self.storage.append_account_event(
-                    uid,
-                    acc_id,
-                    "spb_appeal",
-                    f"{'Апелляция в @SpamBot отправлена' if is_sub else 'Ответ @SpamBot'}: {(final_txt or 'готово')[:140]}",
-                    level="ok" if is_sub else "info",
-                )
-                return web.json_response({"ok": True, "submitted": is_sub, "clean": False, "reply": final_txt or "Диалог с @SpamBot завершён."})
+                return web.json_response(res_appeal)
         except FloodWaitError as exc:
             return web.json_response({"ok": False, "error": f"Ограничение Telegram (FloodWait {exc.seconds} сек.)."}, status=429)
         except Exception as exc:
@@ -11769,16 +11934,20 @@ class WebAppServer:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                pwd = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
+                pwd = await _with_short_flood_retry(
+                    lambda: asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=38)
+                )
                 has_pwd = bool(getattr(pwd, "has_password", False))
                 if action == "remove":
                     if not has_pwd:
                         return web.json_response({"ok": True, "has_password": False})
                     if not cur_pwd:
                         return web.json_response({"ok": False, "error": "Введите текущий пароль 2FA."}, status=400)
-                    await asyncio.wait_for(
-                        entry.client.edit_2fa(current_password=cur_pwd, new_password=None),
-                        timeout=15,
+                    await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(
+                            entry.client.edit_2fa(current_password=cur_pwd, new_password=None),
+                            timeout=38,
+                        )
                     )
                     self.storage.update_account_metadata(
                         uid,
@@ -11803,13 +11972,15 @@ class WebAppServer:
                         return web.json_response({"ok": False, "error": "Введите новый пароль 2FA."}, status=400)
                     if has_pwd and not cur_pwd:
                         return web.json_response({"ok": False, "error": "Введите текущий пароль 2FA."}, status=400)
-                    await asyncio.wait_for(
-                        entry.client.edit_2fa(
-                            current_password=cur_pwd if has_pwd else None,
-                            new_password=new_pwd,
-                            hint=hint,
-                        ),
-                        timeout=15,
+                    await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(
+                            entry.client.edit_2fa(
+                                current_password=cur_pwd if has_pwd else None,
+                                new_password=new_pwd,
+                                hint=hint,
+                            ),
+                            timeout=38,
+                        )
                     )
                     self.storage.update_account_metadata(
                         uid,
@@ -11819,17 +11990,21 @@ class WebAppServer:
 
                     recovery_status = None
                     if rec_email:
-                        pwd2 = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
+                        pwd2 = await _with_short_flood_retry(
+                            lambda: asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=38)
+                        )
                         srp2 = compute_check(pwd2, new_pwd)
                         try:
-                            await asyncio.wait_for(
-                                entry.client(
-                                    UpdatePasswordSettingsRequest(
-                                        password=srp2,
-                                        new_settings=PasswordInputSettings(email=rec_email),
-                                    )
-                                ),
-                                timeout=12,
+                            await _with_short_flood_retry(
+                                lambda: asyncio.wait_for(
+                                    entry.client(
+                                        UpdatePasswordSettingsRequest(
+                                            password=srp2,
+                                            new_settings=PasswordInputSettings(email=rec_email),
+                                        )
+                                    ),
+                                    timeout=38,
+                                )
                             )
                             self.storage.update_account_metadata(
                                 uid, acc_id, {"recovery_email": rec_email, "email": rec_email}
@@ -11943,7 +12118,9 @@ class WebAppServer:
                     new_email = validate_email_syntax(raw_email)
 
                     self._cleanup_login_email_flow(uid, acc_id)
-                    pwd = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
+                    pwd = await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=38)
+                    )
                     has_login_email = bool(str(getattr(pwd, "login_email_pattern", None) or "").strip())
 
                     # Способ А: Смена уже привязанной почты для входа (EmailVerifyPurposeLoginChange)
@@ -11951,14 +12128,16 @@ class WebAppServer:
                     used_setup_fallback = False
                     if has_login_email and EmailVerifyPurposeLoginChange is not None:
                         try:
-                            sent_email_res = await asyncio.wait_for(
-                                entry.client(
-                                    SendVerifyEmailCodeRequest(
-                                        purpose=EmailVerifyPurposeLoginChange(),
-                                        email=new_email,
-                                    )
-                                ),
-                                timeout=12,
+                            sent_email_res = await _with_short_flood_retry(
+                                lambda: asyncio.wait_for(
+                                    entry.client(
+                                        SendVerifyEmailCodeRequest(
+                                            purpose=EmailVerifyPurposeLoginChange(),
+                                            email=new_email,
+                                        )
+                                    ),
+                                    timeout=38,
+                                )
                             )
                             self._login_email_flows[f"{uid}:{acc_id}"] = {
                                 "mode": "change",
@@ -11986,8 +12165,13 @@ class WebAppServer:
                                 },
                                 status=400,
                             )
-                        me = await asyncio.wait_for(entry.client.get_me(), timeout=10)
-                        raw_phone = str(getattr(me, "phone", None) or acc_meta.get("phone") or "").strip()
+                        me_cached = entry.entities.get(entry.me_id) if entry.me_id else None
+                        raw_phone = str(acc_meta.get("phone") or getattr(me_cached, "phone", None) or "").strip()
+                        if not raw_phone:
+                            me = await _with_short_flood_retry(
+                                lambda: asyncio.wait_for(entry.client.get_me(), timeout=38)
+                            )
+                            raw_phone = str(getattr(me, "phone", None) or "").strip()
                         if not raw_phone:
                             return web.json_response(
                                 {"ok": False, "error": "У аккаунта не найден номер телефона для настройки почты входа."},
@@ -12015,31 +12199,35 @@ class WebAppServer:
                         try:
                             await asyncio.wait_for(tclient.connect(), timeout=12)
                             c_settings = CodeSettings() if CodeSettings is not None else None
-                            sent_phone = await asyncio.wait_for(
-                                tclient(
-                                    SendCodeRequest(
-                                        phone_number=phone,
-                                        api_id=int(params["app_id"]),
-                                        api_hash=str(params["app_hash"]),
-                                        settings=c_settings,
-                                    )
-                                ),
-                                timeout=12,
+                            sent_phone = await _with_short_flood_retry(
+                                lambda: asyncio.wait_for(
+                                    tclient(
+                                        SendCodeRequest(
+                                            phone_number=phone,
+                                            api_id=int(params["app_id"]),
+                                            api_hash=str(params["app_hash"]),
+                                            settings=c_settings,
+                                        )
+                                    ),
+                                    timeout=38,
+                                )
                             )
                             pch = str(getattr(sent_phone, "phone_code_hash", "") or "")
                             if not pch:
                                 raise ValueError("Telegram не вернул phone_code_hash для привязки почты.")
-                            sent_email_res = await asyncio.wait_for(
-                                tclient(
-                                    SendVerifyEmailCodeRequest(
-                                        purpose=EmailVerifyPurposeLoginSetup(
-                                            phone_number=phone,
-                                            phone_code_hash=pch,
-                                        ),
-                                        email=new_email,
-                                    )
-                                ),
-                                timeout=12,
+                            sent_email_res = await _with_short_flood_retry(
+                                lambda: asyncio.wait_for(
+                                    tclient(
+                                        SendVerifyEmailCodeRequest(
+                                            purpose=EmailVerifyPurposeLoginSetup(
+                                                phone_number=phone,
+                                                phone_code_hash=pch,
+                                            ),
+                                            email=new_email,
+                                        )
+                                    ),
+                                    timeout=38,
+                                )
                             )
                             try:
                                 tclient.session.save()
@@ -12096,14 +12284,16 @@ class WebAppServer:
                     if flow.get("mode") == "change":
                         if EmailVerifyPurposeLoginChange is None:
                             return web.json_response({"ok": False, "error": "EmailVerifyPurposeLoginChange недоступен."}, status=400)
-                        await asyncio.wait_for(
-                            entry.client(
-                                VerifyEmailRequest(
-                                    purpose=EmailVerifyPurposeLoginChange(),
-                                    verification=verification,
-                                )
-                            ),
-                            timeout=12,
+                        await _with_short_flood_retry(
+                            lambda: asyncio.wait_for(
+                                entry.client(
+                                    VerifyEmailRequest(
+                                        purpose=EmailVerifyPurposeLoginChange(),
+                                        verification=verification,
+                                    )
+                                ),
+                                timeout=38,
+                            )
                         )
                     else:
                         if EmailVerifyPurposeLoginSetup is None:
@@ -12113,17 +12303,19 @@ class WebAppServer:
                         pch = str(flow.get("phone_code_hash") or "")
                         try:
                             await asyncio.wait_for(tclient.connect(), timeout=12)
-                            await asyncio.wait_for(
-                                tclient(
-                                    VerifyEmailRequest(
-                                        purpose=EmailVerifyPurposeLoginSetup(
-                                            phone_number=phone,
-                                            phone_code_hash=pch,
-                                        ),
-                                        verification=verification,
-                                    )
-                                ),
-                                timeout=12,
+                            await _with_short_flood_retry(
+                                lambda: asyncio.wait_for(
+                                    tclient(
+                                        VerifyEmailRequest(
+                                            purpose=EmailVerifyPurposeLoginSetup(
+                                                phone_number=phone,
+                                                phone_code_hash=pch,
+                                            ),
+                                            verification=verification,
+                                        )
+                                    ),
+                                    timeout=38,
+                                )
                             )
                         finally:
                             if CancelCodeRequest is not None and phone and pch:
@@ -12152,14 +12344,18 @@ class WebAppServer:
                     return web.json_response({"ok": True, "status": "cancelled"})
 
                 if norm_action == "recovery_resend":
-                    await asyncio.wait_for(entry.client(ResendPasswordEmailRequest()), timeout=10)
+                    await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(entry.client(ResendPasswordEmailRequest()), timeout=38)
+                    )
                     return web.json_response({"ok": True, "status": "resent"})
 
                 if norm_action == "recovery_confirm":
                     code = str(body.get("code") or "").strip()
                     if not code:
                         return web.json_response({"ok": False, "error": "Введите код подтверждения из письма."}, status=400)
-                    await asyncio.wait_for(entry.client(ConfirmPasswordEmailRequest(code=code)), timeout=12)
+                    await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(entry.client(ConfirmPasswordEmailRequest(code=code)), timeout=38)
+                    )
                     return web.json_response({"ok": True, "status": "confirmed"})
 
                 if norm_action == "recovery_request":
@@ -12170,7 +12366,9 @@ class WebAppServer:
                     if use_saved and not cur_pwd:
                         cur_pwd = self._extract_saved_2fa(acc_meta)
 
-                    pwd = await asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=10)
+                    pwd = await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=38)
+                    )
                     if not getattr(pwd, "has_password", False):
                         return web.json_response(
                             {"ok": False, "error": "Сначала установите облачный пароль (2FA), затем привяжите почту восстановления."},
@@ -12180,14 +12378,16 @@ class WebAppServer:
                         return web.json_response({"ok": False, "error": "Введите текущий пароль 2FA."}, status=400)
                     srp = compute_check(pwd, cur_pwd)
                     try:
-                        await asyncio.wait_for(
-                            entry.client(
-                                UpdatePasswordSettingsRequest(
-                                    password=srp,
-                                    new_settings=PasswordInputSettings(email=new_email),
-                                )
-                            ),
-                            timeout=12,
+                        await _with_short_flood_retry(
+                            lambda: asyncio.wait_for(
+                                entry.client(
+                                    UpdatePasswordSettingsRequest(
+                                        password=srp,
+                                        new_settings=PasswordInputSettings(email=new_email),
+                                    )
+                                ),
+                                timeout=38,
+                            )
                         )
                         self.storage.update_account_metadata(
                             uid, acc_id, {"recovery_email": new_email, "email": new_email}
@@ -16631,7 +16831,9 @@ class WebAppServer:
         client = build_client(temp_session, api_meta)
         try:
             await client.connect()
-            sent = await self.tg_manager._send_phone_code_req(client, phone, api_meta)
+            sent = await _with_short_flood_retry(
+                lambda: self.tg_manager._send_phone_code_req(client, phone, api_meta)
+            )
             info = self.tg_manager._describe_phone_sent_code(
                 sent, api_meta=api_meta, proxy_uri=proxy_uri
             )

@@ -570,31 +570,6 @@ async def show_accounts_list_cb(
     if filtered:
         total_pages = max(1, math.ceil(len(filtered) / page_size))
         page = max(0, min(page, total_pages - 1))
-        start = page * page_size
-        end = start + page_size
-        chunk = filtered[start:end]
-
-        async def _probe(acc: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-            account_id = str(acc["account_id"])
-            session_path, _ = storage.get_account_paths(user_id, account_id)
-            try:
-                res = await tg_manager.quick_check_session(
-                    session_path, acc, f"{user_id}:{account_id}"
-                )
-                return account_id, res
-            except Exception:
-                return account_id, {"session_active": None, "updates": {}}
-
-        probe_results = await asyncio.gather(*(_probe(acc) for acc in chunk))
-        for acc, (account_id, res) in zip(chunk, probe_results):
-            updates = res.get("updates") or {}
-            if updates:
-                updated = storage.update_account_metadata(user_id, account_id, updates)
-                if updated:
-                    acc.update(updated)
-
-        accounts = storage.list_user_accounts(user_id)
-        filtered = _filter_accounts(accounts, filter_code, active_tag)
     else:
         page = 0
 
@@ -8087,21 +8062,22 @@ async def cb_bulk_check_all(callback: CallbackQuery) -> None:
         "Пожалуйста, подождите...",
     )
 
-    sem = asyncio.Semaphore(4)
-
     async def _check_one(acc: dict[str, Any]) -> Optional[bool]:
         account_id = str(acc["account_id"])
         session_path, _ = storage.get_account_paths(user_id, account_id)
-        async with sem:
-            res = await tg_manager.quick_check_session(
-                session_path, acc, f"{user_id}:{account_id}"
-            )
-            updates = res.get("updates") or {}
-            if updates:
-                storage.update_account_metadata(user_id, account_id, updates)
-            return res.get("session_active")
+        res = await tg_manager.quick_check_session(
+            session_path, acc, f"{user_id}:{account_id}"
+        )
+        updates = res.get("updates") or {}
+        if updates:
+            storage.update_account_metadata(user_id, account_id, updates)
+        return res.get("session_active")
 
-    results = await asyncio.gather(*(_check_one(a) for a in target))
+    results: list[Optional[bool]] = []
+    for idx, acc in enumerate(target):
+        results.append(await _check_one(acc))
+        if idx + 1 < len(target):
+            await asyncio.sleep(1.5)
     alive_cnt = sum(1 for r in results if r is True)
     dead_cnt = sum(1 for r in results if r is False)
     err_cnt = sum(1 for r in results if r is None)
@@ -8175,7 +8151,7 @@ async def cb_bulk_check_spb(callback: CallbackQuery) -> None:
         except Exception:
             dead_or_err += 1
         if idx < len(target):
-            await asyncio.sleep(0.35)
+            await asyncio.sleep(1.5)
 
     counts = _compute_filter_counts(storage.list_user_accounts(user_id))
     text = (
@@ -8264,7 +8240,7 @@ async def _execute_bulk_2fa(
             _maybe_mark_session_lost(user_id, account_id, exc)
             err_cnt += 1
         if idx < len(target):
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(1.5)
 
     counts = _compute_filter_counts(storage.list_user_accounts(user_id))
     summary = (

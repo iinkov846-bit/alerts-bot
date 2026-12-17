@@ -9748,15 +9748,22 @@
 
       async function refreshAccountStatsAndSpamblock(accId) {
         if (!accId) return;
-        const tasks = [];
-        if (!state.metricsLoading.has(accId)) tasks.push(loadAccountMetrics(accId, true));
-        if (!state.spbChecking.has(accId)) tasks.push(quickCheckAccountSpamblock(accId));
-        if (!tasks.length) {
+        const needMetrics = !state.metricsLoading.has(accId);
+        const needSpb = !state.spbChecking.has(accId);
+        if (!needMetrics && !needSpb) {
           showToast("Обновление уже выполняется...");
           return;
         }
         showToast("Обновляю статистику и СпамБлок...");
-        await Promise.allSettled(tasks);
+        if (needMetrics) {
+          try { await loadAccountMetrics(accId, true); } catch (_) {}
+        }
+        if (needSpb) {
+          if (needMetrics) {
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+          try { await quickCheckAccountSpamblock(accId); } catch (_) {}
+        }
       }
 
       async function applyBadgeToAccountById(accId, lblVal, colVal) {
@@ -11252,8 +11259,16 @@
         if (tabId === "home") renderHomeTab();
         else if (tabId === "account") renderAccountTab();
         else if (tabId === "admin" && state.isOwner === true) renderAdminTab();
-        if (tabId === "chats" && state.activePeerId) {
-          scheduleChatLiveSync(true);
+        if (tabId === "chats") {
+          if (state.activeAccountId && !state.proxyErrors.has(state.activeAccountId)) {
+            if (!state.dialogs.length) loadDialogs();
+            if (!state.ws || state.ws.readyState > WebSocket.OPEN) connectWs();
+          }
+          if (state.activePeerId) {
+            scheduleChatLiveSync(true);
+          } else {
+            stopChatLiveSync();
+          }
         } else {
           stopChatLiveSync();
         }
@@ -11430,7 +11445,7 @@
         try {
           const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/check", {
             method: "POST",
-            timeoutMs: 28000,
+            timeoutMs: 65000,
           });
           const target = state.accounts.find((a) => a.account_id === accId);
           if (target && res) {
@@ -11469,7 +11484,7 @@
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({}),
-            timeoutMs: 42000,
+            timeoutMs: 65000,
           });
           const target = state.accounts.find((a) => a.account_id === accId);
           if (res && res.clean) {
@@ -11525,7 +11540,7 @@
         try {
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(accId) + "/wallet_metrics" + (forceRefresh ? "?refresh=1" : ""),
-            { timeoutMs: 28000 }
+            { timeoutMs: 65000 }
           );
           const target = state.accounts.find((a) => a.account_id === accId);
           if (target && res) {
@@ -11609,10 +11624,11 @@
       }
 
       async function refreshAllVisibleMetrics() {
-        const list = state.accounts.slice(0, 8);
-        for (const a of list) {
-          if (!state.proxyErrors.has(a.account_id)) {
-            await loadAccountMetrics(a.account_id, true);
+        const list = state.accounts.slice(0, 8).filter((a) => !state.proxyErrors.has(a.account_id));
+        for (let idx = 0; idx < list.length; idx++) {
+          await loadAccountMetrics(list[idx].account_id, true);
+          if (idx + 1 < list.length) {
+            await new Promise((r) => setTimeout(r, 1500));
           }
         }
       }
@@ -13899,7 +13915,7 @@
                   } else if (action === "spamblock") {
                     const res = await apiFetch("/api/accounts/" + encodeURIComponent(aid) + "/check", {
                       method: "POST",
-                      timeoutMs: 30000,
+                      timeoutMs: 65000,
                     });
                     if (accObj && res) {
                       accObj.session_active = res.session_active !== false;
@@ -13915,7 +13931,7 @@
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({}),
-                      timeoutMs: 42000,
+                      timeoutMs: 65000,
                     });
                     if (accObj && res && res.clean) {
                       accObj.spamblock_status = "🟡 Чистый";
@@ -13938,6 +13954,9 @@
                 };
                 syncDynamicIslandMass();
                 if (el("accModal").classList.contains("visible")) renderAccountModal();
+                if (idx + 1 < ids.length) {
+                  await new Promise((r) => setTimeout(r, 1500));
+                }
               }
               const verb = action === "clear_all" ? "Очищено" : (action === "spb_appeal" ? "Обжаловано" : "Проверено");
               const extraInv = invalidCount ? (" · Невалидных: " + invalidCount) : "";
@@ -18304,17 +18323,11 @@
         renderHeaderAndCapsules();
         renderBottomDock();
         if (state.mainTab === "home") refreshHomeCardsInPlace(accountId);
-        loadDialogs();
         if (state.mainTab === "account") renderAccountTab();
-        if (!state.proxyErrors.has(accountId)) {
-          connectWs();
-          const accObj = state.accounts.find((a) => a.account_id === accountId);
-          if (
-            accObj &&
-            !state.metricsFetchedOnce.has(accountId) &&
-            ((accObj.metrics_schema_v || 0) < 5 || !accObj.metrics_updated_at)
-          ) {
-            loadAccountMetrics(accountId, false);
+        if (state.mainTab === "chats") {
+          loadDialogs();
+          if (!state.proxyErrors.has(accountId)) {
+            connectWs();
           }
         }
       }
