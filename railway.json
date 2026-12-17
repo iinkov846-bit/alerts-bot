@@ -1,7 +1,6 @@
 {
-  "$schema": "https://railway.com/railway.schema.json",
+  "$schema": "https://railway.com",
   "build": {
-    "builder": "DOCKERFILE",
-    "dockerfilePath": "Dockerfile"
+    "buildCommand": "pip install -r requirements.txt && pip install --upgrade --no-deps telethon>=1.46.0"
   }
 }
