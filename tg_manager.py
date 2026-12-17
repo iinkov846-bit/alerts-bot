@@ -114,6 +114,14 @@ try:
 except ImportError:
     GetBlockedRequest = None  # type: ignore
 try:
+    from telethon.tl.functions.channels import LeaveChannelRequest  # type: ignore
+except ImportError:
+    LeaveChannelRequest = None  # type: ignore
+try:
+    from telethon.tl.functions.messages import DeleteChatUserRequest  # type: ignore
+except ImportError:
+    DeleteChatUserRequest = None  # type: ignore
+try:
     from telethon.tl.types import (  # type: ignore
         InputPeerChannel,
         InputPeerChat,
@@ -2819,6 +2827,133 @@ class TgManager:
         await self.check_session_spamblock_best_effort(out_session_path, chosen["profile"])
         return chosen["profile"]
 
+    @staticmethod
+    def _pack_tdf_payload(payload: bytes, version: int = 5000011) -> bytes:
+        checksum = hashlib.md5(
+            payload + struct.pack("<II", len(payload), int(version)) + b"TDF$"
+        ).digest()
+        return b"TDF$" + struct.pack("<I", int(version)) + payload + checksum
+
+    @staticmethod
+    def _pack_qt_bytes(buf: bytes) -> bytes:
+        return struct.pack(">I", len(buf)) + buf
+
+    @staticmethod
+    def _encrypt_tdf_local(plain_data: bytes, key: bytes) -> bytes:
+        if len(key) < 136:
+            raise ValueError("Недостаточная длина локального ключа TData.")
+        body = struct.pack("<I", 4 + len(plain_data)) + plain_data
+        rem = len(body) % 16
+        if rem:
+            body += os.urandom(16 - rem)
+        if len(body) < 16:
+            body += os.urandom(16 - len(body))
+
+        sha1 = lambda b: hashlib.sha1(b).digest()
+        encrypted_key = sha1(body)[:16]
+        sha1_a = sha1(encrypted_key + key[8:40])
+        sha1_b = sha1(key[40:56] + encrypted_key + key[56:72])
+        sha1_c = sha1(key[72:104] + encrypted_key)
+        sha1_d = sha1(encrypted_key + key[104:136])
+
+        aes_key = sha1_a[:8] + sha1_b[8:20] + sha1_c[4:16]
+        aes_iv = sha1_a[8:20] + sha1_b[:8] + sha1_c[16:20] + sha1_d[:8]
+        ciphertext = TelethonAES.encrypt_ige(body, aes_key, aes_iv)
+        return encrypted_key + ciphertext
+
+    @staticmethod
+    def _read_session_dc_auth_uid(
+        session_path: Path, meta: Optional[dict[str, Any]] = None
+    ) -> tuple[int, bytes, int]:
+        dc_id = 0
+        auth_bytes = b""
+        sq = SQLiteSession(str(session_path))
+        try:
+            dc_id = int(getattr(sq, "dc_id", 0) or 0)
+            auth_key = getattr(sq, "auth_key", None)
+            raw_k = getattr(auth_key, "key", None) if auth_key is not None else None
+            if raw_k:
+                auth_bytes = bytes(raw_k)
+        finally:
+            sq.close()
+
+        uid_val = 0
+        for cand in (
+            (meta or {}).get("user_id"),
+            (meta or {}).get("account_id"),
+            (meta or {}).get("id"),
+        ):
+            try:
+                parsed_id = int(str(cand or "").strip())
+                if parsed_id > 0:
+                    uid_val = parsed_id
+                    break
+            except (TypeError, ValueError):
+                continue
+
+        if uid_val <= 0:
+            try:
+                conn = sqlite3.connect(str(session_path))
+                try:
+                    phone_hint = re.sub(r"\D+", "", str((meta or {}).get("phone") or ""))
+                    if phone_hint:
+                        row = conn.execute(
+                            "SELECT id FROM entities WHERE id > 0 AND phone LIKE ? LIMIT 1",
+                            (f"%{phone_hint[-8:]}",),
+                        ).fetchone()
+                        if row and int(row[0]) > 0:
+                            uid_val = int(row[0])
+                    if uid_val <= 0:
+                        row2 = conn.execute(
+                            "SELECT id FROM entities WHERE id > 0 AND id < 1099511627776 LIMIT 1"
+                        ).fetchone()
+                        if row2 and int(row2[0]) > 0:
+                            uid_val = int(row2[0])
+                finally:
+                    conn.close()
+            except Exception:
+                pass
+
+        return dc_id, auth_bytes, uid_val
+
+    @classmethod
+    def _write_tdata_offline(
+        cls,
+        tdata_dir: Path,
+        user_id: int,
+        main_dc_id: int,
+        auth_key_bytes: bytes,
+    ) -> None:
+        if user_id <= 0 or main_dc_id not in _PRODUCTION_DC_HOSTS or len(auth_key_bytes) != 256:
+            raise ValueError("Недостаточно данных сессии (user_id/dc_id/auth_key) для создания TData.")
+        tdata_dir.mkdir(parents=True, exist_ok=True)
+        salt = os.urandom(32)
+        pass_hash = hashlib.sha512(salt + b"" + salt).digest()
+        pass_key = hashlib.pbkdf2_hmac("sha512", pass_hash, salt, 1, 256)
+        local_key = os.urandom(256)
+
+        key_encrypted = cls._encrypt_tdf_local(local_key, pass_key)
+        info_plain = struct.pack(">ii", 1, 0)
+        info_encrypted = cls._encrypt_tdf_local(info_plain, local_key)
+        key_payload = (
+            cls._pack_qt_bytes(salt)
+            + cls._pack_qt_bytes(key_encrypted)
+            + cls._pack_qt_bytes(info_encrypted)
+        )
+        (tdata_dir / "key_datas").write_bytes(cls._pack_tdf_payload(key_payload))
+
+        mtp_blob = (
+            struct.pack(">iiqi", -1, -1, int(user_id), int(main_dc_id))
+            + struct.pack(">ii", 1, int(main_dc_id))
+            + bytes(auth_key_bytes)
+        )
+        plain_acc = struct.pack(">I", 75) + cls._pack_qt_bytes(mtp_blob)
+        enc_acc = cls._encrypt_tdf_local(plain_acc, local_key)
+        acc_payload = cls._pack_qt_bytes(enc_acc)
+        digest = hashlib.md5(b"data").digest()[:8]
+        stem = "".join(f"{b & 0x0F:X}{(b >> 4) & 0x0F:X}" for b in digest)
+        (tdata_dir / f"{stem}s").write_bytes(cls._pack_tdf_payload(acc_payload))
+
     async def export_session_to_tdata_zip(
         self,
         session_path: Path,
@@ -2842,6 +2977,13 @@ class TgManager:
                         pass
             self._normalize_session_file(src_copy)
 
+            dc_id, auth_bytes, uid_val = await asyncio.to_thread(
+                self._read_session_dc_auth_uid, src_copy, meta
+            )
+            if len(auth_bytes) != 256 or dc_id not in _PRODUCTION_DC_HOSTS:
+                self._unlink_session_files(src_copy)
+                raise ValueError("В файле .session отсутствует валидный auth_key для создания TData.")
+
             params = extract_api_params(meta)
             proxy_arg = resolve_telethon_proxy((meta or {}).get("proxy"))
             ot_kwargs: dict[str, Any] = {
@@ -2852,7 +2994,7 @@ class TgManager:
                 "system_lang_code": str(params["system_lang_code"]),
                 "connection_retries": 1,
                 "request_retries": 1,
-                "timeout": 12,
+                "timeout": 7,
             }
             if proxy_arg is not None:
                 ot_kwargs["proxy"] = proxy_arg
@@ -2870,21 +3012,34 @@ class TgManager:
                 async def _convert() -> Any:
                     await client.connect()
                     if not await client.is_user_authorized():
-                        raise ValueError(
-                            "Сессия не авторизована. Невозможно конвертировать в tdata."
-                        )
+                        raise AuthKeyUnregisteredError(None)
                     return await client.ToTDesktop(flag=UseCurrentSession)
 
-                tdesk = await asyncio.wait_for(_convert(), timeout=24.0)
+                tdesk = await asyncio.wait_for(_convert(), timeout=11.0)
                 await asyncio.to_thread(tdesk.SaveTData, str(tdata_dir))
-            except asyncio.TimeoutError as exc:
+            except (
+                AuthKeyUnregisteredError,
+                AuthKeyDuplicatedError,
+                SessionRevokedError,
+                SessionExpiredError,
+                UserDeactivatedError,
+                UserDeactivatedBanError,
+            ) as exc:
                 raise ValueError(
-                    "Таймаут подключения к Telegram/прокси при конвертации в TData."
+                    "Сессия не авторизована или заблокирована. Невозможно конвертировать в TData."
                 ) from exc
             except (Exception, OpenTeleException) as exc:
-                if isinstance(exc, ValueError):
-                    raise
-                raise ValueError(f"Ошибка конвертации в tdata: {exc}") from exc
+                if uid_val > 0 and dc_id in _PRODUCTION_DC_HOSTS and len(auth_bytes) == 256:
+                    logger.warning(
+                        "Онлайн-конвертация TData не удалась (%s), использую локальную сборку TDF для user_id=%s",
+                        exc,
+                        uid_val,
+                    )
+                    await asyncio.to_thread(
+                        self._write_tdata_offline, tdata_dir, uid_val, dc_id, auth_bytes
+                    )
+                else:
+                    raise ValueError(f"Ошибка конвертации в TData: {exc}") from exc
             finally:
                 await self._safe_disconnect(client)
                 self._unlink_session_files(src_copy)
@@ -3669,83 +3824,172 @@ class TgManager:
                     return "❌ Ошибка! Ваша сессия слишком свежая."
                 return f"❌ Ошибка Telegram API при сбросе сессий: {exc}"
             finally:
-                await client.disconnect()
+                await self._safe_disconnect(client)
+
+    @staticmethod
+    async def _delete_single_dialog_client(
+        client: TelegramClient, dialog: Any, is_user: bool
+    ) -> None:
+        entity = getattr(dialog, "entity", None)
+        peer = getattr(dialog, "input_entity", None) or entity
+
+        async def _wipe_history(revoke_flag: bool) -> None:
+            for _ in range(30):
+                res = await client(
+                    DeleteHistoryRequest(
+                        peer=peer,
+                        max_id=0,
+                        just_clear=False,
+                        revoke=revoke_flag,
+                    )
+                )
+                offset = int(getattr(res, "offset", 0) or 0)
+                if offset <= 0:
+                    break
+                await asyncio.sleep(0.05)
+
+        if is_user:
+            try:
+                await _wipe_history(True)
+                return
+            except FloodWaitError:
+                raise
+            except RPCError:
+                try:
+                    await client.delete_dialog(peer, revoke=False)
+                except RPCError:
+                    await _wipe_history(False)
+            return
+
+        if isinstance(entity, Channel):
+            if LeaveChannelRequest is not None:
+                try:
+                    await client(LeaveChannelRequest(channel=peer))
+                except FloodWaitError:
+                    raise
+                except Exception:
+                    pass
+            try:
+                await client.delete_dialog(peer)
+            except FloodWaitError:
+                raise
+            except Exception:
+                try:
+                    await _wipe_history(False)
+                except Exception:
+                    pass
+            return
+
+        deleted = False
+        try:
+            await client.delete_dialog(peer, revoke=True)
+            deleted = True
+        except FloodWaitError:
+            raise
+        except Exception:
+            deleted = False
+
+        if not deleted and isinstance(entity, Chat) and DeleteChatUserRequest is not None:
+            try:
+                await client(
+                    DeleteChatUserRequest(
+                        chat_id=int(entity.id),
+                        user_id=InputUserSelf(),
+                        revoke_history=True,
+                    )
+                )
+                deleted = True
+            except FloodWaitError:
+                raise
+            except Exception:
+                pass
+
+        try:
+            await _wipe_history(False)
+        except FloodWaitError:
+            raise
+        except Exception:
+            if not deleted:
+                await client.delete_dialog(peer, revoke=False)
 
     async def _delete_chats_with_client(
         self, client: TelegramClient, mode: str = "all"
     ) -> dict[str, Any]:
-        dialogs = [d async for d in client.iter_dialogs()]
-        deleted_count = 0
-        failed_count = 0
         kept_notifications = False
 
-        for dialog in dialogs:
-            entity = dialog.entity
-            entity_id = getattr(entity, "id", None)
-            if entity_id == 777000 or dialog.id == 777000:
-                kept_notifications = True
-                continue
-
-            is_user = isinstance(entity, User)
-            is_bot = bool(is_user and getattr(entity, "bot", False))
-            is_group_or_channel = isinstance(entity, (Chat, Channel)) or not is_user
-
-            if mode == "groups" and not is_group_or_channel:
-                continue
-            if mode == "bots" and not is_bot:
-                continue
-            if mode == "users" and not (is_user and not is_bot):
-                continue
-
-            for attempt in range(2):
+        async def _collect_matching() -> list[tuple[Any, bool]]:
+            nonlocal kept_notifications
+            out: list[tuple[Any, bool]] = []
+            seen_ids: set[int] = set()
+            for folder_id in (0, 1):
                 try:
-                    if is_user:
-                        try:
-                            while True:
-                                res = await client(
-                                    DeleteHistoryRequest(
-                                        peer=dialog.input_entity,
-                                        max_id=0,
-                                        just_clear=False,
-                                        revoke=True,
-                                    )
-                                )
-                                if not getattr(res, "offset", 0):
-                                    break
-                        except RPCError:
-                            await client.delete_dialog(
-                                dialog.input_entity, revoke=False
-                            )
-                    else:
-                        try:
-                            await client.delete_dialog(
-                                dialog.input_entity, revoke=True
-                            )
-                        except RPCError:
-                            await client(
-                                DeleteHistoryRequest(
-                                    peer=dialog.input_entity,
-                                    max_id=0,
-                                    just_clear=False,
-                                    revoke=False,
-                                )
-                            )
-                    deleted_count += 1
-                    await asyncio.sleep(0.05)
-                    break
-                except FloodWaitError as exc:
-                    if attempt == 0 and exc.seconds <= 15:
-                        await asyncio.sleep(exc.seconds + 1)
+                    it = client.iter_dialogs(limit=None, folder=folder_id)
+                except TypeError:
+                    if folder_id != 0:
                         continue
-                    failed_count += 1
-                    break
+                    it = client.iter_dialogs(limit=None)
+                try:
+                    async for dialog in it:
+                        entity = getattr(dialog, "entity", None)
+                        if entity is None:
+                            continue
+                        entity_id = getattr(entity, "id", None)
+                        did = int(getattr(dialog, "id", 0) or entity_id or 0)
+                        if entity_id == 777000 or did == 777000:
+                            kept_notifications = True
+                            continue
+                        if did and did in seen_ids:
+                            continue
+                        if did:
+                            seen_ids.add(did)
+                        is_user = isinstance(entity, User)
+                        is_bot = bool(is_user and getattr(entity, "bot", False))
+                        is_group_or_channel = isinstance(entity, (Chat, Channel)) or not is_user
+                        if mode == "groups" and not is_group_or_channel:
+                            continue
+                        if mode == "bots" and not is_bot:
+                            continue
+                        if mode == "users" and not (is_user and not is_bot):
+                            continue
+                        out.append((dialog, is_user))
                 except Exception:
-                    failed_count += 1
-                    break
+                    if folder_id == 0:
+                        raise
+            return out
 
+        deleted_ids: set[int] = set()
+        for pass_num in range(2):
+            targets = await _collect_matching()
+            if not targets:
+                break
+            for dialog, is_user in targets:
+                entity = getattr(dialog, "entity", None)
+                did = int(getattr(dialog, "id", 0) or getattr(entity, "id", 0) or 0)
+                for attempt in range(2):
+                    try:
+                        await self._delete_single_dialog_client(client, dialog, is_user)
+                        if did:
+                            deleted_ids.add(did)
+                        await asyncio.sleep(0.05)
+                        break
+                    except FloodWaitError as exc:
+                        if attempt == 0 and exc.seconds <= 15:
+                            await asyncio.sleep(exc.seconds + 1)
+                            continue
+                        break
+                    except Exception:
+                        break
+            if pass_num == 0:
+                await asyncio.sleep(0.35)
+
+        remaining = await _collect_matching()
+        remaining_ids = {
+            int(getattr(d, "id", 0) or getattr(getattr(d, "entity", None), "id", 0) or 0)
+            for d, _ in remaining
+        }
         return {
-            "deleted": deleted_count,
-            "failed": failed_count,
+            "deleted": len(deleted_ids - remaining_ids) if deleted_ids else 0,
+            "failed": len(remaining),
             "kept_notifications": kept_notifications,
         }
 
@@ -3857,7 +4101,7 @@ class TgManager:
                     "failed": failed,
                 }
             finally:
-                await client.disconnect()
+                await self._safe_disconnect(client)
 
     async def delete_all_full(
         self, session_path: Path, meta: dict[str, Any], lock_key: str
@@ -4248,6 +4492,7 @@ class TgManager:
         lock_key: str,
         auto_cfg: dict[str, Any],
         phase: str = "all",
+        progress_cb: Optional[Callable[[str, str, str], Awaitable[None]]] = None,
     ) -> dict[str, Any]:
         """Выполняет шаги автонастройки в строгой последовательности:
         pre_reauth: reset_sessions -> set_2fa_password
@@ -4262,6 +4507,13 @@ class TgManager:
         clear_mode = str(auto_cfg.get("clear_chats_mode") or "none") if run_post else "none"
         clear_contacts = bool(auto_cfg.get("clear_contacts")) if run_post else False
         hide_privacy = bool(auto_cfg.get("hide_privacy")) if run_post else False
+
+        async def _emit(step_key: str, status: str, detail: str = "") -> None:
+            if progress_cb is not None:
+                try:
+                    await progress_cb(step_key, status, detail)
+                except Exception:
+                    pass
 
         if not (
             reset_sessions
@@ -4286,17 +4538,24 @@ class TgManager:
 
                 # Шаг 1 (pre_reauth): Сброс остальных сессий
                 if reset_sessions:
+                    await _emit("reset_sessions", "running", "Сбрасываю остальные активные сессии...")
                     try:
                         await client(ResetAuthorizationsRequest())
                         actions.append("сброшены сторонние сессии")
+                        await _emit("reset_sessions", "done", "Сторонние сессии сброшены")
                     except RPCError as exc:
                         if "FRESH_RESET_AUTHOR" in str(exc).upper() or "TOO NEW" in str(exc).upper():
-                            warnings.append("сброс сессий отложен (сессия слишком свежая)")
+                            msg = "сброс сессий отложен (сессия слишком свежая)"
+                            warnings.append(msg)
+                            await _emit("reset_sessions", "warn", msg)
                         else:
-                            warnings.append(f"сброс сессий: {type(exc).__name__}")
+                            msg = f"сброс сессий: {type(exc).__name__}"
+                            warnings.append(msg)
+                            await _emit("reset_sessions", "error", msg)
 
                 # Шаг 2 (pre_reauth): Установка пароля 2FA
                 if new_2fa:
+                    await _emit("set_2fa", "running", "Устанавливаю облачный пароль 2FA...")
                     try:
                         pwd = await client(GetPasswordRequest())
                         if getattr(pwd, "has_password", False):
@@ -4315,27 +4574,38 @@ class TgManager:
                                 updates["password_2fa"] = new_2fa
                                 updates["has_2fa"] = True
                                 actions.append("обновлён пароль 2FA")
+                                await _emit("set_2fa", "done", "Пароль 2FA обновлён")
                             else:
                                 warnings.append("2FA уже установлен")
+                                await _emit("set_2fa", "warn", "Пароль 2FA уже установлен")
                         else:
                             await client.edit_2fa(new_password=new_2fa)
                             updates["twoFA"] = new_2fa
                             updates["password_2fa"] = new_2fa
                             updates["has_2fa"] = True
                             actions.append("установлен пароль 2FA")
+                            await _emit("set_2fa", "done", "Пароль 2FA установлен")
                     except Exception as exc:
-                        warnings.append(f"2FA: {type(exc).__name__}")
+                        msg = f"2FA: {type(exc).__name__}"
+                        warnings.append(msg)
+                        await _emit("set_2fa", "error", msg)
 
                 # Шаг 3 (post_reauth): Очистка чатов
                 if clear_mode in ("all", "groups", "bots", "users"):
+                    await _emit("clear_chats", "running", f"Очищаю чаты ({clear_mode})...")
                     try:
                         res = await self._delete_chats_with_client(client, mode=clear_mode)
-                        actions.append(f"очищено чатов: {res.get('deleted', 0)}")
+                        cnt = res.get("deleted", 0)
+                        actions.append(f"очищено чатов: {cnt}")
+                        await _emit("clear_chats", "done", f"Удалено чатов: {cnt}")
                     except Exception as exc:
-                        warnings.append(f"очистка чатов: {type(exc).__name__}")
+                        msg = f"очистка чатов: {type(exc).__name__}"
+                        warnings.append(msg)
+                        await _emit("clear_chats", "error", msg)
 
                 # Шаг 4 (post_reauth): Очистка контактов
                 if clear_contacts:
+                    await _emit("clear_contacts", "running", "Удаляю контакты...")
                     try:
                         c_res = await client(GetContactsRequest(hash=0))
                         contacts = list(getattr(c_res, "contacts", []) or [])
@@ -4366,11 +4636,15 @@ class TgManager:
                         except Exception:
                             pass
                         actions.append(f"удалено контактов: {deleted_c}")
+                        await _emit("clear_contacts", "done", f"Удалено контактов: {deleted_c}")
                     except Exception as exc:
-                        warnings.append(f"контакты: {type(exc).__name__}")
+                        msg = f"контакты: {type(exc).__name__}"
+                        warnings.append(msg)
+                        await _emit("clear_contacts", "error", msg)
 
                 # Шаг 5 (post_reauth): Скрытие приватности
                 if hide_privacy:
+                    await _emit("hide_privacy", "running", "Скрываю номер, звонки и инвайты...")
                     try:
                         nobody = [InputPrivacyValueDisallowAll()]
                         for key_obj in (
@@ -4380,8 +4654,11 @@ class TgManager:
                         ):
                             await client(SetPrivacyRequest(key=key_obj, rules=nobody))
                         actions.append("скрыт номер/инвайты/звонки")
+                        await _emit("hide_privacy", "done", "Приватность настроена")
                     except Exception as exc:
-                        warnings.append(f"приватность: {type(exc).__name__}")
+                        msg = f"приватность: {type(exc).__name__}"
+                        warnings.append(msg)
+                        await _emit("hide_privacy", "error", msg)
 
                 return {"actions": actions, "warnings": warnings, "updates": updates}
             finally:

@@ -636,41 +636,117 @@
     }
     .home-toolbar {
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
+      flex-direction: column;
       gap: 8px;
       padding: 0 14px;
     }
-    .home-seg-wrap {
-      display: inline-flex;
-      padding: 3px;
-      border-radius: 999px;
-      background: rgba(16, 14, 25, 0.92);
-      border: 1px solid var(--glass-border);
-      gap: 3px;
+    .home-toolbar-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
     }
-    .home-seg-btn {
-      height: 34px;
-      padding: 0 12px;
-      border-radius: 999px;
+    .home-toolbar-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-sec);
-      transition: all 0.2s ease;
     }
-    .home-seg-btn.active {
-      color: #FFFFFF;
-      background: linear-gradient(155deg, rgba(139, 92, 246, 0.44), rgba(109, 40, 217, 0.30));
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 14px rgba(139, 92, 246, 0.28);
+    .home-toolbar-cnt {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #EDE9FE;
+      background: rgba(139, 92, 246, 0.22);
+      border: 1px solid rgba(167, 139, 250, 0.32);
+      font-variant-numeric: tabular-nums;
     }
     .home-toolbar-actions {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 7px;
+      width: 100%;
+    }
+    .home-act-btn {
+      grid-column: span 2;
+      height: 40px;
+      padding: 0 8px;
+      border-radius: 13px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.025));
+      border: 1px solid rgba(255, 255, 255, 0.115);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+      color: var(--text);
+      font-size: 11.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .home-act-btn:hover {
+      background: rgba(167, 139, 250, 0.13);
+      border-color: rgba(167, 139, 250, 0.38);
+    }
+    .home-act-btn:active { opacity: 0.88; }
+    .home-act-btn.wide { grid-column: span 3; }
+    .home-act-btn.primary {
+      background: linear-gradient(155deg, rgba(139, 92, 246, 0.50), rgba(109, 40, 217, 0.34));
+      border-color: rgba(167, 139, 250, 0.58);
+      color: #FFFFFF;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 16px rgba(139, 92, 246, 0.24);
+    }
+    @media (min-width: 640px) {
+      .home-toolbar-actions { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+      .home-act-btn, .home-act-btn.wide { grid-column: span 1; font-size: 12px; }
+    }
+    .home-filter-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 0;
+    }
+    .home-tag-filter-row {
       display: flex;
       align-items: center;
       gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-bottom: 2px;
+    }
+    .home-tag-filter-row::-webkit-scrollbar { display: none; }
+    .home-tag-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      color: var(--text-sec);
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+    .home-tag-chip.active {
+      background: rgba(139, 92, 246, 0.24);
+      border-color: rgba(167, 139, 250, 0.65);
+      color: #FFFFFF;
+    }
+    .home-tag-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
     }
 
     .acc-carousel-stage {
@@ -3622,13 +3698,14 @@
       box-shadow: 0 0 18px rgba(139, 92, 246, 0.35);
     }
 
-    /* Centered Cleanup & Export Progress Modals (Admin-configurable RGB) */
+    /* Minimalist Liquid Glass Progress & Step Modals */
     .clear-progress-backdrop {
       position: fixed;
       inset: 0;
       z-index: 95;
-      background: rgba(2, 4, 8, 0.82);
-      backdrop-filter: blur(12px);
+      background: rgba(4, 3, 10, 0.78);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
       display: none;
       align-items: center;
       justify-content: center;
@@ -3638,195 +3715,169 @@
     .clear-progress-card {
       position: relative;
       width: 100%;
-      max-width: 380px;
-      border-radius: 26px;
-      padding: 24px 20px 20px;
-      background: var(--clear-bg, linear-gradient(165deg, rgba(44, 12, 6, 0.96), rgba(14, 4, 4, 0.98)));
-      border: 1px solid transparent;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 42px var(--clear-glow, rgba(198, 70, 0, 0.42)), 0 26px 70px rgba(0, 0, 0, 0.94);
+      max-width: 376px;
+      border-radius: 22px;
+      padding: 20px 18px 18px;
+      background: linear-gradient(180deg, rgba(24, 20, 38, 0.94), rgba(12, 10, 22, 0.97));
+      border: 1px solid rgba(167, 139, 250, 0.24);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 22px 54px rgba(0, 0, 0, 0.85);
       display: flex;
       flex-direction: column;
       align-items: center;
       text-align: center;
-      gap: 12px;
+      gap: 11px;
       overflow: hidden;
     }
-    .clear-progress-card::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      border-radius: inherit;
-      padding: 2.5px;
-      background: var(--clear-border-grad, linear-gradient(120deg, #C64600, #ff7e38, #4E0303, #C64600));
-      background-size: 260% 260%;
-      animation: vipBorderFlow 2.6s ease-in-out infinite;
-      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-      -webkit-mask-composite: xor;
-      mask-composite: exclude;
-      pointer-events: none;
-      z-index: 4;
-    }
     .clear-progress-card.export-progress-card {
-      background: var(--export-bg, linear-gradient(165deg, rgba(7, 26, 48, 0.96), rgba(6, 12, 22, 0.98)));
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 42px var(--export-glow, rgba(56, 189, 248, 0.38)), 0 26px 70px rgba(0, 0, 0, 0.94);
+      border-color: rgba(56, 189, 248, 0.26);
     }
-    .clear-progress-card.export-progress-card::after {
-      background: var(--export-border-grad, linear-gradient(120deg, #0284c7, #38bdf8, #0369a1, #0284c7));
-    }
-    .clear-broom-stage {
-      position: relative;
-      width: 170px;
-      height: 74px;
+    .lg-progress-head {
+      width: 100%;
       display: flex;
       align-items: center;
-      justify-content: center;
-      margin-bottom: 2px;
+      justify-content: space-between;
+      gap: 10px;
+      text-align: left;
     }
-    .clear-broom-floor {
-      position: absolute;
-      left: 16px;
-      right: 16px;
-      bottom: 6px;
-      height: 2px;
-      border-radius: 999px;
-      background: var(--clear-fill-grad, linear-gradient(90deg, transparent, rgba(198, 70, 0, 0.85), rgba(78, 3, 3, 0.75), transparent));
-      opacity: 0.75;
-    }
-    .clear-broom-wrap {
+    .lg-progress-badge {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      transform-origin: 50% 10%;
-      animation: broomSweep 1.15s ease-in-out infinite;
-      filter: drop-shadow(0 6px 14px var(--clear-glow, rgba(198, 70, 0, 0.48)));
+      font-size: 17px;
+      background: rgba(139, 92, 246, 0.16);
+      border: 1px solid rgba(167, 139, 250, 0.28);
+      flex-shrink: 0;
     }
-    .clear-broom-wrap.paused {
-      animation: none;
-      transform: translateX(0) rotate(0deg);
-    }
-    @keyframes broomSweep {
-      0% { transform: translateX(-34px) rotate(14deg); }
-      25% { transform: translateX(0px) rotate(2deg) translateY(2px); }
-      50% { transform: translateX(34px) rotate(-14deg); }
-      75% { transform: translateX(0px) rotate(-2deg) translateY(2px); }
-      100% { transform: translateX(-34px) rotate(14deg); }
-    }
-    .export-anim-wrap {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      animation: exportFloat 1.5s ease-in-out infinite;
-      filter: drop-shadow(0 6px 16px var(--export-glow, rgba(56, 189, 248, 0.48)));
-    }
-    .export-anim-wrap.done {
-      animation: none;
-      transform: translateY(0) scale(1.04);
-    }
-    @keyframes exportFloat {
-      0%, 100% { transform: translateY(3px) scale(0.97); }
-      50% { transform: translateY(-6px) scale(1.05); }
-    }
-    .export-stage-floor {
-      position: absolute;
-      left: 22px;
-      right: 22px;
-      bottom: 6px;
-      height: 2px;
-      border-radius: 999px;
-      background: var(--export-fill-grad, linear-gradient(90deg, #0284c7, #38bdf8, #0284c7));
-      opacity: 0.75;
-    }
-    .clear-spark {
-      position: absolute;
-      bottom: 10px;
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: #ff9c5e;
-      box-shadow: 0 0 8px var(--clear-glow, #C64600);
-      opacity: 0;
-      animation: broomDust 1.15s ease-in-out infinite;
-    }
-    .export-progress-card .clear-spark {
-      background: #7dd3fc;
-      box-shadow: 0 0 8px var(--export-glow, #38bdf8);
-    }
-    .clear-spark.s1 { left: 32px; animation-delay: 0s; }
-    .clear-spark.s2 { right: 32px; animation-delay: 0.57s; background: #fbbf24; }
-    .export-progress-card .clear-spark.s2 { background: #a5f3fc; }
-    @keyframes broomDust {
-      0%, 100% { opacity: 0; transform: translateY(0) scale(0.5); }
-      35% { opacity: 0.9; transform: translateY(-10px) scale(1.1); }
-      70% { opacity: 0; transform: translateY(-18px) scale(0.4); }
+    .export-progress-card .lg-progress-badge {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.28);
     }
     .clear-progress-title {
-      font-size: 16px;
-      font-weight: 800;
-      color: #fff;
+      font-size: 15px;
+      font-weight: 700;
+      color: #F8FAFC;
       line-height: 1.25;
+      flex: 1;
+      min-width: 0;
     }
     .clear-progress-counter {
-      font-size: 24px;
-      font-weight: 900;
-      letter-spacing: 0.02em;
-      background: var(--clear-text-grad, linear-gradient(90deg, #ffb080, #ff7e38, #C64600, #ffb080));
-      background-size: 240% 240%;
-      animation: vipBorderFlow 2.6s ease-in-out infinite;
-      -webkit-background-clip: text;
-      background-clip: text;
-      -webkit-text-fill-color: transparent;
-      color: #ff9457;
+      font-size: 15px;
+      font-weight: 750;
+      color: #C4B5FD;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
     }
     .export-progress-card .clear-progress-counter {
-      font-size: 28px;
-      background: var(--export-text-grad, linear-gradient(90deg, #bae6fd, #38bdf8, #0284c7, #bae6fd));
-      background-size: 240% 240%;
-      -webkit-background-clip: text;
-      background-clip: text;
-      -webkit-text-fill-color: transparent;
-      color: #38bdf8;
+      color: #7DD3FC;
     }
     .clear-progress-track {
       width: 100%;
-      height: 10px;
+      height: 6px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.08);
-      border: 1px solid var(--clear-track-border, rgba(198, 70, 0, 0.35));
+      border: 1px solid rgba(255, 255, 255, 0.08);
       overflow: hidden;
-    }
-    .export-progress-card .clear-progress-track {
-      border-color: var(--export-track-border, rgba(56, 189, 248, 0.4));
     }
     .clear-progress-fill {
       height: 100%;
       width: 0%;
       border-radius: 999px;
-      background: var(--clear-fill-grad, linear-gradient(90deg, #4E0303, #C64600, #ff8b4d));
-      background-size: 200% 100%;
-      animation: vipBorderFlow 2s ease-in-out infinite;
-      box-shadow: 0 0 12px var(--clear-glow, rgba(198, 70, 0, 0.72));
-      transition: width 0.25s ease;
+      background: linear-gradient(90deg, #8B5CF6, #C4B5FD);
+      transition: width 0.22s ease;
     }
     .export-progress-card .clear-progress-fill {
-      background: var(--export-fill-grad, linear-gradient(90deg, #0369a1, #0284c7, #38bdf8));
-      background-size: 200% 100%;
-      box-shadow: 0 0 12px var(--export-glow, rgba(56, 189, 248, 0.72));
+      background: linear-gradient(90deg, #0284C7, #38BDF8);
     }
     .clear-progress-sub {
       width: 100%;
       font-size: 12.5px;
-      color: rgba(235, 242, 250, 0.9);
-      line-height: 1.35;
+      color: var(--text-sec);
+      line-height: 1.4;
       word-break: break-word;
+      text-align: left;
       min-height: 18px;
     }
     .progress-actions-row {
       display: flex;
       flex-wrap: wrap;
-      justify-content: center;
+      justify-content: flex-end;
       gap: 8px;
       width: 100%;
-      margin-top: 4px;
+      margin-top: 2px;
+    }
+    .import-steps-list {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 260px;
+      overflow-y: auto;
+      text-align: left;
+    }
+    .import-step-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.075);
+      font-size: 12px;
+    }
+    .import-step-row.running {
+      background: rgba(139, 92, 246, 0.14);
+      border-color: rgba(167, 139, 250, 0.42);
+    }
+    .import-step-row.done {
+      background: rgba(16, 185, 129, 0.09);
+      border-color: rgba(52, 211, 153, 0.28);
+    }
+    .import-step-row.warn {
+      background: rgba(245, 158, 11, 0.09);
+      border-color: rgba(251, 191, 36, 0.30);
+    }
+    .import-step-row.error {
+      background: rgba(244, 63, 94, 0.11);
+      border-color: rgba(251, 113, 133, 0.34);
+    }
+    .import-step-ico {
+      width: 18px;
+      height: 18px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-size: 12.5px;
+      margin-top: 1px;
+    }
+    .import-step-spinner {
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      border: 2px solid rgba(196, 181, 253, 0.28);
+      border-top-color: #C4B5FD;
+      animation: spin360 0.75s linear infinite;
+    }
+    .import-step-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .import-step-title {
+      font-weight: 600;
+      color: var(--text);
+      line-height: 1.25;
+    }
+    .import-step-detail {
+      font-size: 11px;
+      color: var(--text-sec);
+      line-height: 1.3;
+      word-break: break-word;
     }
     .sender-name.clickable {
       cursor: pointer;
@@ -5633,7 +5684,6 @@
       opacity: 0;
       overflow: hidden;
       box-sizing: border-box;
-      transition: opacity 160ms ease;
     }
     .dock-sliding-pill.is-ready {
       opacity: 1;
@@ -5649,25 +5699,6 @@
       border-radius: 999px;
       background: linear-gradient(90deg, rgba(167, 139, 250, 0.65), #EDE9FE 50%, rgba(167, 139, 250, 0.65));
       box-shadow: 0 0 8px rgba(167, 139, 250, 0.72);
-      transition: width 260ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 200ms ease;
-    }
-    .dock-sliding-pill.is-gliding::before {
-      width: 44%;
-    }
-    .dock-sliding-pill::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background: linear-gradient(110deg, transparent 26%, rgba(237, 233, 254, 0.14) 50%, transparent 74%);
-      transform: translateX(-130%);
-      pointer-events: none;
-    }
-    @keyframes dockPillSheen {
-      0% { transform: translateX(-130%); }
-      100% { transform: translateX(130%); }
-    }
-    .dock-sliding-pill.is-gliding::after {
-      animation: dockPillSheen 460ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .dock-item {
@@ -5693,7 +5724,6 @@
       white-space: nowrap;
       cursor: pointer;
       -webkit-tap-highlight-color: transparent;
-      transition: color 220ms ease, transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
     .dock-item::before,
     .dock-item::after {
@@ -5703,85 +5733,8 @@
     .dock-item:hover:not(.active) {
       color: #DCD6F0;
     }
-    .dock-item:active {
-      transform: scale(0.93);
-    }
     .dock-item.active {
       color: #FFFFFF;
-    }
-    .dock-item-clip {
-      position: absolute;
-      inset: 0;
-      border-radius: 18px;
-      overflow: hidden;
-      pointer-events: none;
-      z-index: 0;
-    }
-    @keyframes dockRippleBurst {
-      0% {
-        transform: translate(-50%, -50%) scale(0.12);
-        opacity: 0.78;
-      }
-      100% {
-        transform: translate(-50%, -50%) scale(2.8);
-        opacity: 0;
-      }
-    }
-    @keyframes dockRingWave {
-      0% {
-        transform: translate(-50%, -50%) scale(0.22);
-        opacity: 0.92;
-        border-width: 2px;
-      }
-      100% {
-        transform: translate(-50%, -50%) scale(2.35);
-        opacity: 0;
-        border-width: 0.5px;
-      }
-    }
-    @keyframes dockSparkFly {
-      0% {
-        transform: translate(-50%, -50%) scale(0.3);
-        opacity: 0;
-      }
-      18% {
-        opacity: 1;
-        transform: translate(calc(-50% + var(--sx) * 0.25), calc(-50% + var(--sy) * 0.25)) scale(1.2);
-      }
-      100% {
-        transform: translate(calc(-50% + var(--sx)), calc(-50% + var(--sy))) scale(0);
-        opacity: 0;
-      }
-    }
-    .dock-ripple {
-      position: absolute;
-      width: 44px;
-      height: 44px;
-      border-radius: 999px;
-      background: radial-gradient(circle, rgba(237, 233, 254, 0.44) 0%, rgba(167, 139, 250, 0.20) 48%, transparent 74%);
-      pointer-events: none;
-      animation: dockRippleBurst 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    }
-    .dock-ring-wave {
-      position: absolute;
-      width: 32px;
-      height: 32px;
-      border-radius: 999px;
-      border: 1.5px solid rgba(221, 214, 254, 0.72);
-      box-shadow: 0 0 8px rgba(167, 139, 250, 0.48);
-      pointer-events: none;
-      animation: dockRingWave 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    }
-    .dock-spark {
-      position: absolute;
-      width: 3.5px;
-      height: 3.5px;
-      border-radius: 999px;
-      background: #EDE9FE;
-      box-shadow: 0 0 6px 1px #A78BFA;
-      pointer-events: none;
-      z-index: 3;
-      animation: dockSparkFly 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
     .dock-ico-wrap {
       position: relative;
@@ -5791,33 +5744,24 @@
       justify-content: center;
       width: 22px;
       height: 22px;
-      transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
-    }
-    .dock-item.active .dock-ico-wrap {
-      transform: translateY(-1px) scale(1.06);
     }
     .dock-ico-wrap::after {
       content: "";
       position: absolute;
       inset: -6px;
       border-radius: 999px;
-      background: radial-gradient(circle, rgba(167, 139, 250, 0.34) 0%, rgba(139, 92, 246, 0.08) 52%, transparent 74%);
+      background: radial-gradient(circle, rgba(167, 139, 250, 0.30) 0%, rgba(139, 92, 246, 0.06) 52%, transparent 74%);
       opacity: 0;
-      transform: scale(0.35);
       pointer-events: none;
-      transition: opacity 260ms ease, transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
     .dock-item.active .dock-ico-wrap::after {
       opacity: 1;
-      transform: scale(1.12);
     }
     .dock-item svg {
       width: 19px;
       height: 19px;
       position: relative;
       z-index: 1;
-      transform-origin: center center;
-      transition: color 220ms ease, filter 260ms ease, transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
     .dock-item.active svg {
       color: #EDE9FE;
@@ -5830,69 +5774,10 @@
       font-weight: 560;
       letter-spacing: 0.005em;
       line-height: 1.1;
-      transition: transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1), color 220ms ease;
     }
     .dock-item.active .dock-lbl {
       color: #FAF8FF;
       font-weight: 700;
-      transform: translateY(-0.5px);
-    }
-
-    @keyframes dockGridOrbit {
-      0% { transform: scale(0.55) rotate(-90deg); }
-      46% { transform: scale(1.28) rotate(14deg) translateY(-3px); }
-      74% { transform: scale(0.92) rotate(-5deg) translateY(0.5px); }
-      100% { transform: scale(1) rotate(0deg) translateY(0); }
-    }
-    @keyframes dockChatBounce {
-      0% { transform: scale(0.65, 0.6) translateY(4px) rotate(10deg); }
-      36% { transform: scale(1.28, 1.14) translateY(-4.5px) rotate(-14deg); }
-      62% { transform: scale(0.9, 1.08) translateY(0.5px) rotate(7deg); }
-      82% { transform: scale(1.06, 0.97) rotate(-2deg); }
-      100% { transform: scale(1, 1) translateY(0) rotate(0deg); }
-    }
-    @keyframes dockUserSpring {
-      0% { transform: scale(0.62) translateY(6px); }
-      40% { transform: scale(1.26, 1.18) translateY(-5px); }
-      68% { transform: scale(0.92, 1.04) translateY(1px); }
-      86% { transform: scale(1.06) translateY(-1px); }
-      100% { transform: scale(1) translateY(0); }
-    }
-    @keyframes dockShieldLock {
-      0% { transform: scale(0.58) rotateY(-65deg); }
-      46% { transform: scale(1.26) rotateY(18deg) translateY(-3px); }
-      74% { transform: scale(0.94) rotateY(-6deg); }
-      100% { transform: scale(1) rotateY(0deg) translateY(0); }
-    }
-    @keyframes dockLabelRise {
-      0% { opacity: 0.45; transform: translateY(4px) scale(0.92); }
-      55% { opacity: 1; transform: translateY(-1.5px) scale(1.05); }
-      100% { opacity: 1; transform: translateY(-0.5px) scale(1); }
-    }
-    @keyframes dockBadgePop {
-      0% { transform: scale(0.7); }
-      46% { transform: scale(1.22) translateY(-1.5px); }
-      76% { transform: scale(0.94); }
-      100% { transform: scale(1) translateY(0); }
-    }
-    .dock-item.is-just-activated[data-tab="home"] .dock-ico-wrap svg {
-      animation: dockGridOrbit 580ms cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .dock-item.is-just-activated[data-tab="chats"] .dock-ico-wrap svg {
-      animation: dockChatBounce 580ms cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .dock-item.is-just-activated[data-tab="account"] .dock-ico-wrap svg {
-      animation: dockUserSpring 560ms cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .dock-item.is-just-activated[data-tab="admin"] .dock-ico-wrap svg {
-      animation: dockShieldLock 600ms cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .dock-item.is-just-activated .dock-lbl {
-      animation: dockLabelRise 420ms cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .dock-item.is-just-activated .dock-count-pill,
-    .dock-item.is-just-activated .dock-badge {
-      animation: dockBadgePop 480ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
 
     /* Icon-anchored crisp badges (never clip border or collide with capsule corners) */
@@ -5959,7 +5844,6 @@
       color: #B4ACD0 !important;
       font-variant-numeric: tabular-nums;
       cursor: pointer;
-      transition: background 180ms ease;
     }
     .dock-account-caption:hover {
       background: rgba(16, 13, 28, 0.72);
@@ -5984,20 +5868,6 @@
       font-weight: 600;
       letter-spacing: 0.02em;
       color: #A78BFA;
-    }
-
-    @keyframes tabPageEnter {
-      0% {
-        opacity: 0.42;
-        transform: translateY(7px) scale(0.992);
-      }
-      100% {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-      }
-    }
-    .tab-page.is-entering {
-      animation: tabPageEnter 260ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     /* Chats, Swipe Indicator & Telegram Frosted Context Menu */
@@ -6053,18 +5923,9 @@
     @media (prefers-reduced-motion: reduce) {
       .brand-squircle::after,
       .brand-squircle .anim-crown-svg,
-      .dock-ripple,
-      .dock-item.is-just-activated .dock-ico-wrap svg,
-      .dock-item.is-just-activated .dock-count-pill,
-      .dock-item.is-just-activated .dock-badge,
-      .tab-page.is-entering,
       .troll-shuffle-btn.is-shuffling svg,
       #trollTemplatesInput.is-shuffled-flash {
         animation: none !important;
-      }
-      .dock-sliding-pill,
-      .dock-sliding-pill::before {
-        transition-duration: 120ms !important;
       }
     }
 
@@ -7212,65 +7073,58 @@
     </div>
   </div>
 
-  <!-- Centered Cleanup Progress Modal -->
+  <!-- Centered Minimalist Liquid Glass Cleanup Progress Modal -->
   <div class="clear-progress-backdrop" id="clearProgressModal">
     <div class="clear-progress-card">
-      <div class="clear-broom-stage">
-        <span class="clear-spark s1"></span>
-        <span class="clear-spark s2"></span>
-        <div class="clear-broom-wrap" id="clearBroomAnim">
-          <svg viewBox="0 0 64 64" width="56" height="56" fill="none">
-            <path d="M40 6L28 32" stroke="#d97706" stroke-width="5" stroke-linecap="round"/>
-            <path d="M40 6L28 32" stroke="#fbbf24" stroke-width="1.8" stroke-linecap="round" opacity="0.7"/>
-            <path d="M18 32C18 29 21 28 28 30C35 32 37 35 36 38L16 34C16 33 17 32 18 32Z" fill="#C64600" stroke="#ffb080" stroke-width="1.5"/>
-            <path d="M16 34L9 54C12 56 17 57 22 57C28 57 34 55 38 52L36 38L16 34Z" fill="url(#broomBristles)" stroke="#fb923c" stroke-width="1.5" stroke-linejoin="round"/>
-            <path d="M21 37L16 55M26 38L23 56M31 39L31 54" stroke="#7c2d12" stroke-width="1.4" stroke-linecap="round" opacity="0.75"/>
-            <defs>
-              <linearGradient id="broomBristles" x1="16" y1="34" x2="34" y2="57" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#ff9c42"/>
-                <stop offset="65%" stop-color="#C64600"/>
-                <stop offset="100%" stop-color="#4E0303"/>
-              </linearGradient>
-            </defs>
-          </svg>
-        </div>
-        <div class="clear-broom-floor"></div>
+      <div class="lg-progress-head">
+        <span class="lg-progress-badge">✨</span>
+        <div class="clear-progress-title" id="clearProgressTitle">Очистка аккаунта</div>
+        <div class="clear-progress-counter" id="clearProgressCounter">0 из 0</div>
       </div>
-      <div class="clear-progress-title" id="clearProgressTitle">Очистка аккаунта</div>
-      <div class="clear-progress-counter" id="clearProgressCounter">0 из 0</div>
       <div class="clear-progress-track">
         <div class="clear-progress-fill" id="clearProgressFill"></div>
       </div>
       <div class="clear-progress-sub" id="clearProgressSub">Подготовка к очистке...</div>
-      <button type="button" class="btn-glass sm" id="clearProgressCloseBtn" style="display:none;margin-top:4px;min-width:130px">Закрыть</button>
+      <div class="progress-actions-row">
+        <button type="button" class="btn-glass sm" id="clearProgressCloseBtn" style="display:none;min-width:110px">Закрыть</button>
+      </div>
     </div>
   </div>
 
-  <!-- Centered Export Progress Modal -->
+  <!-- Centered Minimalist Liquid Glass Export Progress Modal -->
   <div class="clear-progress-backdrop" id="exportProgressModal">
     <div class="clear-progress-card export-progress-card">
-      <div class="clear-broom-stage">
-        <span class="clear-spark s1"></span>
-        <span class="clear-spark s2"></span>
-        <div class="export-anim-wrap" id="exportAnimWrap">
-          <svg viewBox="0 0 64 64" width="54" height="54" fill="none">
-            <rect x="12" y="18" width="40" height="36" rx="8" fill="rgba(14, 165, 233, 0.18)" stroke="currentColor" stroke-width="2.2" style="color:#7dd3fc"/>
-            <path d="M12 26H52" stroke="#bae6fd" stroke-width="2" opacity="0.8"/>
-            <path d="M24 18L28 12H36L40 18" stroke="#bae6fd" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M32 30V46M32 46L25 39M32 46L39 39" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </div>
-        <div class="export-stage-floor"></div>
+      <div class="lg-progress-head">
+        <span class="lg-progress-badge">📦</span>
+        <div class="clear-progress-title" id="exportProgressTitle">Экспорт файла</div>
+        <div class="clear-progress-counter" id="exportProgressPercent">0%</div>
       </div>
-      <div class="clear-progress-title" id="exportProgressTitle">Экспорт файла</div>
-      <div class="clear-progress-counter" id="exportProgressPercent">0%</div>
       <div class="clear-progress-track">
         <div class="clear-progress-fill" id="exportProgressFill"></div>
       </div>
       <div class="clear-progress-sub" id="exportProgressSub">Подготовка файла...</div>
       <div class="progress-actions-row" id="exportProgressActions" style="display:none">
         <button type="button" class="btn-glass sm" id="exportDownloadBtn" style="display:none">⬇️ Скачать файл</button>
-        <button type="button" class="btn-glass primary sm" id="exportProgressOkBtn" style="min-width:110px">ОК</button>
+        <button type="button" class="btn-glass primary sm" id="exportProgressOkBtn" style="min-width:96px">ОК</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Centered Step-by-Step File Import & Auto-Setup Progress Modal -->
+  <div class="clear-progress-backdrop" id="filesImportProgressModal">
+    <div class="clear-progress-card">
+      <div class="lg-progress-head">
+        <span class="lg-progress-badge">📥</span>
+        <div class="clear-progress-title" id="filesImportTitle">Импорт аккаунта</div>
+        <div class="clear-progress-counter" id="filesImportPercent">0%</div>
+      </div>
+      <div class="clear-progress-track">
+        <div class="clear-progress-fill" id="filesImportFill"></div>
+      </div>
+      <div class="import-steps-list" id="filesImportStepsList"></div>
+      <div class="clear-progress-sub" id="filesImportSub">Подготовка файлов...</div>
+      <div class="progress-actions-row" id="filesImportActions" style="display:none">
+        <button type="button" class="btn-glass primary sm" id="filesImportCloseBtn" style="min-width:100px">Закрыть</button>
       </div>
     </div>
   </div>
@@ -7823,15 +7677,14 @@
         activeAccountId: null,
         mainTab: "home", // home | chats | account | admin
         homeSub: "main", // main | add | autosetup
-        homeViewMode: "carousel", // carousel | list
+        homeViewMode: "list",
         homeSearchQuery: "",
-        homeFilter: "all", // all | premium | fragment | proxy_err
-        carouselIndex: 0,
+        homeFilter: "all", // all | sb_yes | sb_no | invalid | premium | fragment | proxy_err
+        homeTagFilter: "",
         metricsLoading: new Set(),
         metricsFetchedOnce: new Set(),
         spbChecking: new Set(),
         spbAppealing: new Set(),
-        carouselMetricTimer: 0,
         accountSub: "hub", // hub | support | passkeys | profile | privacy | password | email | sessions | ids | warmup | clear | export | proxy | tag
         addMethod: "phone", // phone | qr | files | passkey
         passkeys: [],
@@ -9439,7 +9292,7 @@
           if (timedOut) {
             const te = new Error("Сервер или прокси не отвечает (таймаут ожидания).");
             te.isTimeout = true;
-            te.isProxyError = /\/api\/accounts\/[^/]+\//.test(path);
+            te.isProxyError = /^\/api\/accounts\/(?!add\/|batch_|badges\/|wallet_metrics\/|proxy\/|proxy_candidates)[^/?#]+\//.test(path);
             throw te;
           }
           if (fetchErr && fetchErr.name === "AbortError") {
@@ -9638,7 +9491,7 @@
           el("tabHome"),
           el("homeScrollUpBtn"),
           el("homeScrollDownBtn"),
-          { enabled: state.mainTab === "home" && state.homeViewMode === "list" && state.accounts.length > 0 }
+          { enabled: state.mainTab === "home" && state.accounts.length > 0 }
         );
       }
 
@@ -10423,67 +10276,9 @@
       }
 
       let _dockTabsSignature = "";
-      let _dockGlideTimer = null;
       let _dockResizeBound = false;
 
-      let _dockPillRect = null;
-      let _dockPillAnim = null;
-
-      function spawnDockRipple(btn, ev) {
-        if (!btn) return;
-        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        if (reduced) return;
-        const clip = btn.querySelector(".dock-item-clip");
-        const rect = btn.getBoundingClientRect();
-        let x = rect.width / 2;
-        let y = rect.height * 0.42;
-        if (ev && typeof ev.clientX === "number" && (ev.clientX !== 0 || ev.clientY !== 0)) {
-          x = Math.max(8, Math.min(rect.width - 8, ev.clientX - rect.left));
-          y = Math.max(6, Math.min(rect.height - 6, ev.clientY - rect.top));
-        }
-        if (clip) {
-          const r = document.createElement("span");
-          r.className = "dock-ripple";
-          r.style.left = x + "px";
-          r.style.top = y + "px";
-          clip.appendChild(r);
-
-          const ring = document.createElement("span");
-          ring.className = "dock-ring-wave";
-          ring.style.left = (rect.width / 2) + "px";
-          ring.style.top = (rect.height * 0.40) + "px";
-          clip.appendChild(ring);
-
-          setTimeout(() => {
-            r.remove();
-            ring.remove();
-          }, 580);
-        }
-        const vectors = [
-          [-22, -20],
-          [-10, -28],
-          [0, -30],
-          [11, -27],
-          [23, -19],
-        ];
-        const cx = rect.width / 2;
-        const cy = rect.height * 0.36;
-        for (let i = 0; i < vectors.length; i++) {
-          const sp = document.createElement("span");
-          sp.className = "dock-spark";
-          const jx = (Math.random() - 0.5) * 6;
-          const jy = (Math.random() - 0.5) * 5;
-          sp.style.left = cx + "px";
-          sp.style.top = cy + "px";
-          sp.style.setProperty("--sx", (vectors[i][0] + jx).toFixed(1) + "px");
-          sp.style.setProperty("--sy", (vectors[i][1] + jy).toFixed(1) + "px");
-          sp.style.animationDelay = (i * 22) + "ms";
-          btn.appendChild(sp);
-          setTimeout(() => sp.remove(), 650);
-        }
-      }
-
-      function syncDockSlidingPill(immediate, attempt) {
+      function syncDockSlidingPill(attempt) {
         const capsule = el("bottomDockCapsule");
         const pill = el("dockSlidingPill");
         if (!capsule || !pill) return;
@@ -10497,78 +10292,16 @@
         if (width <= 0) {
           const tries = Number(attempt || 0);
           if (tries < 6) {
-            requestAnimationFrame(() => syncDockSlidingPill(true, tries + 1));
+            requestAnimationFrame(() => syncDockSlidingPill(tries + 1));
           }
           return;
         }
-        const prev = _dockPillRect;
-        _dockPillRect = { left, width };
-
-        if (_dockPillAnim) {
-          try { _dockPillAnim.cancel(); } catch (_) {}
-          _dockPillAnim = null;
-        }
-
-        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        if (immediate || reduced || !prev || !pill.classList.contains("is-ready")) {
-          pill.style.left = left + "px";
-          pill.style.width = width + "px";
-          pill.classList.add("is-ready");
-          return;
-        }
-
-        const dx = left - prev.left;
-        if (Math.abs(dx) < 1 && Math.abs(width - prev.width) < 1) {
-          if (typeof pill.animate === "function") {
-            _dockPillAnim = pill.animate(
-              [
-                { left: left + "px", width: width + "px", transform: "scale(1, 1)" },
-                { left: (left - 3) + "px", width: (width + 6) + "px", transform: "scale(1, 0.90)", offset: 0.36 },
-                { left: left + "px", width: width + "px", transform: "scale(1, 1.03)", offset: 0.72 },
-                { left: left + "px", width: width + "px", transform: "scale(1, 1)" },
-              ],
-              { duration: 380, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
-            );
-          }
-          return;
-        }
-
-        const goingRight = dx > 0;
-        const span = Math.abs(dx);
-        const stretch = Math.min(span * 0.62, width * 0.88);
-        const midLeft = goingRight ? (prev.left + dx * 0.22) : (left - stretch * 0.08);
-        const midWidth = width + stretch;
-        const overLeft = goingRight ? (left + Math.min(6, span * 0.06)) : (left - Math.min(6, span * 0.06));
-        const overWidth = Math.max(width - 4, width * 0.94);
-
         pill.style.left = left + "px";
         pill.style.width = width + "px";
-        pill.classList.remove("is-gliding");
-        void pill.offsetWidth;
-        pill.classList.add("is-gliding");
-
-        if (typeof pill.animate === "function") {
-          _dockPillAnim = pill.animate(
-            [
-              { left: prev.left + "px", width: prev.width + "px", transform: "scaleY(1)" },
-              { left: midLeft + "px", width: midWidth + "px", transform: "scaleY(0.84)", offset: 0.38 },
-              { left: overLeft + "px", width: overWidth + "px", transform: "scaleY(1.04)", offset: 0.76 },
-              { left: left + "px", width: width + "px", transform: "scaleY(1)" },
-            ],
-            { duration: 500, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
-          );
-          _dockPillAnim.onfinish = () => {
-            _dockPillAnim = null;
-          };
-        }
-
-        clearTimeout(_dockGlideTimer);
-        _dockGlideTimer = setTimeout(() => {
-          pill.classList.remove("is-gliding");
-        }, 510);
+        pill.classList.add("is-ready");
       }
 
-      function renderBottomDock(opts) {
+      function renderBottomDock() {
         const dock = el("bottomDock");
         if (!dock) return;
         const tabs = [
@@ -10585,7 +10318,6 @@
 
         if (rebuilt) {
           _dockTabsSignature = sig;
-          _dockPillRect = null;
           dock.textContent = "";
           const capsule = document.createElement("div");
           capsule.className = "bottom-dock-capsule";
@@ -10610,11 +10342,6 @@
             btn.type = "button";
             btn.className = "dock-item" + (state.mainTab === t.id ? " active" : "");
             btn.dataset.tab = t.id;
-
-            const clip = document.createElement("span");
-            clip.className = "dock-item-clip";
-            clip.setAttribute("aria-hidden", "true");
-            btn.appendChild(clip);
 
             const icoWrap = document.createElement("span");
             icoWrap.className = "dock-ico-wrap";
@@ -10641,8 +10368,7 @@
             lbl.textContent = t.label;
             btn.appendChild(lbl);
 
-            btn.addEventListener("click", (ev) => {
-              spawnDockRipple(btn, ev);
+            btn.addEventListener("click", () => {
               fireDockHaptic();
               if (t.id === "home") {
                 stopQrPolling();
@@ -10686,33 +10412,21 @@
 
           if (!_dockResizeBound) {
             _dockResizeBound = true;
-            window.addEventListener("resize", () => syncDockSlidingPill(true));
+            window.addEventListener("resize", () => syncDockSlidingPill());
           }
         }
 
-        const animateTab = !!(opts && opts.animateTab);
         const capsule = el("bottomDockCapsule");
         if (capsule) {
           capsule.querySelectorAll(".dock-item").forEach((btn) => {
             const isAct = btn.dataset.tab === state.mainTab;
             btn.classList.toggle("active", isAct);
             btn.setAttribute("aria-current", isAct ? "page" : "false");
-            if (isAct && animateTab) {
-              btn.classList.remove("is-just-activated");
-              void btn.offsetWidth;
-              btn.classList.add("is-just-activated");
-              clearTimeout(btn._actTimer);
-              btn._actTimer = setTimeout(() => {
-                btn.classList.remove("is-just-activated");
-              }, 560);
-            } else if (!isAct) {
-              btn.classList.remove("is-just-activated");
-            }
           });
         }
 
         syncDockBadgesAndCaption();
-        requestAnimationFrame(() => syncDockSlidingPill(rebuilt));
+        requestAnimationFrame(() => syncDockSlidingPill());
       }
 
       function stopQrPolling() {
@@ -11406,25 +11120,13 @@
       function updateTopModeBtn() {
         const btn = el("toggleAllAccountsBtn");
         if (!btn) return;
-        const isList = state.mainTab === "home" && state.homeViewMode === "list";
-        btn.classList.toggle("active", isList);
-        const label = isList ? "Карусель аккаунтов" : "Все аккаунты";
-        btn.title = label;
-        btn.setAttribute("aria-label", label);
-        btn.textContent = "";
-        btn.appendChild(
-          makeSvgFromMarkup(
-            isList
-              ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="12" height="16" rx="3"/><path d="M2 7v10"/><path d="M22 7v10"/></svg>'
-              : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="18" r="1" fill="currentColor" stroke="none"/></svg>'
-          )
-        );
+        btn.classList.toggle("active", state.mainTab === "home");
+        btn.title = "Все аккаунты";
+        btn.setAttribute("aria-label", "Все аккаунты");
       }
 
-      function switchMainTab(tabId, navOpts) {
+      function switchMainTab(tabId) {
         if (tabId === "admin" && state.isOwner !== true) return;
-        const prevTab = state.mainTab;
-        const changed = prevTab !== tabId;
         if (tabId !== "home") {
           stopQrPolling();
         }
@@ -11443,17 +11145,8 @@
           if (!pg) continue;
           const isAct = k === tabId && (k !== "admin" || state.isOwner === true);
           pg.classList.toggle("active", isAct);
-          if (isAct && changed) {
-            pg.classList.remove("is-entering");
-            void pg.offsetWidth;
-            pg.classList.add("is-entering");
-            clearTimeout(pg._enterTimer);
-            pg._enterTimer = setTimeout(() => pg.classList.remove("is-entering"), 280);
-          } else if (!isAct) {
-            pg.classList.remove("is-entering");
-          }
         }
-        renderBottomDock({ animateTab: changed || !!(navOpts && navOpts.fromTap) });
+        renderBottomDock();
         updateTopModeBtn();
         updateBackButton();
         if (tabId === "home") renderHomeTab();
@@ -12051,72 +11744,19 @@
         return subArr.join(" • ");
       }
 
-      // Точечное обновление карточек без пересоздания DOM карусели/списка (исключает сброс скролла и дёрганье)
+      // Точечное обновление списка аккаунтов без сброса скролла
       function refreshHomeCardsInPlace(onlyAccId) {
         if (state.homeSub !== "main") return;
         const root = el("tabHome");
         if (!root) return;
         const meta = root._homeMeta;
-        if (!meta || meta.mode !== state.homeViewMode || meta.idsSig !== getHomeOrderedIdsSig()) {
+        if (!meta || meta.mode !== "list" || meta.idsSig !== getHomeOrderedIdsSig()) {
           renderHomeTab();
           return;
         }
         if (typeof meta.refreshInPlace === "function") {
           meta.refreshInPlace(onlyAccId || null);
         }
-      }
-
-      // Плавный расчёт масштаба, активного слайда и отложенной загрузки метрик без дерганья
-      function updateCarouselVisualState(trackEl, slides, dotsWrap, counterEl, prevArrow, nextArrow, opts) {
-        if (!trackEl || !slides.length) return;
-        const tRect = trackEl.getBoundingClientRect();
-        if (!tRect.width) return;
-        const centerX = tRect.left + tRect.width / 2;
-        let bestIdx = 0;
-        let bestDist = Infinity;
-        slides.forEach((slide, idx) => {
-          const r = slide.getBoundingClientRect();
-          const sc = r.left + r.width / 2;
-          const dist = Math.abs(sc - centerX);
-          const ratio = Math.min(1, dist / Math.max(180, r.width));
-          const scale = 1 - ratio * 0.065;
-          const opacity = 1 - ratio * 0.28;
-          slide.style.transform = "scale(" + scale.toFixed(3) + ")";
-          slide.style.opacity = opacity.toFixed(3);
-          if (dist < bestDist) {
-            bestDist = dist;
-            bestIdx = idx;
-          }
-        });
-        const lockIdx = opts && typeof opts.forceIdx === "number" ? opts.forceIdx : null;
-        const activeIdx = lockIdx !== null ? lockIdx : bestIdx;
-        if (!(opts && opts.keepCarouselIndex)) {
-          state.carouselIndex = activeIdx;
-        }
-        slides.forEach((slide, idx) => slide.classList.toggle("is-center", idx === activeIdx));
-        if (dotsWrap) {
-          dotsWrap.querySelectorAll(".acc-dot").forEach((d, idx) => d.classList.toggle("active", idx === activeIdx));
-        }
-        if (counterEl) {
-          counterEl.textContent = (activeIdx + 1) + " / " + slides.length;
-        }
-        if (prevArrow) prevArrow.disabled = activeIdx <= 0;
-        if (nextArrow) nextArrow.disabled = activeIdx >= slides.length - 1;
-
-        if (opts && opts.skipMetricFetch) return;
-        clearTimeout(state.carouselMetricTimer);
-        state.carouselMetricTimer = setTimeout(() => {
-          const curAcc = state.accounts[state.carouselIndex];
-          if (
-            curAcc &&
-            !state.proxyErrors.has(curAcc.account_id) &&
-            !state.metricsLoading.has(curAcc.account_id) &&
-            !state.metricsFetchedOnce.has(curAcc.account_id) &&
-            ((curAcc.metrics_schema_v || 0) < 5 || !curAcc.metrics_updated_at)
-          ) {
-            loadAccountMetrics(curAcc.account_id, false);
-          }
-        }, 320);
       }
 
       async function renderAutoSetupPanel(panel, ctx) {
@@ -12835,6 +12475,46 @@
             title: "Прокси для импортируемых аккаунтов",
           });
 
+          const renderImportSteps = (stepsListEl, steps) => {
+            stepsListEl.textContent = "";
+            for (const st of (Array.isArray(steps) ? steps : [])) {
+              const stStatus = String(st.status || "pending");
+              const row = document.createElement("div");
+              row.className = "import-step-row " + stStatus;
+              const ico = document.createElement("span");
+              ico.className = "import-step-ico";
+              if (stStatus === "running") {
+                const sp = document.createElement("span");
+                sp.className = "import-step-spinner";
+                ico.appendChild(sp);
+              } else if (stStatus === "done") {
+                ico.textContent = "✅";
+              } else if (stStatus === "warn") {
+                ico.textContent = "⚠️";
+              } else if (stStatus === "error") {
+                ico.textContent = "❌";
+              } else {
+                ico.textContent = "○";
+                ico.style.color = "var(--text-muted)";
+              }
+              const bd = document.createElement("div");
+              bd.className = "import-step-body";
+              const tt = document.createElement("div");
+              tt.className = "import-step-title";
+              tt.textContent = st.title || "Шаг";
+              bd.appendChild(tt);
+              if (st.detail) {
+                const dt = document.createElement("div");
+                dt.className = "import-step-detail";
+                dt.textContent = st.detail;
+                bd.appendChild(dt);
+              }
+              row.appendChild(ico);
+              row.appendChild(bd);
+              stepsListEl.appendChild(row);
+            }
+          };
+
           const upBtn = document.createElement("button");
           upBtn.type = "button"; upBtn.className = "btn-glass primary";
           upBtn.textContent = "⬆️ Загрузить и импортировать";
@@ -12849,24 +12529,94 @@
             fd.append("defer_post_email", getWantsPostEmail() ? "true" : "false");
             for (const f of selectedFiles) fd.append("files", f, f.name);
 
+            const impModal = el("filesImportProgressModal");
+            const impTitle = el("filesImportTitle");
+            const impPct = el("filesImportPercent");
+            const impFill = el("filesImportFill");
+            const impSteps = el("filesImportStepsList");
+            const impSub = el("filesImportSub");
+            const impActs = el("filesImportActions");
+            const impClose = el("filesImportCloseBtn");
+
+            if (impTitle) impTitle.textContent = "Импорт аккаунта";
+            if (impPct) impPct.textContent = "5%";
+            if (impFill) impFill.style.width = "5%";
+            if (impSub) impSub.textContent = "Отправляю файлы на сервер...";
+            if (impActs) impActs.style.display = "none";
+            if (impSteps) {
+              renderImportSteps(impSteps, [
+                { key: "files", title: "Распаковка файлов / TData", status: "running", detail: "Загрузка архива на сервер..." },
+                { key: "auth", title: "Проверка сессии и прокси", status: "pending", detail: "" },
+                { key: "save", title: "Сохранение аккаунта", status: "pending", detail: "" },
+              ]);
+            }
+            if (impClose) {
+              impClose.onclick = () => {
+                if (impModal) impModal.classList.remove("visible");
+              };
+            }
+            if (impModal) impModal.classList.add("visible");
+
             upBtn.disabled = true;
             upBtn.textContent = "Импортирую...";
             try {
-              const res = await apiFetch("/api/accounts/add/files", { method: "POST", body: fd, timeoutMs: 90000 });
+              const startRes = await apiFetch("/api/accounts/add/files/start", { method: "POST", body: fd, timeoutMs: 60000 });
+              const jobId = startRes && startRes.job_id ? String(startRes.job_id) : "";
+              if (!jobId) throw new Error("Не удалось запустить импорт");
+
+              let finalJob = null;
+              while (true) {
+                await new Promise((r) => setTimeout(r, 350));
+                const stRes = await apiFetch("/api/accounts/add/files/status?job_id=" + encodeURIComponent(jobId), { timeoutMs: 15000 });
+                const job = stRes && stRes.job;
+                if (!job) throw new Error("Потерян статус импорта");
+
+                const pct = Math.max(5, Math.min(100, Number(job.percent || 0)));
+                if (impPct) impPct.textContent = pct + "%";
+                if (impFill) impFill.style.width = pct + "%";
+                if (impSub) impSub.textContent = job.error || job.detail || "Обработка...";
+                if (impSteps && Array.isArray(job.steps)) renderImportSteps(impSteps, job.steps);
+
+                if (job.status === "done" || job.status === "error") {
+                  finalJob = job;
+                  break;
+                }
+              }
+
+              if (finalJob.status === "error") {
+                if (impPct) impPct.textContent = "Ошибка";
+                if (impSub) impSub.textContent = finalJob.error || "Ошибка импорта";
+                if (impActs) impActs.style.display = "flex";
+                showToast(finalJob.error || "Ошибка импорта");
+                return;
+              }
+
+              const res = finalJob;
+              if (impPct) impPct.textContent = "100%";
+              if (impFill) impFill.style.width = "100%";
               state.homeSub = "main";
               if (Array.isArray(res.accounts)) state.accounts = res.accounts;
-              else await refreshAccountsList();
+              else await refreshAccountsList({ skipDialogs: true });
               const firstAdded = res.added && res.added[0];
               if (firstAdded && firstAdded.account_id) await selectAccount(firstAdded.account_id);
+              if (impModal) impModal.classList.remove("visible");
               onAdded();
               const errSuffix = res.errors && res.errors.length ? " (ошибок: " + res.errors.length + ")" : "";
-              showToast("Добавлено аккаунтов: " + (res.added_count || 0) + errSuffix);
-              const firstAutoRes = res.auto_setups && firstAdded && firstAdded.account_id
-                ? (res.auto_setups[firstAdded.account_id] || null)
-                : null;
+              showToast("Добавлено аккаунтов: " + (res.added_count || 0) + errSuffix, "success");
+              let firstAutoRes = null;
+              if (firstAdded && firstAdded.account_id && res.auto_setups) {
+                if (Array.isArray(res.auto_setups)) {
+                  firstAutoRes = res.auto_setups.find((x) => x && x.account_id === firstAdded.account_id) || res.auto_setups[0] || null;
+                } else {
+                  firstAutoRes = res.auto_setups[firstAdded.account_id] || null;
+                }
+              }
               launchPostAddContinuation(firstAdded, firstAutoRes);
             } catch (err) {
-              showToast(err.message);
+              if (impPct) impPct.textContent = "Ошибка";
+              if (impSub) impSub.textContent = (err && err.message) || "Ошибка импорта";
+              if (impActs) impActs.style.display = "flex";
+              showToast((err && err.message) || "Ошибка импорта");
             } finally {
               upBtn.disabled = false;
               upBtn.textContent = "⬆️ Загрузить и импортировать";
@@ -12934,68 +12684,43 @@
           return;
         }
 
-        // Верхняя панель переключения режимов ("Карусель" / "Все аккаунты")
+        // Верхняя панель: заголовок «Все аккаунты» и ровная сетка быстрых действий
         const toolbar = document.createElement("div");
         toolbar.className = "home-toolbar";
-        const seg = document.createElement("div");
-        seg.className = "home-seg-wrap";
-        const btnCar = document.createElement("button");
-        btnCar.type = "button";
-        btnCar.className = "home-seg-btn" + (state.homeViewMode === "carousel" ? " active" : "");
-        btnCar.textContent = "🃏 Карусель";
-        btnCar.addEventListener("click", () => {
-          state.homeViewMode = "carousel";
-          renderHomeTab();
-        });
-        const btnList = document.createElement("button");
-        btnList.type = "button";
-        btnList.className = "home-seg-btn" + (state.homeViewMode === "list" ? " active" : "");
-        btnList.textContent = "☰ Все аккаунты (" + state.accounts.length + ")";
-        btnList.addEventListener("click", () => {
-          state.homeViewMode = "list";
-          renderHomeTab();
-        });
-        seg.appendChild(btnCar);
-        seg.appendChild(btnList);
+
+        const tbHead = document.createElement("div");
+        tbHead.className = "home-toolbar-head";
+        const tbTitle = document.createElement("div");
+        tbTitle.className = "home-toolbar-title";
+        const tbTxt = document.createElement("span");
+        tbTxt.textContent = "Все аккаунты";
+        const tbCnt = document.createElement("span");
+        tbCnt.className = "home-toolbar-cnt";
+        tbCnt.textContent = String(state.accounts.length);
+        tbTitle.appendChild(tbTxt);
+        tbTitle.appendChild(tbCnt);
+        tbHead.appendChild(tbTitle);
+        toolbar.appendChild(tbHead);
 
         const acts = document.createElement("div");
         acts.className = "home-toolbar-actions";
-        const refBalBtn = document.createElement("button");
-        refBalBtn.type = "button";
-        refBalBtn.className = "btn-glass sm";
-        refBalBtn.textContent = "↻ Балансы";
-        refBalBtn.addEventListener("click", refreshAllVisibleMetrics);
-        const pkHomeBtn = document.createElement("button");
-        pkHomeBtn.type = "button";
-        pkHomeBtn.className = "btn-glass sm";
-        pkHomeBtn.textContent = "🔑 Ключи доступа";
-        pkHomeBtn.title = "Список Ключей доступа и вход по Passkey";
-        pkHomeBtn.addEventListener("click", () => openAccountAction("passkeys"));
-        const batchTdataBtn = document.createElement("button");
-        batchTdataBtn.type = "button";
-        batchTdataBtn.className = "btn-glass sm";
-        batchTdataBtn.textContent = "🏷️ Метка + TData";
-        batchTdataBtn.title = "Выбрать несколько аккаунтов, поставить метку из шаблона и создать отдельную TData";
-        batchTdataBtn.addEventListener("click", () => openBatchTagTdataModal());
-        const autoBtn = document.createElement("button");
-        autoBtn.type = "button";
-        autoBtn.className = "btn-glass sm";
-        autoBtn.textContent = "⚡ Автонастройка";
-        autoBtn.title = "Автонастройка при входе";
-        autoBtn.addEventListener("click", () => openAccountAction("autosetup"));
-        const addBtn = document.createElement("button");
-        addBtn.type = "button";
-        addBtn.className = "btn-glass primary sm";
-        addBtn.textContent = "＋ Добавить";
-        addBtn.title = "Добавить аккаунт";
-        addBtn.addEventListener("click", () => openAccountAction("add"));
-        acts.appendChild(refBalBtn);
-        acts.appendChild(pkHomeBtn);
-        acts.appendChild(batchTdataBtn);
-        acts.appendChild(autoBtn);
-        acts.appendChild(addBtn);
 
-        toolbar.appendChild(seg);
+        const makeHomeActBtn = (label, title, cls, onClick) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "home-act-btn" + (cls ? (" " + cls) : "");
+          b.textContent = label;
+          if (title) b.title = title;
+          b.addEventListener("click", onClick);
+          return b;
+        };
+
+        acts.appendChild(makeHomeActBtn("↻ Балансы", "Обновить балансы и спамблок", "", refreshAllVisibleMetrics));
+        acts.appendChild(makeHomeActBtn("🔑 Ключи", "Список Ключей доступа и вход по Passkey", "", () => openAccountAction("passkeys")));
+        acts.appendChild(makeHomeActBtn("🏷️ Метка+TData", "Массовая установка метки из шаблона и создание TData", "", () => openBatchTagTdataModal()));
+        acts.appendChild(makeHomeActBtn("⚡ Автонастройка", "Автонастройка при входе", "wide", () => openAccountAction("autosetup")));
+        acts.appendChild(makeHomeActBtn("＋ Добавить", "Добавить аккаунт", "wide primary", () => openAccountAction("add")));
+
         toolbar.appendChild(acts);
         root.appendChild(toolbar);
 
@@ -13029,429 +12754,12 @@
           emptyBox.appendChild(goPk);
           emptyBox.appendChild(goAuto);
           root.appendChild(emptyBox);
-          root._homeMeta = { mode: state.homeViewMode, idsSig: "" };
+          root._homeMeta = { mode: "list", idsSig: "" };
           requestAnimationFrame(updateHomeScrollNav);
           return;
         }
 
-        // РЕЖИМ 1: СВАЙПАЕМАЯ КАРУСЕЛЬ КАРТОЧЕК (исправленный snap + mouse drag + in-place updates)
-        if (state.homeViewMode === "carousel") {
-          const stage = document.createElement("div");
-          stage.className = "acc-carousel-stage";
-
-          const track = document.createElement("div");
-          track.className = "acc-carousel-track";
-          track.tabIndex = 0;
-          const slides = [];
-          const cardRefs = new Map();
-
-          const activeIdx = Math.max(0, state.accounts.findIndex((a) => a.account_id === state.activeAccountId));
-          const initialIdx = (state.carouselIndex >= 0 && state.carouselIndex < state.accounts.length)
-            ? state.carouselIndex
-            : activeIdx;
-          state.carouselIndex = initialIdx;
-
-          let suppressClickUntil = 0;
-          let programmaticLockUntil = 0;
-          let programmaticTargetIdx = initialIdx;
-          let snapRestoreTimer = 0;
-          let isPointerDragging = false;
-
-          state.accounts.forEach((acc, idx) => {
-            const isSelected = acc.account_id === state.activeAccountId;
-            const isInvalid = acc.session_active === false;
-            const accVip = getVipTierFromObj(acc);
-            const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
-
-            const slide = document.createElement("div");
-            slide.className = "acc-carousel-slide" + (idx === initialIdx ? " is-center" : "");
-            slide.dataset.accCard = acc.account_id;
-            if (isInvalid) {
-              applyCardTagStyle(slide, "", isSelected);
-              applyVipBorderClass(slide, "");
-              applyInvalidAccountState(slide, true);
-            } else if (acc.tag_color) {
-              applyInvalidAccountState(slide, false);
-              applyCardTagStyle(slide, acc.tag_color, isSelected);
-            } else {
-              applyInvalidAccountState(slide, false);
-              applyCardTagStyle(slide, "", isSelected);
-              applyVipBorderClass(slide, accVip);
-            }
-
-            // Шапка карточки
-            const head = document.createElement("div");
-            head.className = "acc-card-head";
-            const av = document.createElement("div");
-            av.className = "avatar lg";
-            renderAvatar(av, acc.account_id, full, false, acc.session_active, acc.account_id);
-            applyVipAvatarRing(av, accVip);
-
-            const meta = document.createElement("div");
-            meta.className = "acc-card-meta";
-            const trow = document.createElement("div");
-            trow.className = "acc-card-title-row";
-            const nm = document.createElement("div");
-            nm.className = "acc-card-name";
-            appendVipInlineName(nm, full, accVip);
-            trow.appendChild(nm);
-
-            const badges = document.createElement("div");
-            badges.className = "lg-card-badges";
-            const pkBadge = document.createElement("span");
-            pkBadge.className = "acc-passkey-badge compact";
-            pkBadge.textContent = "🔑 Passkey";
-            pkBadge.title = acc.passkey_label
-              ? ("Установлен Ключ доступа: " + acc.passkey_label)
-              : "Для этого аккаунта установлен Ключ доступа (Passkey)";
-            pkBadge.style.display = acc.has_passkey ? "inline-flex" : "none";
-            badges.appendChild(pkBadge);
-            const invBadge = document.createElement("span");
-            invBadge.className = "acc-invalid-badge";
-            invBadge.textContent = "Невалиден";
-            invBadge.style.display = isInvalid ? "inline-flex" : "none";
-            badges.appendChild(invBadge);
-            const tchip = buildTagChip(acc.tag_label, acc.tag_color);
-            if (tchip) badges.appendChild(tchip);
-
-            const activePill = document.createElement("button");
-            activePill.type = "button";
-            activePill.className = "acc-active-pill" + (isSelected ? " is-on" : "");
-            activePill.textContent = isSelected ? "✓ Активен" : "Выбрать";
-            activePill.title = isSelected ? "Перейти в чаты аккаунта" : "Сделать активным аккаунтом";
-            activePill.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              if (performance.now() < suppressClickUntil) return;
-              if (state.activeAccountId !== acc.account_id) selectAccount(acc.account_id);
-              switchMainTab("chats");
-            });
-            badges.appendChild(activePill);
-            trow.appendChild(badges);
-
-            const sub = document.createElement("div");
-            sub.className = "acc-card-sub";
-            sub.textContent = buildHomeSubLineText(acc);
-
-            meta.appendChild(trow);
-            meta.appendChild(sub);
-            head.appendChild(av);
-            head.appendChild(meta);
-            slide.appendChild(head);
-
-            // Контейнер для 6 мини-виджетов (перерисовывается только при обновлении метрик)
-            const metricsHost = document.createElement("div");
-            metricsHost.appendChild(buildAccountMetricTiles(acc));
-            slide.appendChild(metricsHost);
-
-            // Ровно 3 кнопки действий в карточке: Перейти в аккаунт, Обновить, Детали
-            const cardActs = document.createElement("div");
-            cardActs.className = "acc-card-actions";
-
-            const chatBtn = document.createElement("button");
-            chatBtn.type = "button";
-            chatBtn.className = "acc-card-act-btn primary";
-            chatBtn.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              if (performance.now() < suppressClickUntil) return;
-              if (state.activeAccountId !== acc.account_id) selectAccount(acc.account_id);
-              switchMainTab("chats");
-            });
-
-            const refBtn = document.createElement("button");
-            refBtn.type = "button";
-            refBtn.className = "acc-card-act-btn";
-            refBtn.title = "Обновить статистику аккаунта и СпамБлок";
-            refBtn.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              if (performance.now() < suppressClickUntil) return;
-              pulseIconEl(refBtn.querySelector("svg"), true);
-              refreshAccountStatsAndSpamblock(acc.account_id);
-            });
-
-            const detBtn = document.createElement("button");
-            detBtn.type = "button";
-            detBtn.className = "acc-card-act-btn";
-            detBtn.title = "Подробная информация об аккаунте";
-            detBtn.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              if (performance.now() < suppressClickUntil) return;
-              openAccountDetailsModal(acc.account_id);
-            });
-
-            populateHomeCardButtons(chatBtn, refBtn, detBtn, acc);
-            cardActs.appendChild(chatBtn);
-            cardActs.appendChild(refBtn);
-            cardActs.appendChild(detBtn);
-            slide.appendChild(cardActs);
-
-            cardRefs.set(acc.account_id, { slide, activePill, invBadge, pkBadge, sub, metricsHost, chatBtn, refBtn, detBtn });
-            track.appendChild(slide);
-            slides.push(slide);
-          });
-
-          // Индикатор активной карточки и стрелки навигации
-          const nav = document.createElement("div");
-          nav.className = "acc-carousel-nav";
-          const prevArrow = document.createElement("button");
-          prevArrow.type = "button";
-          prevArrow.className = "acc-nav-arrow";
-          prevArrow.textContent = "‹";
-          prevArrow.title = "Предыдущий аккаунт";
-          const dotsWrap = document.createElement("div");
-          dotsWrap.className = "acc-dots";
-          const counterEl = document.createElement("div");
-          counterEl.className = "acc-carousel-counter";
-          counterEl.textContent = (initialIdx + 1) + " / " + slides.length;
-          const nextArrow = document.createElement("button");
-          nextArrow.type = "button";
-          nextArrow.className = "acc-nav-arrow";
-          nextArrow.textContent = "›";
-          nextArrow.title = "Следующий аккаунт";
-
-          const finishProgrammaticScroll = () => {
-            clearTimeout(snapRestoreTimer);
-            snapRestoreTimer = 0;
-            programmaticLockUntil = 0;
-            track.style.scrollSnapType = "x mandatory";
-            updateCarouselVisualState(track, slides, dotsWrap, counterEl, prevArrow, nextArrow);
-          };
-
-          const scrollToSlide = (targetIdx, instant) => {
-            if (!slides.length) return;
-            const clamped = Math.max(0, Math.min(slides.length - 1, targetIdx));
-            const s = slides[clamped];
-            if (!s) return;
-
-            programmaticTargetIdx = clamped;
-            state.carouselIndex = clamped;
-            slides.forEach((sl, i) => sl.classList.toggle("is-center", i === clamped));
-            dotsWrap.querySelectorAll(".acc-dot").forEach((d, i) => d.classList.toggle("active", i === clamped));
-            counterEl.textContent = (clamped + 1) + " / " + slides.length;
-            prevArrow.disabled = clamped <= 0;
-            nextArrow.disabled = clamped >= slides.length - 1;
-
-            const leftPos = Math.max(0, s.offsetLeft - (track.clientWidth - s.clientWidth) / 2);
-            clearTimeout(snapRestoreTimer);
-
-            if (instant) {
-              programmaticLockUntil = 0;
-              track.style.scrollSnapType = "none";
-              track.scrollLeft = leftPos;
-              updateCarouselVisualState(track, slides, dotsWrap, counterEl, prevArrow, nextArrow, { forceIdx: clamped });
-              requestAnimationFrame(() => {
-                track.style.scrollSnapType = "x mandatory";
-              });
-              return;
-            }
-
-            // Временно отключаем CSS scroll-snap на время плавной прокрутки, чтобы браузер не отбрасывал слайд назад
-            programmaticLockUntil = performance.now() + 580;
-            track.style.scrollSnapType = "none";
-            if (Math.abs(track.scrollLeft - leftPos) < 2) {
-              finishProgrammaticScroll();
-              return;
-            }
-            track.scrollTo({ left: leftPos, behavior: "smooth" });
-            snapRestoreTimer = setTimeout(finishProgrammaticScroll, 460);
-          };
-
-          // Навигация тапом по боковым карточкам и переход в чаты по центральной
-          slides.forEach((slide, idx) => {
-            const acc = state.accounts[idx];
-            slide.addEventListener("click", () => {
-              if (performance.now() < suppressClickUntil) return;
-              if (idx !== state.carouselIndex) {
-                scrollToSlide(idx, false);
-                return;
-              }
-              if (state.activeAccountId !== acc.account_id) {
-                selectAccount(acc.account_id);
-              }
-              switchMainTab("chats");
-            });
-          });
-
-          slides.forEach((_, idx) => {
-            const dot = document.createElement("button");
-            dot.type = "button";
-            dot.className = "acc-dot" + (idx === initialIdx ? " active" : "");
-            dot.title = "Аккаунт #" + (idx + 1);
-            dot.addEventListener("click", () => scrollToSlide(idx, false));
-            dotsWrap.appendChild(dot);
-          });
-
-          prevArrow.disabled = initialIdx <= 0;
-          nextArrow.disabled = initialIdx >= slides.length - 1;
-          prevArrow.addEventListener("click", () => scrollToSlide(state.carouselIndex - 1, false));
-          nextArrow.addEventListener("click", () => scrollToSlide(state.carouselIndex + 1, false));
-
-          track.addEventListener("keydown", (ev) => {
-            if (ev.key === "ArrowLeft") {
-              ev.preventDefault();
-              scrollToSlide(state.carouselIndex - 1, false);
-            } else if (ev.key === "ArrowRight") {
-              ev.preventDefault();
-              scrollToSlide(state.carouselIndex + 1, false);
-            }
-          });
-
-          let carRaf = 0;
-          track.addEventListener("scroll", () => {
-            if (isPointerDragging) return;
-            if (carRaf) return;
-            carRaf = requestAnimationFrame(() => {
-              carRaf = 0;
-              const locked = performance.now() < programmaticLockUntil;
-              updateCarouselVisualState(
-                track,
-                slides,
-                dotsWrap,
-                counterEl,
-                prevArrow,
-                nextArrow,
-                locked ? { forceIdx: programmaticTargetIdx, keepCarouselIndex: true, skipMetricFetch: true } : undefined
-              );
-            });
-          }, { passive: true });
-
-          track.addEventListener("scrollend", () => {
-            if (programmaticLockUntil > 0 && !isPointerDragging) {
-              finishProgrammaticScroll();
-            }
-          });
-
-          // Поддержка плавного перетаскивания мышью на десктопе (touch/swipe работают нативно)
-          let dragStartX = 0;
-          let dragStartScroll = 0;
-          let dragMoved = false;
-          const onPointerMove = (ev) => {
-            if (!isPointerDragging) return;
-            const dx = ev.clientX - dragStartX;
-            if (!dragMoved && Math.abs(dx) > 6) {
-              dragMoved = true;
-              track.classList.add("is-dragging");
-              track.style.scrollSnapType = "none";
-            }
-            if (dragMoved) {
-              ev.preventDefault();
-              track.scrollLeft = dragStartScroll - dx;
-              updateCarouselVisualState(track, slides, dotsWrap, counterEl, prevArrow, nextArrow, { skipMetricFetch: true });
-            }
-          };
-          const onPointerEnd = () => {
-            if (!isPointerDragging) return;
-            isPointerDragging = false;
-            track.classList.remove("is-dragging");
-            if (dragMoved) {
-              suppressClickUntil = performance.now() + 260;
-              const tCenter = track.scrollLeft + track.clientWidth / 2;
-              let nearIdx = 0;
-              let nearDist = Infinity;
-              slides.forEach((s, i) => {
-                const sc = s.offsetLeft + s.clientWidth / 2;
-                const d = Math.abs(sc - tCenter);
-                if (d < nearDist) {
-                  nearDist = d;
-                  nearIdx = i;
-                }
-              });
-              scrollToSlide(nearIdx, false);
-            }
-          };
-          track.addEventListener("pointerdown", (ev) => {
-            if (ev.pointerType !== "mouse" || ev.button !== 0) return;
-            if (ev.target && ev.target.closest("button, a, input, select, textarea")) return;
-            isPointerDragging = true;
-            dragMoved = false;
-            dragStartX = ev.clientX;
-            dragStartScroll = track.scrollLeft;
-            programmaticLockUntil = 0;
-            clearTimeout(snapRestoreTimer);
-          });
-          window.addEventListener("pointermove", onPointerMove);
-          window.addEventListener("pointerup", onPointerEnd);
-          window.addEventListener("pointercancel", onPointerEnd);
-
-          let ro = null;
-          if (typeof ResizeObserver !== "undefined") {
-            let lastW = 0;
-            ro = new ResizeObserver(() => {
-              const w = track.clientWidth;
-              if (w > 0 && w !== lastW && !isPointerDragging && performance.now() > programmaticLockUntil) {
-                lastW = w;
-                scrollToSlide(state.carouselIndex, true);
-              }
-            });
-            ro.observe(track);
-          }
-
-          root._homeCleanup = () => {
-            clearTimeout(snapRestoreTimer);
-            if (carRaf) cancelAnimationFrame(carRaf);
-            window.removeEventListener("pointermove", onPointerMove);
-            window.removeEventListener("pointerup", onPointerEnd);
-            window.removeEventListener("pointercancel", onPointerEnd);
-            if (ro) ro.disconnect();
-          };
-
-          root._homeMeta = {
-            mode: "carousel",
-            idsSig: getHomeOrderedIdsSig(),
-            refreshInPlace: (onlyId) => {
-              state.accounts.forEach((acc) => {
-                const ref = cardRefs.get(acc.account_id);
-                if (!ref) return;
-                const isSelected = acc.account_id === state.activeAccountId;
-                const isInvalid = acc.session_active === false;
-                ref.activePill.className = "acc-active-pill" + (isSelected ? " is-on" : "");
-                ref.activePill.textContent = isSelected ? "✓ Активен" : "Выбрать";
-                if (ref.invBadge) ref.invBadge.style.display = isInvalid ? "inline-flex" : "none";
-                if (ref.pkBadge) {
-                  ref.pkBadge.style.display = acc.has_passkey ? "inline-flex" : "none";
-                  ref.pkBadge.title = acc.passkey_label
-                    ? ("Установлен Ключ доступа: " + acc.passkey_label)
-                    : "Для этого аккаунта установлен Ключ доступа (Passkey)";
-                }
-                ref.sub.textContent = buildHomeSubLineText(acc);
-                populateHomeCardButtons(ref.chatBtn, ref.refBtn, null, acc);
-                const accVip = getVipTierFromObj(acc);
-                if (isInvalid) {
-                  applyCardTagStyle(ref.slide, "", isSelected);
-                  applyVipBorderClass(ref.slide, "");
-                  applyInvalidAccountState(ref.slide, true);
-                } else if (acc.tag_color) {
-                  applyInvalidAccountState(ref.slide, false);
-                  applyCardTagStyle(ref.slide, acc.tag_color, isSelected);
-                } else {
-                  applyInvalidAccountState(ref.slide, false);
-                  applyCardTagStyle(ref.slide, "", isSelected);
-                  applyVipBorderClass(ref.slide, accVip);
-                }
-                if (!onlyId || onlyId === acc.account_id) {
-                  ref.metricsHost.textContent = "";
-                  ref.metricsHost.appendChild(buildAccountMetricTiles(acc));
-                }
-              });
-            },
-          };
-
-          nav.appendChild(prevArrow);
-          nav.appendChild(dotsWrap);
-          nav.appendChild(counterEl);
-          nav.appendChild(nextArrow);
-
-          stage.appendChild(track);
-          stage.appendChild(nav);
-          root.appendChild(stage);
-
-          requestAnimationFrame(() => {
-            scrollToSlide(initialIdx, true);
-            updateHomeScrollNav();
-          });
-          return;
-        }
-
-        // РЕЖИМ 2: ПОЛНЫЙ ВЕРТИКАЛЬНЫЙ СПИСОК С ПОИСКОМ И ФИЛЬТРАМИ
+        // ОСНОВНОЙ СПИСОК АККАУНТОВ С ПОИСКОМ, СПАМБЛОК/СТАТУС ФИЛЬТРАМИ И ТЕГАМИ
         const listWrap = document.createElement("div");
         listWrap.className = "acc-list-view";
 
@@ -13460,7 +12768,7 @@
         const sInp = document.createElement("input");
         sInp.type = "search";
         sInp.className = "field-inp";
-        sInp.placeholder = "Поиск аккаунта: имя, @username, номер, ID, тег...";
+        sInp.placeholder = "Поиск: имя, @username, номер, ID, #тег...";
         sInp.value = state.homeSearchQuery || "";
         sInp.addEventListener("input", () => {
           state.homeSearchQuery = sInp.value;
@@ -13469,11 +12777,38 @@
         sRow.appendChild(sInp);
         listWrap.appendChild(sRow);
 
+        const hasSpamblockAcc = (acc) => {
+          const st = String((acc && acc.spamblock_state) || "").toLowerCase();
+          const rawLow = String((acc && acc.spamblock_status) || "").toLowerCase();
+          return (
+            st === "temp" ||
+            st === "perm" ||
+            (acc && acc.spamblock_has === true) ||
+            rawLow.includes("времен") ||
+            rawLow.includes("вечн") ||
+            rawLow.includes("спамблок") ||
+            rawLow.includes("заморож") ||
+            rawLow.includes("frozen") ||
+            rawLow.includes("заблок") ||
+            rawLow.includes("🔴")
+          );
+        };
+        const isCleanAcc = (acc) => {
+          const st = String((acc && acc.spamblock_state) || "").toLowerCase();
+          const rawLow = String((acc && acc.spamblock_status) || "").toLowerCase();
+          return (
+            !hasSpamblockAcc(acc) &&
+            (st === "clean" || (acc && acc.spamblock_has === false) || rawLow.includes("чист"))
+          );
+        };
+
         const fltStrip = document.createElement("div");
-        fltStrip.className = "filter-strip";
-        fltStrip.style.padding = "0";
+        fltStrip.className = "home-filter-strip";
         const listFilters = [
           { id: "all", label: "Все (" + state.accounts.length + ")" },
+          { id: "sb_yes", label: "🚫 С СБ" },
+          { id: "sb_no", label: "🟢 Без СБ" },
+          { id: "invalid", label: "❌ Невалидные" },
           { id: "premium", label: "💎 Premium" },
           { id: "fragment", label: "🌐 Fragment" },
           { id: "proxy_err", label: "⚠️ Прокси" },
@@ -13481,7 +12816,7 @@
         listFilters.forEach((f) => {
           const fb = document.createElement("button");
           fb.type = "button";
-          fb.className = "seg-btn" + (state.homeFilter === f.id ? " active" : "");
+          fb.className = "seg-btn sm" + (state.homeFilter === f.id ? " active" : "");
           fb.textContent = f.label;
           fb.addEventListener("click", () => {
             state.homeFilter = f.id;
@@ -13491,6 +12826,75 @@
         });
         listWrap.appendChild(fltStrip);
 
+        // Фильтр по шаблонам меток и назначенным тегам
+        const tagMap = new Map();
+        const addTagOption = (rawLbl, rawColor) => {
+          const clean = String(rawLbl || "").trim().replace(/^#+/, "");
+          if (!clean) return;
+          const key = clean.toLowerCase();
+          const ex = tagMap.get(key);
+          if (ex) {
+            if (!ex.color && rawColor) ex.color = rawColor;
+            return;
+          }
+          tagMap.set(key, { key, label: clean, color: rawColor || "#38bdf8", count: 0 });
+        };
+        if (Array.isArray(state.tagPresets)) {
+          for (const pr of state.tagPresets) {
+            if (pr && pr.label) addTagOption(pr.label, pr.color);
+          }
+        }
+        for (const a of state.accounts) {
+          if (a && a.tag_label) {
+            addTagOption(a.tag_label, a.tag_color);
+            const item = tagMap.get(String(a.tag_label).trim().replace(/^#+/, "").toLowerCase());
+            if (item) item.count += 1;
+          }
+          if (a && Array.isArray(a.tags)) {
+            for (const tgItem of a.tags) {
+              const tLbl = typeof tgItem === "string" ? tgItem : (tgItem && tgItem.label);
+              const tCol = typeof tgItem === "object" && tgItem ? tgItem.color : "";
+              if (tLbl) {
+                addTagOption(tLbl, tCol);
+                const item = tagMap.get(String(tLbl).trim().replace(/^#+/, "").toLowerCase());
+                if (item) item.count += 1;
+              }
+            }
+          }
+        }
+        if (tagMap.size > 0) {
+          const tagRow = document.createElement("div");
+          tagRow.className = "home-tag-filter-row";
+          const allTagsBtn = document.createElement("button");
+          allTagsBtn.type = "button";
+          allTagsBtn.className = "home-tag-chip" + (!state.homeTagFilter ? " active" : "");
+          allTagsBtn.textContent = "🏷️ Все метки";
+          allTagsBtn.addEventListener("click", () => {
+            state.homeTagFilter = "";
+            renderHomeTab();
+          });
+          tagRow.appendChild(allTagsBtn);
+
+          for (const item of tagMap.values()) {
+            const tb = document.createElement("button");
+            tb.type = "button";
+            tb.className = "home-tag-chip" + (state.homeTagFilter === item.key ? " active" : "");
+            const dot = document.createElement("span");
+            dot.className = "home-tag-dot";
+            dot.style.background = tagColorCss(item.color || "#38bdf8");
+            const tx = document.createElement("span");
+            tx.textContent = "#" + item.label + (item.count ? (" (" + item.count + ")") : "");
+            tb.appendChild(dot);
+            tb.appendChild(tx);
+            tb.addEventListener("click", () => {
+              state.homeTagFilter = state.homeTagFilter === item.key ? "" : item.key;
+              renderHomeTab();
+            });
+            tagRow.appendChild(tb);
+          }
+          listWrap.appendChild(tagRow);
+        }
+
         const itemsBox = document.createElement("div");
         itemsBox.className = "acc-list-items";
         listWrap.appendChild(itemsBox);
@@ -13499,11 +12903,26 @@
         const renderFilteredListItems = () => {
           itemsBox.textContent = "";
           const q = (state.homeSearchQuery || "").trim().toLowerCase();
+          const qTag = q.startsWith("#") ? q.slice(1) : "";
+          const tf = String(state.homeTagFilter || "").toLowerCase();
           const filtered = state.accounts.filter((acc) => {
+            if (state.homeFilter === "sb_yes" && !hasSpamblockAcc(acc)) return false;
+            if (state.homeFilter === "sb_no" && !isCleanAcc(acc)) return false;
+            if (state.homeFilter === "invalid" && acc.session_active !== false) return false;
             if (state.homeFilter === "premium" && !acc.is_premium) return false;
             if (state.homeFilter === "fragment" && !(acc.fragment_status && acc.fragment_status.linked)) return false;
             if (state.homeFilter === "proxy_err" && !(state.proxyErrors.has(acc.account_id) || acc.proxy_status === "error")) return false;
+            const accTagLow = String(acc.tag_label || "").trim().replace(/^#+/, "").toLowerCase();
+            const accTagsList = Array.isArray(acc.tags)
+              ? acc.tags.map((x) => String(typeof x === "string" ? x : (x && x.label) || "").trim().replace(/^#+/, "").toLowerCase()).filter(Boolean)
+              : [];
+            if (tf) {
+              if (accTagLow !== tf && !accTagsList.includes(tf)) return false;
+            }
             if (!q) return true;
+            if (qTag) {
+              return accTagLow.includes(qTag) || accTagsList.some((t) => t.includes(qTag));
+            }
             const hay = [
               acc.first_name,
               acc.last_name,
@@ -13511,8 +12930,9 @@
               acc.phone,
               acc.account_id,
               acc.tag_label,
+              acc.tag_label ? ("#" + acc.tag_label) : "",
               acc.ton_address,
-            ].filter(Boolean).join(" ").toLowerCase();
+            ].concat(accTagsList).filter(Boolean).join(" ").toLowerCase();
             return hay.includes(q);
           });
 
@@ -13648,8 +13068,6 @@
             top.appendChild(listMoreBtn);
 
             attachAccountLongPress(card, acc, () => {
-              const targetIdx = state.accounts.findIndex((x) => x.account_id === acc.account_id);
-              if (targetIdx >= 0) state.carouselIndex = targetIdx;
               selectAccount(acc.account_id);
               switchMainTab("chats");
             });
@@ -18581,8 +17999,6 @@
         stopChatLiveSync();
         closeWs();
         state.activeAccountId = accountId;
-        const selIdx = state.accounts.findIndex((a) => a.account_id === accountId);
-        if (selIdx >= 0) state.carouselIndex = selIdx;
         state.activePeerId = null;
         state.activePeerInfo = null;
         state.commentsThread = null;
@@ -19093,6 +18509,16 @@
         const body = el("batchTagTdataModalBody");
         if (!modal || !body) return;
 
+        if (!Array.isArray(state.tagPresets) || !state.tagPresets.length) {
+          try {
+            const prRes = await apiFetch("/api/tags/presets", { timeoutMs: 8000 });
+            if (prRes && Array.isArray(prRes.presets)) {
+              state.tagPresets = prRes.presets;
+              writeLocalTagPresets(prRes.presets);
+            }
+          } catch (_) {}
+        }
+
         const prefs = getEffectiveBatchTagTdataPrefs();
         const existingSet = new Set(state.accounts.map((a) => String(a.account_id)));
         let selectedIds = new Set((prefs.account_ids || []).filter((id) => existingSet.has(id)));
@@ -19101,6 +18527,8 @@
         let tagColor = prefs.tag_color || "#38bdf8";
         let createTdata = !!prefs.create_tdata;
         let sendToBot = !!prefs.send_to_bot;
+        let searchFilter = "";
+        let isRunning = false;
         let runningJobId = "";
         let lastJobState = null;
 
@@ -19125,7 +18553,7 @@
 
           const intro = document.createElement("div");
           intro.className = "info-row";
-          intro.textContent = "Выберите несколько аккаунтов, назначьте метку из шаблонов и выгрузите отдельную TData (.zip) по каждому аккаунту (не в общем архиве). Настройки запоминаются автоматически.";
+          intro.textContent = "Выберите несколько аккаунтов, назначьте метку из шаблонов и выгрузите отдельную TData (.zip) по каждому аккаунту (не в общем архиве).";
           body.appendChild(intro);
 
           // Step 1: Tag settings + saved presets
@@ -19189,16 +18617,55 @@
               body.appendChild(chips);
             }
 
+            const manualRow = document.createElement("div");
+            manualRow.style.display = "flex";
+            manualRow.style.gap = "6px";
+            manualRow.style.alignItems = "center";
+
             const manualInp = document.createElement("input");
             manualInp.className = "field-inp";
             manualInp.maxLength = 8;
             manualInp.placeholder = "Или введите тег (до 8 символов)";
             manualInp.value = tagLabel;
+            manualInp.style.flex = "1";
             manualInp.addEventListener("input", () => {
               tagLabel = manualInp.value.replace(/^#+/, "").trim().slice(0, 8);
               persist();
             });
-            body.appendChild(manualInp);
+
+            const saveTplBtn = document.createElement("button");
+            saveTplBtn.type = "button";
+            saveTplBtn.className = "btn-glass sm";
+            saveTplBtn.textContent = "+ Шаблон";
+            saveTplBtn.title = "Сохранить введённый тег в шаблоны";
+            saveTplBtn.addEventListener("click", async () => {
+              const clean = manualInp.value.replace(/^#+/, "").trim().slice(0, 8);
+              if (!clean) return showToast("Введите тег (до 8 символов)");
+              tagLabel = clean;
+              saveTplBtn.disabled = true;
+              try {
+                const res = await apiFetch("/api/tags/presets", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ action: "add", label: clean, color: tagColor || "#38bdf8" }),
+                });
+                if (res && Array.isArray(res.presets)) {
+                  state.tagPresets = res.presets;
+                  writeLocalTagPresets(res.presets);
+                }
+                persist();
+                renderModal();
+                showToast("Шаблон #" + clean + " сохранён");
+              } catch (err) {
+                showToast((err && err.message) || "Не удалось сохранить шаблон");
+              } finally {
+                saveTplBtn.disabled = false;
+              }
+            });
+
+            manualRow.appendChild(manualInp);
+            manualRow.appendChild(saveTplBtn);
+            body.appendChild(manualRow);
           }
 
           // Step 2: TData options
@@ -19251,7 +18718,7 @@
             body.appendChild(botRow);
           }
 
-          // Step 3: Account selection
+          // Step 3: Account selection + Search
           const accHead = document.createElement("div");
           accHead.style.display = "flex";
           accHead.style.alignItems = "center";
@@ -19290,56 +18757,97 @@
           accHead.appendChild(selBtns);
           body.appendChild(accHead);
 
+          const accSearchInp = document.createElement("input");
+          accSearchInp.type = "search";
+          accSearchInp.className = "field-inp";
+          accSearchInp.placeholder = "Быстрый поиск аккаунта...";
+          accSearchInp.value = searchFilter;
+          body.appendChild(accSearchInp);
+
           const listBox = document.createElement("div");
           listBox.className = "batch-acc-list";
-          for (const a of state.accounts) {
-            const aid = String(a.account_id);
-            const checked = selectedIds.has(aid);
-            const row = document.createElement("button");
-            row.type = "button";
-            row.className = "batch-acc-row" + (checked ? " selected" : "");
-
-            const cb = document.createElement("input");
-            cb.type = "checkbox";
-            cb.checked = checked;
-            cb.tabIndex = -1;
-            cb.style.pointerEvents = "none";
-            cb.style.accentColor = "#8b5cf6";
-
-            const av = document.createElement("div");
-            av.className = "avatar sm";
-            const nm = (String(a.first_name || "") + " " + String(a.last_name || "")).trim() || (a.username ? "@" + a.username : "") || a.phone || aid;
-            renderAvatar(av, aid, nm, false, a.session_active);
-
-            const info = document.createElement("div");
-            info.style.minWidth = "0";
-            info.style.flex = "1";
-            const tLine = document.createElement("div");
-            tLine.style.fontSize = "12.5px";
-            tLine.style.fontWeight = "600";
-            tLine.style.overflow = "hidden";
-            tLine.style.textOverflow = "ellipsis";
-            tLine.style.whiteSpace = "nowrap";
-            tLine.textContent = nm + (a.tag_label ? (" · #" + a.tag_label) : "") + (a.has_passkey ? " · 🔑" : "");
-            const sLine = document.createElement("div");
-            sLine.style.fontSize = "11px";
-            sLine.style.color = "var(--text-sec)";
-            sLine.textContent = [formatPhoneWithFlag(a), a.session_active === false ? "Невалиден" : "Валиден"].filter(Boolean).join(" · ");
-            info.appendChild(tLine);
-            info.appendChild(sLine);
-
-            row.appendChild(cb);
-            row.appendChild(av);
-            row.appendChild(info);
-            row.addEventListener("click", () => {
-              if (selectedIds.has(aid)) selectedIds.delete(aid);
-              else selectedIds.add(aid);
-              persist();
-              renderModal();
-            });
-            listBox.appendChild(row);
-          }
           body.appendChild(listBox);
+
+          const updateStartBtnState = () => {
+            if (!startBtn) return;
+            const actionText = (applyTag && createTdata)
+              ? "🚀 Установить метку и создать TData"
+              : (applyTag ? "🏷️ Установить метку" : (createTdata ? "🖥 Создать отдельные TData" : "🚀 Выполнить"));
+            startBtn.textContent = isRunning ? "Обработка..." : (actionText + " (" + selectedIds.size + ")");
+            startBtn.disabled = isRunning;
+            accLbl.textContent = "Аккаунты (" + selectedIds.size + " из " + state.accounts.length + ")";
+          };
+
+          const renderAccRows = () => {
+            listBox.textContent = "";
+            const sq = searchFilter.trim().toLowerCase();
+            const matched = state.accounts.filter((a) => {
+              if (!sq) return true;
+              const hay = [a.first_name, a.last_name, a.username, a.phone, a.account_id, a.tag_label].filter(Boolean).join(" ").toLowerCase();
+              return hay.includes(sq);
+            });
+            if (!matched.length) {
+              const emp = document.createElement("div");
+              emp.className = "status-note";
+              emp.textContent = "Аккаунты не найдены";
+              listBox.appendChild(emp);
+              return;
+            }
+            for (const a of matched) {
+              const aid = String(a.account_id);
+              const checked = selectedIds.has(aid);
+              const row = document.createElement("button");
+              row.type = "button";
+              row.className = "batch-acc-row" + (checked ? " selected" : "");
+
+              const cb = document.createElement("input");
+              cb.type = "checkbox";
+              cb.checked = checked;
+              cb.tabIndex = -1;
+              cb.style.pointerEvents = "none";
+              cb.style.accentColor = "#8b5cf6";
+
+              const av = document.createElement("div");
+              av.className = "avatar sm";
+              const nm = (String(a.first_name || "") + " " + String(a.last_name || "")).trim() || (a.username ? "@" + a.username : "") || a.phone || aid;
+              renderAvatar(av, aid, nm, false, a.session_active);
+
+              const info = document.createElement("div");
+              info.style.minWidth = "0";
+              info.style.flex = "1";
+              const tLine = document.createElement("div");
+              tLine.style.fontSize = "12.5px";
+              tLine.style.fontWeight = "600";
+              tLine.style.overflow = "hidden";
+              tLine.style.textOverflow = "ellipsis";
+              tLine.style.whiteSpace = "nowrap";
+              tLine.textContent = nm + (a.tag_label ? (" · #" + a.tag_label) : "") + (a.has_passkey ? " · 🔑" : "");
+              const sLine = document.createElement("div");
+              sLine.style.fontSize = "11px";
+              sLine.style.color = "var(--text-sec)";
+              sLine.textContent = [formatPhoneWithFlag(a), a.session_active === false ? "Невалиден" : "Валиден"].filter(Boolean).join(" · ");
+              info.appendChild(tLine);
+              info.appendChild(sLine);
+
+              row.appendChild(cb);
+              row.appendChild(av);
+              row.appendChild(info);
+              row.addEventListener("click", () => {
+                if (selectedIds.has(aid)) selectedIds.delete(aid);
+                else selectedIds.add(aid);
+                cb.checked = selectedIds.has(aid);
+                row.classList.toggle("selected", cb.checked);
+                persist();
+                updateStartBtnState();
+              });
+              listBox.appendChild(row);
+            }
+          };
+
+          accSearchInp.addEventListener("input", () => {
+            searchFilter = accSearchInp.value;
+            renderAccRows();
+          });
 
           // Progress & Results box if running or completed
           const resBox = document.createElement("div");
@@ -19347,6 +18855,15 @@
           resBox.style.flexDirection = "column";
           resBox.style.gap = "6px";
           body.appendChild(resBox);
+
+          const triggerZipItemDownload = (jobIdVal, it) => {
+            const relPath =
+              "/api/accounts/batch_tag_tdata/download?job_id=" + encodeURIComponent(jobIdVal) +
+              "&idx=" + encodeURIComponent(it.idx);
+            downloadWithAuth(relPath, it.filename || "tdata.zip").catch((e) => {
+              showToast((e && e.message) || "Ошибка скачивания");
+            });
+          };
 
           const renderJobBox = (job) => {
             resBox.textContent = "";
@@ -19381,12 +18898,7 @@
                 dlAllBtn.disabled = true;
                 try {
                   for (const it of dlItems) {
-                    const u =
-                      window.location.origin +
-                      "/api/accounts/batch_tag_tdata/download?job_id=" + encodeURIComponent(job.job_id || runningJobId) +
-                      "&idx=" + encodeURIComponent(it.idx) +
-                      "&token=" + encodeURIComponent(state.token || "");
-                    triggerDirectDownload(u, it.filename);
+                    triggerZipItemDownload(job.job_id || runningJobId, it);
                     await new Promise((r) => setTimeout(r, 450));
                   }
                 } finally {
@@ -19415,7 +18927,7 @@
                 l2.textContent = it.error || "Ошибка";
               } else if (it.filename) {
                 const kb = Math.max(1, Math.round(Number(it.size || 0) / 1024));
-                l2.textContent = it.filename + " (" + kb + " КБ)" + (it.sent_to_bot ? " • в чате с ботом" : "");
+                l2.textContent = it.filename + " (" + kb + " КБ)" + (it.sent_to_bot ? " • отправлено в бот" : "");
               } else {
                 l2.textContent = "Метка установлена";
               }
@@ -19429,12 +18941,7 @@
                 dlOne.className = "btn-glass sm";
                 dlOne.textContent = "⬇️ .zip";
                 dlOne.addEventListener("click", () => {
-                  const u =
-                    window.location.origin +
-                    "/api/accounts/batch_tag_tdata/download?job_id=" + encodeURIComponent(job.job_id || runningJobId) +
-                    "&idx=" + encodeURIComponent(it.idx) +
-                    "&token=" + encodeURIComponent(state.token || "");
-                  triggerDirectDownload(u, it.filename);
+                  triggerZipItemDownload(job.job_id || runningJobId, it);
                 });
                 r.appendChild(dlOne);
               }
@@ -19442,22 +18949,21 @@
             }
           };
 
-          if (lastJobState) renderJobBox(lastJobState);
-
           const startBtn = document.createElement("button");
           startBtn.type = "button";
           startBtn.className = "btn-glass primary";
-          const actionText = (applyTag && createTdata)
-            ? "🚀 Установить метку и создать TData"
-            : (applyTag ? "🏷️ Установить метку" : "🖥 Создать отдельные TData");
-          startBtn.textContent = actionText + " (" + selectedIds.size + ")";
-          startBtn.disabled = !selectedIds.size || (!applyTag && !createTdata);
+          renderAccRows();
+          updateStartBtnState();
+          if (lastJobState) renderJobBox(lastJobState);
+
           startBtn.addEventListener("click", async () => {
+            if (isRunning) return;
+            if (!applyTag && !createTdata) return showToast("Включите хотя бы одно действие: метка или TData");
             if (!selectedIds.size) return showToast("Выберите хотя бы один аккаунт");
             if (applyTag && !tagLabel) return showToast("Выберите шаблон метки или введите тег (до 8 символов)");
             persist();
-            startBtn.disabled = true;
-            startBtn.textContent = "Запускаю...";
+            isRunning = true;
+            updateStartBtnState();
             try {
               const startRes = await apiFetch("/api/accounts/batch_tag_tdata/start", {
                 method: "POST",
@@ -19474,27 +18980,35 @@
               });
               runningJobId = startRes && startRes.job_id ? startRes.job_id : "";
               if (!runningJobId) throw new Error("Не удалось запустить задачу");
+              let updatedAccounts = null;
               while (true) {
-                await new Promise((r) => setTimeout(r, 450));
+                await new Promise((r) => setTimeout(r, 420));
                 if (!el("batchTagTdataModal").classList.contains("visible")) break;
-                const stRes = await apiFetch("/api/accounts/batch_tag_tdata/status?job_id=" + encodeURIComponent(runningJobId));
+                const stRes = await apiFetch("/api/accounts/batch_tag_tdata/status?job_id=" + encodeURIComponent(runningJobId), { timeoutMs: 15000 });
                 if (stRes && stRes.job) {
                   lastJobState = stRes.job;
                   renderJobBox(lastJobState);
+                  if (Array.isArray(stRes.accounts)) updatedAccounts = stRes.accounts;
                   if (stRes.job.status === "done" || stRes.job.status === "error") break;
                 }
               }
-              await refreshAccountsList({ skipDialogs: true });
-              renderHeaderAndCapsules();
-              if (state.mainTab === "home") renderHomeTab();
+              if (updatedAccounts) {
+                state.accounts = updatedAccounts;
+                syncAccountBadgesWithServer(state.accounts);
+                renderHeaderAndCapsules();
+                renderBottomDock();
+                if (state.mainTab === "home") renderHomeTab();
+              } else {
+                await refreshAccountsList({ skipDialogs: true });
+              }
               if (lastJobState && lastJobState.status === "done") {
                 showToast("Готово: " + (lastJobState.detail || "выполнено"), "success");
               }
             } catch (err) {
-              showToast((err && err.message) || "Ошибка");
+              showToast((err && err.message) || "Ошибка запуска");
             } finally {
-              startBtn.disabled = false;
-              startBtn.textContent = actionText + " (" + selectedIds.size + ")";
+              isRunning = false;
+              updateStartBtnState();
             }
           });
           body.appendChild(startBtn);
@@ -22744,7 +22258,6 @@
 
           const runClearWithProgress = async (titleLabel, endpoint, bodyObj) => {
             const modal = el("clearProgressModal");
-            const broom = el("clearBroomAnim");
             const titleEl = el("clearProgressTitle");
             const counterEl = el("clearProgressCounter");
             const fillEl = el("clearProgressFill");
@@ -22755,7 +22268,6 @@
             counterEl.textContent = "Поиск...";
             fillEl.style.width = "8%";
             subEl.textContent = "Собираю список элементов для очистки...";
-            broom.classList.remove("paused");
             closeBtn.style.display = "none";
             modal.classList.add("visible");
 
@@ -22803,7 +22315,6 @@
               }
 
               if (finalJob.status === "error") {
-                broom.classList.add("paused");
                 if (finalJob.is_proxy_error) markAccountProxyError(accId, finalJob.error);
                 subEl.textContent = finalJob.error || "Ошибка при очистке";
                 closeBtn.style.display = "inline-flex";
@@ -22844,17 +22355,15 @@
                 renderBottomDock();
               }
 
-              broom.classList.add("paused");
               subEl.textContent = totalDone === 0
                 ? "Нечего удалять • Чаты обновлены"
-                : ("Готово! Очищено " + delCount + " из " + totalDone + (failCount ? (" • пропущено: " + failCount) : ""));
+                : ("Готово! Очищено " + delCount + " из " + totalDone + (failCount ? (" • осталось: " + failCount) : ""));
 
               setTimeout(() => {
                 modal.classList.remove("visible");
                 showToast("Очищено: " + delCount + " из " + totalDone);
-              }, 900);
+              }, 850);
             } catch (err) {
-              broom.classList.add("paused");
               if (err && err.isProxyError) {
                 modal.classList.remove("visible");
                 showToast(err.message);
@@ -22929,7 +22438,6 @@
         if (state.accountSub === "export") {
           const runAccountExportWithProgress = async (kind, titleLabel) => {
             const modal = el("exportProgressModal");
-            const animWrap = el("exportAnimWrap");
             const titleEl = el("exportProgressTitle");
             const pctEl = el("exportProgressPercent");
             const fillEl = el("exportProgressFill");
@@ -22942,7 +22450,6 @@
             pctEl.textContent = "0%";
             fillEl.style.width = "4%";
             subEl.textContent = "Запускаю подготовку архива...";
-            animWrap.classList.remove("done");
             actionsRow.style.display = "none";
             dlBtn.style.display = "none";
             okBtn.style.display = "inline-flex";
@@ -22984,7 +22491,6 @@
                 }
               }
 
-              animWrap.classList.add("done");
               if (finalJob.status === "error") {
                 if (finalJob.is_proxy_error) markAccountProxyError(accId, finalJob.error);
                 pctEl.textContent = "Ошибка";
@@ -22997,11 +22503,9 @@
               pctEl.textContent = "100%";
               fillEl.style.width = "100%";
               const filename = finalJob.filename || ("export_" + accId + ".zip");
-              const downloadUrl =
-                window.location.origin +
+              const dlPath =
                 "/api/accounts/" + encodeURIComponent(accId) +
-                "/export/download?job_id=" + encodeURIComponent(jobId) +
-                "&token=" + encodeURIComponent(state.token || "");
+                "/export/download?job_id=" + encodeURIComponent(jobId);
 
               subEl.textContent = finalJob.sent_to_bot
                 ? ("Готово! Архив «" + filename + "» отправлен в чат с ботом" + (finalJob.detail ? " (" + finalJob.detail + ")" : ""))
@@ -23009,17 +22513,11 @@
 
               actionsRow.style.display = "flex";
               dlBtn.style.display = "inline-flex";
-              dlBtn.onclick = () => triggerDirectDownload(downloadUrl, filename);
-
-              if (tg && tg.initData && typeof tg.downloadFile === "function" && (!tg.isVersionAtLeast || tg.isVersionAtLeast("8.0"))) {
-                try {
-                  tg.downloadFile({ url: downloadUrl, file_name: filename });
-                } catch (_) {}
-              } else if (!tg || !tg.initData) {
-                triggerDirectDownload(downloadUrl, filename);
+              dlBtn.onclick = () => downloadWithAuth(dlPath, filename).catch((e) => showToast((e && e.message) || "Ошибка загрузки"));
+              if (!tg || !tg.initData || (typeof tg.downloadFile === "function" && (!tg.isVersionAtLeast || tg.isVersionAtLeast("8.0")))) {
+                downloadWithAuth(dlPath, filename).catch(() => {});
               }
             } catch (err) {
-              animWrap.classList.add("done");
               if (err && err.isProxyError) {
                 modal.classList.remove("visible");
                 showToast(err.message);
@@ -24818,11 +24316,10 @@
 
       el("globalRefreshBtn").addEventListener("click", refreshAccountsList);
       el("toggleAllAccountsBtn").addEventListener("click", () => {
+        state.homeViewMode = "list";
         if (state.mainTab !== "home") {
-          state.homeViewMode = "list";
           switchMainTab("home");
         } else {
-          state.homeViewMode = state.homeViewMode === "list" ? "carousel" : "list";
           renderHomeTab();
         }
       });

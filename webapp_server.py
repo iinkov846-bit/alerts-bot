@@ -111,6 +111,7 @@ EditPeerFoldersRequest = (
     or _opt_tl("telethon.tl.functions.messages", "EditPeerFoldersRequest")
 )
 ImportChatInviteRequest = _opt_tl("telethon.tl.functions.messages", "ImportChatInviteRequest")
+DeleteChatUserRequest = _opt_tl("telethon.tl.functions.messages", "DeleteChatUserRequest")
 SendReactionRequest = _opt_tl("telethon.tl.functions.messages", "SendReactionRequest")
 SetTypingRequest = _opt_tl("telethon.tl.functions.messages", "SetTypingRequest")
 ToggleDialogPinRequest = _opt_tl("telethon.tl.functions.messages", "ToggleDialogPinRequest")
@@ -2612,6 +2613,7 @@ class WebAppServer:
         self._clear_jobs: dict[str, dict[str, Any]] = {}
         self._export_jobs: dict[str, dict[str, Any]] = {}
         self._batch_jobs: dict[str, dict[str, Any]] = {}
+        self._import_jobs: dict[str, dict[str, Any]] = {}
         self._troll_jobs: dict[tuple[int, str, int], dict[str, Any]] = {}
         self._troll_tasks: dict[str, dict[tuple[int, str, int], asyncio.Task[None]]] = {}
         self._proxy_recover_locks: dict[tuple[int, str], asyncio.Lock] = {}
@@ -2701,6 +2703,8 @@ class WebAppServer:
         app.router.add_get("/api/accounts/add/qr/{flow_id}/image", self.handle_add_qr_image)
         app.router.add_get("/api/accounts/add/qr/{flow_id}/status", self.handle_add_qr_status)
         app.router.add_post("/api/accounts/add/files", self.handle_add_files)
+        app.router.add_post("/api/accounts/add/files/start", self.handle_add_files_start)
+        app.router.add_get("/api/accounts/add/files/status", self.handle_add_files_status)
         app.router.add_get("/api/templates", self.handle_templates_get)
         app.router.add_post("/api/templates", self.handle_templates_post)
         app.router.add_delete("/api/templates/{tpl_id}", self.handle_templates_delete)
@@ -7867,45 +7871,167 @@ class WebAppServer:
         except Exception:
             entry.dialogs_cache = None
 
+    async def _collect_dialogs_for_clear(
+        self, entry: _ManagedClient, mode: str = "all"
+    ) -> tuple[list[tuple[Any, bool, str]], bool]:
+        targets: list[tuple[Any, bool, str]] = []
+        seen_ids: set[int] = set()
+        kept = False
+        for folder_id in (0, 1):
+            try:
+                it = entry.client.iter_dialogs(limit=None, folder=folder_id)
+            except TypeError:
+                if folder_id != 0:
+                    continue
+                it = entry.client.iter_dialogs(limit=None)
+
+            async def _drain_folder() -> None:
+                nonlocal kept
+                async for dialog in it:
+                    ent = getattr(dialog, "entity", None)
+                    if ent is None:
+                        continue
+                    ent_id = getattr(ent, "id", None)
+                    did = int(getattr(dialog, "id", 0) or ent_id or 0)
+                    if ent_id == 777000 or did == 777000:
+                        kept = True
+                        continue
+                    if did and did in seen_ids:
+                        continue
+                    if did:
+                        seen_ids.add(did)
+                    is_user = isinstance(ent, User)
+                    is_bot = bool(is_user and getattr(ent, "bot", False))
+                    is_group_or_chan = isinstance(ent, (Chat, Channel)) or not is_user
+                    if mode == "groups" and not is_group_or_chan:
+                        continue
+                    if mode == "bots" and not is_bot:
+                        continue
+                    if mode == "users" and not (is_user and not is_bot):
+                        continue
+                    label = _entity_display_name(ent) or str(getattr(dialog, "name", "") or "Чат")
+                    targets.append((dialog, is_user, label))
+
+            try:
+                await asyncio.wait_for(_drain_folder(), timeout=35)
+            except Exception:
+                if folder_id == 0:
+                    raise
+        return targets, kept
+
     async def _delete_single_dialog(
         self, entry: _ManagedClient, dialog: Any, is_user: bool
     ) -> None:
-        if is_user:
-            try:
-                await asyncio.wait_for(
+        ent = getattr(dialog, "entity", None)
+        peer = getattr(dialog, "input_entity", None) or ent
+        did = int(getattr(dialog, "id", 0) or getattr(ent, "id", 0) or 0)
+
+        async def _wipe_history(revoke_flag: bool) -> None:
+            for _ in range(30):
+                res = await asyncio.wait_for(
                     entry.client(
                         DeleteHistoryRequest(
-                            peer=dialog.input_entity,
+                            peer=peer,
                             max_id=0,
                             just_clear=False,
-                            revoke=True,
+                            revoke=revoke_flag,
                         )
                     ),
-                    timeout=10,
+                    timeout=12,
                 )
-            except RPCError:
-                await asyncio.wait_for(
-                    entry.client.delete_dialog(dialog.input_entity, revoke=False),
-                    timeout=10,
-                )
-        else:
+                offset = int(getattr(res, "offset", 0) or 0)
+                if offset <= 0:
+                    break
+                await asyncio.sleep(0.05)
+
+        for attempt in range(2):
             try:
-                await asyncio.wait_for(
-                    entry.client.delete_dialog(dialog.input_entity, revoke=True),
-                    timeout=10,
-                )
-            except RPCError:
-                await asyncio.wait_for(
-                    entry.client(
-                        DeleteHistoryRequest(
-                            peer=dialog.input_entity,
-                            max_id=0,
-                            just_clear=False,
-                            revoke=False,
+                if is_user:
+                    try:
+                        await _wipe_history(True)
+                    except FloodWaitError:
+                        raise
+                    except RPCError:
+                        try:
+                            await asyncio.wait_for(
+                                entry.client.delete_dialog(peer, revoke=False),
+                                timeout=12,
+                            )
+                        except RPCError:
+                            await _wipe_history(False)
+                elif isinstance(ent, Channel):
+                    if LeaveChannelRequest is not None:
+                        try:
+                            await asyncio.wait_for(
+                                entry.client(LeaveChannelRequest(channel=peer)),
+                                timeout=12,
+                            )
+                        except FloodWaitError:
+                            raise
+                        except Exception:
+                            pass
+                    try:
+                        await asyncio.wait_for(
+                            entry.client.delete_dialog(peer),
+                            timeout=12,
                         )
-                    ),
-                    timeout=10,
-                )
+                    except FloodWaitError:
+                        raise
+                    except Exception:
+                        try:
+                            await _wipe_history(False)
+                        except Exception:
+                            pass
+                else:
+                    deleted = False
+                    try:
+                        await asyncio.wait_for(
+                            entry.client.delete_dialog(peer, revoke=True),
+                            timeout=12,
+                        )
+                        deleted = True
+                    except FloodWaitError:
+                        raise
+                    except Exception:
+                        deleted = False
+                    if not deleted and isinstance(ent, Chat) and DeleteChatUserRequest is not None:
+                        try:
+                            await asyncio.wait_for(
+                                entry.client(
+                                    DeleteChatUserRequest(
+                                        chat_id=int(ent.id),
+                                        user_id=InputUserSelf(),
+                                        revoke_history=True,
+                                    )
+                                ),
+                                timeout=12,
+                            )
+                            deleted = True
+                        except FloodWaitError:
+                            raise
+                        except Exception:
+                            pass
+                    try:
+                        await _wipe_history(False)
+                    except FloodWaitError:
+                        raise
+                    except Exception:
+                        if not deleted:
+                            await asyncio.wait_for(
+                                entry.client.delete_dialog(peer, revoke=False),
+                                timeout=12,
+                            )
+
+                if did:
+                    entry.messages_cache.pop(did, None)
+                    entry.msg_obj_cache.pop(did, None)
+                    entry.entities.pop(did, None)
+                return
+            except FloodWaitError as exc:
+                if attempt == 0 and exc.seconds <= 15:
+                    await asyncio.sleep(exc.seconds + 1)
+                    continue
+                raise
 
     async def handle_clear_status(self, request: web.Request) -> web.Response:
         try:
@@ -7949,31 +8075,6 @@ class WebAppServer:
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
-        async def _collect_targets() -> tuple[list[tuple[Any, bool, str]], bool]:
-            dialogs = await asyncio.wait_for(entry.client.get_dialogs(limit=250), timeout=25)
-            targets: list[tuple[Any, bool, str]] = []
-            kept = False
-            for dialog in dialogs:
-                ent = getattr(dialog, "entity", None)
-                if ent is None:
-                    continue
-                ent_id = getattr(ent, "id", None)
-                if ent_id == 777000 or int(dialog.id) == 777000:
-                    kept = True
-                    continue
-                is_user = isinstance(ent, User)
-                is_bot = bool(is_user and getattr(ent, "bot", False))
-                is_group_or_chan = isinstance(ent, (Chat, Channel)) or not is_user
-                if mode == "groups" and not is_group_or_chan:
-                    continue
-                if mode == "bots" and not is_bot:
-                    continue
-                if mode == "users" and not (is_user and not is_bot):
-                    continue
-                label = _entity_display_name(ent) or str(getattr(dialog, "name", "") or "Чат")
-                targets.append((dialog, is_user, label))
-            return targets, kept
-
         if bool(body.get("async_job")):
             self._prune_clear_jobs()
             job_id = uuid.uuid4().hex
@@ -7987,7 +8088,7 @@ class WebAppServer:
                 "processed": 0,
                 "deleted": 0,
                 "failed": 0,
-                "current_label": "Собираю список диалогов...",
+                "current_label": "Собираю список диалогов (основные + архив)...",
                 "kept_notifications": False,
                 "error": "",
                 "is_proxy_error": False,
@@ -8000,7 +8101,7 @@ class WebAppServer:
                 try:
                     async with entry.op_lock:
                         entry.last_used = time.monotonic()
-                        targets, kept = await _collect_targets()
+                        targets, kept = await self._collect_dialogs_for_clear(entry, mode=mode)
                         job["kept_notifications"] = kept
                         job["total"] = len(targets)
                         job["status"] = "running"
@@ -8018,6 +8119,30 @@ class WebAppServer:
                                 job["failed"] += 1
                             job["processed"] += 1
                             job["updated_at"] = time.monotonic()
+                            await asyncio.sleep(0.04)
+
+                        # Контрольный повторный проход по оставшимся (если Telegram не успел или чат был в архиве)
+                        if targets:
+                            await asyncio.sleep(0.35)
+                            job["current_label"] = "Контрольная проверка оставшихся чатов..."
+                            job["updated_at"] = time.monotonic()
+                            rem_targets, kept2 = await self._collect_dialogs_for_clear(entry, mode=mode)
+                            if kept2:
+                                job["kept_notifications"] = True
+                            for dialog, is_user, label in rem_targets:
+                                job["current_label"] = "Повтор: " + label
+                                job["updated_at"] = time.monotonic()
+                                try:
+                                    await self._delete_single_dialog(entry, dialog, is_user)
+                                except Exception:
+                                    pass
+                                await asyncio.sleep(0.05)
+                            if rem_targets:
+                                await asyncio.sleep(0.2)
+                                final_rem, _ = await self._collect_dialogs_for_clear(entry, mode=mode)
+                                job["failed"] = len(final_rem)
+                                job["deleted"] = max(0, len(targets) - len(final_rem))
+
                     job["status"] = "refreshing"
                     job["current_label"] = "Обновляю аккаунт и чаты..."
                     job["updated_at"] = time.monotonic()
@@ -8053,13 +8178,27 @@ class WebAppServer:
         try:
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                targets, kept_777000 = await _collect_targets()
+                targets, kept_777000 = await self._collect_dialogs_for_clear(entry, mode=mode)
                 for dialog, is_user, _ in targets:
                     try:
                         await self._delete_single_dialog(entry, dialog, is_user)
                         deleted += 1
                     except Exception:
                         failed += 1
+                if targets:
+                    await asyncio.sleep(0.35)
+                    rem_targets, kept2 = await self._collect_dialogs_for_clear(entry, mode=mode)
+                    if kept2:
+                        kept_777000 = True
+                    for dialog, is_user, _ in rem_targets:
+                        try:
+                            await self._delete_single_dialog(entry, dialog, is_user)
+                        except Exception:
+                            pass
+                    if rem_targets:
+                        final_rem, _ = await self._collect_dialogs_for_clear(entry, mode=mode)
+                        failed = len(final_rem)
+                        deleted = max(0, len(targets) - len(final_rem))
             await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
@@ -8512,20 +8651,7 @@ class WebAppServer:
                 try:
                     async with entry.op_lock:
                         entry.last_used = time.monotonic()
-                        dialogs = await asyncio.wait_for(entry.client.get_dialogs(limit=250), timeout=25)
-                        d_targets: list[tuple[Any, bool, str]] = []
-                        kept_777000 = False
-                        for dialog in dialogs:
-                            ent = getattr(dialog, "entity", None)
-                            if ent is None:
-                                continue
-                            ent_id = getattr(ent, "id", None)
-                            if ent_id == 777000 or int(dialog.id) == 777000:
-                                kept_777000 = True
-                                continue
-                            is_user = isinstance(ent, User)
-                            label = _entity_display_name(ent) or str(getattr(dialog, "name", "") or "Чат")
-                            d_targets.append((dialog, is_user, label))
+                        d_targets, kept_777000 = await self._collect_dialogs_for_clear(entry, mode="all")
 
                         input_users = await _collect_contacts_inputs()
 
@@ -8545,7 +8671,7 @@ class WebAppServer:
                         job["status"] = "running"
                         job["updated_at"] = time.monotonic()
 
-                        # 1. Чаты
+                        # 1. Чаты (все папки)
                         for dialog, is_user, label in d_targets:
                             job["current_label"] = "Чат: " + label
                             job["updated_at"] = time.monotonic()
@@ -8557,6 +8683,29 @@ class WebAppServer:
                                 job["failed"] += 1
                             job["processed"] += 1
                             job["updated_at"] = time.monotonic()
+                            await asyncio.sleep(0.04)
+
+                        if d_targets:
+                            await asyncio.sleep(0.35)
+                            job["current_label"] = "Контрольная проверка чатов..."
+                            job["updated_at"] = time.monotonic()
+                            rem_dialogs, kept2 = await self._collect_dialogs_for_clear(entry, mode="all")
+                            if kept2:
+                                job["kept_notifications"] = True
+                            for dialog, is_user, label in rem_dialogs:
+                                job["current_label"] = "Повтор: " + label
+                                job["updated_at"] = time.monotonic()
+                                try:
+                                    await self._delete_single_dialog(entry, dialog, is_user)
+                                except Exception:
+                                    pass
+                                await asyncio.sleep(0.05)
+                            if rem_dialogs:
+                                await asyncio.sleep(0.2)
+                                final_rem, _ = await self._collect_dialogs_for_clear(entry, mode="all")
+                                job["dialogs_deleted"] = max(0, len(d_targets) - len(final_rem))
+                                job["failed"] = len(final_rem)
+                                job["deleted"] = job["dialogs_deleted"]
 
                         # 2. Контакты
                         for start in range(0, len(input_users), 50):
@@ -8628,22 +8777,28 @@ class WebAppServer:
         try:
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                # 1. Диалоги (кроме Telegram 777000)
-                dialogs = await asyncio.wait_for(entry.client.get_dialogs(limit=250), timeout=25)
-                for dialog in dialogs:
-                    ent = getattr(dialog, "entity", None)
-                    if ent is None:
-                        continue
-                    ent_id = getattr(ent, "id", None)
-                    if ent_id == 777000 or int(dialog.id) == 777000:
-                        kept_notifications = True
-                        continue
-                    is_user = isinstance(ent, User)
+                # 1. Диалоги (основные + архив, кроме Telegram 777000)
+                d_targets, kept_notifications = await self._collect_dialogs_for_clear(entry, mode="all")
+                for dialog, is_user, _ in d_targets:
                     try:
                         await self._delete_single_dialog(entry, dialog, is_user)
                         dialogs_deleted += 1
                     except Exception:
                         dialogs_failed += 1
+                if d_targets:
+                    await asyncio.sleep(0.35)
+                    rem_dialogs, kept2 = await self._collect_dialogs_for_clear(entry, mode="all")
+                    if kept2:
+                        kept_notifications = True
+                    for dialog, is_user, _ in rem_dialogs:
+                        try:
+                            await self._delete_single_dialog(entry, dialog, is_user)
+                        except Exception:
+                            pass
+                    if rem_dialogs:
+                        final_rem, _ = await self._collect_dialogs_for_clear(entry, mode="all")
+                        dialogs_failed = len(final_rem)
+                        dialogs_deleted = max(0, len(d_targets) - len(final_rem))
 
                 # 2. Контакты
                 input_users = await _collect_contacts_inputs()
@@ -10901,11 +11056,6 @@ class WebAppServer:
                     status=400,
                 )
             norm_color = self._normalize_tag_color(raw_color)
-            if raw_color and not norm_color:
-                return web.json_response(
-                    {"ok": False, "error": "Укажите корректный цвет метки."},
-                    status=400,
-                )
             clean_color = norm_color or "#38bdf8"
         elif not create_tdata:
             return web.json_response(
@@ -11073,7 +11223,10 @@ class WebAppServer:
                     item_out = exports_dir / f"{job_id}_{idx}_{item_fname}"
                     work_dir = exports_dir / f"{job_id}_{idx}_work"
                     try:
-                        await self.pool.evict(uid, aid)
+                        try:
+                            await asyncio.wait_for(self.pool.evict(uid, aid), timeout=6.0)
+                        except Exception:
+                            pass
                         await self.tg_manager.export_session_to_tdata_zip(
                             session_path=session_path,
                             meta=acc,
@@ -11085,12 +11238,15 @@ class WebAppServer:
                         sent_ok = False
                         if send_to_bot:
                             tag_cap = f" • Метка: #{raw_label}" if tag_ok else ""
-                            sent_ok, _ = await self._send_bot_document(
-                                uid,
-                                zip_bytes,
-                                item_fname,
-                                f"🖥 TData: {full_name} ({phone or aid}){tag_cap}",
-                            )
+                            try:
+                                sent_ok, _ = await self._send_bot_document(
+                                    uid,
+                                    zip_bytes,
+                                    item_fname,
+                                    f"🖥 TData: {full_name} ({phone or aid}){tag_cap}",
+                                )
+                            except Exception:
+                                sent_ok = False
                         job["items"].append(
                             {
                                 "idx": idx,
@@ -11169,7 +11325,10 @@ class WebAppServer:
             if k not in ("created_at", "updated_at", "user_id", "items")
         }
         safe_job["items"] = safe_items
-        return web.json_response({"ok": True, "job": safe_job})
+        payload: dict[str, Any] = {"ok": True, "job": safe_job}
+        if safe_job.get("status") == "done":
+            payload["accounts"] = self._serialize_user_accounts(uid)
+        return web.json_response(payload)
 
     async def handle_batch_tag_tdata_download(self, request: web.Request) -> web.Response:
         try:
@@ -12253,6 +12412,7 @@ class WebAppServer:
         auto_cfg: dict[str, Any],
         phase: str = "all",
         defer_post_email: bool = False,
+        progress_cb: Optional[Callable[[str, str, str], Awaitable[None]]] = None,
     ) -> dict[str, Any]:
         """Последовательность автонастройки при входе:
         Вход > Сброс остальных сессий > Установка пароля > Passkey > Переавторизация > Смена почты > Очистка чатов > Приватность
@@ -12262,13 +12422,25 @@ class WebAppServer:
         reauth_flow: Optional[dict[str, Any]] = None
         pending_post_reauth = False
 
+        async def _emit(step_key: str, status: str, detail: str = "") -> None:
+            if progress_cb is not None:
+                try:
+                    await progress_cb(step_key, status, detail)
+                except Exception:
+                    pass
+
         acc_meta = self.storage.get_account(uid, acc_id) or {}
         session_path, _ = self.storage.get_account_paths(uid, acc_id)
 
         if phase in ("post_reauth", "post_email"):
             await self.pool.evict(uid, acc_id)
             res_post = await self.tg_manager.run_auto_setup(
-                session_path, acc_meta, f"{uid}:{acc_id}", auto_cfg, phase="post_reauth"
+                session_path,
+                acc_meta,
+                f"{uid}:{acc_id}",
+                auto_cfg,
+                phase="post_reauth",
+                progress_cb=progress_cb,
             )
             if res_post.get("updates"):
                 self.storage.update_account_metadata(uid, acc_id, res_post["updates"])
@@ -12287,7 +12459,12 @@ class WebAppServer:
             await self.pool.evict(uid, acc_id)
             try:
                 res_pre = await self.tg_manager.run_auto_setup(
-                    session_path, acc_meta, f"{uid}:{acc_id}", auto_cfg, phase="pre_reauth"
+                    session_path,
+                    acc_meta,
+                    f"{uid}:{acc_id}",
+                    auto_cfg,
+                    phase="pre_reauth",
+                    progress_cb=progress_cb,
                 )
                 if res_pre.get("updates"):
                     updated = self.storage.update_account_metadata(uid, acc_id, res_pre["updates"])
@@ -12300,19 +12477,28 @@ class WebAppServer:
 
         # 3. Создание Passkey (до переавторизации, далее снимок обновится автоматически после переавторизации)
         if bool(auto_cfg.get("auto_passkey")):
+            await _emit("auto_passkey", "running", "Создаю ключ доступа (Passkey)...")
             try:
                 pk_res = await self._create_auto_passkey_for_account(uid, uname, acc_id)
                 if pk_res.get("created"):
                     actions.append("создан Passkey")
+                    await _emit("auto_passkey", "done", "Ключ доступа создан")
                 elif pk_res.get("already_exists"):
                     actions.append("Passkey уже установлен")
+                    await _emit("auto_passkey", "done", "Ключ доступа уже установлен")
                 elif pk_res.get("warning"):
                     warnings.append(str(pk_res["warning"]))
+                    await _emit("auto_passkey", "warn", str(pk_res["warning"]))
+                else:
+                    await _emit("auto_passkey", "done", "Проверено")
             except Exception as exc:
-                warnings.append(f"Passkey: {humanize_telegram_error(exc)}")
+                msg = f"Passkey: {humanize_telegram_error(exc)}"
+                warnings.append(msg)
+                await _emit("auto_passkey", "error", msg)
 
         # 4. Переавторизация (если включена)
         if bool(auto_cfg.get("reauthorize")):
+            await _emit("reauth", "running", "Выполняю переавторизацию сессии...")
             settings = self.storage.get_user_settings(uid)
             reauth_prefs = dict(settings.get("reauth_prefs") or {})
             plat = str(reauth_prefs.get("platform") or acc_meta.get("platform") or "ios")
@@ -12326,12 +12512,16 @@ class WebAppServer:
                     actions.append("выполнена переавторизация")
                     acc_meta = self.storage.get_account(uid, acc_id) or acc_meta
                     session_path, _ = self.storage.get_account_paths(uid, acc_id)
+                    await _emit("reauth", "done", "Переавторизация выполнена")
                 elif st in ("code_required", "2fa_required"):
                     reauth_flow = re_res
                     pending_post_reauth = True
                     warnings.append("переавторизация ожидает подтверждения")
+                    await _emit("reauth", "warn", "Требуется подтверждение кода / 2FA")
             except Exception as exc:
-                warnings.append(f"переавторизация: {humanize_telegram_error(exc)}")
+                msg = f"переавторизация: {humanize_telegram_error(exc)}"
+                warnings.append(msg)
+                await _emit("reauth", "error", msg)
 
         # 5-6. Очистка чатов/контактов > Приватность (после переавторизации и после пошаговой почты)
         has_post_ops = (
@@ -12344,7 +12534,12 @@ class WebAppServer:
             await self.pool.evict(uid, acc_id)
             try:
                 res_post = await self.tg_manager.run_auto_setup(
-                    session_path, acc_meta, f"{uid}:{acc_id}", auto_cfg, phase="post_reauth"
+                    session_path,
+                    acc_meta,
+                    f"{uid}:{acc_id}",
+                    auto_cfg,
+                    phase="post_reauth",
+                    progress_cb=progress_cb,
                 )
                 if res_post.get("updates"):
                     self.storage.update_account_metadata(uid, acc_id, res_post["updates"])
@@ -12352,6 +12547,14 @@ class WebAppServer:
                 warnings.extend(res_post.get("warnings") or [])
             except Exception as exc:
                 warnings.append(f"очистка/приватность: {humanize_telegram_error(exc)}")
+        elif post_deferred or pending_post_reauth:
+            defer_msg = "Будет выполнено после подтверждения"
+            if str(auto_cfg.get("clear_chats_mode") or "none") in ("all", "groups", "bots", "users"):
+                await _emit("clear_chats", "warn", defer_msg)
+            if bool(auto_cfg.get("clear_contacts")):
+                await _emit("clear_contacts", "warn", defer_msg)
+            if bool(auto_cfg.get("hide_privacy")):
+                await _emit("hide_privacy", "warn", defer_msg)
 
         return {
             "actions": actions,
@@ -16085,6 +16288,7 @@ class WebAppServer:
         event_details: str,
         defer_post_email: bool = False,
         auto_out: Optional[dict[str, Any]] = None,
+        progress_cb: Optional[Callable[[str, str, str], Awaitable[None]]] = None,
     ) -> dict[str, Any]:
         allowed, current_cnt, limit = await self.storage.can_add_account(uid, uname)
         account_id = str(profile.get("user_id") or "")
@@ -16153,6 +16357,11 @@ class WebAppServer:
             event_action,
         )
         self.storage.append_account_event(uid, account_id, event_action, event_details)
+        if progress_cb is not None:
+            try:
+                await progress_cb("save", "done", f"Сохранён: {acc_name}")
+            except Exception:
+                pass
 
         settings = self.storage.get_user_settings(uid)
         auto_cfg = dict(settings.get("auto_setup") or {})
@@ -16181,6 +16390,7 @@ class WebAppServer:
                     auto_cfg,
                     phase="all",
                     defer_post_email=effective_defer,
+                    progress_cb=progress_cb,
                 )
                 if auto_out is not None and isinstance(auto_res, dict):
                     auto_out.update(auto_res)
@@ -16741,29 +16951,39 @@ class WebAppServer:
             self._discard_flow(fid)
         return web.json_response(payload)
 
-    async def handle_add_files(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        uname = u.get("username")
+    def _prune_import_jobs(self) -> None:
+        now = time.monotonic()
+        stale = [
+            jid
+            for jid, job in list(self._import_jobs.items())
+            if (now - float(job.get("updated_at") or job.get("created_at") or 0)) > 900
+        ]
+        for jid in stale:
+            self._import_jobs.pop(jid, None)
 
-        allowed, cur_cnt, limit = await self.storage.can_add_account(uid, uname)
-        if not allowed:
-            return web.json_response(
-                {"ok": False, "error": f"Достигнут лимит лицензии ({cur_cnt}/{limit})."},
-                status=403,
-            )
+    def _build_import_steps(self, auto_cfg: dict[str, Any]) -> list[dict[str, str]]:
+        steps = [
+            {"key": "files", "title": "Чтение и разбор файлов / архивов", "status": "pending", "detail": ""},
+            {"key": "auth", "title": "Проверка сессии и прокси в Telegram", "status": "pending", "detail": ""},
+            {"key": "save", "title": "Сохранение аккаунта и сессии", "status": "pending", "detail": ""},
+        ]
+        if bool(auto_cfg.get("reset_sessions")):
+            steps.append({"key": "reset_sessions", "title": "Сброс остальных сессий", "status": "pending", "detail": ""})
+        if bool(str(auto_cfg.get("set_2fa_password") or "").strip()):
+            steps.append({"key": "set_2fa", "title": "Установка облачного пароля (2FA)", "status": "pending", "detail": ""})
+        if bool(auto_cfg.get("auto_passkey")):
+            steps.append({"key": "auto_passkey", "title": "Создание ключа доступа (Passkey)", "status": "pending", "detail": ""})
+        if bool(auto_cfg.get("reauthorize")):
+            steps.append({"key": "reauth", "title": "Переавторизация сессии", "status": "pending", "detail": ""})
+        if str(auto_cfg.get("clear_chats_mode") or "none") in ("all", "groups", "bots", "users"):
+            steps.append({"key": "clear_chats", "title": "Очистка диалогов", "status": "pending", "detail": ""})
+        if bool(auto_cfg.get("clear_contacts")):
+            steps.append({"key": "clear_contacts", "title": "Удаление контактов", "status": "pending", "detail": ""})
+        if bool(auto_cfg.get("hide_privacy")):
+            steps.append({"key": "hide_privacy", "title": "Настройка приватности", "status": "pending", "detail": ""})
+        return steps
 
-        if "multipart/" not in (request.content_type or "").lower():
-            return web.json_response(
-                {"ok": False, "error": "Ожидается multipart/form-data с файлами."},
-                status=400,
-            )
-
+    async def _parse_add_files_multipart(self, request: web.Request) -> dict[str, Any]:
         proxy_mode = "none"
         proxy_ref = ""
         custom_proxy = ""
@@ -16798,26 +17018,75 @@ class WebAppServer:
                 if not raw_fn or raw_fn.startswith("."):
                     continue
                 if len(uploaded) >= 40:
-                    return web.json_response(
-                        {"ok": False, "error": "Максимум 40 файлов за одну загрузку."},
-                        status=400,
-                    )
+                    raise ValueError("Максимум 40 файлов за одну загрузку.")
                 data = await part.read(decode=False)
                 if not data:
                     continue
                 total_bytes += len(data)
                 if total_bytes > max_total_bytes:
-                    return web.json_response(
-                        {"ok": False, "error": "Общий размер файлов превышает 80 МБ."},
-                        status=400,
-                    )
+                    raise ValueError("Общий размер файлов превышает 80 МБ.")
                 uploaded.append((raw_fn, data))
 
         if not uploaded:
-            return web.json_response(
-                {"ok": False, "error": "Выберите .session + .json или .zip архив (в т.ч. TData)."},
-                status=400,
-            )
+            raise ValueError("Выберите .session + .json или .zip архив (в т.ч. TData).")
+
+        return {
+            "proxy_mode": proxy_mode,
+            "proxy_ref": proxy_ref,
+            "custom_proxy": custom_proxy,
+            "save_proxy": save_proxy,
+            "defer_post_email": defer_post_email,
+            "uploaded": uploaded,
+        }
+
+    async def _execute_files_import(
+        self,
+        uid: int,
+        uname: Optional[str],
+        parsed: dict[str, Any],
+        job: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        proxy_mode = parsed["proxy_mode"]
+        proxy_ref = parsed["proxy_ref"]
+        custom_proxy = parsed["custom_proxy"]
+        save_proxy = parsed["save_proxy"]
+        defer_post_email = parsed["defer_post_email"]
+        uploaded: list[tuple[str, bytes]] = parsed["uploaded"]
+
+        def _update_step(step_key: str, status: str, detail: str = "", label: Optional[str] = None) -> None:
+            if job is None:
+                return
+            steps = job.get("steps") or []
+            for st in steps:
+                if st.get("key") == step_key:
+                    st["status"] = status
+                    if detail:
+                        st["detail"] = detail
+                    break
+            done_cnt = sum(1 for st in steps if st.get("status") in ("done", "warn", "error"))
+            run_cnt = sum(1 for st in steps if st.get("status") == "running")
+            total_s = max(len(steps), 1)
+            job["percent"] = min(96, max(5, int(((done_cnt + 0.5 * run_cnt) / total_s) * 100)))
+            if label:
+                job["label"] = label
+            if detail:
+                job["detail"] = detail
+            job["updated_at"] = time.monotonic()
+
+        async def _progress_cb(step_key: str, status: str, detail: str = "") -> None:
+            step_labels = {
+                "save": "Сохранение аккаунта...",
+                "reset_sessions": "Сброс остальных сессий...",
+                "set_2fa": "Настройка облачного пароля (2FA)...",
+                "auto_passkey": "Создание ключа доступа (Passkey)...",
+                "reauth": "Переавторизация аккаунта...",
+                "clear_chats": "Очистка чатов...",
+                "clear_contacts": "Удаление контактов...",
+                "hide_privacy": "Настройка приватности...",
+            }
+            _update_step(step_key, status, detail, label=step_labels.get(step_key))
+
+        _update_step("files", "running", f"Файлов загружено: {len(uploaded)}", label="Подготовка и разбор файлов...")
 
         assign_proxy: Optional[str] = None
         assign_geo: Optional[str] = None
@@ -16826,25 +17095,16 @@ class WebAppServer:
         if proxy_mode == "auto_country":
             combined_pool_for_auto, _ = self.storage.get_effective_proxy_pool(uid)
             if not combined_pool_for_auto:
-                return web.json_response(
-                    {
-                        "ok": False,
-                        "error": "В пуле нет прокси. Добавьте прокси в пул или выберите другой режим.",
-                    },
-                    status=400,
-                )
+                raise ValueError("В пуле нет прокси. Добавьте прокси в пул или выберите другой режим.")
         elif proxy_mode != "none":
-            try:
-                assign_proxy, assign_geo, _ = await self._resolve_flow_proxy(
-                    uid,
-                    proxy_mode=proxy_mode,
-                    phone=None,
-                    proxy_ref=proxy_ref,
-                    custom_proxy=custom_proxy,
-                    save_custom_to_pool=save_proxy,
-                )
-            except ValueError as exc:
-                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            assign_proxy, assign_geo, _ = await self._resolve_flow_proxy(
+                uid,
+                proxy_mode=proxy_mode,
+                phone=None,
+                proxy_ref=proxy_ref,
+                custom_proxy=custom_proxy,
+                save_custom_to_pool=save_proxy,
+            )
 
         async def _pre_proxy_from_json(j_path: Path) -> Optional[str]:
             if proxy_mode != "auto_country":
@@ -16904,7 +17164,6 @@ class WebAppServer:
             for idx, (fname, data) in enumerate(uploaded):
                 safe_name = re.sub(r"[^\w.\-+]", "_", fname) or f"file_{idx}"
                 dest = up_dir / f"{idx}_{safe_name}"
-                # Сохраняем оригинальный stem без префикса внутри подпапки если нет конфликта
                 direct = up_dir / safe_name
                 target = direct if not direct.exists() else dest
                 await asyncio.to_thread(target.write_bytes, data)
@@ -16915,6 +17174,13 @@ class WebAppServer:
                     json_files.append(target)
                 elif low.endswith((".zip", ".tar.gz", ".tgz", ".tar.xz")):
                     archive_files.append(target)
+
+            _update_step(
+                "files",
+                "done",
+                f".session: {len(session_files)}, .json: {len(json_files)}, архивы: {len(archive_files)}",
+                label="Файлы разобраны",
+            )
 
             async def _remaining_slots() -> Optional[int]:
                 ok_add, c_cnt, lim = await self.storage.can_add_account(uid, uname)
@@ -16944,11 +17210,14 @@ class WebAppServer:
                         errors.append("Лимит лицензии исчерпан.")
                         break
                     try:
+                        _update_step("auth", "running", f"Проверяю {p_item['label']}...", label="Проверка сессии в Telegram...")
                         probe_px = await _pre_proxy_from_json(p_item["json_path"])
                         profile = await self.tg_manager.validate_session_and_json(
                             p_item["session_path"], p_item["json_path"], proxy_uri=probe_px
                         )
                         await _assign_account_proxy(profile)
+                        _update_step("auth", "done", f"Авторизован: {profile.get('phone') or p_item['label']}")
+                        _update_step("save", "running", "Сохраняю аккаунт...", label="Сохранение аккаунта...")
                         a_out: dict[str, Any] = {}
                         acc = await self._finalize_saved_account(
                             uid,
@@ -16959,6 +17228,7 @@ class WebAppServer:
                             p_item["label"],
                             defer_post_email=defer_post_email,
                             auto_out=a_out,
+                            progress_cb=_progress_cb,
                         )
                         added_accs.append(acc)
                         if a_out:
@@ -16994,11 +17264,14 @@ class WebAppServer:
                                 errors.append("Лимит лицензии исчерпан.")
                                 break
                             try:
+                                _update_step("auth", "running", f"Проверяю {p_item['label']}...", label="Проверка сессии из архива...")
                                 probe_px = await _pre_proxy_from_json(p_item["json_path"])
                                 profile = await self.tg_manager.validate_session_and_json(
                                     p_item["session_path"], p_item["json_path"], proxy_uri=probe_px
                                 )
                                 await _assign_account_proxy(profile)
+                                _update_step("auth", "done", f"Авторизован: {profile.get('phone') or p_item['label']}")
+                                _update_step("save", "running", "Сохраняю аккаунт...", label="Сохранение аккаунта...")
                                 a_out = {}
                                 acc = await self._finalize_saved_account(
                                     uid,
@@ -17009,6 +17282,7 @@ class WebAppServer:
                                     p_item["label"],
                                     defer_post_email=defer_post_email,
                                     auto_out=a_out,
+                                    progress_cb=_progress_cb,
                                 )
                                 added_accs.append(acc)
                                 if a_out:
@@ -17023,6 +17297,7 @@ class WebAppServer:
                 if not handled_as_sessions:
                     tdata_work = root / f"tdata_{idx}"
                     try:
+                        _update_step("auth", "running", f"Распаковка TData {arc.name}...", label="Проверка TData в Telegram...")
                         try:
                             found = await self.tg_manager.discover_tdata_archive_accounts(
                                 arc, tdata_work, prefix=f"td_{idx}", proxy_uri=assign_proxy
@@ -17044,6 +17319,7 @@ class WebAppServer:
                                 )
                             else:
                                 raise
+                        _update_step("auth", "done", f"Найдено аккаунтов в TData: {len(found)}")
                         for item in found:
                             rem = await _remaining_slots()
                             if rem is not None and rem <= 0:
@@ -17051,6 +17327,7 @@ class WebAppServer:
                                 break
                             profile = dict(item["profile"])
                             await _assign_account_proxy(profile)
+                            _update_step("save", "running", "Сохраняю аккаунт из TData...", label="Сохранение аккаунта...")
                             a_out = {}
                             acc = await self._finalize_saved_account(
                                 uid,
@@ -17061,6 +17338,7 @@ class WebAppServer:
                                 arc.name,
                                 defer_post_email=defer_post_email,
                                 auto_out=a_out,
+                                progress_cb=_progress_cb,
                             )
                             added_accs.append(acc)
                             if a_out:
@@ -17069,25 +17347,141 @@ class WebAppServer:
                         errors.append(f"{arc.name}: {exc}")
 
         if not added_accs:
+            _update_step("auth", "error", "; ".join(errors) if errors else "Не удалось импортировать.")
+            raise ValueError("; ".join(errors) if errors else "Не удалось импортировать ни одного аккаунта.")
+
+        return {
+            "ok": True,
+            "added_count": len(added_accs),
+            "added": added_accs,
+            "auto_setup": auto_setups[0] if len(auto_setups) == 1 else None,
+            "auto_setups": auto_setups,
+            "errors": errors,
+            "accounts": self._serialize_user_accounts(uid),
+        }
+
+    async def handle_add_files_start(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+
+        allowed, cur_cnt, limit = await self.storage.can_add_account(uid, uname)
+        if not allowed:
             return web.json_response(
-                {
-                    "ok": False,
-                    "error": "; ".join(errors) if errors else "Не удалось импортировать ни одного аккаунта.",
-                },
+                {"ok": False, "error": f"Достигнут лимит лицензии ({cur_cnt}/{limit})."},
+                status=403,
+            )
+
+        if "multipart/" not in (request.content_type or "").lower():
+            return web.json_response(
+                {"ok": False, "error": "Ожидается multipart/form-data с файлами."},
                 status=400,
             )
 
-        return web.json_response(
-            {
-                "ok": True,
-                "added_count": len(added_accs),
-                "added": added_accs,
-                "auto_setup": auto_setups[0] if len(auto_setups) == 1 else None,
-                "auto_setups": auto_setups,
-                "errors": errors,
-                "accounts": self._serialize_user_accounts(uid),
-            }
-        )
+        try:
+            parsed = await self._parse_add_files_multipart(request)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        settings = self.storage.get_user_settings(uid)
+        auto_cfg = dict(settings.get("auto_setup") or {})
+        self._prune_import_jobs()
+        job_id = uuid.uuid4().hex[:14]
+        steps = self._build_import_steps(auto_cfg)
+
+        job: dict[str, Any] = {
+            "job_id": job_id,
+            "user_id": uid,
+            "status": "running",
+            "percent": 4,
+            "label": "Подготовка импорта...",
+            "detail": f"Файлов: {len(parsed['uploaded'])}",
+            "steps": steps,
+            "error": "",
+            "result": None,
+            "created_at": time.monotonic(),
+            "updated_at": time.monotonic(),
+        }
+        self._import_jobs[job_id] = job
+
+        async def _runner() -> None:
+            try:
+                res = await self._execute_files_import(uid, uname, parsed, job=job)
+                for st in job["steps"]:
+                    if st["status"] in ("pending", "running"):
+                        st["status"] = "done"
+                job["result"] = res
+                job["percent"] = 100
+                job["status"] = "done"
+                job["label"] = f"Готово! Добавлено: {res.get('added_count', 0)}"
+                job["detail"] = "Аккаунт готов к работе"
+                job["updated_at"] = time.monotonic()
+            except Exception as exc:
+                for st in job["steps"]:
+                    if st["status"] == "running":
+                        st["status"] = "error"
+                job["status"] = "error"
+                job["error"] = str(exc)
+                job["label"] = "Ошибка импорта"
+                job["detail"] = str(exc)
+                job["updated_at"] = time.monotonic()
+
+        asyncio.create_task(_runner())
+        return web.json_response({"ok": True, "job_id": job_id, "steps": steps})
+
+    async def handle_add_files_status(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        job_id = str(request.query.get("job_id") or "").strip()
+        job = self._import_jobs.get(job_id)
+        if not job or int(job.get("user_id") or 0) != uid:
+            return web.json_response({"ok": False, "error": "Задача импорта не найдена."}, status=404)
+        safe_job = {
+            k: v
+            for k, v in job.items()
+            if k not in ("created_at", "updated_at", "user_id")
+        }
+        return web.json_response({"ok": True, "job": safe_job})
+
+    async def handle_add_files(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+
+        allowed, cur_cnt, limit = await self.storage.can_add_account(uid, uname)
+        if not allowed:
+            return web.json_response(
+                {"ok": False, "error": f"Достигнут лимит лицензии ({cur_cnt}/{limit})."},
+                status=403,
+            )
+
+        if "multipart/" not in (request.content_type or "").lower():
+            return web.json_response(
+                {"ok": False, "error": "Ожидается multipart/form-data с файлами."},
+                status=400,
+            )
+
+        try:
+            parsed = await self._parse_add_files_multipart(request)
+            res = await self._execute_files_import(uid, uname, parsed, job=None)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(res)
 
     # ==========================================================================
     # КЛЮЧИ ДОСТУПА (PASSKEYS)
