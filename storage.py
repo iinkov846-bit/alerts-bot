@@ -1063,7 +1063,7 @@ class LocalStorage:
                 "tag_label": "",
                 "tag_color": "#38bdf8",
                 "create_tdata": True,
-                "send_to_bot": True,
+                "create_session": False,
             },
             "troll_config": {
                 "templates_raw": "",
@@ -1219,8 +1219,8 @@ class LocalStorage:
                 bt["tag_color"] = str(raw_bt.get("tag_color") or "").strip()[:80]
             if "create_tdata" in raw_bt:
                 bt["create_tdata"] = bool(raw_bt.get("create_tdata"))
-            if "send_to_bot" in raw_bt:
-                bt["send_to_bot"] = bool(raw_bt.get("send_to_bot"))
+            if "create_session" in raw_bt:
+                bt["create_session"] = bool(raw_bt.get("create_session"))
             merged["batch_tag_tdata_prefs"] = bt
         if isinstance(loaded.get("troll_config"), dict):
             tc = dict(defaults["troll_config"])

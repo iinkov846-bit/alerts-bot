@@ -7197,7 +7197,6 @@
       <div class="clear-progress-sub" id="exportProgressSub">Подготовка файла...</div>
       <div class="progress-actions-row" id="exportProgressActions" style="display:flex">
         <button type="button" class="btn-glass danger sm" id="exportCancelBtn" style="min-width:110px">Отменить</button>
-        <button type="button" class="btn-glass sm" id="exportDownloadBtn" style="display:none">⬇️ Скачать файл</button>
         <button type="button" class="btn-glass primary sm" id="exportProgressOkBtn" style="display:none;min-width:96px">ОК</button>
       </div>
     </div>
@@ -7461,7 +7460,7 @@
   <div class="modal-backdrop" id="batchTagTdataModal">
     <div class="modal-sheet">
       <div class="modal-head">
-        <span>🏷️ Шаблон метки + TData</span>
+        <span>🏷️ Шаблон метки + TData / .session + .json</span>
         <button type="button" class="glass-icon-btn" id="closeBatchTagTdataBtn" style="width:32px;height:32px;border-radius:10px">✕</button>
       </div>
       <div class="modal-body" id="batchTagTdataModalBody"></div>
@@ -9175,7 +9174,7 @@
           tag_label: String(src.tag_label !== undefined ? src.tag_label : (srv.tag_label || "")).trim().replace(/^#+/, "").slice(0, 8),
           tag_color: String(src.tag_color || srv.tag_color || "#38bdf8"),
           create_tdata: typeof src.create_tdata === "boolean" ? src.create_tdata : (typeof srv.create_tdata === "boolean" ? srv.create_tdata : true),
-          send_to_bot: typeof src.send_to_bot === "boolean" ? src.send_to_bot : (typeof srv.send_to_bot === "boolean" ? srv.send_to_bot : true),
+          create_session: typeof src.create_session === "boolean" ? src.create_session : (typeof srv.create_session === "boolean" ? srv.create_session : false),
         };
       }
 
@@ -9188,7 +9187,7 @@
           tag_label: nextPrefs && nextPrefs.tag_label !== undefined ? String(nextPrefs.tag_label || "").trim().replace(/^#+/, "").slice(0, 8) : cur.tag_label,
           tag_color: nextPrefs && nextPrefs.tag_color !== undefined ? String(nextPrefs.tag_color || "#38bdf8") : cur.tag_color,
           create_tdata: nextPrefs && typeof nextPrefs.create_tdata === "boolean" ? nextPrefs.create_tdata : cur.create_tdata,
-          send_to_bot: nextPrefs && typeof nextPrefs.send_to_bot === "boolean" ? nextPrefs.send_to_bot : cur.send_to_bot,
+          create_session: nextPrefs && typeof nextPrefs.create_session === "boolean" ? nextPrefs.create_session : cur.create_session,
         };
         state.batchTagTdataPrefs = merged;
         try {
@@ -9460,66 +9459,6 @@
           throw err;
         }
         return data;
-      }
-
-      function triggerDirectDownload(absUrl, filename) {
-        if (!absUrl) return;
-        try {
-          if (tg && tg.initData && typeof tg.downloadFile === "function" && (!tg.isVersionAtLeast || tg.isVersionAtLeast("8.0"))) {
-            tg.downloadFile({ url: absUrl, file_name: filename || "export.zip" }, (accepted) => {
-              if (!accepted && typeof tg.openLink === "function") {
-                tg.openLink(absUrl);
-              }
-            });
-            return;
-          }
-        } catch (_) {}
-        if (tg && tg.initData && typeof tg.openLink === "function") {
-          tg.openLink(absUrl);
-          return;
-        }
-        const a = document.createElement("a");
-        a.href = absUrl;
-        a.download = filename || "download.zip";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
-
-      async function downloadWithAuth(path, fallbackFilename) {
-        const absUrl =
-          window.location.origin +
-          path +
-          (path.includes("?") ? "&" : "?") +
-          "token=" +
-          encodeURIComponent(state.token || "");
-        if (tg && tg.initData) {
-          showToast("Загружаю файл...");
-          triggerDirectDownload(absUrl, fallbackFilename || "download.zip");
-          return;
-        }
-        showToast("Подготовка файла...");
-        const headers = {};
-        if (state.token) headers["Authorization"] = "Bearer " + state.token;
-        const resp = await fetch(path, { headers });
-        if (!resp.ok) {
-          let errMsg = "Ошибка загрузки (" + resp.status + ")";
-          try { const j = await resp.json(); if (j && j.error) errMsg = j.error; } catch (_) {}
-          throw new Error(errMsg);
-        }
-        const blob = await resp.blob();
-        const disp = resp.headers.get("Content-Disposition") || "";
-        const m = disp.match(/filename="?([^"]+)"?/i);
-        const filename = m ? m[1] : (fallbackFilename || "download.zip");
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 4000);
-        showToast("Файл готов: " + filename);
       }
 
       async function copyText(val, label) {
@@ -13032,7 +12971,7 @@
 
         acts.appendChild(makeHomeActBtn("↻ Балансы", "Обновить балансы и спамблок", "", refreshAllVisibleMetrics));
         acts.appendChild(makeHomeActBtn("🔑 Ключи", "Список Ключей доступа и вход по Passkey", "", () => openAccountAction("passkeys")));
-        acts.appendChild(makeHomeActBtn("🏷️ Метка+TData", "Массовая установка метки из шаблона и создание TData", "", () => openBatchTagTdataModal()));
+        acts.appendChild(makeHomeActBtn("🏷️ Метка+TData", "Массовая установка метки, выгрузка TData и .session + .json в чат с ботом", "", () => openBatchTagTdataModal()));
         acts.appendChild(makeHomeActBtn("⚡ Автонастройка", "Автонастройка при входе", "wide", () => openAccountAction("autosetup")));
         acts.appendChild(makeHomeActBtn("＋ Добавить", "Добавить аккаунт", "wide primary", () => openAccountAction("add")));
 
@@ -18860,7 +18799,7 @@
         let tagLabel = prefs.tag_label || "";
         let tagColor = prefs.tag_color || "#38bdf8";
         let createTdata = !!prefs.create_tdata;
-        let sendToBot = !!prefs.send_to_bot;
+        let createSession = !!prefs.create_session;
         let nameFilter = "";
         let isRunning = false;
         let isCancelled = false;
@@ -18880,7 +18819,7 @@
             tag_label: tagLabel,
             tag_color: tagColor,
             create_tdata: createTdata,
-            send_to_bot: sendToBot,
+            create_session: createSession,
           });
         };
 
@@ -19067,7 +19006,12 @@
             body.appendChild(manualRow);
           }
 
-          // ШАГ 3: Отдельная TData на каждый выбранный аккаунт
+          // ШАГ 3: Отправка TData и/или .session + .json в чат с ботом
+          const expLbl = document.createElement("div");
+          expLbl.className = "field-lbl";
+          expLbl.textContent = "3. Экспорт файлов (отправка прямо в чат с ботом)";
+          body.appendChild(expLbl);
+
           const tdRow = document.createElement("label");
           tdRow.style.display = "flex";
           tdRow.style.alignItems = "center";
@@ -19087,34 +19031,42 @@
             renderModal();
           });
           const tdTxt = document.createElement("span");
-          tdTxt.textContent = "3. Создать отдельную TData (.zip) для каждого выбранного аккаунта";
+          tdTxt.textContent = "Создать отдельную TData (.zip) для каждого выбранного акк.";
           tdRow.appendChild(tdCb);
           tdRow.appendChild(tdTxt);
           body.appendChild(tdRow);
 
-          if (createTdata) {
-            const botRow = document.createElement("label");
-            botRow.style.display = "flex";
-            botRow.style.alignItems = "center";
-            botRow.style.gap = "8px";
-            botRow.style.cursor = "pointer";
-            botRow.style.fontSize = "12.5px";
-            botRow.style.color = "var(--text-sec)";
-            const botCb = document.createElement("input");
-            botCb.type = "checkbox";
-            botCb.checked = sendToBot;
-            botCb.style.accentColor = "#8b5cf6";
-            botCb.style.width = "15px";
-            botCb.style.height = "15px";
-            botCb.addEventListener("change", () => {
-              sendToBot = !!botCb.checked;
-              persist();
-            });
-            const botTxt = document.createElement("span");
-            botTxt.textContent = "Отправлять каждый архив в чат с ботом";
-            botRow.appendChild(botCb);
-            botRow.appendChild(botTxt);
-            body.appendChild(botRow);
+          const sessRow = document.createElement("label");
+          sessRow.style.display = "flex";
+          sessRow.style.alignItems = "center";
+          sessRow.style.gap = "8px";
+          sessRow.style.cursor = "pointer";
+          sessRow.style.fontSize = "13px";
+          sessRow.style.fontWeight = "600";
+          const sessCb = document.createElement("input");
+          sessCb.type = "checkbox";
+          sessCb.checked = createSession;
+          sessCb.style.accentColor = "#8b5cf6";
+          sessCb.style.width = "16px";
+          sessCb.style.height = "16px";
+          sessCb.addEventListener("change", () => {
+            createSession = !!sessCb.checked;
+            persist();
+            renderModal();
+          });
+          const sessTxt = document.createElement("span");
+          sessTxt.textContent = "Выгрузить .session + .json (раздельно в корень .zip архива)";
+          sessRow.appendChild(sessCb);
+          sessRow.appendChild(sessTxt);
+          body.appendChild(sessRow);
+
+          if (createTdata || createSession) {
+            const botNote = document.createElement("div");
+            botNote.style.fontSize = "12px";
+            botNote.style.color = "var(--text-sec)";
+            botNote.style.paddingLeft = "2px";
+            botNote.textContent = "📤 Все готовые архивы отправляются документами прямо в чат с ботом.";
+            body.appendChild(botNote);
           }
 
           const resBox = document.createElement("div");
@@ -19132,9 +19084,14 @@
           cancelModalBtn.className = "btn-glass danger modal-footer-cancel";
 
           const updateStartBtnState = () => {
-            const actionText = (applyTag && createTdata)
-              ? "🚀 Метка и TData"
-              : (applyTag ? "🏷️ Установить метку" : (createTdata ? "🖥 Создать TData" : "🚀 Выполнить"));
+            let actionText = "🚀 Выполнить";
+            if (applyTag && createTdata && createSession) actionText = "🚀 Метка + TData + Session";
+            else if (applyTag && createTdata) actionText = "🚀 Метка и TData";
+            else if (applyTag && createSession) actionText = "🏷️ Метка + Session";
+            else if (createTdata && createSession) actionText = "📦 TData + Session";
+            else if (createSession) actionText = "📦 Выгрузить .session + .json";
+            else if (createTdata) actionText = "🖥 Создать TData";
+            else if (applyTag) actionText = "🏷️ Установить метку";
             startBtn.textContent = isRunning ? "Выполняю..." : (actionText + " (" + selectedIds.size + ")");
             startBtn.disabled = isRunning;
             cancelModalBtn.textContent = "Отменить";
@@ -19241,15 +19198,6 @@
             renderAccRows();
           });
 
-          const triggerZipItemDownload = (jobIdVal, it) => {
-            const relPath =
-              "/api/accounts/batch_tag_tdata/download?job_id=" + encodeURIComponent(jobIdVal) +
-              "&idx=" + encodeURIComponent(it.idx);
-            downloadWithAuth(relPath, it.filename || "tdata.zip").catch((e) => {
-              showToast((e && e.message) || "Ошибка скачивания");
-            });
-          };
-
           const renderJobBox = (job) => {
             resBox.textContent = "";
             if (!job) return;
@@ -19272,27 +19220,23 @@
             st.appendChild(stSub);
             resBox.appendChild(st);
 
-            const items = Array.isArray(job.items) ? job.items : [];
-            const dlItems = items.filter((it) => it && it.ok && it.filename);
-            if ((job.status === "done" || job.status === "cancelled") && dlItems.length > 1) {
-              const dlAllBtn = document.createElement("button");
-              dlAllBtn.type = "button";
-              dlAllBtn.className = "btn-glass sm";
-              dlAllBtn.textContent = "⬇️ Скачать все архивы по очереди (" + dlItems.length + " шт.)";
-              dlAllBtn.addEventListener("click", async () => {
-                dlAllBtn.disabled = true;
-                try {
-                  for (const it of dlItems) {
-                    triggerZipItemDownload(job.job_id || runningJobId, it);
-                    await new Promise((r) => setTimeout(r, 450));
-                  }
-                } finally {
-                  dlAllBtn.disabled = false;
-                }
-              });
-              resBox.appendChild(dlAllBtn);
+            if (job.session_archive && typeof job.session_archive === "object") {
+              const sa = job.session_archive;
+              const saRow = document.createElement("div");
+              saRow.className = "batch-result-row";
+              const saTxt = document.createElement("div");
+              saTxt.style.fontSize = "12px";
+              saTxt.style.fontWeight = "600";
+              saTxt.style.color = sa.sent_to_bot ? "var(--text)" : "#fca5a5";
+              const kb = Math.max(1, Math.round(Number(sa.size || 0) / 1024));
+              saTxt.textContent = sa.sent_to_bot
+                ? ("📦 " + (sa.filename || "sessions.zip") + " (" + kb + " КБ, " + Number(sa.count || 0) + " акк.) — отправлен в чат с ботом")
+                : ("❌ Ошибка отправки .session + .json: " + (sa.error || "ошибка Telegram API"));
+              saRow.appendChild(saTxt);
+              resBox.appendChild(saRow);
             }
 
+            const items = Array.isArray(job.items) ? job.items : [];
             for (const it of items) {
               const r = document.createElement("div");
               r.className = "batch-result-row";
@@ -19315,28 +19259,25 @@
               const l2 = document.createElement("div");
               l2.style.fontSize = "11px";
               l2.style.color = it.ok ? "var(--text-sec)" : "#fca5a5";
+              const parts = [];
               if (!it.ok) {
-                l2.textContent = it.error || "Ошибка";
-              } else if (it.filename) {
-                const kb = Math.max(1, Math.round(Number(it.size || 0) / 1024));
-                l2.textContent = it.filename + " (" + kb + " КБ)" + (it.sent_to_bot ? " • отправлено в бот" : "");
+                parts.push(it.error || "Ошибка");
               } else {
-                l2.textContent = "Метка установлена";
+                if (it.filename) {
+                  const kb = Math.max(1, Math.round(Number(it.size || 0) / 1024));
+                  parts.push("TData: " + it.filename + " (" + kb + " КБ) → чат с ботом");
+                }
+                if (it.session_packed) {
+                  parts.push(it.sent_to_bot || it.session_sent_to_bot ? ".session + .json → чат с ботом" : ".session + .json в архиве");
+                }
+                if (!it.filename && !it.session_packed) {
+                  parts.push("Метка установлена");
+                }
               }
+              l2.textContent = parts.join(" • ");
               left.appendChild(l1);
               left.appendChild(l2);
               r.appendChild(left);
-
-              if (it.ok && it.filename) {
-                const dlOne = document.createElement("button");
-                dlOne.type = "button";
-                dlOne.className = "btn-glass sm";
-                dlOne.textContent = "⬇️ .zip";
-                dlOne.addEventListener("click", () => {
-                  triggerZipItemDownload(job.job_id || runningJobId, it);
-                });
-                r.appendChild(dlOne);
-              }
               resBox.appendChild(r);
             }
           };
@@ -19358,7 +19299,7 @@
 
           startBtn.addEventListener("click", async () => {
             if (isRunning) return;
-            if (!applyTag && !createTdata) return showToast("Включите хотя бы одно действие: метка или TData");
+            if (!applyTag && !createTdata && !createSession) return showToast("Включите хотя бы одно действие: метка, TData или .session + .json");
             if (!selectedIds.size) return showToast("Выберите хотя бы один аккаунт");
             if (applyTag && !tagLabel) return showToast("Выберите метку из «Метка и цвет» или введите название (до 8 символов)");
             persist();
@@ -19376,7 +19317,7 @@
                   tag_label: tagLabel,
                   tag_color: tagColor,
                   create_tdata: createTdata,
-                  send_to_bot: sendToBot,
+                  create_session: createSession,
                 }),
                 timeoutMs: 30000,
                 signal: batchAbortCtrl.signal,
@@ -23027,7 +22968,6 @@
             const subEl = el("exportProgressSub");
             const actionsRow = el("exportProgressActions");
             const cancelBtn = el("exportCancelBtn");
-            const dlBtn = el("exportDownloadBtn");
             const okBtn = el("exportProgressOkBtn");
 
             const abortCtrl = new AbortController();
@@ -23039,7 +22979,6 @@
             fillEl.style.width = "4%";
             subEl.textContent = "Запускаю подготовку архива...";
             actionsRow.style.display = "flex";
-            dlBtn.style.display = "none";
             okBtn.style.display = "none";
             if (cancelBtn) {
               cancelBtn.style.display = "inline-flex";
@@ -23069,7 +23008,7 @@
                 {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ type: kind, send_to_bot: true }),
+                  body: JSON.stringify({ type: kind }),
                   timeoutMs: 30000,
                   signal: abortCtrl.signal,
                 }
@@ -23111,29 +23050,17 @@
                 actionsRow.style.display = "flex";
                 if (cancelBtn) cancelBtn.style.display = "none";
                 okBtn.style.display = "inline-flex";
-                dlBtn.style.display = "none";
                 return;
               }
 
               pctEl.textContent = "100%";
               fillEl.style.width = "100%";
               const filename = finalJob.filename || ("export_" + accId + ".zip");
-              const dlPath =
-                "/api/accounts/" + encodeURIComponent(accId) +
-                "/export/download?job_id=" + encodeURIComponent(activeJobId);
-
-              subEl.textContent = finalJob.sent_to_bot
-                ? ("Готово! Архив «" + filename + "» отправлен в чат с ботом" + (finalJob.detail ? " (" + finalJob.detail + ")" : ""))
-                : ("Файл «" + filename + "» готов" + (finalJob.detail ? " • " + finalJob.detail : ""));
-
+              subEl.textContent = "Готово! Архив «" + filename + "» отправлен вам в чат с ботом" + (finalJob.detail ? " (" + finalJob.detail + ")" : "");
               actionsRow.style.display = "flex";
               if (cancelBtn) cancelBtn.style.display = "none";
               okBtn.style.display = "inline-flex";
-              dlBtn.style.display = "inline-flex";
-              dlBtn.onclick = () => downloadWithAuth(dlPath, filename).catch((e) => showToast((e && e.message) || "Ошибка загрузки"));
-              if (!tg || !tg.initData || (typeof tg.downloadFile === "function" && (!tg.isVersionAtLeast || tg.isVersionAtLeast("8.0")))) {
-                downloadWithAuth(dlPath, filename).catch(() => {});
-              }
+              showToast("Файл отправлен в чат с ботом", "success");
             } catch (err) {
               if (isCancelled || (err && (err.isAbort || err.name === "AbortError"))) return;
               if (err && err.isProxyError) {
@@ -23146,29 +23073,28 @@
               actionsRow.style.display = "flex";
               if (cancelBtn) cancelBtn.style.display = "none";
               okBtn.style.display = "inline-flex";
-              dlBtn.style.display = "none";
             }
           };
 
           const noteExp = document.createElement("div");
           noteExp.className = "info-row";
-          noteExp.textContent = "Экспорт работает прямо в MiniApp: файл автоматически формируется с прогрессом, отправляется вам в чат с ботом и доступен для скачивания.";
+          noteExp.textContent = "Все выгружаемые файлы и архивы автоматически отправляются документами прямо в ваш чат с ботом (без веб-ссылок и редиректов в браузер).";
           panel.appendChild(noteExp);
 
           const b1 = document.createElement("button"); b1.type = "button"; b1.className = "btn-glass primary";
-          b1.textContent = "📦 Скачать .session + .json (ZIP)";
+          b1.textContent = "📦 Отправить .session + .json в бот (ZIP)";
           b1.addEventListener("click", () => runAccountExportWithProgress("session", "Экспорт .session + .json"));
 
           const bTdata = document.createElement("button"); bTdata.type = "button"; bTdata.className = "btn-glass primary";
-          bTdata.textContent = "🖥 Создать и скачать TData (ZIP)";
+          bTdata.textContent = "🖥 Отправить TData в бот (ZIP)";
           bTdata.addEventListener("click", () => runAccountExportWithProgress("tdata", "Экспорт TData"));
 
           const b2 = document.createElement("button"); b2.type = "button"; b2.className = "btn-glass";
-          b2.textContent = "📑 Выгрузить диалоги и контакты (CSV + TXT ZIP)";
+          b2.textContent = "📑 Выгрузить диалоги и контакты в бот (ZIP)";
           b2.addEventListener("click", () => runAccountExportWithProgress("data", "Экспорт диалогов и контактов"));
 
           const bBatch = document.createElement("button"); bBatch.type = "button"; bBatch.className = "btn-glass";
-          bBatch.textContent = "🏷️ Метка из шаблона + отдельная TData для нескольких акк.";
+          bBatch.textContent = "🏷️ Метка из шаблона + TData / .session + .json";
           bBatch.addEventListener("click", () => openBatchTagTdataModal());
 
           panel.appendChild(b1); panel.appendChild(bTdata); panel.appendChild(b2); panel.appendChild(bBatch);
@@ -23824,7 +23750,7 @@
           const batchBtnTag = document.createElement("button");
           batchBtnTag.type = "button";
           batchBtnTag.className = "btn-glass";
-          batchBtnTag.textContent = "🏷️ Назначить шаблон и создать TData для нескольких акк.";
+          batchBtnTag.textContent = "🏷️ Метка + TData / .session + .json для акк.";
           batchBtnTag.addEventListener("click", () => openBatchTagTdataModal());
 
           panel.appendChild(labelHead);
@@ -24887,8 +24813,18 @@
             const panel = document.createElement("div"); panel.className = "lg-panel";
             panel.style.display = "flex"; panel.style.flexDirection = "column"; panel.style.gap = "10px";
             const dt = document.createElement("div"); dt.className = "lg-section-title"; dt.textContent = "Управление базой data/ (лицензии, сессии, тикеты)";
-            const dlBtn = document.createElement("button"); dlBtn.type = "button"; dlBtn.className = "btn-glass primary"; dlBtn.textContent = "📦 Скачать полный бэкап базы (.zip)";
-            dlBtn.addEventListener("click", () => downloadWithAuth("/api/admin/database/backup", "backup_data.zip").catch((e) => showToast(e.message)));
+            const dlBtn = document.createElement("button"); dlBtn.type = "button"; dlBtn.className = "btn-glass primary"; dlBtn.textContent = "📦 Отправить бэкап базы в чат с ботом (.zip)";
+            dlBtn.addEventListener("click", async () => {
+              dlBtn.disabled = true;
+              try {
+                const res = await apiFetch("/api/admin/database/backup", { method: "POST", timeoutMs: 60000 });
+                showToast("Бэкап отправлен в чат с ботом: " + ((res && res.filename) || "backup_data.zip"), "success");
+              } catch (e) {
+                showToast((e && e.message) || "Не удалось отправить бэкап");
+              } finally {
+                dlBtn.disabled = false;
+              }
+            });
 
             const upInp = document.createElement("input"); upInp.type = "file"; upInp.accept = ".zip,application/zip"; upInp.hidden = true;
             const upBtn = document.createElement("button"); upBtn.type = "button"; upBtn.className = "btn-glass danger"; upBtn.textContent = "♻️ Восстановить базу из .zip архива";

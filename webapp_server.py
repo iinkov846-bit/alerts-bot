@@ -2630,7 +2630,10 @@ class WebAppServer:
         self.pool._on_incoming_msg_cb = self._on_troll_incoming_msg
         self._flows_root = Path(tempfile.gettempdir()) / "tg_mgr_webapp_flows"
         self._flows_root.mkdir(parents=True, exist_ok=True)
-        (self._flows_root / "exports").mkdir(parents=True, exist_ok=True)
+        exports_root = self._flows_root / "exports"
+        if exports_root.exists():
+            shutil.rmtree(exports_root, ignore_errors=True)
+        exports_root.mkdir(parents=True, exist_ok=True)
 
     def _touch_active_user(
         self, user_info: dict[str, Any], action: str = ""
@@ -2777,15 +2780,12 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/proxy", self.handle_account_proxy_post)
         app.router.add_post("/api/accounts/{account_id}/audit", self.handle_account_audit)
         app.router.add_post("/api/accounts/{account_id}/spb_appeal", self.handle_spb_appeal)
-        app.router.add_get("/api/accounts/{account_id}/export", self.handle_account_export)
         app.router.add_post("/api/accounts/{account_id}/export/start", self.handle_export_start)
         app.router.add_get("/api/accounts/{account_id}/export/status", self.handle_export_status)
         app.router.add_post("/api/accounts/{account_id}/export/cancel", self.handle_export_cancel)
-        app.router.add_get("/api/accounts/{account_id}/export/download", self.handle_export_download)
         app.router.add_post("/api/accounts/batch_tag_tdata/start", self.handle_batch_tag_tdata_start)
         app.router.add_get("/api/accounts/batch_tag_tdata/status", self.handle_batch_tag_tdata_status)
         app.router.add_post("/api/accounts/batch_tag_tdata/cancel", self.handle_batch_tag_tdata_cancel)
-        app.router.add_get("/api/accounts/batch_tag_tdata/download", self.handle_batch_tag_tdata_download)
         app.router.add_post("/api/accounts/{account_id}/meta", self.handle_account_meta)
         app.router.add_post("/api/accounts/badges/sync", self.handle_accounts_badges_sync)
         app.router.add_get("/api/tags/presets", self.handle_tag_presets_get)
@@ -2851,7 +2851,7 @@ class WebAppServer:
         app.router.add_post("/api/admin/proxies/prune", self.handle_admin_proxies_prune)
         app.router.add_post("/api/admin/proxies/geo", self.handle_admin_proxies_geo)
         app.router.add_post("/api/admin/proxies/clear", self.handle_admin_proxies_clear)
-        app.router.add_get("/api/admin/database/backup", self.handle_admin_db_backup)
+        app.router.add_post("/api/admin/database/backup", self.handle_admin_db_backup)
         app.router.add_post("/api/admin/database/restore", self.handle_admin_db_restore)
         app.router.add_post("/api/admin/database/reload", self.handle_admin_db_reload)
 
@@ -3017,6 +3017,7 @@ class WebAppServer:
             return False, "Bot token или chat_id не задан"
         if len(file_bytes) > 49 * 1024 * 1024:
             return False, "Файл превышает лимит 49 МБ для отправки в бота"
+        safe_name = Path(str(filename or "export.zip")).name or "export.zip"
         url = f"https://api.telegram.org/bot{self.bot_token}/sendDocument"
         try:
             form = FormData()
@@ -3026,10 +3027,10 @@ class WebAppServer:
             form.add_field(
                 "document",
                 file_bytes,
-                filename=filename or "export.zip",
+                filename=safe_name,
                 content_type="application/zip",
             )
-            async with ClientSession(timeout=ClientTimeout(total=45)) as sess:
+            async with ClientSession(timeout=ClientTimeout(total=120)) as sess:
                 async with sess.post(url, data=form) as resp:
                     try:
                         data = await resp.json()
@@ -10477,147 +10478,15 @@ class WebAppServer:
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
-    async def handle_account_export(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        acc_id = request.match_info["account_id"]
-        kind = (request.query.get("type") or "session").strip().lower()
-        acc_meta = self.storage.get_account(uid, acc_id)
-        if acc_meta is None:
-            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
-
-        safe_acc = Path(acc_id).name
-        if kind == "session":
-            session_path, json_path = self.storage.get_account_paths(uid, acc_id)
-            if not session_path.exists():
-                return web.json_response({"ok": False, "error": "Файл .session не найден."}, status=404)
-            disk_lock = self.pool.lock_manager.get_lock(f"{uid}:{acc_id}")
-            async with disk_lock:
-                def _pack() -> bytes:
-                    buf = io.BytesIO()
-                    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                        zf.write(session_path, arcname=f"{safe_acc}.session")
-                        if json_path.exists():
-                            zf.write(json_path, arcname=f"{safe_acc}.json")
-                    return buf.getvalue()
-
-                zip_bytes = await asyncio.to_thread(_pack)
-            return web.Response(
-                body=zip_bytes,
-                content_type="application/zip",
-                headers={
-                    "Content-Disposition": f'attachment; filename="session_{safe_acc}.zip"',
-                    "Cache-Control": "no-store",
-                },
-            )
-
-        if kind == "data":
-            try:
-                entry = await self.pool.get_entry(uid, acc_id)
-                async with entry.op_lock:
-                    entry.last_used = time.monotonic()
-                    dialogs, contacts_res = await asyncio.gather(
-                        asyncio.wait_for(entry.client.get_dialogs(limit=None), timeout=30),
-                        asyncio.wait_for(entry.client(GetContactsRequest(hash=0)), timeout=15),
-                    )
-            except Exception as exc:
-                return self._rpc_error_response(exc, uid, acc_id)
-
-            contact_users = list(getattr(contacts_res, "users", []) or [])
-            dlg_csv = io.StringIO()
-            dw = csv.writer(dlg_csv)
-            dw.writerow(["ID", "Тип", "Название", "Username", "Участников", "Роль"])
-            dlg_lines: list[str] = []
-            for d in dialogs:
-                ent = d.entity
-                eid = getattr(ent, "id", "")
-                uname = getattr(ent, "username", "") or ""
-                title = str(d.name or getattr(ent, "title", "") or "Без названия")
-                part = getattr(ent, "participants_count", "") or ""
-                role = ""
-                if isinstance(ent, Channel):
-                    dtype = "channel" if getattr(ent, "broadcast", False) else "supergroup"
-                    if getattr(ent, "creator", False):
-                        role = "owner"
-                    elif getattr(ent, "admin_rights", None) is not None:
-                        role = "admin"
-                elif isinstance(ent, Chat):
-                    dtype = "group"
-                    if getattr(ent, "creator", False):
-                        role = "owner"
-                    elif getattr(ent, "admin_rights", None) is not None:
-                        role = "admin"
-                elif isinstance(ent, User):
-                    dtype = "bot" if getattr(ent, "bot", False) else "user"
-                else:
-                    dtype = "other"
-                dw.writerow([eid, dtype, title, f"@{uname}" if uname else "", part, role])
-                dlg_lines.append(f"[{dtype}] {title}" + (f" | @{uname}" if uname else "") + f" (ID: {eid})")
-
-            cnt_csv = io.StringIO()
-            cw = csv.writer(cnt_csv)
-            cw.writerow(["ID", "Имя", "Username", "Телефон"])
-            cnt_lines: list[str] = []
-            for cu in contact_users:
-                cuid = getattr(cu, "id", "")
-                fn = " ".join(p for p in [getattr(cu, "first_name", "") or "", getattr(cu, "last_name", "") or ""] if p) or "Без имени"
-                uname = getattr(cu, "username", "") or ""
-                phone = getattr(cu, "phone", "") or ""
-                cw.writerow([cuid, fn, f"@{uname}" if uname else "", f"+{phone}" if phone else ""])
-                cnt_lines.append(f"{fn}" + (f" | @{uname}" if uname else "") + (f" | +{phone}" if phone else "") + f" (ID: {cuid})")
-
-            zbuf = io.BytesIO()
-            with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                zf.writestr("dialogs.csv", dlg_csv.getvalue().encode("utf-8-sig"))
-                zf.writestr("dialogs.txt", ("\n".join(dlg_lines) or "Список диалогов пуст.").encode("utf-8"))
-                zf.writestr("contacts.csv", cnt_csv.getvalue().encode("utf-8-sig"))
-                zf.writestr("contacts.txt", ("\n".join(cnt_lines) or "Список контактов пуст.").encode("utf-8"))
-
-            return web.Response(
-                body=zbuf.getvalue(),
-                content_type="application/zip",
-                headers={
-                    "Content-Disposition": f'attachment; filename="export_{safe_acc}.zip"',
-                    "Cache-Control": "no-store",
-                },
-            )
-
-        if kind == "tdata":
-            session_path, _ = self.storage.get_account_paths(uid, acc_id)
-            if not session_path.exists():
-                return web.json_response({"ok": False, "error": "Файл .session не найден."}, status=404)
-            await self.pool.evict(uid, acc_id)
-            with tempfile.TemporaryDirectory() as tmpdir:
-                tmp_root = Path(tmpdir)
-                out_zip = tmp_root / f"tdata_{safe_acc}.zip"
-                try:
-                    await self.tg_manager.export_session_to_tdata_zip(
-                        session_path=session_path,
-                        meta=acc_meta,
-                        work_dir=tmp_root / "work",
-                        out_zip_path=out_zip,
-                        lock_key=f"{uid}:{acc_id}",
-                    )
-                except ValueError as exc:
-                    return web.json_response({"ok": False, "error": str(exc)}, status=400)
-                except Exception as exc:
-                    return self._rpc_error_response(exc, uid, acc_id)
-                zip_bytes = await asyncio.to_thread(out_zip.read_bytes)
-            return web.Response(
-                body=zip_bytes,
-                content_type="application/zip",
-                headers={
-                    "Content-Disposition": f'attachment; filename="tdata_{safe_acc}.zip"',
-                    "Cache-Control": "no-store",
-                },
-            )
-
-        return web.json_response({"ok": False, "error": "Неизвестный тип экспорта."}, status=400)
+    @staticmethod
+    def _safe_export_stem(acc: dict[str, Any], acc_id: str, fallback_idx: int = 0) -> str:
+        safe_acc = re.sub(r"[^A-Za-z0-9_.-]+", "", Path(str(acc_id or "")).name).strip("._")
+        raw_phone = re.sub(r"[^\d]+", "", str((acc or {}).get("phone") or ""))
+        if raw_phone:
+            return raw_phone
+        if safe_acc:
+            return safe_acc
+        return f"account_{fallback_idx + 1}"
 
     def _prune_export_jobs(self) -> None:
         now = time.monotonic()
@@ -10650,19 +10519,18 @@ class WebAppServer:
         kind = str(body.get("type") or request.query.get("type") or "session").strip().lower()
         if kind not in ("session", "data", "tdata"):
             return web.json_response({"ok": False, "error": "Неизвестный тип экспорта."}, status=400)
-        send_to_bot = bool(body.get("send_to_bot", True))
 
         acc_meta = self.storage.get_account(uid, acc_id)
         if acc_meta is None:
             return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
 
-        safe_acc = Path(acc_id).name
+        file_stem = self._safe_export_stem(acc_meta, acc_id)
         if kind == "session":
-            filename = f"session_{safe_acc}.zip"
+            filename = f"session_{file_stem}.zip"
         elif kind == "tdata":
-            filename = f"tdata_{safe_acc}.zip"
+            filename = f"tdata_{file_stem}.zip"
         else:
-            filename = f"export_{safe_acc}.zip"
+            filename = f"export_{file_stem}.zip"
         self._prune_export_jobs()
         job_id = uuid.uuid4().hex[:14]
         exports_dir = self._flows_root / "exports"
@@ -10680,7 +10548,6 @@ class WebAppServer:
             "detail": "",
             "filename": filename,
             "size": 0,
-            "file_path": "",
             "sent_to_bot": False,
             "bot_error": "",
             "error": "",
@@ -10691,6 +10558,7 @@ class WebAppServer:
         self._export_jobs[job_id] = job
 
         async def _runner() -> None:
+            work_dir = exports_dir / f"{job_id}_work"
             try:
                 if kind == "tdata":
                     job["status"] = "packing"
@@ -10714,20 +10582,18 @@ class WebAppServer:
                     job["label"] = "Конвертирую сессию в TData..."
                     job["updated_at"] = time.monotonic()
 
-                    work_dir = exports_dir / f"{job_id}_tdata_work"
-                    try:
-                        await self.tg_manager.export_session_to_tdata_zip(
-                            session_path=session_path,
-                            meta=acc_meta,
-                            work_dir=work_dir,
-                            out_zip_path=out_path,
-                            lock_key=f"{uid}:{acc_id}",
-                        )
-                    finally:
-                        shutil.rmtree(work_dir, ignore_errors=True)
+                    await self.tg_manager.export_session_to_tdata_zip(
+                        session_path=session_path,
+                        meta=acc_meta,
+                        work_dir=work_dir,
+                        out_zip_path=out_path,
+                        lock_key=f"{uid}:{acc_id}",
+                    )
+
+                    if job.get("cancelled"):
+                        return
 
                     zip_bytes = await asyncio.to_thread(out_path.read_bytes)
-                    job["file_path"] = str(out_path)
                     job["size"] = len(zip_bytes)
                     job["percent"] = 84
                     job["label"] = "Отправка TData в Telegram-бот..."
@@ -10735,24 +10601,24 @@ class WebAppServer:
                     job["status"] = "sending"
                     job["updated_at"] = time.monotonic()
 
-                    if send_to_bot:
-                        ok_bot, bot_err = await self._send_bot_document(
-                            uid,
-                            zip_bytes,
-                            filename,
-                            f"🖥 TData аккаунта {safe_acc}",
-                        )
-                        job["sent_to_bot"] = ok_bot
-                        job["bot_error"] = bot_err
+                    ok_bot, bot_err = await self._send_bot_document(
+                        uid,
+                        zip_bytes,
+                        filename,
+                        f"🖥 TData аккаунта {file_stem}",
+                    )
+                    job["sent_to_bot"] = ok_bot
+                    job["bot_error"] = bot_err
+                    if not ok_bot:
+                        job["status"] = "error"
+                        job["error"] = f"Не удалось отправить TData в чат с ботом: {bot_err or 'ошибка Telegram API'}"
+                        job["updated_at"] = time.monotonic()
+                        return
 
                     job["percent"] = 100
                     job["status"] = "done"
-                    job["label"] = "TData готова!"
-                    job["detail"] = (
-                        "Архив TData отправлен вам в чат с ботом и готов к скачиванию"
-                        if job["sent_to_bot"]
-                        else "Архив TData готов к скачиванию"
-                    )
+                    job["label"] = "TData отправлена в бот!"
+                    job["detail"] = f"Архив TData ({max(1, len(zip_bytes) // 1024)} КБ) отправлен в чат с ботом"
                     job["updated_at"] = time.monotonic()
                     return
 
@@ -10768,6 +10634,8 @@ class WebAppServer:
                         job["error"] = "Файл .session не найден."
                         job["updated_at"] = time.monotonic()
                         return
+                    if not json_path.exists():
+                        self.storage.update_account_metadata(uid, acc_id, acc_meta)
 
                     disk_lock = self.pool.lock_manager.get_lock(f"{uid}:{acc_id}")
                     async with disk_lock:
@@ -10776,18 +10644,17 @@ class WebAppServer:
                         job["updated_at"] = time.monotonic()
 
                         def _pack_session() -> bytes:
-                            buf = io.BytesIO()
-                            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                                zf.write(session_path, arcname=f"{safe_acc}.session")
+                            with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                                zf.write(session_path, arcname=f"{file_stem}.session")
                                 if json_path.exists():
-                                    zf.write(json_path, arcname=f"{safe_acc}.json")
-                            data = buf.getvalue()
-                            out_path.write_bytes(data)
-                            return data
+                                    zf.write(json_path, arcname=f"{file_stem}.json")
+                            return out_path.read_bytes()
 
                         zip_bytes = await asyncio.to_thread(_pack_session)
 
-                    job["file_path"] = str(out_path)
+                    if job.get("cancelled"):
+                        return
+
                     job["size"] = len(zip_bytes)
                     job["percent"] = 82
                     job["label"] = "Отправка в Telegram-бот..."
@@ -10795,24 +10662,24 @@ class WebAppServer:
                     job["status"] = "sending"
                     job["updated_at"] = time.monotonic()
 
-                    if send_to_bot:
-                        ok_bot, bot_err = await self._send_bot_document(
-                            uid,
-                            zip_bytes,
-                            filename,
-                            f"📦 Экспорт сессии аккаунта {safe_acc}",
-                        )
-                        job["sent_to_bot"] = ok_bot
-                        job["bot_error"] = bot_err
+                    ok_bot, bot_err = await self._send_bot_document(
+                        uid,
+                        zip_bytes,
+                        filename,
+                        f"📦 Экспорт .session + .json аккаунта {file_stem}",
+                    )
+                    job["sent_to_bot"] = ok_bot
+                    job["bot_error"] = bot_err
+                    if not ok_bot:
+                        job["status"] = "error"
+                        job["error"] = f"Не удалось отправить архив в чат с ботом: {bot_err or 'ошибка Telegram API'}"
+                        job["updated_at"] = time.monotonic()
+                        return
 
                     job["percent"] = 100
                     job["status"] = "done"
-                    job["label"] = "Экспорт завершён!"
-                    job["detail"] = (
-                        "Архив отправлен вам в чат с ботом и готов к скачиванию"
-                        if job["sent_to_bot"]
-                        else "Архив готов к скачиванию"
-                    )
+                    job["label"] = "Отправлено в бот!"
+                    job["detail"] = f"Архив .session + .json ({len(zip_bytes) // 1024 or 1} КБ) отправлен в чат с ботом"
                     job["updated_at"] = time.monotonic()
                     return
 
@@ -10847,6 +10714,9 @@ class WebAppServer:
                             job["percent"] = min(74, 36 + int((cnt / max(cnt + 25, 60)) * 38))
                             job["detail"] = f"Диалогов: {cnt} • Контактов: {len(contact_users)}"
                             job["updated_at"] = time.monotonic()
+
+                if job.get("cancelled"):
+                    return
 
                 job["status"] = "packing"
                 job["percent"] = 80
@@ -10916,8 +10786,7 @@ class WebAppServer:
                             + f" (ID: {cuid})"
                         )
 
-                    zbuf = io.BytesIO()
-                    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                         zf.writestr("dialogs.csv", dlg_csv.getvalue().encode("utf-8-sig"))
                         zf.writestr(
                             "dialogs.txt",
@@ -10928,35 +10797,40 @@ class WebAppServer:
                             "contacts.txt",
                             ("\n".join(cnt_lines) or "Список контактов пуст.").encode("utf-8"),
                         )
-                    data = zbuf.getvalue()
-                    out_path.write_bytes(data)
-                    return data
+                    return out_path.read_bytes()
 
                 zip_bytes = await asyncio.to_thread(_pack_data)
-                job["file_path"] = str(out_path)
+                if job.get("cancelled"):
+                    return
+
                 job["size"] = len(zip_bytes)
                 job["percent"] = 90
                 job["status"] = "sending"
                 job["label"] = "Отправка архива в Telegram-бот..."
                 job["updated_at"] = time.monotonic()
 
-                if send_to_bot:
-                    ok_bot, bot_err = await self._send_bot_document(
-                        uid,
-                        zip_bytes,
-                        filename,
-                        f"📑 Экспорт диалогов ({len(dialogs)}) и контактов ({len(contact_users)}) аккаунта {safe_acc}",
-                    )
-                    job["sent_to_bot"] = ok_bot
-                    job["bot_error"] = bot_err
+                ok_bot, bot_err = await self._send_bot_document(
+                    uid,
+                    zip_bytes,
+                    filename,
+                    f"📑 Экспорт диалогов ({len(dialogs)}) и контактов ({len(contact_users)}) аккаунта {file_stem}",
+                )
+                job["sent_to_bot"] = ok_bot
+                job["bot_error"] = bot_err
+                if not ok_bot:
+                    job["status"] = "error"
+                    job["error"] = f"Не удалось отправить архив в чат с ботом: {bot_err or 'ошибка Telegram API'}"
+                    job["updated_at"] = time.monotonic()
+                    return
 
                 job["percent"] = 100
                 job["status"] = "done"
-                job["label"] = "Экспорт завершён!"
-                job["detail"] = (
-                    f"Диалогов: {len(dialogs)} • Контактов: {len(contact_users)}"
-                    + (" • Отправлено в бота" if job["sent_to_bot"] else "")
-                )
+                job["label"] = "Экспорт отправлен в бот!"
+                job["detail"] = f"Диалогов: {len(dialogs)} • Контактов: {len(contact_users)} • Отправлено в чат с ботом"
+                job["updated_at"] = time.monotonic()
+            except asyncio.CancelledError:
+                job["status"] = "cancelled"
+                job["label"] = "Экспорт отменён"
                 job["updated_at"] = time.monotonic()
             except Exception as exc:
                 acc_meta_local = self.storage.get_account(uid, acc_id) or {}
@@ -10977,6 +10851,9 @@ class WebAppServer:
                     else f"Ошибка экспорта: {humanize_telegram_error(exc)}"
                 )
                 job["updated_at"] = time.monotonic()
+            finally:
+                out_path.unlink(missing_ok=True)
+                shutil.rmtree(work_dir, ignore_errors=True)
 
         job["task"] = asyncio.create_task(_runner())
         return web.json_response({"ok": True, "job_id": job_id, "filename": filename})
@@ -11024,33 +10901,6 @@ class WebAppServer:
             task.cancel()
         return web.json_response({"ok": True, "cancelled": True})
 
-    async def handle_export_download(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        acc_id = request.match_info["account_id"]
-        job_id = str(request.query.get("job_id") or "").strip()
-        job = self._export_jobs.get(job_id)
-        if not job or int(job.get("user_id") or 0) != uid or str(job.get("account_id") or "") != acc_id:
-            return web.json_response({"ok": False, "error": "Файл экспорта не найден или устарел."}, status=404)
-        fpath = Path(str(job.get("file_path") or ""))
-        if not fpath.is_file():
-            return web.json_response({"ok": False, "error": "Файл экспорта уже удалён."}, status=404)
-        raw = await asyncio.to_thread(fpath.read_bytes)
-        filename = str(job.get("filename") or "export.zip")
-        return web.Response(
-            body=raw,
-            content_type="application/zip",
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
-                "Cache-Control": "no-store",
-            },
-        )
-
     def _prune_batch_jobs(self) -> None:
         now = time.monotonic()
         stale = [
@@ -11059,16 +10909,7 @@ class WebAppServer:
             if (now - float(job.get("updated_at") or job.get("created_at") or 0)) > 1200
         ]
         for jid in stale:
-            job = self._batch_jobs.pop(jid, None)
-            if not job:
-                continue
-            for it in (job.get("items") or []):
-                fp = str((it or {}).get("file_path") or "")
-                if fp:
-                    try:
-                        Path(fp).unlink(missing_ok=True)
-                    except Exception:
-                        pass
+            self._batch_jobs.pop(jid, None)
 
     async def handle_batch_tag_tdata_start(self, request: web.Request) -> web.Response:
         try:
@@ -11104,7 +10945,7 @@ class WebAppServer:
 
         apply_tag = bool(body.get("apply_tag", True))
         create_tdata = bool(body.get("create_tdata", True))
-        send_to_bot = bool(body.get("send_to_bot", True))
+        create_session = bool(body.get("create_session", False))
         raw_label = str(body.get("tag_label") or "").strip().lstrip("#").strip()
         raw_color = str(body.get("tag_color") or "").strip()
         clean_color = ""
@@ -11122,9 +10963,9 @@ class WebAppServer:
                 )
             norm_color = self._normalize_tag_color(raw_color)
             clean_color = norm_color or "#38bdf8"
-        elif not create_tdata:
+        elif not create_tdata and not create_session:
             return web.json_response(
-                {"ok": False, "error": "Включите установку метки и/или создание TData."},
+                {"ok": False, "error": "Включите хотя бы одно действие: метка, TData или .session + .json."},
                 status=400,
             )
 
@@ -11137,7 +10978,7 @@ class WebAppServer:
                     "tag_label": raw_label,
                     "tag_color": clean_color or "#38bdf8",
                     "create_tdata": create_tdata,
-                    "send_to_bot": send_to_bot,
+                    "create_session": create_session,
                 }
             },
         )
@@ -11162,7 +11003,8 @@ class WebAppServer:
             "tag_label": raw_label,
             "tag_color": clean_color,
             "create_tdata": create_tdata,
-            "send_to_bot": send_to_bot,
+            "create_session": create_session,
+            "session_archive": None,
             "items": [],
             "error": "",
             "created_at": time.monotonic(),
@@ -11170,7 +11012,107 @@ class WebAppServer:
         }
         self._batch_jobs[job_id] = job
 
+        async def _send_session_zip_parts(entries: list[dict[str, Any]]) -> dict[str, Any]:
+            """Упаковывает пары <stem>.session + <stem>.json в корень .zip (без подпапок),
+            отправляет в чат с ботом и сразу удаляет временные файлы с диска."""
+            if not entries:
+                return {"sent_to_bot": False, "count": 0, "files": [], "error": "Нет валидных файлов .session"}
+
+            max_zip_bytes = 46 * 1024 * 1024
+            batches: list[list[dict[str, Any]]] = []
+            cur_batch: list[dict[str, Any]] = []
+            cur_est = 0
+            for ent in entries:
+                est_sz = int(ent.get("est_bytes") or 0)
+                if cur_batch and (cur_est + est_sz) > max_zip_bytes:
+                    batches.append(cur_batch)
+                    cur_batch = []
+                    cur_est = 0
+                cur_batch.append(ent)
+                cur_est += est_sz
+            if cur_batch:
+                batches.append(cur_batch)
+
+            sent_files: list[dict[str, Any]] = []
+            send_errors: list[str] = []
+            tag_cap = f" • Метка: {raw_label}" if (apply_tag and raw_label) else ""
+            total_parts = len(batches)
+
+            for part_idx, chunk in enumerate(batches):
+                if job.get("cancelled"):
+                    break
+                if len(entries) == 1:
+                    arc_name = f"session_{chunk[0]['stem']}.zip"
+                elif total_parts == 1:
+                    arc_name = f"sessions_{len(chunk)}_acc.zip"
+                else:
+                    arc_name = f"sessions_part{part_idx + 1}_{len(chunk)}_acc.zip"
+
+                tmp_zip = exports_dir / f"{job_id}_sess_{part_idx}_{arc_name}"
+                try:
+                    def _write_flat_zip() -> bytes:
+                        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                            for item in chunk:
+                                sp: Path = item["session_path"]
+                                jp: Path = item["json_path"]
+                                st: str = item["stem"]
+                                if sp.exists():
+                                    zf.write(sp, arcname=f"{st}.session")
+                                if jp.exists():
+                                    zf.write(jp, arcname=f"{st}.json")
+                        return tmp_zip.read_bytes()
+
+                    # Блокируем записи на время чтения файлов в архив
+                    acquired_locks: list[asyncio.Lock] = []
+                    try:
+                        for item in sorted(chunk, key=lambda x: str(x["account_id"])):
+                            disk_lock = self.pool.lock_manager.get_lock(f"{uid}:{item['account_id']}")
+                            await disk_lock.acquire()
+                            acquired_locks.append(disk_lock)
+                        zip_bytes = await asyncio.to_thread(_write_flat_zip)
+                    finally:
+                        for lk in reversed(acquired_locks):
+                            lk.release()
+
+                    if job.get("cancelled"):
+                        break
+
+                    part_suffix = f" (часть {part_idx + 1}/{total_parts})" if total_parts > 1 else ""
+                    caption = (
+                        f"📦 Архив .session + .json ({len(chunk)} акк.){part_suffix}{tag_cap}"
+                        if len(entries) > 1
+                        else f"📦 .session + .json: {chunk[0]['title']} ({chunk[0]['phone'] or chunk[0]['account_id']}){tag_cap}"
+                    )
+                    sent_ok, send_err = await self._send_bot_document(
+                        uid, zip_bytes, arc_name, caption
+                    )
+                    sent_files.append(
+                        {
+                            "filename": arc_name,
+                            "size": len(zip_bytes),
+                            "count": len(chunk),
+                            "sent_to_bot": sent_ok,
+                            "error": send_err,
+                        }
+                    )
+                    if not sent_ok:
+                        send_errors.append(send_err or f"Ошибка отправки {arc_name}")
+                finally:
+                    tmp_zip.unlink(missing_ok=True)
+
+            all_ok = bool(sent_files) and all(f["sent_to_bot"] for f in sent_files)
+            return {
+                "sent_to_bot": all_ok,
+                "count": sum(f["count"] for f in sent_files) if sent_files else len(entries),
+                "size": sum(f["size"] for f in sent_files),
+                "filename": sent_files[0]["filename"] if len(sent_files) == 1 else f"sessions_{len(entries)}_acc.zip",
+                "files": sent_files,
+                "error": "; ".join(send_errors),
+            }
+
         async def _runner() -> None:
+            session_entries: list[dict[str, Any]] = []
+            used_stems: set[str] = set()
             try:
                 total = len(target_ids)
                 for idx, aid in enumerate(target_ids):
@@ -11186,16 +11128,16 @@ class WebAppServer:
                                 "phone": "",
                                 "filename": "",
                                 "size": 0,
-                                "file_path": "",
                                 "tag_applied": False,
                                 "sent_to_bot": False,
+                                "session_packed": False,
                                 "ok": False,
                                 "error": "Аккаунт не найден",
                             }
                         )
                         job["failed"] += 1
                         job["done"] = idx + 1
-                        job["percent"] = max(5, int((job["done"] / total) * 100))
+                        job["percent"] = max(5, int((job["done"] / total) * (85 if create_session else 100)))
                         job["updated_at"] = time.monotonic()
                         continue
 
@@ -11203,18 +11145,21 @@ class WebAppServer:
                         p for p in [str(acc.get("first_name") or "").strip(), str(acc.get("last_name") or "").strip()] if p
                     ) or (str(acc.get("username") or "").strip()) or str(acc.get("phone") or aid)
                     phone = str(acc.get("phone") or "").strip()
-                    safe_acc = Path(aid).name
-                    phone_digits = re.sub(r"[^\d]+", "", phone)
-                    base_tag = f"{phone_digits}_{safe_acc}" if phone_digits and phone_digits != safe_acc else safe_acc
-                    item_fname = f"tdata_{base_tag}.zip"
+                    safe_acc = re.sub(r"[^A-Za-z0-9_.-]+", "", Path(aid).name).strip("._") or f"acc_{idx + 1}"
+                    base_stem = self._safe_export_stem(acc, aid, idx)
+                    tdata_fname = f"tdata_{base_stem}_{safe_acc}.zip" if base_stem != safe_acc else f"tdata_{safe_acc}.zip"
+
+                    step_parts: list[str] = []
+                    if apply_tag:
+                        step_parts.append(f"метка «{raw_label}»")
+                    if create_tdata:
+                        step_parts.append("TData → бот")
+                    if create_session:
+                        step_parts.append(".session + .json")
 
                     job["label"] = f"[{idx + 1}/{total}] {full_name}"
-                    job["detail"] = (
-                        f"Ставлю метку #{raw_label} и собираю отдельную TData..."
-                        if (apply_tag and create_tdata)
-                        else ("Ставлю метку..." if apply_tag else "Собираю отдельную TData...")
-                    )
-                    job["percent"] = max(4, int((idx / total) * 100))
+                    job["detail"] = "Выполняю: " + ", ".join(step_parts)
+                    job["percent"] = max(4, int((idx / total) * (85 if create_session else 100)))
                     job["updated_at"] = time.monotonic()
 
                     tag_ok = False
@@ -11242,7 +11187,41 @@ class WebAppServer:
                         )
                         tag_ok = True
 
+                    session_path, json_path = self.storage.get_account_paths(uid, aid)
+                    session_packed = False
+                    item_err = ""
+
+                    if create_session:
+                        if not session_path.exists():
+                            item_err = "Файл .session не найден"
+                        else:
+                            if not json_path.exists():
+                                self.storage.update_account_metadata(uid, aid, acc)
+                            stem = base_stem
+                            if stem in used_stems:
+                                stem = f"{base_stem}_{safe_acc}"
+                                if stem in used_stems:
+                                    stem = f"{base_stem}_{safe_acc}_{idx + 1}"
+                            used_stems.add(stem)
+                            est_b = (session_path.stat().st_size if session_path.exists() else 0) + (
+                                json_path.stat().st_size if json_path.exists() else 0
+                            )
+                            session_entries.append(
+                                {
+                                    "idx": idx,
+                                    "account_id": aid,
+                                    "title": full_name,
+                                    "phone": phone,
+                                    "stem": stem,
+                                    "session_path": session_path,
+                                    "json_path": json_path,
+                                    "est_bytes": est_b,
+                                }
+                            )
+                            session_packed = True
+
                     if not create_tdata:
+                        row_ok = (not create_session) or session_packed
                         job["items"].append(
                             {
                                 "idx": idx,
@@ -11251,20 +11230,22 @@ class WebAppServer:
                                 "phone": phone,
                                 "filename": "",
                                 "size": 0,
-                                "file_path": "",
                                 "tag_applied": tag_ok,
                                 "sent_to_bot": False,
-                                "ok": True,
-                                "error": "",
+                                "session_packed": session_packed,
+                                "ok": row_ok,
+                                "error": item_err if not row_ok else "",
                             }
                         )
-                        job["succeeded"] += 1
+                        if row_ok:
+                            job["succeeded"] += 1
+                        else:
+                            job["failed"] += 1
                         job["done"] = idx + 1
-                        job["percent"] = int((job["done"] / total) * 100)
+                        job["percent"] = max(5, int((job["done"] / total) * (85 if create_session else 100)))
                         job["updated_at"] = time.monotonic()
                         continue
 
-                    session_path, _ = self.storage.get_account_paths(uid, aid)
                     if not session_path.exists():
                         job["items"].append(
                             {
@@ -11274,20 +11255,20 @@ class WebAppServer:
                                 "phone": phone,
                                 "filename": "",
                                 "size": 0,
-                                "file_path": "",
                                 "tag_applied": tag_ok,
                                 "sent_to_bot": False,
+                                "session_packed": session_packed,
                                 "ok": False,
                                 "error": "Файл .session не найден",
                             }
                         )
                         job["failed"] += 1
                         job["done"] = idx + 1
-                        job["percent"] = int((job["done"] / total) * 100)
+                        job["percent"] = max(5, int((job["done"] / total) * (85 if create_session else 100)))
                         job["updated_at"] = time.monotonic()
                         continue
 
-                    item_out = exports_dir / f"{job_id}_{idx}_{item_fname}"
+                    item_out = exports_dir / f"{job_id}_{idx}_{tdata_fname}"
                     work_dir = exports_dir / f"{job_id}_{idx}_work"
                     try:
                         try:
@@ -11301,37 +11282,36 @@ class WebAppServer:
                             out_zip_path=item_out,
                             lock_key=f"{uid}:{aid}",
                         )
+                        if job.get("cancelled"):
+                            break
                         zip_bytes = await asyncio.to_thread(item_out.read_bytes)
-                        sent_ok = False
-                        if send_to_bot:
-                            tag_cap = f" • Метка: #{raw_label}" if tag_ok else ""
-                            try:
-                                sent_ok, _ = await self._send_bot_document(
-                                    uid,
-                                    zip_bytes,
-                                    item_fname,
-                                    f"🖥 TData: {full_name} ({phone or aid}){tag_cap}",
-                                )
-                            except Exception:
-                                sent_ok = False
+                        tag_cap = f" • Метка: {raw_label}" if tag_ok else ""
+                        sent_ok, send_err = await self._send_bot_document(
+                            uid,
+                            zip_bytes,
+                            tdata_fname,
+                            f"🖥 TData: {full_name} ({phone or aid}){tag_cap}",
+                        )
                         job["items"].append(
                             {
                                 "idx": idx,
                                 "account_id": aid,
                                 "title": full_name,
                                 "phone": phone,
-                                "filename": item_fname,
+                                "filename": tdata_fname,
                                 "size": len(zip_bytes),
-                                "file_path": str(item_out),
                                 "tag_applied": tag_ok,
                                 "sent_to_bot": sent_ok,
-                                "ok": True,
-                                "error": "",
+                                "session_packed": session_packed,
+                                "ok": sent_ok,
+                                "error": "" if sent_ok else (send_err or "Не удалось отправить в чат с ботом"),
                             }
                         )
-                        job["succeeded"] += 1
+                        if sent_ok:
+                            job["succeeded"] += 1
+                        else:
+                            job["failed"] += 1
                     except Exception as exc:
-                        item_out.unlink(missing_ok=True)
                         job["items"].append(
                             {
                                 "idx": idx,
@@ -11340,19 +11320,20 @@ class WebAppServer:
                                 "phone": phone,
                                 "filename": "",
                                 "size": 0,
-                                "file_path": "",
                                 "tag_applied": tag_ok,
                                 "sent_to_bot": False,
+                                "session_packed": session_packed,
                                 "ok": False,
                                 "error": humanize_telegram_error(exc),
                             }
                         )
                         job["failed"] += 1
                     finally:
+                        item_out.unlink(missing_ok=True)
                         shutil.rmtree(work_dir, ignore_errors=True)
 
                     job["done"] = idx + 1
-                    job["percent"] = int((job["done"] / total) * 100)
+                    job["percent"] = max(5, int((job["done"] / total) * (85 if create_session else 100)))
                     job["updated_at"] = time.monotonic()
 
                 if job.get("cancelled"):
@@ -11360,12 +11341,48 @@ class WebAppServer:
                     job["label"] = "Отменено пользователем"
                     job["updated_at"] = time.monotonic()
                     return
+
+                if create_session and session_entries:
+                    job["label"] = f"Упаковка .session + .json ({len(session_entries)} акк.)..."
+                    job["detail"] = "Собираю архив и отправляю в чат с ботом..."
+                    job["percent"] = 90
+                    job["updated_at"] = time.monotonic()
+
+                    sess_res = await _send_session_zip_parts(session_entries)
+                    job["session_archive"] = sess_res
+                    sess_sent_ok = bool(sess_res.get("sent_to_bot"))
+                    for it in job["items"]:
+                        if it.get("session_packed"):
+                            if not create_tdata:
+                                it["sent_to_bot"] = sess_sent_ok
+                                if not sess_sent_ok and not it.get("error"):
+                                    it["ok"] = False
+                                    it["error"] = sess_res.get("error") or "Ошибка отправки архива в бот"
+                            else:
+                                it["session_sent_to_bot"] = sess_sent_ok
+                    if not create_tdata and not sess_sent_ok:
+                        job["succeeded"] = sum(1 for it in job["items"] if it.get("ok"))
+                        job["failed"] = sum(1 for it in job["items"] if not it.get("ok"))
+
+                if job.get("cancelled"):
+                    job["status"] = "cancelled"
+                    job["label"] = "Отменено пользователем"
+                    job["updated_at"] = time.monotonic()
+                    return
+
                 job["status"] = "done"
                 job["percent"] = 100
                 job["label"] = "Готово!"
-                job["detail"] = f"Успешно: {job['succeeded']} из {total}" + (
-                    f" • Ошибок: {job['failed']}" if job["failed"] else ""
-                )
+                summary_parts = [f"Успешно: {job['succeeded']} из {total}"]
+                if job["failed"]:
+                    summary_parts.append(f"Ошибок: {job['failed']}")
+                if create_session and isinstance(job.get("session_archive"), dict):
+                    sa = job["session_archive"]
+                    if sa.get("sent_to_bot"):
+                        summary_parts.append(f".session + .json ({sa.get('count', 0)} шт.) отправлены в бот")
+                    elif sa.get("error"):
+                        summary_parts.append(f"Ошибка .session + .json: {sa['error']}")
+                job["detail"] = " • ".join(summary_parts)
                 job["updated_at"] = time.monotonic()
             except asyncio.CancelledError:
                 job["status"] = "cancelled"
@@ -11427,39 +11444,6 @@ class WebAppServer:
         if task is not None and not task.done():
             task.cancel()
         return web.json_response({"ok": True, "cancelled": True})
-
-    async def handle_batch_tag_tdata_download(self, request: web.Request) -> web.Response:
-        try:
-            u = await self._require_user(request)
-        except web.HTTPException:
-            raise
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=401)
-        uid = int(u["user_id"])
-        job_id = str(request.query.get("job_id") or "").strip()
-        try:
-            idx = int(request.query.get("idx") or -1)
-        except (TypeError, ValueError):
-            idx = -1
-        job = self._batch_jobs.get(job_id)
-        if not job or int(job.get("user_id") or 0) != uid:
-            return web.json_response({"ok": False, "error": "Файл не найден или устарел."}, status=404)
-        target_item = next((it for it in (job.get("items") or []) if int(it.get("idx", -1)) == idx), None)
-        if not target_item or not target_item.get("file_path"):
-            return web.json_response({"ok": False, "error": "Архив TData для этого аккаунта не найден."}, status=404)
-        fpath = Path(str(target_item["file_path"]))
-        if not fpath.is_file():
-            return web.json_response({"ok": False, "error": "Архив уже удалён."}, status=404)
-        raw = await asyncio.to_thread(fpath.read_bytes)
-        filename = str(target_item.get("filename") or f"tdata_{idx}.zip")
-        return web.Response(
-            body=raw,
-            content_type="application/zip",
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
-                "Cache-Control": "no-store",
-            },
-        )
 
     async def handle_account_meta(self, request: web.Request) -> web.Response:
         try:
@@ -12381,8 +12365,8 @@ class WebAppServer:
                 bt_upd["tag_color"] = str(raw_bt.get("tag_color") or "").strip()[:80]
             if "create_tdata" in raw_bt:
                 bt_upd["create_tdata"] = bool(raw_bt.get("create_tdata"))
-            if "send_to_bot" in raw_bt:
-                bt_upd["send_to_bot"] = bool(raw_bt.get("send_to_bot"))
+            if "create_session" in raw_bt:
+                bt_upd["create_session"] = bool(raw_bt.get("create_session"))
             if bt_upd:
                 updates["batch_tag_tdata_prefs"] = bt_upd
         if isinstance(body.get("troll_config"), dict):
@@ -15637,25 +15621,38 @@ class WebAppServer:
 
     async def handle_admin_db_backup(self, request: web.Request) -> web.Response:
         try:
-            await self._require_owner(request)
+            u = await self._require_owner(request)
         except web.HTTPException:
             raise
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=401)
 
+        uid = int(u["user_id"])
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        filename = f"backup_data_{stamp}.zip"
         with tempfile.TemporaryDirectory() as tmpdir:
-            stamp = time.strftime("%Y%m%d_%H%M%S")
-            zip_path = Path(tmpdir) / f"backup_data_{stamp}.zip"
+            zip_path = Path(tmpdir) / filename
             await self.storage.create_backup_zip(zip_path)
             raw = await asyncio.to_thread(zip_path.read_bytes)
 
-        return web.Response(
-            body=raw,
-            content_type="application/zip",
-            headers={
-                "Content-Disposition": f'attachment; filename="backup_data_{stamp}.zip"',
-                "Cache-Control": "no-store",
-            },
+        ok_bot, bot_err = await self._send_bot_document(
+            uid,
+            raw,
+            filename,
+            f"📦 Полный бэкап базы data/ ({stamp})",
+        )
+        if not ok_bot:
+            return web.json_response(
+                {"ok": False, "error": f"Не удалось отправить бэкап в чат с ботом: {bot_err or 'ошибка Telegram API'}"},
+                status=500,
+            )
+        return web.json_response(
+            {
+                "ok": True,
+                "filename": filename,
+                "size": len(raw),
+                "sent_to_bot": True,
+            }
         )
 
     async def handle_admin_db_restore(self, request: web.Request) -> web.Response:
