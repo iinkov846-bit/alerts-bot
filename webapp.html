@@ -2744,6 +2744,7 @@
       gap: 11px;
       text-align: left;
       border: 1px solid transparent;
+      cursor: pointer;
       transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
     }
     .dialog-row:active { transform: scale(0.99); }
@@ -2752,6 +2753,32 @@
       background: linear-gradient(155deg, rgba(139, 92, 246, 0.24), rgba(109, 40, 217, 0.14));
       border-color: rgba(167, 139, 250, 0.48);
       box-shadow: inset 3px 0 0 #A78BFA;
+    }
+    .dialog-row-del-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-sec);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      opacity: 0.45;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: opacity 0.14s ease, background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    }
+    .dialog-row:hover .dialog-row-del-btn,
+    .dialog-row.active .dialog-row-del-btn,
+    .dialog-row-del-btn:focus-visible {
+      opacity: 0.95;
+    }
+    .dialog-row-del-btn:hover {
+      background: rgba(248, 113, 113, 0.16);
+      border-color: rgba(248, 113, 113, 0.35);
+      color: #fca5a5;
     }
     .dialog-row.archive-pinned-row {
       background: linear-gradient(145deg, rgba(167, 139, 250, 0.109), rgba(16, 14, 25, 0.90));
@@ -6778,6 +6805,66 @@
       box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.48);
       pointer-events: none;
     }
+    .batch-acc-list {
+      max-height: 230px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-right: 2px;
+    }
+    .batch-acc-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease;
+      text-align: left;
+      width: 100%;
+    }
+    .batch-acc-row.selected {
+      background: rgba(139, 92, 246, 0.14);
+      border-color: rgba(167, 139, 250, 0.48);
+    }
+    .batch-tpl-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .batch-tpl-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .batch-tpl-chip.active {
+      border-color: rgba(167, 139, 250, 0.72);
+      background: rgba(139, 92, 246, 0.22);
+      box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.35);
+    }
+    .batch-result-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+    }
   </style>
 <script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
 <body>
@@ -6899,6 +6986,7 @@
                 </div>
                 <button type="button" class="glass-icon-btn" id="inChatSearchToggle" title="Поиск в чате">🔍</button>
                 <button type="button" class="glass-icon-btn" id="refreshChatBtn" title="Обновить">↻</button>
+                <button type="button" class="glass-icon-btn" id="chatDeleteBtn" title="Удалить чат" style="display:none;color:#fca5a5">🗑</button>
                 <button type="button" class="glass-icon-btn" id="chatActionsBtn" title="Действия">⋮</button>
               </div>
 
@@ -7097,6 +7185,10 @@
       </div>
       <div class="modal-body">
         <div id="confirmText" style="font-size:14px"></div>
+        <label id="confirmExtraWrap" style="display:none;align-items:center;gap:8px;font-size:13px;color:var(--text-sec);cursor:pointer;margin-top:4px">
+          <input type="checkbox" id="confirmExtraCb" style="accent-color:#8b5cf6;width:16px;height:16px" />
+          <span id="confirmExtraLbl"></span>
+        </label>
         <div style="display:flex;gap:8px;margin-top:6px">
           <button type="button" class="btn-glass" id="confirmCancelBtn">Отмена</button>
           <button type="button" class="btn-glass danger" id="confirmOkBtn">Подтвердить</button>
@@ -7412,6 +7504,17 @@
           <button type="button" class="btn-glass primary" id="avatarCropSaveBtn" style="flex:1.4">✓ Установить фото</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Batch Template Tag + Separate TData Export Modal -->
+  <div class="modal-backdrop" id="batchTagTdataModal">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <span>🏷️ Шаблон метки + TData</span>
+        <button type="button" class="glass-icon-btn" id="closeBatchTagTdataBtn" style="width:32px;height:32px;border-radius:10px">✕</button>
+      </div>
+      <div class="modal-body" id="batchTagTdataModalBody"></div>
     </div>
   </div>
 
@@ -7827,6 +7930,8 @@
         toastTimer: null,
         reauthFlowId: "",
         reauthAccId: "",
+        addProxyPrefs: null,
+        batchTagTdataPrefs: null,
         accModalMassMode: false,
         accModalMassAction: "clear_all",
         accModalSelectedIds: new Set(),
@@ -7936,6 +8041,8 @@
           low.includes("прокси завис") ||
           low.includes("нет связи") ||
           low.includes("превышен") ||
+          low.includes("таймаут") ||
+          low.includes("не отвечает") ||
           low.includes("достигнут лимит")
         ) {
           return "error";
@@ -9018,8 +9125,113 @@
       }
 
       function _reauthPrefsStorageKey() {
-        const uid = state.user && state.user.user_id ? String(state.user.user_id) : "default";
+        const uid = (state.user && (state.user.id || state.user.user_id)) ? String(state.user.id || state.user.user_id) : "default";
         return "tgmgr_reauth_prefs_v1_" + uid;
+      }
+
+      function _addProxyPrefsStorageKey() {
+        const uid = (state.user && (state.user.id || state.user.user_id)) ? String(state.user.id || state.user.user_id) : "default";
+        return "tgmgr_add_proxy_prefs_v1_" + uid;
+      }
+
+      function getEffectiveAddProxyPrefs() {
+        let local = null;
+        try {
+          const raw = localStorage.getItem(_addProxyPrefsStorageKey());
+          if (raw) {
+            const p = JSON.parse(raw);
+            if (p && typeof p === "object") local = p;
+          }
+        } catch (_) {}
+        const srv = state.addProxyPrefs && typeof state.addProxyPrefs === "object" ? state.addProxyPrefs : {};
+        const src = local || srv || {};
+        const validModes = ["auto_country", "auto_rr", "pool_pick", "custom", "none"];
+        return {
+          mode: validModes.includes(src.mode) ? src.mode : (validModes.includes(srv.mode) ? srv.mode : "none"),
+          proxy_ref: String(src.proxy_ref || srv.proxy_ref || ""),
+          custom_proxy: String(src.custom_proxy || srv.custom_proxy || ""),
+          save_proxy: typeof src.save_proxy === "boolean" ? src.save_proxy : (typeof srv.save_proxy === "boolean" ? srv.save_proxy : true),
+        };
+      }
+
+      let _addProxySaveTimer = null;
+      function saveAddProxyPrefs(nextPrefs) {
+        const cur = getEffectiveAddProxyPrefs();
+        const validModes = ["auto_country", "auto_rr", "pool_pick", "custom", "none"];
+        const merged = {
+          mode: nextPrefs && validModes.includes(nextPrefs.mode) ? nextPrefs.mode : cur.mode,
+          proxy_ref: nextPrefs && nextPrefs.proxy_ref !== undefined ? String(nextPrefs.proxy_ref || "") : cur.proxy_ref,
+          custom_proxy: nextPrefs && nextPrefs.custom_proxy !== undefined ? String(nextPrefs.custom_proxy || "") : cur.custom_proxy,
+          save_proxy: nextPrefs && typeof nextPrefs.save_proxy === "boolean" ? nextPrefs.save_proxy : cur.save_proxy,
+        };
+        state.addProxyPrefs = merged;
+        try {
+          localStorage.setItem(_addProxyPrefsStorageKey(), JSON.stringify(merged));
+        } catch (_) {}
+        clearTimeout(_addProxySaveTimer);
+        _addProxySaveTimer = setTimeout(() => {
+          if (!state.token) return;
+          apiFetch("/api/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ add_proxy_prefs: merged }),
+          }).catch(() => {});
+        }, 220);
+        return merged;
+      }
+
+      function _batchTagTdataStorageKey() {
+        const uid = (state.user && (state.user.id || state.user.user_id)) ? String(state.user.id || state.user.user_id) : "default";
+        return "tgmgr_batch_tag_tdata_v1_" + uid;
+      }
+
+      function getEffectiveBatchTagTdataPrefs() {
+        let local = null;
+        try {
+          const raw = localStorage.getItem(_batchTagTdataStorageKey());
+          if (raw) {
+            const p = JSON.parse(raw);
+            if (p && typeof p === "object") local = p;
+          }
+        } catch (_) {}
+        const srv = state.batchTagTdataPrefs && typeof state.batchTagTdataPrefs === "object" ? state.batchTagTdataPrefs : {};
+        const src = local || srv || {};
+        const ids = Array.isArray(src.account_ids) ? src.account_ids.map((x) => String(x || "")).filter(Boolean) : (Array.isArray(srv.account_ids) ? srv.account_ids : []);
+        return {
+          account_ids: ids,
+          apply_tag: typeof src.apply_tag === "boolean" ? src.apply_tag : (typeof srv.apply_tag === "boolean" ? srv.apply_tag : true),
+          tag_label: String(src.tag_label !== undefined ? src.tag_label : (srv.tag_label || "")).trim().replace(/^#+/, "").slice(0, 8),
+          tag_color: String(src.tag_color || srv.tag_color || "#38bdf8"),
+          create_tdata: typeof src.create_tdata === "boolean" ? src.create_tdata : (typeof srv.create_tdata === "boolean" ? srv.create_tdata : true),
+          send_to_bot: typeof src.send_to_bot === "boolean" ? src.send_to_bot : (typeof srv.send_to_bot === "boolean" ? srv.send_to_bot : true),
+        };
+      }
+
+      let _batchPrefsSaveTimer = null;
+      function saveBatchTagTdataPrefs(nextPrefs) {
+        const cur = getEffectiveBatchTagTdataPrefs();
+        const merged = {
+          account_ids: Array.isArray(nextPrefs && nextPrefs.account_ids) ? nextPrefs.account_ids.map((x) => String(x || "")).filter(Boolean).slice(0, 500) : cur.account_ids,
+          apply_tag: nextPrefs && typeof nextPrefs.apply_tag === "boolean" ? nextPrefs.apply_tag : cur.apply_tag,
+          tag_label: nextPrefs && nextPrefs.tag_label !== undefined ? String(nextPrefs.tag_label || "").trim().replace(/^#+/, "").slice(0, 8) : cur.tag_label,
+          tag_color: nextPrefs && nextPrefs.tag_color !== undefined ? String(nextPrefs.tag_color || "#38bdf8") : cur.tag_color,
+          create_tdata: nextPrefs && typeof nextPrefs.create_tdata === "boolean" ? nextPrefs.create_tdata : cur.create_tdata,
+          send_to_bot: nextPrefs && typeof nextPrefs.send_to_bot === "boolean" ? nextPrefs.send_to_bot : cur.send_to_bot,
+        };
+        state.batchTagTdataPrefs = merged;
+        try {
+          localStorage.setItem(_batchTagTdataStorageKey(), JSON.stringify(merged));
+        } catch (_) {}
+        clearTimeout(_batchPrefsSaveTimer);
+        _batchPrefsSaveTimer = setTimeout(() => {
+          if (!state.token) return;
+          apiFetch("/api/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ batch_tag_tdata_prefs: merged }),
+          }).catch(() => {});
+        }, 250);
+        return merged;
       }
 
       function loadLocalReauthPrefs() {
@@ -9348,7 +9560,7 @@
       }
 
       function getAllModalIds() {
-        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "avatarCropModal", "lightbox"];
+        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "avatarCropModal", "batchTagTdataModal", "lightbox"];
       }
 
       function updateBackButton() {
@@ -9460,15 +9672,46 @@
         updateAccModalScrollNav();
       }
 
-      function openConfirm(text, okLabel, onConfirm) {
+      function openConfirm(text, okLabel, onConfirm, opts) {
         el("confirmText").textContent = text;
+        const extraWrap = el("confirmExtraWrap");
+        const extraCb = el("confirmExtraCb");
+        const extraLbl = el("confirmExtraLbl");
+        if (extraWrap && extraCb && extraLbl) {
+          if (opts && opts.checkboxLabel) {
+            extraLbl.textContent = opts.checkboxLabel;
+            extraCb.checked = !!opts.checkboxDefault;
+            extraWrap.style.display = "flex";
+          } else {
+            extraCb.checked = false;
+            extraWrap.style.display = "none";
+          }
+        }
         el("confirmOkBtn").textContent = okLabel || "Подтвердить";
         el("confirmOkBtn").onclick = () => {
+          const checked = !!(extraCb && extraCb.checked);
           closeAllModals();
-          if (typeof onConfirm === "function") onConfirm();
+          if (typeof onConfirm === "function") onConfirm(checked);
         };
         el("confirmModal").classList.add("visible");
         updateBackButton();
+      }
+
+      function confirmDeleteDialogPeer(peer) {
+        if (!peer || !peer.peer_id || peer.is_self) return;
+        const title = peer.title || (peer.username ? "@" + peer.username : "Чат");
+        const isGroupOrChannel = peer.type === "channel" || peer.type === "group";
+        const isPersonalUser = peer.type === "user" && !peer.bot;
+        const msg = isGroupOrChannel
+          ? ("Выйти / удалить чат «" + title + "»?")
+          : ("Удалить чат «" + title + "»?");
+        const okTxt = isGroupOrChannel ? (peer.type === "channel" ? "Покинуть" : "Выйти и удалить") : "Удалить чат";
+        openConfirm(
+          msg,
+          okTxt,
+          (revokeChecked) => runDialogAction(peer, isGroupOrChannel ? "leave" : "delete", { revoke: !!revokeChecked }),
+          isPersonalUser ? { checkboxLabel: "Также удалить переписку у собеседника", checkboxDefault: false } : null
+        );
       }
 
       function makeSvgFromMarkup(markup) {
@@ -12294,6 +12537,7 @@
               allowAutoCountry: true,
               allowAutoRr: true,
               defaultMode: "none",
+              memoryKey: "add_account_proxy",
               title: "Прокси (опционально)",
             });
             phInp.addEventListener("input", () => proxyPicker.refreshForPhone(phInp.value));
@@ -12311,6 +12555,7 @@
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify(Object.assign({ phone, platform: addPlatform }, proxyPicker.getPayload())),
+                  timeoutMs: 45000,
                 });
                 state.addPhoneFlow = Object.assign({}, res, { needs2FA: false });
                 showToast("Код отправлен");
@@ -12416,6 +12661,7 @@
             const proxyPicker = buildFlowProxyPicker({
               allowAutoRr: true,
               defaultMode: "none",
+              memoryKey: "add_account_proxy",
               title: "Прокси для QR-сессии (опционально)",
             });
             const startQrBtn = document.createElement("button");
@@ -12428,6 +12674,7 @@
                 const res = await apiFetch("/api/accounts/add/qr/start", {
                   method: "POST", headers: { "Content-Type": "application/json" },
                   body: JSON.stringify(Object.assign({ defer_post_email: getWantsPostEmail() }, proxyPicker.getPayload())),
+                  timeoutMs: 45000,
                 });
                 state.qrFlow = res;
                 rerender();
@@ -12580,8 +12827,11 @@
           });
 
           const proxyPicker = buildFlowProxyPicker({
+            allowAutoCountry: true,
             allowAutoRr: true,
             defaultMode: "none",
+            memoryKey: "add_account_proxy",
+            isFilesMode: true,
             title: "Прокси для импортируемых аккаунтов",
           });
 
@@ -12721,6 +12971,12 @@
         pkHomeBtn.textContent = "🔑 Ключи доступа";
         pkHomeBtn.title = "Список Ключей доступа и вход по Passkey";
         pkHomeBtn.addEventListener("click", () => openAccountAction("passkeys"));
+        const batchTdataBtn = document.createElement("button");
+        batchTdataBtn.type = "button";
+        batchTdataBtn.className = "btn-glass sm";
+        batchTdataBtn.textContent = "🏷️ Метка + TData";
+        batchTdataBtn.title = "Выбрать несколько аккаунтов, поставить метку из шаблона и создать отдельную TData";
+        batchTdataBtn.addEventListener("click", () => openBatchTagTdataModal());
         const autoBtn = document.createElement("button");
         autoBtn.type = "button";
         autoBtn.className = "btn-glass sm";
@@ -12735,6 +12991,7 @@
         addBtn.addEventListener("click", () => openAccountAction("add"));
         acts.appendChild(refBalBtn);
         acts.appendChild(pkHomeBtn);
+        acts.appendChild(batchTdataBtn);
         acts.appendChild(autoBtn);
         acts.appendChild(addBtn);
 
@@ -14368,8 +14625,9 @@
       // ===== MESSENGER =====
       function buildDialogRow(d, isGlobal) {
         const vipTier = d.is_self ? "" : getVipTierFromObj(d);
-        const btn = document.createElement("button");
-        btn.type = "button";
+        const btn = document.createElement("div");
+        btn.setAttribute("role", "button");
+        btn.tabIndex = 0;
         btn.className = "dialog-row" + (state.activePeerId === d.peer_id ? " active" : "");
         applyVipBorderClass(btn, vipTier);
 
@@ -14459,15 +14717,51 @@
           badge.textContent = d.unread_count > 99 ? "99+" : String(d.unread_count);
           bottom.appendChild(badge);
         }
+        if (!isGlobal && !d.is_self && d.peer_id) {
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "dialog-row-del-btn";
+          delBtn.title = "Удалить чат";
+          delBtn.setAttribute("aria-label", "Удалить чат");
+          delBtn.textContent = "🗑";
+          delBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            ev.preventDefault();
+            confirmDeleteDialogPeer(Object.assign({}, d, { in_dialogs: true }));
+          });
+          bottom.appendChild(delBtn);
+        }
 
         body.appendChild(top);
         body.appendChild(bottom);
         btn.appendChild(av);
         btn.appendChild(body);
-        btn.addEventListener("click", () => openChat(d));
+        let lpTimer = null;
+        let lpFired = false;
+        btn.addEventListener("touchstart", () => {
+          lpFired = false;
+          clearTimeout(lpTimer);
+          lpTimer = setTimeout(() => {
+            lpFired = true;
+            triggerHaptic("medium");
+            openDialogActionsModal(Object.assign({}, d, { in_dialogs: !isGlobal }));
+          }, 520);
+        }, { passive: true });
+        btn.addEventListener("touchend", () => { clearTimeout(lpTimer); }, { passive: true });
+        btn.addEventListener("touchmove", () => { clearTimeout(lpTimer); }, { passive: true });
+        btn.addEventListener("click", () => {
+          if (lpFired) { lpFired = false; return; }
+          openChat(d);
+        });
+        btn.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            openChat(d);
+          }
+        });
         btn.addEventListener("contextmenu", (ev) => {
           ev.preventDefault();
-          openDialogActionsModal(d);
+          openDialogActionsModal(Object.assign({}, d, { in_dialogs: !isGlobal }));
         });
         return btn;
       }
@@ -14669,7 +14963,7 @@
             "/dialogs?limit=60&filter=" + encodeURIComponent(fltSnap) +
             (forceRefresh ? "&refresh=1" : "") +
             (retryProxy ? "&retry=1" : ""),
-            { signal: accSignal }
+            { signal: accSignal, timeoutMs: 35000 }
           );
           state.connectedAccounts.add(accSnap);
           clearAccountProxyError(accSnap);
@@ -14956,6 +15250,10 @@
         const avEl = el("chatHeadAvatar");
         renderAvatar(avEl, peer.peer_id, title, !!peer.is_self, !!peer.online);
         applyVipAvatarRing(avEl, vipTier);
+        const delHeadBtn = el("chatDeleteBtn");
+        if (delHeadBtn) {
+          delHeadBtn.style.display = (!ct && peer.peer_id && !peer.is_self) ? "inline-flex" : "none";
+        }
       }
 
       function computeChatSignature(messages, hasMore, loadingMore, hasNewer) {
@@ -16056,7 +16354,7 @@
             "/api/accounts/" + encodeURIComponent(accSnap) +
             "/messages?peer_id=" + encodeURIComponent(peer.peer_id) + "&limit=30&info=1" +
             (forceReload ? "&refresh=1" : ""),
-            { signal: accSignal }
+            { signal: accSignal, timeoutMs: 35000 }
           );
           state.connectedAccounts.add(accSnap);
           clearAccountProxyError(accSnap);
@@ -17027,30 +17325,42 @@
         }
       }
 
-      async function runDialogAction(peer, action) {
+      async function runDialogAction(peer, action, opts) {
         try {
+          const payload = { peer_id: peer.peer_id, action };
+          if (opts && typeof opts.revoke === "boolean") payload.revoke = opts.revoke;
           await apiFetch(
             "/api/accounts/" + encodeURIComponent(state.activeAccountId) + "/dialogs/action",
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ peer_id: peer.peer_id, action }),
+              body: JSON.stringify(payload),
+              timeoutMs: 45000,
             }
           );
-          showToast("Выполнено");
-          if (action === "leave" && state.activePeerId === peer.peer_id) {
-            state.activePeerId = null;
-            el("chatActive").style.display = "none";
-            el("chatEmpty").style.display = "flex";
-            el("app").classList.remove("chat-open");
+          const isDel = action === "leave" || action === "delete";
+          showToast(isDel ? "Чат удалён" : "Выполнено", isDel ? "success" : undefined);
+          if (isDel) {
+            state.dialogs = (state.dialogs || []).filter((d) => Number(d.peer_id) !== Number(peer.peer_id));
+            state.allDialogsCache = (state.allDialogsCache || []).filter((d) => Number(d.peer_id) !== Number(peer.peer_id));
+            state.chatCache.delete(String(state.activeAccountId || "") + ":" + String(peer.peer_id));
+            if (Number(state.activePeerId) === Number(peer.peer_id)) {
+              state.activePeerId = null;
+              state.activePeerInfo = null;
+              stopChatLiveSync();
+              el("chatActive").style.display = "none";
+              el("chatEmpty").style.display = "flex";
+              el("app").classList.remove("chat-open");
+            }
+            renderDialogs();
           }
-          if (action === "archive" || action === "unarchive" || action === "leave") {
+          if (action === "archive" || action === "unarchive" || isDel) {
             const pfx = String(state.activeAccountId || "") + ":";
             for (const k of Array.from(state.dialogsCache.keys())) {
               if (k.startsWith(pfx)) state.dialogsCache.delete(k);
             }
           }
-          await loadDialogs(true);
+          try { await loadDialogs(true, true); } catch (_) {}
         } catch (err) {
           showToast(err.message);
         }
@@ -17064,6 +17374,7 @@
           pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
           join: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>',
           leave: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
+          trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
           block: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/></svg>',
           link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
           archive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></svg>',
@@ -17466,14 +17777,17 @@
               }
             },
           });
-        } else if (isCurrentOrInDialogs && p.peer_id && !p.is_self) {
+        }
+        const inUserDialogsList = !!(p.peer_id && (state.dialogs || []).some((d) => Number(d.peer_id) === Number(p.peer_id)));
+        if ((isCurrentOrInDialogs || inUserDialogsList) && p.peer_id && !p.is_self) {
+          const isGrpOrCh = p.type === "channel" || p.type === "group";
           actItems.push({
-            label: p.type === "channel" ? "Покинуть" : "Выйти",
-            svg: "leave",
+            label: isGrpOrCh ? (p.type === "channel" ? "Покинуть" : "Выйти") : "Удалить чат",
+            svg: isGrpOrCh ? "leave" : "trash",
             danger: true,
             fn: () => {
               closeAllModals();
-              openConfirm("Выйти / удалить чат «" + title + "»?", "Выйти", () => runDialogAction(p, "leave"));
+              confirmDeleteDialogPeer(p);
             },
           });
         }
@@ -17608,6 +17922,9 @@
       async function openPeerProfile(peerOrQuery) {
         const p = Object.assign({}, peerOrQuery || state.activePeerInfo || {});
         if (!p.peer_id && !p.username) return;
+        if (p.peer_id && (state.dialogs || []).some((d) => Number(d.peer_id) === Number(p.peer_id))) {
+          p.in_dialogs = true;
+        }
         const reqKey = String(p.peer_id || p.username || "");
         el("infoModal").dataset.profileReqKey = reqKey;
         renderPeerProfileBody(p, !!state.activeAccountId);
@@ -17633,6 +17950,7 @@
             return;
           }
           const fullPeer = Object.assign({}, p, res.peer);
+          if (p.in_dialogs) fullPeer.in_dialogs = true;
           if (state.activePeerInfo && Number(state.activePeerInfo.peer_id) === Number(fullPeer.peer_id)) {
             state.activePeerInfo = Object.assign({}, state.activePeerInfo, fullPeer);
           }
@@ -17646,7 +17964,7 @@
       }
 
       function openDialogActionsModal(peer) {
-        return openPeerProfile(peer);
+        return openPeerProfile(Object.assign({}, peer || {}, { in_dialogs: true }));
       }
 
       async function loadTemplates() {
@@ -18482,11 +18800,36 @@
       function buildFlowProxyPicker(cfg) {
         const allowAutoCountry = !!(cfg && cfg.allowAutoCountry);
         const allowAutoRr = !!(cfg && cfg.allowAutoRr);
+        const isFilesMode = !!(cfg && cfg.isFilesMode);
+        const memoryKey = (cfg && cfg.memoryKey) || "";
         let mode = (cfg && cfg.defaultMode) || (allowAutoCountry ? "auto_country" : "none");
         let selectedRef = "";
         let lastData = null;
         let currentPhone = (cfg && cfg.initialPhone) || "";
         let testDebounce = null;
+
+        const savedPrefs = memoryKey ? getEffectiveAddProxyPrefs() : null;
+        const allowedModeSet = new Set(["pool_pick", "custom", "none"]);
+        if (allowAutoCountry) allowedModeSet.add("auto_country");
+        if (allowAutoRr) allowedModeSet.add("auto_rr");
+        if (savedPrefs) {
+          if (allowedModeSet.has(savedPrefs.mode)) {
+            mode = savedPrefs.mode;
+          } else if (savedPrefs.mode === "auto_country" && !allowAutoCountry) {
+            mode = allowAutoRr ? "auto_rr" : "none";
+          }
+          if (savedPrefs.proxy_ref) selectedRef = savedPrefs.proxy_ref;
+        }
+
+        const persistMemory = (partial) => {
+          if (!memoryKey) return;
+          saveAddProxyPrefs(Object.assign({
+            mode,
+            proxy_ref: selectedRef,
+            custom_proxy: customInp ? customInp.value.trim() : "",
+            save_proxy: saveObj ? !!saveObj.cb.checked : true,
+          }, partial || {}));
+        };
 
         const wrap = document.createElement("div");
         wrap.className = "rule-card";
@@ -18522,8 +18865,11 @@
         const customInp = document.createElement("input");
         customInp.className = "field-inp";
         customInp.placeholder = "socks5://user:pass@ip:port или ip:port:user:pass";
+        if (savedPrefs && savedPrefs.custom_proxy) customInp.value = savedPrefs.custom_proxy;
         const saveObj = makeSavedPwdCheckbox("Сохранить свой прокси в личный пул");
-        saveObj.cb.checked = true;
+        saveObj.cb.checked = savedPrefs ? !!savedPrefs.save_proxy : true;
+        customInp.addEventListener("input", () => persistMemory());
+        saveObj.cb.addEventListener("change", () => persistMemory());
         const customStatus = document.createElement("div");
         customStatus.className = "info-row";
         customStatus.style.display = "none";
@@ -18559,7 +18905,10 @@
             box.style.flexDirection = "column";
             box.style.alignItems = "flex-start";
             box.style.gap = "4px";
-            if (!currentPhone.trim()) {
+            if (isFilesMode && !currentPhone.trim()) {
+              const cnt = lastData ? (lastData.all_proxies || []).length : null;
+              box.textContent = "🌍 Для TData / .session страна определится автоматически по номеру каждого аккаунта. Если прокси нужной страны в пуле не найдётся — установится другой рабочий прокси" + (cnt !== null ? (" (в пуле: " + cnt + ").") : ".");
+            } else if (!currentPhone.trim()) {
               box.textContent = "Введите номер телефона выше — система автоматически подберёт живой прокси страны этого номера.";
             } else if (!lastData) {
               box.textContent = "Определяю страну номера и прокси в пуле...";
@@ -18612,6 +18961,7 @@
                 rb.appendChild(rh); rb.appendChild(rs); row.appendChild(rb);
                 row.addEventListener("click", () => {
                   selectedRef = p.ref;
+                  persistMemory({ proxy_ref: selectedRef });
                   renderBody();
                 });
                 list.appendChild(row);
@@ -18639,6 +18989,7 @@
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ proxy: raw, phone: currentPhone, save: !!saveObj.cb.checked }),
+                  timeoutMs: 25000,
                 });
                 customStatus.style.display = "flex";
                 if (!res.alive) {
@@ -18675,6 +19026,7 @@
           b.textContent = lbl;
           b.addEventListener("click", () => {
             mode = mId;
+            persistMemory({ mode: mId });
             renderBody();
           });
           modeBtns.set(mId, b);
@@ -18722,7 +19074,7 @@
         return {
           element: wrap,
           refreshForPhone,
-          setMode: (m) => { mode = m; renderBody(); },
+          setMode: (m) => { mode = m; persistMemory({ mode: m }); renderBody(); },
           getPayload: () => ({
             proxy_mode: mode,
             proxy_ref: selectedRef,
@@ -18730,6 +19082,427 @@
             save_proxy: !!saveObj.cb.checked,
           }),
         };
+      }
+
+      async function openBatchTagTdataModal() {
+        if (!state.accounts.length) {
+          showToast("Сначала добавьте хотя бы один аккаунт");
+          return;
+        }
+        const modal = el("batchTagTdataModal");
+        const body = el("batchTagTdataModalBody");
+        if (!modal || !body) return;
+
+        const prefs = getEffectiveBatchTagTdataPrefs();
+        const existingSet = new Set(state.accounts.map((a) => String(a.account_id)));
+        let selectedIds = new Set((prefs.account_ids || []).filter((id) => existingSet.has(id)));
+        let applyTag = !!prefs.apply_tag;
+        let tagLabel = prefs.tag_label || "";
+        let tagColor = prefs.tag_color || "#38bdf8";
+        let createTdata = !!prefs.create_tdata;
+        let sendToBot = !!prefs.send_to_bot;
+        let runningJobId = "";
+        let lastJobState = null;
+
+        if (!tagLabel && Array.isArray(state.tagPresets) && state.tagPresets.length) {
+          tagLabel = state.tagPresets[0].label || "";
+          tagColor = state.tagPresets[0].color || "#38bdf8";
+        }
+
+        const persist = () => {
+          saveBatchTagTdataPrefs({
+            account_ids: Array.from(selectedIds),
+            apply_tag: applyTag,
+            tag_label: tagLabel,
+            tag_color: tagColor,
+            create_tdata: createTdata,
+            send_to_bot: sendToBot,
+          });
+        };
+
+        const renderModal = () => {
+          body.textContent = "";
+
+          const intro = document.createElement("div");
+          intro.className = "info-row";
+          intro.textContent = "Выберите несколько аккаунтов, назначьте метку из шаблонов и выгрузите отдельную TData (.zip) по каждому аккаунту (не в общем архиве). Настройки запоминаются автоматически.";
+          body.appendChild(intro);
+
+          // Step 1: Tag settings + saved presets
+          const tagRow = document.createElement("label");
+          tagRow.style.display = "flex";
+          tagRow.style.alignItems = "center";
+          tagRow.style.gap = "8px";
+          tagRow.style.cursor = "pointer";
+          tagRow.style.fontSize = "13px";
+          tagRow.style.fontWeight = "600";
+          const tagCb = document.createElement("input");
+          tagCb.type = "checkbox";
+          tagCb.checked = applyTag;
+          tagCb.style.accentColor = "#8b5cf6";
+          tagCb.style.width = "16px";
+          tagCb.style.height = "16px";
+          tagCb.addEventListener("change", () => {
+            applyTag = !!tagCb.checked;
+            persist();
+            renderModal();
+          });
+          const tagCbTxt = document.createElement("span");
+          tagCbTxt.textContent = "Ставить метку из шаблона на выбранные аккаунты";
+          tagRow.appendChild(tagCb);
+          tagRow.appendChild(tagCbTxt);
+          body.appendChild(tagRow);
+
+          if (applyTag) {
+            const presets = Array.isArray(state.tagPresets) ? state.tagPresets : [];
+            const tplLbl = document.createElement("div");
+            tplLbl.className = "field-lbl";
+            tplLbl.textContent = presets.length ? "Сохранённые шаблоны меток" : "Метка (сохранённых шаблонов пока нет)";
+            body.appendChild(tplLbl);
+
+            if (presets.length) {
+              const chips = document.createElement("div");
+              chips.className = "batch-tpl-chips";
+              for (const pr of presets) {
+                const isAct = (tagLabel.toLowerCase() === String(pr.label || "").toLowerCase()) && (String(tagColor) === String(pr.color || ""));
+                const chip = document.createElement("button");
+                chip.type = "button";
+                chip.className = "batch-tpl-chip" + (isAct ? " active" : "");
+                const dot = document.createElement("span");
+                dot.style.width = "10px";
+                dot.style.height = "10px";
+                dot.style.borderRadius = "50%";
+                dot.style.background = tagColorCss(pr.color || "#38bdf8");
+                dot.style.flexShrink = "0";
+                const txt = document.createElement("span");
+                txt.textContent = "#" + pr.label;
+                chip.appendChild(dot);
+                chip.appendChild(txt);
+                chip.addEventListener("click", () => {
+                  tagLabel = pr.label;
+                  tagColor = pr.color || "#38bdf8";
+                  persist();
+                  renderModal();
+                });
+                chips.appendChild(chip);
+              }
+              body.appendChild(chips);
+            }
+
+            const manualInp = document.createElement("input");
+            manualInp.className = "field-inp";
+            manualInp.maxLength = 8;
+            manualInp.placeholder = "Или введите тег (до 8 символов)";
+            manualInp.value = tagLabel;
+            manualInp.addEventListener("input", () => {
+              tagLabel = manualInp.value.replace(/^#+/, "").trim().slice(0, 8);
+              persist();
+            });
+            body.appendChild(manualInp);
+          }
+
+          // Step 2: TData options
+          const tdRow = document.createElement("label");
+          tdRow.style.display = "flex";
+          tdRow.style.alignItems = "center";
+          tdRow.style.gap = "8px";
+          tdRow.style.cursor = "pointer";
+          tdRow.style.fontSize = "13px";
+          tdRow.style.fontWeight = "600";
+          const tdCb = document.createElement("input");
+          tdCb.type = "checkbox";
+          tdCb.checked = createTdata;
+          tdCb.style.accentColor = "#8b5cf6";
+          tdCb.style.width = "16px";
+          tdCb.style.height = "16px";
+          tdCb.addEventListener("change", () => {
+            createTdata = !!tdCb.checked;
+            persist();
+            renderModal();
+          });
+          const tdTxt = document.createElement("span");
+          tdTxt.textContent = "Создать отдельную TData (.zip) для каждого аккаунта";
+          tdRow.appendChild(tdCb);
+          tdRow.appendChild(tdTxt);
+          body.appendChild(tdRow);
+
+          if (createTdata) {
+            const botRow = document.createElement("label");
+            botRow.style.display = "flex";
+            botRow.style.alignItems = "center";
+            botRow.style.gap = "8px";
+            botRow.style.cursor = "pointer";
+            botRow.style.fontSize = "12.5px";
+            botRow.style.color = "var(--text-sec)";
+            const botCb = document.createElement("input");
+            botCb.type = "checkbox";
+            botCb.checked = sendToBot;
+            botCb.style.accentColor = "#8b5cf6";
+            botCb.style.width = "15px";
+            botCb.style.height = "15px";
+            botCb.addEventListener("change", () => {
+              sendToBot = !!botCb.checked;
+              persist();
+            });
+            const botTxt = document.createElement("span");
+            botTxt.textContent = "Отправлять каждый архив в чат с ботом";
+            botRow.appendChild(botCb);
+            botRow.appendChild(botTxt);
+            body.appendChild(botRow);
+          }
+
+          // Step 3: Account selection
+          const accHead = document.createElement("div");
+          accHead.style.display = "flex";
+          accHead.style.alignItems = "center";
+          accHead.style.justifyContent = "space-between";
+          accHead.style.gap = "8px";
+          accHead.style.flexWrap = "wrap";
+          const accLbl = document.createElement("span");
+          accLbl.className = "field-lbl";
+          accLbl.style.margin = "0";
+          accLbl.textContent = "Аккаунты (" + selectedIds.size + " из " + state.accounts.length + ")";
+          const selBtns = document.createElement("div");
+          selBtns.style.display = "flex";
+          selBtns.style.gap = "6px";
+          const bAll = document.createElement("button"); bAll.type = "button"; bAll.className = "seg-btn sm"; bAll.textContent = "Все";
+          bAll.addEventListener("click", () => {
+            selectedIds = new Set(state.accounts.map((a) => String(a.account_id)));
+            persist();
+            renderModal();
+          });
+          const bVal = document.createElement("button"); bVal.type = "button"; bVal.className = "seg-btn sm"; bVal.textContent = "Валидные";
+          bVal.addEventListener("click", () => {
+            selectedIds = new Set(state.accounts.filter((a) => a.session_active !== false).map((a) => String(a.account_id)));
+            persist();
+            renderModal();
+          });
+          const bClr = document.createElement("button"); bClr.type = "button"; bClr.className = "seg-btn sm"; bClr.textContent = "Снять";
+          bClr.addEventListener("click", () => {
+            selectedIds = new Set();
+            persist();
+            renderModal();
+          });
+          selBtns.appendChild(bAll);
+          selBtns.appendChild(bVal);
+          selBtns.appendChild(bClr);
+          accHead.appendChild(accLbl);
+          accHead.appendChild(selBtns);
+          body.appendChild(accHead);
+
+          const listBox = document.createElement("div");
+          listBox.className = "batch-acc-list";
+          for (const a of state.accounts) {
+            const aid = String(a.account_id);
+            const checked = selectedIds.has(aid);
+            const row = document.createElement("button");
+            row.type = "button";
+            row.className = "batch-acc-row" + (checked ? " selected" : "");
+
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = checked;
+            cb.tabIndex = -1;
+            cb.style.pointerEvents = "none";
+            cb.style.accentColor = "#8b5cf6";
+
+            const av = document.createElement("div");
+            av.className = "avatar sm";
+            const nm = (String(a.first_name || "") + " " + String(a.last_name || "")).trim() || (a.username ? "@" + a.username : "") || a.phone || aid;
+            renderAvatar(av, aid, nm, false, a.session_active);
+
+            const info = document.createElement("div");
+            info.style.minWidth = "0";
+            info.style.flex = "1";
+            const tLine = document.createElement("div");
+            tLine.style.fontSize = "12.5px";
+            tLine.style.fontWeight = "600";
+            tLine.style.overflow = "hidden";
+            tLine.style.textOverflow = "ellipsis";
+            tLine.style.whiteSpace = "nowrap";
+            tLine.textContent = nm + (a.tag_label ? (" · #" + a.tag_label) : "") + (a.has_passkey ? " · 🔑" : "");
+            const sLine = document.createElement("div");
+            sLine.style.fontSize = "11px";
+            sLine.style.color = "var(--text-sec)";
+            sLine.textContent = [formatPhoneWithFlag(a), a.session_active === false ? "Невалиден" : "Валиден"].filter(Boolean).join(" · ");
+            info.appendChild(tLine);
+            info.appendChild(sLine);
+
+            row.appendChild(cb);
+            row.appendChild(av);
+            row.appendChild(info);
+            row.addEventListener("click", () => {
+              if (selectedIds.has(aid)) selectedIds.delete(aid);
+              else selectedIds.add(aid);
+              persist();
+              renderModal();
+            });
+            listBox.appendChild(row);
+          }
+          body.appendChild(listBox);
+
+          // Progress & Results box if running or completed
+          const resBox = document.createElement("div");
+          resBox.style.display = "flex";
+          resBox.style.flexDirection = "column";
+          resBox.style.gap = "6px";
+          body.appendChild(resBox);
+
+          const renderJobBox = (job) => {
+            resBox.textContent = "";
+            if (!job) return;
+            const st = document.createElement("div");
+            st.className = "info-row";
+            st.style.flexDirection = "column";
+            st.style.alignItems = "stretch";
+            st.style.gap = "4px";
+            const stTop = document.createElement("div");
+            stTop.style.display = "flex";
+            stTop.style.justifyContent = "space-between";
+            stTop.style.fontSize = "12px";
+            stTop.style.fontWeight = "600";
+            stTop.textContent = (job.label || "Обработка...") + " (" + Number(job.percent || 0) + "%)";
+            const stSub = document.createElement("div");
+            stSub.style.fontSize = "11.5px";
+            stSub.style.color = "var(--text-sec)";
+            stSub.textContent = job.error || job.detail || ("Готово: " + Number(job.done || 0) + " из " + Number(job.total || 0));
+            st.appendChild(stTop);
+            st.appendChild(stSub);
+            resBox.appendChild(st);
+
+            const items = Array.isArray(job.items) ? job.items : [];
+            const dlItems = items.filter((it) => it && it.ok && it.filename);
+            if (job.status === "done" && dlItems.length > 1) {
+              const dlAllBtn = document.createElement("button");
+              dlAllBtn.type = "button";
+              dlAllBtn.className = "btn-glass sm";
+              dlAllBtn.textContent = "⬇️ Скачать все архивы по очереди (" + dlItems.length + " шт.)";
+              dlAllBtn.addEventListener("click", async () => {
+                dlAllBtn.disabled = true;
+                try {
+                  for (const it of dlItems) {
+                    const u =
+                      window.location.origin +
+                      "/api/accounts/batch_tag_tdata/download?job_id=" + encodeURIComponent(job.job_id || runningJobId) +
+                      "&idx=" + encodeURIComponent(it.idx) +
+                      "&token=" + encodeURIComponent(state.token || "");
+                    triggerDirectDownload(u, it.filename);
+                    await new Promise((r) => setTimeout(r, 450));
+                  }
+                } finally {
+                  dlAllBtn.disabled = false;
+                }
+              });
+              resBox.appendChild(dlAllBtn);
+            }
+
+            for (const it of items) {
+              const r = document.createElement("div");
+              r.className = "batch-result-row";
+              const left = document.createElement("div");
+              left.style.minWidth = "0";
+              left.style.flex = "1";
+              const l1 = document.createElement("div");
+              l1.style.fontWeight = "600";
+              l1.style.overflow = "hidden";
+              l1.style.textOverflow = "ellipsis";
+              l1.style.whiteSpace = "nowrap";
+              l1.textContent = (it.ok ? "✅ " : "❌ ") + (it.title || it.account_id) + (it.tag_applied && tagLabel ? (" · #" + tagLabel) : "");
+              const l2 = document.createElement("div");
+              l2.style.fontSize = "11px";
+              l2.style.color = it.ok ? "var(--text-sec)" : "#fca5a5";
+              if (!it.ok) {
+                l2.textContent = it.error || "Ошибка";
+              } else if (it.filename) {
+                const kb = Math.max(1, Math.round(Number(it.size || 0) / 1024));
+                l2.textContent = it.filename + " (" + kb + " КБ)" + (it.sent_to_bot ? " • в чате с ботом" : "");
+              } else {
+                l2.textContent = "Метка установлена";
+              }
+              left.appendChild(l1);
+              left.appendChild(l2);
+              r.appendChild(left);
+
+              if (it.ok && it.filename) {
+                const dlOne = document.createElement("button");
+                dlOne.type = "button";
+                dlOne.className = "btn-glass sm";
+                dlOne.textContent = "⬇️ .zip";
+                dlOne.addEventListener("click", () => {
+                  const u =
+                    window.location.origin +
+                    "/api/accounts/batch_tag_tdata/download?job_id=" + encodeURIComponent(job.job_id || runningJobId) +
+                    "&idx=" + encodeURIComponent(it.idx) +
+                    "&token=" + encodeURIComponent(state.token || "");
+                  triggerDirectDownload(u, it.filename);
+                });
+                r.appendChild(dlOne);
+              }
+              resBox.appendChild(r);
+            }
+          };
+
+          if (lastJobState) renderJobBox(lastJobState);
+
+          const startBtn = document.createElement("button");
+          startBtn.type = "button";
+          startBtn.className = "btn-glass primary";
+          const actionText = (applyTag && createTdata)
+            ? "🚀 Установить метку и создать TData"
+            : (applyTag ? "🏷️ Установить метку" : "🖥 Создать отдельные TData");
+          startBtn.textContent = actionText + " (" + selectedIds.size + ")";
+          startBtn.disabled = !selectedIds.size || (!applyTag && !createTdata);
+          startBtn.addEventListener("click", async () => {
+            if (!selectedIds.size) return showToast("Выберите хотя бы один аккаунт");
+            if (applyTag && !tagLabel) return showToast("Выберите шаблон метки или введите тег (до 8 символов)");
+            persist();
+            startBtn.disabled = true;
+            startBtn.textContent = "Запускаю...";
+            try {
+              const startRes = await apiFetch("/api/accounts/batch_tag_tdata/start", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  account_ids: Array.from(selectedIds),
+                  apply_tag: applyTag,
+                  tag_label: tagLabel,
+                  tag_color: tagColor,
+                  create_tdata: createTdata,
+                  send_to_bot: sendToBot,
+                }),
+                timeoutMs: 30000,
+              });
+              runningJobId = startRes && startRes.job_id ? startRes.job_id : "";
+              if (!runningJobId) throw new Error("Не удалось запустить задачу");
+              while (true) {
+                await new Promise((r) => setTimeout(r, 450));
+                if (!el("batchTagTdataModal").classList.contains("visible")) break;
+                const stRes = await apiFetch("/api/accounts/batch_tag_tdata/status?job_id=" + encodeURIComponent(runningJobId));
+                if (stRes && stRes.job) {
+                  lastJobState = stRes.job;
+                  renderJobBox(lastJobState);
+                  if (stRes.job.status === "done" || stRes.job.status === "error") break;
+                }
+              }
+              await refreshAccountsList({ skipDialogs: true });
+              renderHeaderAndCapsules();
+              if (state.mainTab === "home") renderHomeTab();
+              if (lastJobState && lastJobState.status === "done") {
+                showToast("Готово: " + (lastJobState.detail || "выполнено"), "success");
+              }
+            } catch (err) {
+              showToast((err && err.message) || "Ошибка");
+            } finally {
+              startBtn.disabled = false;
+              startBtn.textContent = actionText + " (" + selectedIds.size + ")";
+            }
+          });
+          body.appendChild(startBtn);
+        };
+
+        renderModal();
+        modal.classList.add("visible");
+        updateBackButton();
       }
 
       async function openLoginCodeModal(targetAccId) {
@@ -20077,7 +20850,7 @@
           appendDrawerGroup("Защита, очистка и экспорт", [
             { sub: "warmup", ico: ICONS.flame, title: "Прогрев", subTxt: "Активность и каналы" },
             { action: () => appealAccountSpamblock(accId), ico: ICONS.shield, title: "Обжаловать спамблок", subTxt: state.spbAppealing.has(accId) ? "Отправка заявки..." : "Подать апелляцию в 1 клик" },
-            { sub: "export", ico: ICONS.download, title: "Экспорт", subTxt: ".session и контакты ZIP" },
+            { sub: "export", ico: ICONS.download, title: "Экспорт", subTxt: ".session, TData и контакты ZIP" },
             { sub: "clear", ico: ICONS.trash, title: "Очистка", subTxt: "Удалить чаты и контакты", danger: true },
             { sub: "support", ico: ICONS.support, title: "Поддержка", subTxt: "Чат с администратором" },
           ]);
@@ -22182,6 +22955,7 @@
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ type: kind, send_to_bot: true }),
+                  timeoutMs: 30000,
                 }
               );
               const jobId = startRes && startRes.job_id;
@@ -22267,10 +23041,19 @@
           b1.textContent = "📦 Скачать .session + .json (ZIP)";
           b1.addEventListener("click", () => runAccountExportWithProgress("session", "Экспорт .session + .json"));
 
+          const bTdata = document.createElement("button"); bTdata.type = "button"; bTdata.className = "btn-glass primary";
+          bTdata.textContent = "🖥 Создать и скачать TData (ZIP)";
+          bTdata.addEventListener("click", () => runAccountExportWithProgress("tdata", "Экспорт TData"));
+
           const b2 = document.createElement("button"); b2.type = "button"; b2.className = "btn-glass";
           b2.textContent = "📑 Выгрузить диалоги и контакты (CSV + TXT ZIP)";
           b2.addEventListener("click", () => runAccountExportWithProgress("data", "Экспорт диалогов и контактов"));
-          panel.appendChild(b1); panel.appendChild(b2);
+
+          const bBatch = document.createElement("button"); bBatch.type = "button"; bBatch.className = "btn-glass";
+          bBatch.textContent = "🏷️ Метка из шаблона + отдельная TData для нескольких акк.";
+          bBatch.addEventListener("click", () => openBatchTagTdataModal());
+
+          panel.appendChild(b1); panel.appendChild(bTdata); panel.appendChild(b2); panel.appendChild(bBatch);
           return;
         }
 
@@ -22920,12 +23703,19 @@
           btnRow.appendChild(saveTagBtn);
           btnRow.appendChild(addPresetBtn);
 
+          const batchBtnTag = document.createElement("button");
+          batchBtnTag.type = "button";
+          batchBtnTag.className = "btn-glass";
+          batchBtnTag.textContent = "🏷️ Назначить шаблон и создать TData для нескольких акк.";
+          batchBtnTag.addEventListener("click", () => openBatchTagTdataModal());
+
           panel.appendChild(labelHead);
           panel.appendChild(tagInp);
           panel.appendChild(modeLbl);
           panel.appendChild(modeRow);
           panel.appendChild(colorSection);
           panel.appendChild(btnRow);
+          panel.appendChild(batchBtnTag);
 
           if (acc.tag_label || acc.tag_color) {
             const delTagBtn = document.createElement("button");
@@ -24090,9 +24880,12 @@
           acknowledgeAnnouncement(aid);
         });
       });
-      ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "reauthModal", "loginCodeModal", "attachChoiceModal", "trollModal", "avatarCropModal"].forEach((id) => {
+      ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "reauthModal", "loginCodeModal", "attachChoiceModal", "trollModal", "avatarCropModal", "batchTagTdataModal"].forEach((id) => {
         el(id).addEventListener("click", (ev) => { if (ev.target === el(id)) closeAllModals(); });
       });
+      if (el("closeBatchTagTdataBtn")) {
+        el("closeBatchTagTdataBtn").addEventListener("click", () => closeAllModals());
+      }
       el("accQuickActionModal").addEventListener("click", (ev) => {
         if (ev.target === el("accQuickActionModal") || ev.target === el("accQuickActionStack")) {
           el("accQuickActionModal").classList.remove("visible");
@@ -24226,6 +25019,11 @@
       el("chatHeadAvatar").addEventListener("click", () => openPeerProfile(state.activePeerInfo));
       el("chatHeadInfo").addEventListener("click", () => openPeerProfile(state.activePeerInfo));
       el("chatActionsBtn").addEventListener("click", () => openPeerProfile(state.activePeerInfo));
+      if (el("chatDeleteBtn")) {
+        el("chatDeleteBtn").addEventListener("click", () => {
+          if (state.activePeerInfo && !state.commentsThread) confirmDeleteDialogPeer(state.activePeerInfo);
+        });
+      }
 
       el("inChatSearchToggle").addEventListener("click", () => {
         const bar = el("inChatSearchBar");
@@ -25238,6 +26036,12 @@
           }
           if (auth.settings && auth.settings.reauth_prefs) {
             state.reauthPrefs = Object.assign({}, state.reauthPrefs || {}, auth.settings.reauth_prefs);
+          }
+          if (auth.settings && auth.settings.add_proxy_prefs) {
+            state.addProxyPrefs = Object.assign({}, state.addProxyPrefs || {}, auth.settings.add_proxy_prefs);
+          }
+          if (auth.settings && auth.settings.batch_tag_tdata_prefs) {
+            state.batchTagTdataPrefs = Object.assign({}, state.batchTagTdataPrefs || {}, auth.settings.batch_tag_tdata_prefs);
           }
           if (auth.settings && auth.settings.troll_config) {
             state.trollConfig = Object.assign({}, state.trollConfig, auth.settings.troll_config);

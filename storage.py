@@ -1051,6 +1051,20 @@ class LocalStorage:
                 "bind_login_email": False,
                 "bind_recovery_email": False,
             },
+            "add_proxy_prefs": {
+                "mode": "none",
+                "proxy_ref": "",
+                "custom_proxy": "",
+                "save_proxy": True,
+            },
+            "batch_tag_tdata_prefs": {
+                "account_ids": [],
+                "apply_tag": True,
+                "tag_label": "",
+                "tag_color": "#38bdf8",
+                "create_tdata": True,
+                "send_to_bot": True,
+            },
             "troll_config": {
                 "templates_raw": "",
                 "active_template_id": "tpl_1",
@@ -1177,6 +1191,37 @@ class LocalStorage:
                 "bind_login_email": bool(merged["auto_setup"].get("bind_login_email", False)),
                 "bind_recovery_email": bool(merged["auto_setup"].get("bind_recovery_email", False)),
             }
+        if isinstance(loaded.get("add_proxy_prefs"), dict):
+            ap = dict(defaults["add_proxy_prefs"])
+            raw_ap = loaded["add_proxy_prefs"]
+            ap_mode = str(raw_ap.get("mode") or "none").strip().lower()
+            if ap_mode in ("auto_country", "auto_rr", "pool_pick", "custom", "none"):
+                ap["mode"] = ap_mode
+            if "proxy_ref" in raw_ap:
+                ap["proxy_ref"] = str(raw_ap.get("proxy_ref") or "").strip()[:120]
+            if "custom_proxy" in raw_ap:
+                ap["custom_proxy"] = str(raw_ap.get("custom_proxy") or "").strip()[:500]
+            if "save_proxy" in raw_ap:
+                ap["save_proxy"] = bool(raw_ap.get("save_proxy"))
+            merged["add_proxy_prefs"] = ap
+        if isinstance(loaded.get("batch_tag_tdata_prefs"), dict):
+            bt = dict(defaults["batch_tag_tdata_prefs"])
+            raw_bt = loaded["batch_tag_tdata_prefs"]
+            if isinstance(raw_bt.get("account_ids"), list):
+                bt["account_ids"] = [
+                    str(x).strip()[:80] for x in raw_bt["account_ids"] if str(x).strip()
+                ][:500]
+            if "apply_tag" in raw_bt:
+                bt["apply_tag"] = bool(raw_bt.get("apply_tag"))
+            if "tag_label" in raw_bt:
+                bt["tag_label"] = str(raw_bt.get("tag_label") or "").strip().lstrip("#").strip()[:8]
+            if "tag_color" in raw_bt:
+                bt["tag_color"] = str(raw_bt.get("tag_color") or "").strip()[:80]
+            if "create_tdata" in raw_bt:
+                bt["create_tdata"] = bool(raw_bt.get("create_tdata"))
+            if "send_to_bot" in raw_bt:
+                bt["send_to_bot"] = bool(raw_bt.get("send_to_bot"))
+            merged["batch_tag_tdata_prefs"] = bt
         if isinstance(loaded.get("troll_config"), dict):
             tc = dict(defaults["troll_config"])
             tc.update(loaded["troll_config"])
@@ -1207,6 +1252,14 @@ class LocalStorage:
                 rp = dict(current.get("reauth_prefs") or {})
                 rp.update(v)
                 current["reauth_prefs"] = rp
+            elif k == "add_proxy_prefs" and isinstance(v, dict):
+                ap = dict(current.get("add_proxy_prefs") or {})
+                ap.update(v)
+                current["add_proxy_prefs"] = ap
+            elif k == "batch_tag_tdata_prefs" and isinstance(v, dict):
+                bt = dict(current.get("batch_tag_tdata_prefs") or {})
+                bt.update(v)
+                current["batch_tag_tdata_prefs"] = bt
             elif k == "troll_config" and isinstance(v, dict):
                 tc = dict(current.get("troll_config") or {})
                 merged_pt = dict(tc.get("peer_targets") or {}) if isinstance(tc.get("peer_targets"), dict) else {}

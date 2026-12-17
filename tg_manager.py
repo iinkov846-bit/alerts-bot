@@ -1551,7 +1551,7 @@ class TgManager:
             pass
 
     async def validate_session_and_json(
-        self, session_path: Path, json_path: Path
+        self, session_path: Path, json_path: Path, proxy_uri: Optional[str] = None
     ) -> dict[str, Any]:
         try:
             with open(json_path, "r", encoding="utf-8-sig") as f:
@@ -1563,7 +1563,11 @@ class TgManager:
 
         self._normalize_session_file(session_path)
         api_params = extract_api_params(raw_json)
-        client = build_client(session_path, api_params)
+        client_meta = dict(api_params)
+        raw_px = raw_json.get("proxy") or proxy_uri
+        if raw_px:
+            client_meta["proxy"] = raw_px
+        client = build_client(session_path, client_meta)
         try:
             async def _check() -> Optional[User]:
                 await client.connect()
@@ -1588,13 +1592,16 @@ class TgManager:
                 or raw_json.get("2fa")
                 or raw_json.get("password")
             )
-            return build_profile_metadata(
+            profile = build_profile_metadata(
                 me,
                 api_params,
                 two_fa=two_fa,
                 extra=raw_json,
                 spamblock_status=spb_status,
             )
+            if raw_px and not profile.get("proxy"):
+                profile["proxy"] = raw_px
+            return profile
         except asyncio.TimeoutError as exc:
             raise ValueError(
                 "Сервер Telegram не ответил вовремя (таймаут 20 сек.). Попробуйте снова."
@@ -2555,6 +2562,7 @@ class TgManager:
         tdata_dirs: list[Path],
         sessions_dir: Path,
         prefix: str = "acc",
+        proxy_uri: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         if not tdata_dirs:
             raise ValueError("Папка tdata не найдена.")
@@ -2616,7 +2624,10 @@ class TgManager:
                 session.auth_key = AuthKey(data=auth_key_bytes)
                 session.save()
                 session.close()
-                client = build_client(sess_path, api_params)
+                client_meta = dict(api_params)
+                if proxy_uri:
+                    client_meta["proxy"] = proxy_uri
+                client = build_client(sess_path, client_meta)
                 try:
                     async def _check() -> Optional[User]:
                         await client.connect()
@@ -2712,9 +2723,10 @@ class TgManager:
         tdata_dir: Path,
         sessions_dir: Path,
         prefix: str = "acc",
+        proxy_uri: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         return await self.discover_tdata_dirs_accounts(
-            [tdata_dir], sessions_dir, prefix=prefix
+            [tdata_dir], sessions_dir, prefix=prefix, proxy_uri=proxy_uri
         )
 
     async def discover_tdata_archive_accounts(
@@ -2722,6 +2734,7 @@ class TgManager:
         archive_path: Path,
         work_dir: Path,
         prefix: str = "acc",
+        proxy_uri: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         extract_dir = work_dir / "extracted"
         if extract_dir.exists():
@@ -2754,7 +2767,7 @@ class TgManager:
 
         sessions_dir = work_dir / "sessions"
         return await self.discover_tdata_dirs_accounts(
-            tdata_dirs, sessions_dir, prefix=prefix
+            tdata_dirs, sessions_dir, prefix=prefix, proxy_uri=proxy_uri
         )
 
     async def check_session_spamblock_best_effort(
@@ -2816,6 +2829,19 @@ class TgManager:
     ) -> Path:
         lock = self.lock_manager.get_lock(lock_key)
         async with lock:
+            work_dir.mkdir(parents=True, exist_ok=True)
+            src_copy = work_dir / "export_src.session"
+            self._unlink_session_files(src_copy)
+            shutil.copy2(session_path, src_copy)
+            for suffix in ("-journal", "-wal", "-shm"):
+                side = Path(f"{session_path}{suffix}")
+                if side.exists():
+                    try:
+                        shutil.copy2(side, Path(f"{src_copy}{suffix}"))
+                    except Exception:
+                        pass
+            self._normalize_session_file(src_copy)
+
             params = extract_api_params(meta)
             proxy_arg = resolve_telethon_proxy((meta or {}).get("proxy"))
             ot_kwargs: dict[str, Any] = {
@@ -2824,14 +2850,14 @@ class TgManager:
                 "app_version": str(params["app_version"]),
                 "lang_code": str(params["lang_code"]),
                 "system_lang_code": str(params["system_lang_code"]),
-                "connection_retries": 2,
-                "request_retries": 2,
-                "timeout": 15,
+                "connection_retries": 1,
+                "request_retries": 1,
+                "timeout": 12,
             }
             if proxy_arg is not None:
                 ot_kwargs["proxy"] = proxy_arg
             client = OpenTeleClient(
-                str(session_path),
+                str(src_copy),
                 int(params["app_id"]),
                 str(params["app_hash"]),
                 **ot_kwargs,
@@ -2841,31 +2867,42 @@ class TgManager:
             tdata_dir = work_dir / "tdata"
             tdata_dir.mkdir(parents=True, exist_ok=True)
             try:
-                await client.connect()
-                if not await client.is_user_authorized():
-                    raise ValueError(
-                        "Сессия не авторизована. Невозможно конвертировать в tdata."
-                    )
-                tdesk = await client.ToTDesktop(flag=UseCurrentSession)
-                tdesk.SaveTData(str(tdata_dir))
+                async def _convert() -> Any:
+                    await client.connect()
+                    if not await client.is_user_authorized():
+                        raise ValueError(
+                            "Сессия не авторизована. Невозможно конвертировать в tdata."
+                        )
+                    return await client.ToTDesktop(flag=UseCurrentSession)
+
+                tdesk = await asyncio.wait_for(_convert(), timeout=24.0)
+                await asyncio.to_thread(tdesk.SaveTData, str(tdata_dir))
+            except asyncio.TimeoutError as exc:
+                raise ValueError(
+                    "Таймаут подключения к Telegram/прокси при конвертации в TData."
+                ) from exc
             except (Exception, OpenTeleException) as exc:
                 if isinstance(exc, ValueError):
                     raise
                 raise ValueError(f"Ошибка конвертации в tdata: {exc}") from exc
             finally:
-                await client.disconnect()
+                await self._safe_disconnect(client)
+                self._unlink_session_files(src_copy)
 
-            out_zip_path.parent.mkdir(parents=True, exist_ok=True)
-            with zipfile.ZipFile(
-                out_zip_path, "w", compression=zipfile.ZIP_DEFLATED
-            ) as zf:
-                for root, _, files in os.walk(tdata_dir):
-                    root_path = Path(root)
-                    for fname in files:
-                        full_path = root_path / fname
-                        rel_path = Path("tdata") / full_path.relative_to(tdata_dir)
-                        zf.write(full_path, arcname=str(rel_path))
-            return out_zip_path
+            def _zip_tdata() -> Path:
+                out_zip_path.parent.mkdir(parents=True, exist_ok=True)
+                with zipfile.ZipFile(
+                    out_zip_path, "w", compression=zipfile.ZIP_DEFLATED
+                ) as zf:
+                    for root, _, files in os.walk(tdata_dir):
+                        root_path = Path(root)
+                        for fname in files:
+                            full_path = root_path / fname
+                            rel_path = Path("tdata") / full_path.relative_to(tdata_dir)
+                            zf.write(full_path, arcname=str(rel_path))
+                return out_zip_path
+
+            return await asyncio.to_thread(_zip_tdata)
 
     @staticmethod
     def _parse_spambot_reply(text: str) -> str:

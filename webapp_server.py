@@ -2563,10 +2563,16 @@ class WebAppClientPool:
     async def resolve_peer_entity(self, entry: _ManagedClient, peer_id: int) -> Any:
         if peer_id in entry.entities:
             return entry.entities[peer_id]
+        try:
+            entity = await asyncio.wait_for(entry.client.get_entity(peer_id), timeout=6)
+            entry.entities[peer_id] = entity
+            return entity
+        except Exception:
+            pass
         if not entry.dialogs_warmed:
             async with entry.dialogs_lock:
                 if not entry.dialogs_warmed:
-                    dialogs = await asyncio.wait_for(entry.client.get_dialogs(limit=60), timeout=18)
+                    dialogs = await asyncio.wait_for(entry.client.get_dialogs(limit=60), timeout=15)
                     entry.dialogs_warmed = True
                     for d in dialogs:
                         pid = int(d.id)
@@ -2605,6 +2611,7 @@ class WebAppServer:
         self._announcement_seen_uids: set[int] = set()
         self._clear_jobs: dict[str, dict[str, Any]] = {}
         self._export_jobs: dict[str, dict[str, Any]] = {}
+        self._batch_jobs: dict[str, dict[str, Any]] = {}
         self._troll_jobs: dict[tuple[int, str, int], dict[str, Any]] = {}
         self._troll_tasks: dict[str, dict[tuple[int, str, int], asyncio.Task[None]]] = {}
         self._proxy_recover_locks: dict[tuple[int, str], asyncio.Lock] = {}
@@ -2759,6 +2766,9 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/export/start", self.handle_export_start)
         app.router.add_get("/api/accounts/{account_id}/export/status", self.handle_export_status)
         app.router.add_get("/api/accounts/{account_id}/export/download", self.handle_export_download)
+        app.router.add_post("/api/accounts/batch_tag_tdata/start", self.handle_batch_tag_tdata_start)
+        app.router.add_get("/api/accounts/batch_tag_tdata/status", self.handle_batch_tag_tdata_status)
+        app.router.add_get("/api/accounts/batch_tag_tdata/download", self.handle_batch_tag_tdata_download)
         app.router.add_post("/api/accounts/{account_id}/meta", self.handle_account_meta)
         app.router.add_post("/api/accounts/badges/sync", self.handle_accounts_badges_sync)
         app.router.add_get("/api/tags/presets", self.handle_tag_presets_get)
@@ -3513,6 +3523,8 @@ class WebAppServer:
                 "settings": {
                     "auto_setup": dict(user_settings.get("auto_setup") or {}),
                     "reauth_prefs": dict(user_settings.get("reauth_prefs") or {}),
+                    "add_proxy_prefs": dict(user_settings.get("add_proxy_prefs") or {}),
+                    "batch_tag_tdata_prefs": dict(user_settings.get("batch_tag_tdata_prefs") or {}),
                     "troll_config": dict(user_settings.get("troll_config") or {}),
                 },
                 "active_troll_jobs": self._list_active_troll_jobs(uid),
@@ -5142,24 +5154,51 @@ class WebAppServer:
                     ),
                     timeout=10,
                 )
-            elif action == "leave":
-                if isinstance(entity, Channel) and LeaveChannelRequest is not None:
-                    await asyncio.wait_for(
-                        entry.client(LeaveChannelRequest(channel=input_peer)),
-                        timeout=12,
-                    )
-                else:
-                    await asyncio.wait_for(
-                        entry.client(
-                            DeleteHistoryRequest(
-                                peer=input_peer,
-                                max_id=0,
-                                just_clear=False,
-                                revoke=False,
+            elif action in ("leave", "delete"):
+                revoke = bool(body.get("revoke", False))
+                if isinstance(entity, Channel):
+                    if LeaveChannelRequest is not None:
+                        try:
+                            await asyncio.wait_for(
+                                entry.client(LeaveChannelRequest(channel=input_peer)),
+                                timeout=12,
                             )
-                        ),
-                        timeout=12,
-                    )
+                        except Exception:
+                            await asyncio.wait_for(
+                                entry.client.delete_dialog(input_peer),
+                                timeout=12,
+                            )
+                    else:
+                        await asyncio.wait_for(
+                            entry.client.delete_dialog(input_peer),
+                            timeout=12,
+                        )
+                else:
+                    try:
+                        await asyncio.wait_for(
+                            entry.client.delete_dialog(input_peer, revoke=revoke),
+                            timeout=12,
+                        )
+                    except TypeError:
+                        await asyncio.wait_for(
+                            entry.client.delete_dialog(input_peer),
+                            timeout=12,
+                        )
+                    except Exception:
+                        await asyncio.wait_for(
+                            entry.client(
+                                DeleteHistoryRequest(
+                                    peer=input_peer,
+                                    max_id=0,
+                                    just_clear=False,
+                                    revoke=revoke,
+                                )
+                            ),
+                            timeout=12,
+                        )
+                entry.messages_cache.pop(peer_id, None)
+                entry.msg_obj_cache.pop(peer_id, None)
+                entry.entities.pop(peer_id, None)
             else:
                 raise ValueError("Неизвестное действие.")
             entry.dialogs_cache = None
@@ -10351,6 +10390,36 @@ class WebAppServer:
                 },
             )
 
+        if kind == "tdata":
+            session_path, _ = self.storage.get_account_paths(uid, acc_id)
+            if not session_path.exists():
+                return web.json_response({"ok": False, "error": "Файл .session не найден."}, status=404)
+            await self.pool.evict(uid, acc_id)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp_root = Path(tmpdir)
+                out_zip = tmp_root / f"tdata_{safe_acc}.zip"
+                try:
+                    await self.tg_manager.export_session_to_tdata_zip(
+                        session_path=session_path,
+                        meta=acc_meta,
+                        work_dir=tmp_root / "work",
+                        out_zip_path=out_zip,
+                        lock_key=f"{uid}:{acc_id}",
+                    )
+                except ValueError as exc:
+                    return web.json_response({"ok": False, "error": str(exc)}, status=400)
+                except Exception as exc:
+                    return self._rpc_error_response(exc, uid, acc_id)
+                zip_bytes = await asyncio.to_thread(out_zip.read_bytes)
+            return web.Response(
+                body=zip_bytes,
+                content_type="application/zip",
+                headers={
+                    "Content-Disposition": f'attachment; filename="tdata_{safe_acc}.zip"',
+                    "Cache-Control": "no-store",
+                },
+            )
+
         return web.json_response({"ok": False, "error": "Неизвестный тип экспорта."}, status=400)
 
     def _prune_export_jobs(self) -> None:
@@ -10382,7 +10451,7 @@ class WebAppServer:
         except Exception:
             body = {}
         kind = str(body.get("type") or request.query.get("type") or "session").strip().lower()
-        if kind not in ("session", "data"):
+        if kind not in ("session", "data", "tdata"):
             return web.json_response({"ok": False, "error": "Неизвестный тип экспорта."}, status=400)
         send_to_bot = bool(body.get("send_to_bot", True))
 
@@ -10391,7 +10460,12 @@ class WebAppServer:
             return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
 
         safe_acc = Path(acc_id).name
-        filename = f"session_{safe_acc}.zip" if kind == "session" else f"export_{safe_acc}.zip"
+        if kind == "session":
+            filename = f"session_{safe_acc}.zip"
+        elif kind == "tdata":
+            filename = f"tdata_{safe_acc}.zip"
+        else:
+            filename = f"export_{safe_acc}.zip"
         self._prune_export_jobs()
         job_id = uuid.uuid4().hex[:14]
         exports_dir = self._flows_root / "exports"
@@ -10421,6 +10495,70 @@ class WebAppServer:
 
         async def _runner() -> None:
             try:
+                if kind == "tdata":
+                    job["status"] = "packing"
+                    job["percent"] = 18
+                    job["label"] = "Проверяю файл сессии..."
+                    job["updated_at"] = time.monotonic()
+
+                    session_path, _ = self.storage.get_account_paths(uid, acc_id)
+                    if not session_path.exists():
+                        job["status"] = "error"
+                        job["error"] = "Файл .session не найден."
+                        job["updated_at"] = time.monotonic()
+                        return
+
+                    job["percent"] = 38
+                    job["label"] = "Освобождаю текущее подключение..."
+                    job["updated_at"] = time.monotonic()
+                    await self.pool.evict(uid, acc_id)
+
+                    job["percent"] = 56
+                    job["label"] = "Конвертирую сессию в TData..."
+                    job["updated_at"] = time.monotonic()
+
+                    work_dir = exports_dir / f"{job_id}_tdata_work"
+                    try:
+                        await self.tg_manager.export_session_to_tdata_zip(
+                            session_path=session_path,
+                            meta=acc_meta,
+                            work_dir=work_dir,
+                            out_zip_path=out_path,
+                            lock_key=f"{uid}:{acc_id}",
+                        )
+                    finally:
+                        shutil.rmtree(work_dir, ignore_errors=True)
+
+                    zip_bytes = await asyncio.to_thread(out_path.read_bytes)
+                    job["file_path"] = str(out_path)
+                    job["size"] = len(zip_bytes)
+                    job["percent"] = 84
+                    job["label"] = "Отправка TData в Telegram-бот..."
+                    job["detail"] = f"{max(1, len(zip_bytes) // 1024)} КБ"
+                    job["status"] = "sending"
+                    job["updated_at"] = time.monotonic()
+
+                    if send_to_bot:
+                        ok_bot, bot_err = await self._send_bot_document(
+                            uid,
+                            zip_bytes,
+                            filename,
+                            f"🖥 TData аккаунта {safe_acc}",
+                        )
+                        job["sent_to_bot"] = ok_bot
+                        job["bot_error"] = bot_err
+
+                    job["percent"] = 100
+                    job["status"] = "done"
+                    job["label"] = "TData готова!"
+                    job["detail"] = (
+                        "Архив TData отправлен вам в чат с ботом и готов к скачиванию"
+                        if job["sent_to_bot"]
+                        else "Архив TData готов к скачиванию"
+                    )
+                    job["updated_at"] = time.monotonic()
+                    return
+
                 if kind == "session":
                     job["status"] = "packing"
                     job["percent"] = 20
@@ -10684,6 +10822,379 @@ class WebAppServer:
             return web.json_response({"ok": False, "error": "Файл экспорта уже удалён."}, status=404)
         raw = await asyncio.to_thread(fpath.read_bytes)
         filename = str(job.get("filename") or "export.zip")
+        return web.Response(
+            body=raw,
+            content_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    def _prune_batch_jobs(self) -> None:
+        now = time.monotonic()
+        stale = [
+            jid
+            for jid, job in list(self._batch_jobs.items())
+            if (now - float(job.get("updated_at") or job.get("created_at") or 0)) > 1200
+        ]
+        for jid in stale:
+            job = self._batch_jobs.pop(jid, None)
+            if not job:
+                continue
+            for it in (job.get("items") or []):
+                fp = str((it or {}).get("file_path") or "")
+                if fp:
+                    try:
+                        Path(fp).unlink(missing_ok=True)
+                    except Exception:
+                        pass
+
+    async def handle_batch_tag_tdata_start(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        raw_ids = body.get("account_ids")
+        if not isinstance(raw_ids, list):
+            raw_ids = []
+        target_ids: list[str] = []
+        seen_ids: set[str] = set()
+        for raw_aid in raw_ids:
+            aid = str(raw_aid or "").strip()
+            if not aid or aid in seen_ids:
+                continue
+            if self.storage.get_account(uid, aid) is not None:
+                seen_ids.add(aid)
+                target_ids.append(aid)
+
+        if not target_ids:
+            return web.json_response(
+                {"ok": False, "error": "Выберите хотя бы один аккаунт."},
+                status=400,
+            )
+
+        apply_tag = bool(body.get("apply_tag", True))
+        create_tdata = bool(body.get("create_tdata", True))
+        send_to_bot = bool(body.get("send_to_bot", True))
+        raw_label = str(body.get("tag_label") or "").strip().lstrip("#").strip()
+        raw_color = str(body.get("tag_color") or "").strip()
+        clean_color = ""
+
+        if apply_tag:
+            if not raw_label:
+                return web.json_response(
+                    {"ok": False, "error": "Выберите шаблон тега или введите метку (до 8 символов)."},
+                    status=400,
+                )
+            if len(raw_label) > 8:
+                return web.json_response(
+                    {"ok": False, "error": "Тег не должен превышать 8 символов."},
+                    status=400,
+                )
+            norm_color = self._normalize_tag_color(raw_color)
+            if raw_color and not norm_color:
+                return web.json_response(
+                    {"ok": False, "error": "Укажите корректный цвет метки."},
+                    status=400,
+                )
+            clean_color = norm_color or "#38bdf8"
+        elif not create_tdata:
+            return web.json_response(
+                {"ok": False, "error": "Включите установку метки и/или создание TData."},
+                status=400,
+            )
+
+        self.storage.update_user_settings(
+            uid,
+            {
+                "batch_tag_tdata_prefs": {
+                    "account_ids": target_ids[:500],
+                    "apply_tag": apply_tag,
+                    "tag_label": raw_label,
+                    "tag_color": clean_color or "#38bdf8",
+                    "create_tdata": create_tdata,
+                    "send_to_bot": send_to_bot,
+                }
+            },
+        )
+
+        self._prune_batch_jobs()
+        job_id = uuid.uuid4().hex[:14]
+        exports_dir = self._flows_root / "exports" / "batch"
+        exports_dir.mkdir(parents=True, exist_ok=True)
+
+        job: dict[str, Any] = {
+            "job_id": job_id,
+            "user_id": uid,
+            "status": "running",
+            "total": len(target_ids),
+            "done": 0,
+            "succeeded": 0,
+            "failed": 0,
+            "percent": 2,
+            "label": f"Обработка {len(target_ids)} акк...",
+            "detail": "",
+            "apply_tag": apply_tag,
+            "tag_label": raw_label,
+            "tag_color": clean_color,
+            "create_tdata": create_tdata,
+            "send_to_bot": send_to_bot,
+            "items": [],
+            "error": "",
+            "created_at": time.monotonic(),
+            "updated_at": time.monotonic(),
+        }
+        self._batch_jobs[job_id] = job
+
+        async def _runner() -> None:
+            try:
+                total = len(target_ids)
+                for idx, aid in enumerate(target_ids):
+                    acc = self.storage.get_account(uid, aid)
+                    if acc is None:
+                        job["items"].append(
+                            {
+                                "idx": idx,
+                                "account_id": aid,
+                                "title": aid,
+                                "phone": "",
+                                "filename": "",
+                                "size": 0,
+                                "file_path": "",
+                                "tag_applied": False,
+                                "sent_to_bot": False,
+                                "ok": False,
+                                "error": "Аккаунт не найден",
+                            }
+                        )
+                        job["failed"] += 1
+                        job["done"] = idx + 1
+                        job["percent"] = max(5, int((job["done"] / total) * 100))
+                        job["updated_at"] = time.monotonic()
+                        continue
+
+                    full_name = " ".join(
+                        p for p in [str(acc.get("first_name") or "").strip(), str(acc.get("last_name") or "").strip()] if p
+                    ) or (str(acc.get("username") or "").strip()) or str(acc.get("phone") or aid)
+                    phone = str(acc.get("phone") or "").strip()
+                    safe_acc = Path(aid).name
+                    phone_digits = re.sub(r"[^\d]+", "", phone)
+                    base_tag = f"{phone_digits}_{safe_acc}" if phone_digits and phone_digits != safe_acc else safe_acc
+                    item_fname = f"tdata_{base_tag}.zip"
+
+                    job["label"] = f"[{idx + 1}/{total}] {full_name}"
+                    job["detail"] = (
+                        f"Ставлю метку #{raw_label} и собираю отдельную TData..."
+                        if (apply_tag and create_tdata)
+                        else ("Ставлю метку..." if apply_tag else "Собираю отдельную TData...")
+                    )
+                    job["percent"] = max(4, int((idx / total) * 100))
+                    job["updated_at"] = time.monotonic()
+
+                    tag_ok = False
+                    if apply_tag and raw_label:
+                        prev_label = str(acc.get("tag_label") or "").strip().lstrip("#").strip()
+                        existing_tags = [str(t).strip() for t in (acc.get("tags") or []) if str(t).strip()]
+                        new_tags = [
+                            t for t in existing_tags
+                            if not (prev_label and t.lower() == prev_label.lower())
+                        ]
+                        if not any(t.lower() == raw_label.lower() for t in new_tags):
+                            new_tags.insert(0, raw_label)
+                        self.storage.update_account_metadata(
+                            uid,
+                            aid,
+                            {"tag_label": raw_label, "tag_color": clean_color, "tags": new_tags[:12]},
+                        )
+                        self._save_miniapp_tag(
+                            uid,
+                            aid,
+                            phone,
+                            raw_label,
+                            clean_color,
+                            deleted=False,
+                        )
+                        tag_ok = True
+
+                    if not create_tdata:
+                        job["items"].append(
+                            {
+                                "idx": idx,
+                                "account_id": aid,
+                                "title": full_name,
+                                "phone": phone,
+                                "filename": "",
+                                "size": 0,
+                                "file_path": "",
+                                "tag_applied": tag_ok,
+                                "sent_to_bot": False,
+                                "ok": True,
+                                "error": "",
+                            }
+                        )
+                        job["succeeded"] += 1
+                        job["done"] = idx + 1
+                        job["percent"] = int((job["done"] / total) * 100)
+                        job["updated_at"] = time.monotonic()
+                        continue
+
+                    session_path, _ = self.storage.get_account_paths(uid, aid)
+                    if not session_path.exists():
+                        job["items"].append(
+                            {
+                                "idx": idx,
+                                "account_id": aid,
+                                "title": full_name,
+                                "phone": phone,
+                                "filename": "",
+                                "size": 0,
+                                "file_path": "",
+                                "tag_applied": tag_ok,
+                                "sent_to_bot": False,
+                                "ok": False,
+                                "error": "Файл .session не найден",
+                            }
+                        )
+                        job["failed"] += 1
+                        job["done"] = idx + 1
+                        job["percent"] = int((job["done"] / total) * 100)
+                        job["updated_at"] = time.monotonic()
+                        continue
+
+                    item_out = exports_dir / f"{job_id}_{idx}_{item_fname}"
+                    work_dir = exports_dir / f"{job_id}_{idx}_work"
+                    try:
+                        await self.pool.evict(uid, aid)
+                        await self.tg_manager.export_session_to_tdata_zip(
+                            session_path=session_path,
+                            meta=acc,
+                            work_dir=work_dir,
+                            out_zip_path=item_out,
+                            lock_key=f"{uid}:{aid}",
+                        )
+                        zip_bytes = await asyncio.to_thread(item_out.read_bytes)
+                        sent_ok = False
+                        if send_to_bot:
+                            tag_cap = f" • Метка: #{raw_label}" if tag_ok else ""
+                            sent_ok, _ = await self._send_bot_document(
+                                uid,
+                                zip_bytes,
+                                item_fname,
+                                f"🖥 TData: {full_name} ({phone or aid}){tag_cap}",
+                            )
+                        job["items"].append(
+                            {
+                                "idx": idx,
+                                "account_id": aid,
+                                "title": full_name,
+                                "phone": phone,
+                                "filename": item_fname,
+                                "size": len(zip_bytes),
+                                "file_path": str(item_out),
+                                "tag_applied": tag_ok,
+                                "sent_to_bot": sent_ok,
+                                "ok": True,
+                                "error": "",
+                            }
+                        )
+                        job["succeeded"] += 1
+                    except Exception as exc:
+                        item_out.unlink(missing_ok=True)
+                        job["items"].append(
+                            {
+                                "idx": idx,
+                                "account_id": aid,
+                                "title": full_name,
+                                "phone": phone,
+                                "filename": "",
+                                "size": 0,
+                                "file_path": "",
+                                "tag_applied": tag_ok,
+                                "sent_to_bot": False,
+                                "ok": False,
+                                "error": humanize_telegram_error(exc),
+                            }
+                        )
+                        job["failed"] += 1
+                    finally:
+                        shutil.rmtree(work_dir, ignore_errors=True)
+
+                    job["done"] = idx + 1
+                    job["percent"] = int((job["done"] / total) * 100)
+                    job["updated_at"] = time.monotonic()
+
+                job["status"] = "done"
+                job["percent"] = 100
+                job["label"] = "Готово!"
+                job["detail"] = f"Успешно: {job['succeeded']} из {total}" + (
+                    f" • Ошибок: {job['failed']}" if job["failed"] else ""
+                )
+                job["updated_at"] = time.monotonic()
+            except Exception as exc:
+                job["status"] = "error"
+                job["error"] = humanize_telegram_error(exc)
+                job["updated_at"] = time.monotonic()
+
+        asyncio.create_task(_runner())
+        return web.json_response({"ok": True, "job_id": job_id, "total": len(target_ids)})
+
+    async def handle_batch_tag_tdata_status(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        job_id = str(request.query.get("job_id") or "").strip()
+        job = self._batch_jobs.get(job_id)
+        if not job or int(job.get("user_id") or 0) != uid:
+            return web.json_response({"ok": False, "error": "Задача не найдена."}, status=404)
+        safe_items = [
+            {k: v for k, v in it.items() if k != "file_path"}
+            for it in (job.get("items") or [])
+        ]
+        safe_job = {
+            k: v
+            for k, v in job.items()
+            if k not in ("created_at", "updated_at", "user_id", "items")
+        }
+        safe_job["items"] = safe_items
+        return web.json_response({"ok": True, "job": safe_job})
+
+    async def handle_batch_tag_tdata_download(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        job_id = str(request.query.get("job_id") or "").strip()
+        try:
+            idx = int(request.query.get("idx") or -1)
+        except (TypeError, ValueError):
+            idx = -1
+        job = self._batch_jobs.get(job_id)
+        if not job or int(job.get("user_id") or 0) != uid:
+            return web.json_response({"ok": False, "error": "Файл не найден или устарел."}, status=404)
+        target_item = next((it for it in (job.get("items") or []) if int(it.get("idx", -1)) == idx), None)
+        if not target_item or not target_item.get("file_path"):
+            return web.json_response({"ok": False, "error": "Архив TData для этого аккаунта не найден."}, status=404)
+        fpath = Path(str(target_item["file_path"]))
+        if not fpath.is_file():
+            return web.json_response({"ok": False, "error": "Архив уже удалён."}, status=404)
+        raw = await asyncio.to_thread(fpath.read_bytes)
+        filename = str(target_item.get("filename") or f"tdata_{idx}.zip")
         return web.Response(
             body=raw,
             content_type="application/zip",
@@ -11521,6 +12032,8 @@ class WebAppServer:
                     "monitor_check_spamblock": bool(s.get("monitor_check_spamblock", False)),
                     "auto_setup": dict(s.get("auto_setup") or {}),
                     "reauth_prefs": dict(s.get("reauth_prefs") or {}),
+                    "add_proxy_prefs": dict(s.get("add_proxy_prefs") or {}),
+                    "batch_tag_tdata_prefs": dict(s.get("batch_tag_tdata_prefs") or {}),
                     "troll_config": dict(s.get("troll_config") or {}),
                 },
             }
@@ -11585,6 +12098,36 @@ class WebAppServer:
                 rp_upd["bind_recovery_email"] = bool(raw_rp["bind_recovery_email"])
             if rp_upd:
                 updates["reauth_prefs"] = rp_upd
+        if isinstance(body.get("add_proxy_prefs"), dict):
+            raw_ap = body["add_proxy_prefs"]
+            ap_upd: dict[str, Any] = {}
+            if "mode" in raw_ap and str(raw_ap["mode"]).strip().lower() in ("auto_country", "auto_rr", "pool_pick", "custom", "none"):
+                ap_upd["mode"] = str(raw_ap["mode"]).strip().lower()
+            if "proxy_ref" in raw_ap:
+                ap_upd["proxy_ref"] = str(raw_ap.get("proxy_ref") or "").strip()[:120]
+            if "custom_proxy" in raw_ap:
+                ap_upd["custom_proxy"] = str(raw_ap.get("custom_proxy") or "").strip()[:500]
+            if "save_proxy" in raw_ap:
+                ap_upd["save_proxy"] = bool(raw_ap.get("save_proxy"))
+            if ap_upd:
+                updates["add_proxy_prefs"] = ap_upd
+        if isinstance(body.get("batch_tag_tdata_prefs"), dict):
+            raw_bt = body["batch_tag_tdata_prefs"]
+            bt_upd: dict[str, Any] = {}
+            if isinstance(raw_bt.get("account_ids"), list):
+                bt_upd["account_ids"] = [str(x).strip()[:80] for x in raw_bt["account_ids"] if str(x).strip()][:500]
+            if "apply_tag" in raw_bt:
+                bt_upd["apply_tag"] = bool(raw_bt.get("apply_tag"))
+            if "tag_label" in raw_bt:
+                bt_upd["tag_label"] = str(raw_bt.get("tag_label") or "").strip().lstrip("#").strip()[:8]
+            if "tag_color" in raw_bt:
+                bt_upd["tag_color"] = str(raw_bt.get("tag_color") or "").strip()[:80]
+            if "create_tdata" in raw_bt:
+                bt_upd["create_tdata"] = bool(raw_bt.get("create_tdata"))
+            if "send_to_bot" in raw_bt:
+                bt_upd["send_to_bot"] = bool(raw_bt.get("send_to_bot"))
+            if bt_upd:
+                updates["batch_tag_tdata_prefs"] = bt_upd
         if isinstance(body.get("troll_config"), dict):
             raw_tc = body["troll_config"]
             tc_upd: dict[str, Any] = {}
@@ -15340,6 +15883,43 @@ class WebAppServer:
             "all_proxies": items,
         }
 
+    async def _pick_first_alive_proxy(
+        self,
+        candidates: list[str],
+        timeout: float = 3.0,
+        dead_cache: Optional[set[str]] = None,
+    ) -> Optional[str]:
+        filtered = [c for c in candidates if dead_cache is None or c not in dead_cache]
+        if not filtered:
+            return None
+        batch_size = 8
+        for i in range(0, len(filtered), batch_size):
+            batch = filtered[i : i + batch_size]
+
+            async def _probe(uri: str) -> tuple[str, bool]:
+                try:
+                    ok, _ = await check_proxy_connectivity(uri, timeout=timeout)
+                    return uri, bool(ok)
+                except Exception:
+                    return uri, False
+
+            tasks = [asyncio.create_task(_probe(u)) for u in batch]
+            try:
+                for fut in asyncio.as_completed(tasks):
+                    uri, ok = await fut
+                    if ok:
+                        for t in tasks:
+                            if not t.done():
+                                t.cancel()
+                        return uri
+                    if dead_cache is not None:
+                        dead_cache.add(uri)
+            finally:
+                for t in tasks:
+                    if not t.done():
+                        t.cancel()
+        return None
+
     async def _resolve_flow_proxy(
         self,
         uid: int,
@@ -15348,6 +15928,8 @@ class WebAppServer:
         proxy_ref: str = "",
         custom_proxy: str = "",
         save_custom_to_pool: bool = True,
+        fallback_any: bool = False,
+        dead_cache: Optional[set[str]] = None,
     ) -> tuple[Optional[str], Optional[str], bool]:
         """Возвращает (proxy_uri, proxy_geo, matches_phone_country)."""
         mode = (proxy_mode or "none").strip().lower()
@@ -15409,20 +15991,20 @@ class WebAppServer:
             return chosen, geo, matches
 
         if mode == "auto_country":
-            # Ищем прокси с GeoIP страны номера
+            # Ищем прокси с GeoIP страны номера (для TData/импорта при fallback_any=True допускаем любой рабочий из пула)
             if not combined:
                 raise ValueError(
                     "В пуле нет прокси. Вставьте свой прокси нужной страны во вкладке «Свой прокси»."
                 )
             # Определяем GeoIP для тех, у кого ещё нет кэша
-            missing = [u_item for u_item in combined if not geo_map.get(u_item)][:20]
+            missing = [u_item for u_item in combined if not geo_map.get(u_item)][:16]
             if missing:
                 sem = asyncio.Semaphore(8)
 
                 async def _p(u_item: str) -> tuple[str, Optional[str]]:
                     async with sem:
                         try:
-                            return u_item, await resolve_proxy_geo(u_item, timeout=2.2)
+                            return u_item, await resolve_proxy_geo(u_item, timeout=2.0)
                         except Exception:
                             return u_item, None
 
@@ -15432,8 +16014,18 @@ class WebAppServer:
                         self.pool._proxy_geo_cache[u_item] = g_val
 
             if not phone_cc:
+                if not fallback_any:
+                    raise ValueError(
+                        "Не удалось определить страну по коду номера. Выберите прокси из пула или введите свой."
+                    )
+                cand = await self._pick_first_alive_proxy(combined, timeout=3.0, dead_cache=dead_cache)
+                if cand:
+                    g_val = geo_map.get(cand) or await resolve_proxy_geo(cand, timeout=2.0)
+                    if g_val:
+                        self.pool._proxy_geo_cache[cand] = g_val
+                    return cand, g_val, False
                 raise ValueError(
-                    "Не удалось определить страну по коду номера. Выберите прокси из пула или введите свой."
+                    "В пуле нет доступных рабочих прокси. Проверьте пул или выберите «Без прокси»."
                 )
 
             cands = [
@@ -15441,18 +16033,30 @@ class WebAppServer:
                 for u_item in combined
                 if extract_country_code_from_geo(geo_map.get(u_item)) == phone_cc
             ]
+            cand = await self._pick_first_alive_proxy(cands, timeout=3.0, dead_cache=dead_cache)
+            if cand:
+                g_val = geo_map.get(cand)
+                return cand, g_val, True
+
+            if fallback_any:
+                tried_set = set(cands)
+                rest = [u_item for u_item in combined if u_item not in tried_set]
+                cand_fb = await self._pick_first_alive_proxy(rest, timeout=3.0, dead_cache=dead_cache)
+                if cand_fb:
+                    g_val = geo_map.get(cand_fb) or await resolve_proxy_geo(cand_fb, timeout=2.0)
+                    if g_val:
+                        self.pool._proxy_geo_cache[cand_fb] = g_val
+                    return cand_fb, g_val, False
+                raise ValueError(
+                    "Ни один прокси из пула не отвечает. Проверьте пул прокси или выберите другой режим."
+                )
+
+            flag = country_code_to_flag(phone_cc)
             if not cands:
-                flag = country_code_to_flag(phone_cc)
                 raise ValueError(
                     f"В пуле нет прокси для страны номера {flag} {phone_cc}. "
                     f"Вставьте свой прокси {flag} {phone_cc} или выберите другой из пула."
                 )
-            for cand in cands:
-                alive, _ = await check_proxy_connectivity(cand, timeout=4.5)
-                if alive:
-                    g_val = geo_map.get(cand)
-                    return cand, g_val, True
-            flag = country_code_to_flag(phone_cc)
             raise ValueError(
                 f"Все прокси страны {flag} {phone_cc} в пуле сейчас недоступны. "
                 f"Вставьте рабочий прокси этой страны вручную."
@@ -16217,7 +16821,19 @@ class WebAppServer:
 
         assign_proxy: Optional[str] = None
         assign_geo: Optional[str] = None
-        if proxy_mode != "none":
+        combined_pool_for_auto: list[str] = []
+        dead_proxy_cache: set[str] = set()
+        if proxy_mode == "auto_country":
+            combined_pool_for_auto, _ = self.storage.get_effective_proxy_pool(uid)
+            if not combined_pool_for_auto:
+                return web.json_response(
+                    {
+                        "ok": False,
+                        "error": "В пуле нет прокси. Добавьте прокси в пул или выберите другой режим.",
+                    },
+                    status=400,
+                )
+        elif proxy_mode != "none":
             try:
                 assign_proxy, assign_geo, _ = await self._resolve_flow_proxy(
                     uid,
@@ -16229,6 +16845,49 @@ class WebAppServer:
                 )
             except ValueError as exc:
                 return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        async def _pre_proxy_from_json(j_path: Path) -> Optional[str]:
+            if proxy_mode != "auto_country":
+                return assign_proxy
+            try:
+                raw_j = json.loads(await asyncio.to_thread(j_path.read_text, encoding="utf-8-sig"))
+                if isinstance(raw_j, dict):
+                    if raw_j.get("proxy"):
+                        return str(raw_j["proxy"])
+                    ph_hint = str(raw_j.get("phone") or "").strip()
+                    if ph_hint:
+                        px_u, _, _ = await self._resolve_flow_proxy(
+                            uid,
+                            proxy_mode="auto_country",
+                            phone=ph_hint,
+                            fallback_any=True,
+                            dead_cache=dead_proxy_cache,
+                        )
+                        return px_u
+            except Exception:
+                pass
+            return None
+
+        async def _assign_account_proxy(profile: dict[str, Any]) -> None:
+            if proxy_mode == "auto_country":
+                px_uri, px_geo, _ = await self._resolve_flow_proxy(
+                    uid,
+                    proxy_mode="auto_country",
+                    phone=profile.get("phone"),
+                    fallback_any=True,
+                    dead_cache=dead_proxy_cache,
+                )
+                if px_uri:
+                    profile["proxy"] = px_uri
+                    if px_geo:
+                        profile["proxy_geo"] = px_geo
+                    else:
+                        profile.pop("proxy_geo", None)
+                return
+            if assign_proxy and not profile.get("proxy"):
+                profile["proxy"] = assign_proxy
+                if assign_geo:
+                    profile["proxy_geo"] = assign_geo
 
         added_accs: list[dict[str, Any]] = []
         auto_setups: list[dict[str, Any]] = []
@@ -16285,13 +16944,11 @@ class WebAppServer:
                         errors.append("Лимит лицензии исчерпан.")
                         break
                     try:
+                        probe_px = await _pre_proxy_from_json(p_item["json_path"])
                         profile = await self.tg_manager.validate_session_and_json(
-                            p_item["session_path"], p_item["json_path"]
+                            p_item["session_path"], p_item["json_path"], proxy_uri=probe_px
                         )
-                        if assign_proxy and not profile.get("proxy"):
-                            profile["proxy"] = assign_proxy
-                            if assign_geo:
-                                profile["proxy_geo"] = assign_geo
+                        await _assign_account_proxy(profile)
                         a_out: dict[str, Any] = {}
                         acc = await self._finalize_saved_account(
                             uid,
@@ -16337,13 +16994,11 @@ class WebAppServer:
                                 errors.append("Лимит лицензии исчерпан.")
                                 break
                             try:
+                                probe_px = await _pre_proxy_from_json(p_item["json_path"])
                                 profile = await self.tg_manager.validate_session_and_json(
-                                    p_item["session_path"], p_item["json_path"]
+                                    p_item["session_path"], p_item["json_path"], proxy_uri=probe_px
                                 )
-                                if assign_proxy and not profile.get("proxy"):
-                                    profile["proxy"] = assign_proxy
-                                    if assign_geo:
-                                        profile["proxy_geo"] = assign_geo
+                                await _assign_account_proxy(profile)
                                 a_out = {}
                                 acc = await self._finalize_saved_account(
                                     uid,
@@ -16368,19 +17023,34 @@ class WebAppServer:
                 if not handled_as_sessions:
                     tdata_work = root / f"tdata_{idx}"
                     try:
-                        found = await self.tg_manager.discover_tdata_archive_accounts(
-                            arc, tdata_work, prefix=f"td_{idx}"
-                        )
+                        try:
+                            found = await self.tg_manager.discover_tdata_archive_accounts(
+                                arc, tdata_work, prefix=f"td_{idx}", proxy_uri=assign_proxy
+                            )
+                        except Exception as td_exc:
+                            if (
+                                proxy_mode == "auto_country"
+                                and assign_proxy is None
+                                and combined_pool_for_auto
+                                and ("таймаут" in str(td_exc).lower() or "timeout" in str(td_exc).lower() or "connect" in str(td_exc).lower())
+                            ):
+                                fb_px = await self._pick_first_alive_proxy(
+                                    combined_pool_for_auto, timeout=3.0, dead_cache=dead_proxy_cache
+                                )
+                                if not fb_px:
+                                    raise
+                                found = await self.tg_manager.discover_tdata_archive_accounts(
+                                    arc, tdata_work, prefix=f"td_{idx}_fb", proxy_uri=fb_px
+                                )
+                            else:
+                                raise
                         for item in found:
                             rem = await _remaining_slots()
                             if rem is not None and rem <= 0:
                                 errors.append("Лимит лицензии исчерпан.")
                                 break
                             profile = dict(item["profile"])
-                            if assign_proxy and not profile.get("proxy"):
-                                profile["proxy"] = assign_proxy
-                                if assign_geo:
-                                    profile["proxy_geo"] = assign_geo
+                            await _assign_account_proxy(profile)
                             a_out = {}
                             acc = await self._finalize_saved_account(
                                 uid,
