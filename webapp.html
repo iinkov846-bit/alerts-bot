@@ -1417,7 +1417,10 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      margin-top: 1px;
+      margin-top: 2px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
     }
 
     /* Management Summary Card & Quick Strip (Rosewood & Ruby) */
@@ -3672,6 +3675,7 @@
       overflow: hidden;
     }
     .modal-head {
+      flex-shrink: 0;
       padding: 14px 16px;
       display: flex;
       align-items: center;
@@ -3681,11 +3685,63 @@
       font-size: 15px;
     }
     .modal-body {
+      flex: 1 1 auto;
+      min-height: 0;
       padding: 14px 16px 18px;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
       gap: 10px;
+    }
+    .modal-footer {
+      flex-shrink: 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 12px 16px max(14px, env(safe-area-inset-bottom));
+      border-top: 1px solid rgba(255, 255, 255, 0.083);
+      background: rgba(16, 14, 25, 0.98);
+    }
+    .modal-footer .btn-glass {
+      width: auto;
+      min-height: 42px;
+      padding: 10px 14px;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .modal-footer .btn-glass.modal-footer-main {
+      flex: 1 1 150px;
+      min-width: 0;
+    }
+    .modal-footer .btn-glass.modal-footer-cancel {
+      flex: 0 0 auto;
+      min-width: 104px;
+    }
+    .modal-actions-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      margin-top: 4px;
+      flex-shrink: 0;
+    }
+    .modal-actions-row .btn-glass {
+      width: auto;
+      min-height: 42px;
+      padding: 10px 14px;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .modal-actions-row .btn-glass.action-main {
+      flex: 1 1 150px;
+      min-width: 0;
+    }
+    .modal-actions-row .btn-glass.action-cancel {
+      flex: 0 0 auto;
+      min-width: 104px;
     }
     .reauth-spinner {
       width: 44px;
@@ -3716,6 +3772,7 @@
       position: relative;
       width: 100%;
       max-width: 376px;
+      max-height: 88dvh;
       border-radius: 22px;
       padding: 20px 18px 18px;
       background: linear-gradient(180deg, rgba(24, 20, 38, 0.94), rgba(12, 10, 22, 0.97));
@@ -3804,9 +3861,17 @@
       display: flex;
       flex-wrap: wrap;
       justify-content: flex-end;
+      align-items: center;
       gap: 8px;
       width: 100%;
-      margin-top: 2px;
+      margin-top: 4px;
+      flex-shrink: 0;
+    }
+    .progress-actions-row .btn-glass {
+      width: auto;
+      min-height: 38px;
+      padding: 8px 14px;
+      flex-shrink: 0;
     }
     .import-steps-list {
       width: 100%;
@@ -6667,25 +6732,51 @@
       pointer-events: none;
     }
     .batch-acc-list {
-      max-height: 230px;
+      height: 200px;
+      max-height: 200px;
+      min-height: 120px;
+      flex-shrink: 0;
       overflow-y: auto;
+      overscroll-behavior: contain;
       display: flex;
       flex-direction: column;
       gap: 6px;
-      padding-right: 2px;
+      padding: 6px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      scrollbar-width: thin;
+      scrollbar-color: rgba(167, 139, 250, 0.45) transparent;
+    }
+    .batch-acc-list::-webkit-scrollbar {
+      display: block;
+      width: 5px;
+    }
+    .batch-acc-list::-webkit-scrollbar-thumb {
+      background: rgba(167, 139, 250, 0.45);
+      border-radius: 999px;
     }
     .batch-acc-row {
       display: flex;
       align-items: center;
       gap: 10px;
       padding: 8px 10px;
-      border-radius: 14px;
+      border-radius: 12px;
       background: rgba(255, 255, 255, 0.04);
       border: 1px solid rgba(255, 255, 255, 0.09);
       cursor: pointer;
       transition: border-color 0.14s ease, background 0.14s ease;
       text-align: left;
       width: 100%;
+      flex-shrink: 0;
+    }
+    .batch-acc-row input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+      margin: 0;
+      cursor: pointer;
+      accent-color: #8b5cf6;
     }
     .batch-acc-row.selected {
       background: rgba(139, 92, 246, 0.14);
@@ -6727,7 +6818,7 @@
       font-size: 12px;
     }
   </style>
-<script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script><script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
+<script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
 <body>
   <div class="ambient-bg"></div>
 
@@ -7050,9 +7141,9 @@
           <input type="checkbox" id="confirmExtraCb" style="accent-color:#8b5cf6;width:16px;height:16px" />
           <span id="confirmExtraLbl"></span>
         </label>
-        <div style="display:flex;gap:8px;margin-top:6px">
-          <button type="button" class="btn-glass" id="confirmCancelBtn">Отмена</button>
-          <button type="button" class="btn-glass danger" id="confirmOkBtn">Подтвердить</button>
+        <div class="modal-actions-row">
+          <button type="button" class="btn-glass danger action-main" id="confirmOkBtn">Подтвердить</button>
+          <button type="button" class="btn-glass action-cancel" id="confirmCancelBtn">Отменить</button>
         </div>
       </div>
     </div>
@@ -7140,6 +7231,7 @@
         <button type="button" class="glass-icon-btn" id="closeReauthModalBtn" style="width:32px;height:32px;border-radius:10px">✕</button>
       </div>
       <div class="modal-body" id="reauthModalBody"></div>
+      <div class="modal-footer" id="reauthModalFooter" style="display:none"></div>
     </div>
   </div>
 
@@ -7298,9 +7390,10 @@
 
         <div class="info-row" id="trollModalError" style="display:none;border-color:rgba(244,63,94,0.55);background:rgba(244,63,94,0.12);color:#fecdd3"></div>
 
-        <div style="display:flex;gap:8px;margin-top:4px">
-          <button type="button" class="btn-glass primary" id="trollSaveBtn" style="flex:1">🚀 Запустить троллинг</button>
+        <div class="modal-actions-row">
+          <button type="button" class="btn-glass primary action-main" id="trollSaveBtn">🚀 Запустить троллинг</button>
           <button type="button" class="btn-glass danger" id="trollStopBtn" style="display:none">⏹ Стоп</button>
+          <button type="button" class="btn-glass danger action-cancel" id="trollCancelBtn">Отменить</button>
         </div>
       </div>
     </div>
@@ -7356,9 +7449,9 @@
           <input type="range" id="avatarCropZoom" min="1" max="3" step="0.02" value="1" style="flex:1;accent-color:#8b5cf6" />
           <button type="button" class="btn-glass sm" id="avatarCropRotateBtn" title="Повернуть на 90°">↻ 90°</button>
         </div>
-        <div style="display:flex;gap:8px;margin-top:6px">
-          <button type="button" class="btn-glass" id="avatarCropCancelBtn" style="flex:1">Отмена</button>
-          <button type="button" class="btn-glass primary" id="avatarCropSaveBtn" style="flex:1.4">✓ Установить фото</button>
+        <div class="modal-actions-row">
+          <button type="button" class="btn-glass primary action-main" id="avatarCropSaveBtn">✓ Установить фото</button>
+          <button type="button" class="btn-glass danger action-cancel" id="avatarCropCancelBtn">Отменить</button>
         </div>
       </div>
     </div>
@@ -7372,6 +7465,7 @@
         <button type="button" class="glass-icon-btn" id="closeBatchTagTdataBtn" style="width:32px;height:32px;border-radius:10px">✕</button>
       </div>
       <div class="modal-body" id="batchTagTdataModalBody"></div>
+      <div class="modal-footer" id="batchTagTdataFooter"></div>
     </div>
   </div>
 
@@ -8788,8 +8882,24 @@
         }
       }
 
+      function getAccountBadgeInfo(acc) {
+        if (!acc) return { label: "", color: "" };
+        let lbl = String(acc.tag_label || "").trim().replace(/^#+/, "").slice(0, 8);
+        let col = acc.tag_color || "";
+        if (!lbl && Array.isArray(acc.tags) && acc.tags.length) {
+          const firstTag = acc.tags[0];
+          if (typeof firstTag === "string") {
+            lbl = firstTag.trim().replace(/^#+/, "").slice(0, 8);
+          } else if (firstTag && typeof firstTag === "object") {
+            lbl = String(firstTag.label || "").trim().replace(/^#+/, "").slice(0, 8);
+            if (!col && firstTag.color) col = firstTag.color;
+          }
+        }
+        return { label: lbl, color: col };
+      }
+
       function buildTagChip(label, color) {
-        const cleanLabel = String(label || "").trim().slice(0, 8);
+        const cleanLabel = String(label || "").trim().replace(/^#+/, "").slice(0, 8);
         if (!cleanLabel) return null;
         const spec = parseTagStyleSpec(color) || parseTagStyleSpec("#38bdf8");
         const chip = document.createElement("span");
@@ -9208,7 +9318,7 @@
         for (const a of accounts) {
           const aid = String(a.account_id || "").trim();
           const ph = _normBadgePhone(a.phone);
-          const srvLabel = String(a.tag_label || "").trim().slice(0, 8);
+          const srvLabel = String(a.tag_label || "").trim().replace(/^#+/, "").slice(0, 8);
           const srvColor = normalizeTagColor(a.tag_color) || "";
           if (srvLabel) {
             const cur = (aid && store.byId[aid]) || (ph && store.byPhone[ph]) || null;
@@ -9231,7 +9341,7 @@
           } else {
             const saved = (aid && store.byId[aid]) || (ph && store.byPhone[ph]) || null;
             if (saved && !saved.deleted && saved.label) {
-              const cLbl = String(saved.label).trim().slice(0, 8);
+              const cLbl = String(saved.label).trim().replace(/^#+/, "").slice(0, 8);
               const cCol = normalizeTagColor(saved.color) || "#38bdf8";
               a.tag_label = cLbl;
               a.tag_color = cCol;
@@ -9459,6 +9569,9 @@
         if (!id) return;
         if (id === "reauthModal") cancelPendingReauthFlow();
         const m = el(id);
+        if (id === "batchTagTdataModal" && m && typeof m._abortActiveJob === "function") {
+          try { m._abortActiveJob(true); } catch (_) {}
+        }
         if (m) m.classList.remove("visible");
         if (id === "infoModal" && m) {
           const infoSheet = m.querySelector(".modal-sheet");
@@ -9525,6 +9638,10 @@
 
       function closeAllModals() {
         cancelPendingReauthFlow();
+        const batchM = el("batchTagTdataModal");
+        if (batchM && typeof batchM._abortActiveJob === "function") {
+          try { batchM._abortActiveJob(true); } catch (_) {}
+        }
         getAllModalIds().forEach((id) => el(id).classList.remove("visible"));
         const infoSheet = el("infoModal") && el("infoModal").querySelector(".modal-sheet");
         if (infoSheet) infoSheet.classList.remove("vip-owner-sheet", "vip-queen-sheet", "vip-lic-sheet");
@@ -9761,7 +9878,8 @@
         tRow.appendChild(nm);
         const pkBadgeQ = buildPasskeyBadge(acc, true);
         if (pkBadgeQ) tRow.appendChild(pkBadgeQ);
-        const tChip = buildTagChip(acc.tag_label, acc.tag_color);
+        const qBadge = getAccountBadgeInfo(acc);
+        const tChip = buildTagChip(qBadge.label, qBadge.color);
         if (tChip) tRow.appendChild(tChip);
         const sub = document.createElement("div");
         sub.className = "lg-card-sub";
@@ -9827,7 +9945,9 @@
                 fb.textContent = preset.label || "Метка";
                 pBtn.appendChild(fb);
               }
-              const isCur = acc.tag_label === preset.label && acc.tag_color === preset.color;
+              const curNormLbl = String(acc.tag_label || "").trim().replace(/^#+/, "");
+              const prNormLbl = String(preset.label || "").trim().replace(/^#+/, "");
+              const isCur = curNormLbl === prNormLbl && acc.tag_color === preset.color;
               const mark = document.createElement("span");
               mark.style.fontSize = "12px";
               mark.style.color = isCur ? "var(--accent)" : "var(--text-sec)";
@@ -12224,20 +12344,25 @@
             phInp.addEventListener("input", () => proxyPicker.refreshForPhone(phInp.value));
 
             let sendAbortCtrl = null;
+            const sendActionsRow = document.createElement("div");
+            sendActionsRow.className = "modal-actions-row";
             const sendBtn = document.createElement("button");
-            sendBtn.type = "button"; sendBtn.className = "btn-glass primary";
+            sendBtn.type = "button"; sendBtn.className = "btn-glass primary action-main";
             sendBtn.textContent = "📲 Получить код входа";
             const cancelSendBtn = document.createElement("button");
-            cancelSendBtn.type = "button"; cancelSendBtn.className = "btn-glass danger sm";
+            cancelSendBtn.type = "button"; cancelSendBtn.className = "btn-glass danger action-cancel";
             cancelSendBtn.textContent = "Отменить";
-            cancelSendBtn.style.display = "none";
             cancelSendBtn.addEventListener("click", () => {
-              if (sendAbortCtrl) { try { sendAbortCtrl.abort(); } catch (_) {} }
-              sendAbortCtrl = null;
-              cancelSendBtn.style.display = "none";
-              sendBtn.disabled = false;
-              sendBtn.textContent = "📲 Получить код входа";
-              showToast("Запрос кода отменён");
+              if (sendAbortCtrl) {
+                try { sendAbortCtrl.abort(); } catch (_) {}
+                sendAbortCtrl = null;
+                sendBtn.disabled = false;
+                sendBtn.textContent = "📲 Получить код входа";
+                showToast("Запрос кода отменён");
+              } else {
+                state.homeSub = "main";
+                onAdded();
+              }
             });
             sendBtn.addEventListener("click", async () => {
               const phone = phInp.value.trim();
@@ -12245,7 +12370,6 @@
               sendAbortCtrl = new AbortController();
               sendBtn.disabled = true;
               sendBtn.textContent = "Отправляю запрос...";
-              cancelSendBtn.style.display = "inline-flex";
               try {
                 const res = await apiFetch("/api/accounts/add/phone/send_code", {
                   method: "POST",
@@ -12261,17 +12385,17 @@
                 if (!err || (!err.isAbort && err.name !== "AbortError")) showToast(err.message);
               } finally {
                 sendAbortCtrl = null;
-                cancelSendBtn.style.display = "none";
                 sendBtn.disabled = false;
                 sendBtn.textContent = "📲 Получить код входа";
               }
             });
 
+            sendActionsRow.appendChild(sendBtn);
+            sendActionsRow.appendChild(cancelSendBtn);
             panel.appendChild(platLbl); panel.appendChild(platRow);
             panel.appendChild(phLbl); panel.appendChild(phInp);
             panel.appendChild(proxyPicker.element);
-            panel.appendChild(sendBtn);
-            panel.appendChild(cancelSendBtn);
+            panel.appendChild(sendActionsRow);
           } else {
             const info = document.createElement("div");
             info.className = "info-row";
@@ -12282,8 +12406,9 @@
               let phone2faAbort = null;
               const pwdLbl = document.createElement("label"); pwdLbl.className = "field-lbl"; pwdLbl.textContent = "Облачный пароль (2FA)";
               const pwdInp = document.createElement("input"); pwdInp.type = "password"; pwdInp.className = "field-inp"; pwdInp.placeholder = "Введите пароль 2FA";
-              const b2fa = document.createElement("button"); b2fa.type = "button"; b2fa.className = "btn-glass primary"; b2fa.textContent = "🔐 Завершить вход";
-              const cancel2faBtn = document.createElement("button"); cancel2faBtn.type = "button"; cancel2faBtn.className = "btn-glass danger sm"; cancel2faBtn.textContent = "Отменить";
+              const row2fa = document.createElement("div"); row2fa.className = "modal-actions-row";
+              const b2fa = document.createElement("button"); b2fa.type = "button"; b2fa.className = "btn-glass primary action-main"; b2fa.textContent = "🔐 Завершить вход";
+              const cancel2faBtn = document.createElement("button"); cancel2faBtn.type = "button"; cancel2faBtn.className = "btn-glass danger action-cancel"; cancel2faBtn.textContent = "Отменить";
               cancel2faBtn.addEventListener("click", () => {
                 if (phone2faAbort) { try { phone2faAbort.abort(); } catch (_) {} }
                 state.addPhoneFlow = null;
@@ -12319,7 +12444,8 @@
                   b2fa.textContent = "🔐 Завершить вход";
                 }
               });
-              panel.appendChild(pwdLbl); panel.appendChild(pwdInp); panel.appendChild(b2fa); panel.appendChild(cancel2faBtn);
+              row2fa.appendChild(b2fa); row2fa.appendChild(cancel2faBtn);
+              panel.appendChild(pwdLbl); panel.appendChild(pwdInp); panel.appendChild(row2fa);
             } else {
               let verifyAbort = null;
               const cLbl = document.createElement("label"); cLbl.className = "field-lbl"; cLbl.textContent = "Код подтверждения";
@@ -12361,8 +12487,8 @@
                 }
               });
 
-              const rowBtns = document.createElement("div"); rowBtns.className = "lg-tile-grid";
-              const resBtn = document.createElement("button"); resBtn.type = "button"; resBtn.className = "btn-glass sm"; resBtn.textContent = "↻ Переотправить";
+              const rowBtns = document.createElement("div"); rowBtns.className = "modal-actions-row";
+              const resBtn = document.createElement("button"); resBtn.type = "button"; resBtn.className = "btn-glass action-main"; resBtn.textContent = "↻ Переотправить";
               resBtn.addEventListener("click", async () => {
                 try {
                   const rr = await apiFetch("/api/accounts/add/phone/resend", {
@@ -12372,7 +12498,7 @@
                   showToast("Код переотправлен: " + (rr.delivery || "OK"));
                 } catch (err) { showToast(err.message); }
               });
-              const rstBtn = document.createElement("button"); rstBtn.type = "button"; rstBtn.className = "btn-glass danger sm"; rstBtn.textContent = "Отменить";
+              const rstBtn = document.createElement("button"); rstBtn.type = "button"; rstBtn.className = "btn-glass danger action-cancel"; rstBtn.textContent = "Отменить";
               rstBtn.addEventListener("click", () => {
                 if (verifyAbort) { try { verifyAbort.abort(); } catch (_) {} }
                 state.addPhoneFlow = null;
@@ -12396,26 +12522,30 @@
               memoryKey: "add_account_proxy",
               title: "Прокси для QR-сессии (опционально)",
             });
+            const qrStartActions = document.createElement("div");
+            qrStartActions.className = "modal-actions-row";
             const startQrBtn = document.createElement("button");
-            startQrBtn.type = "button"; startQrBtn.className = "btn-glass primary";
+            startQrBtn.type = "button"; startQrBtn.className = "btn-glass primary action-main";
             startQrBtn.textContent = "📷 Сгенерировать QR-код";
             const cancelQrStartBtn = document.createElement("button");
-            cancelQrStartBtn.type = "button"; cancelQrStartBtn.className = "btn-glass danger sm";
+            cancelQrStartBtn.type = "button"; cancelQrStartBtn.className = "btn-glass danger action-cancel";
             cancelQrStartBtn.textContent = "Отменить";
-            cancelQrStartBtn.style.display = "none";
             cancelQrStartBtn.addEventListener("click", () => {
-              if (qrStartAbort) { try { qrStartAbort.abort(); } catch (_) {} }
-              qrStartAbort = null;
-              cancelQrStartBtn.style.display = "none";
-              startQrBtn.disabled = false;
-              startQrBtn.textContent = "📷 Сгенерировать QR-код";
-              showToast("Создание QR отменено");
+              if (qrStartAbort) {
+                try { qrStartAbort.abort(); } catch (_) {}
+                qrStartAbort = null;
+                startQrBtn.disabled = false;
+                startQrBtn.textContent = "📷 Сгенерировать QR-код";
+                showToast("Создание QR отменено");
+              } else {
+                state.homeSub = "main";
+                onAdded();
+              }
             });
             startQrBtn.addEventListener("click", async () => {
               qrStartAbort = new AbortController();
               startQrBtn.disabled = true;
               startQrBtn.textContent = "Создаю QR-код...";
-              cancelQrStartBtn.style.display = "inline-flex";
               try {
                 const res = await apiFetch("/api/accounts/add/qr/start", {
                   method: "POST", headers: { "Content-Type": "application/json" },
@@ -12429,21 +12559,22 @@
                 if (!err || (!err.isAbort && err.name !== "AbortError")) showToast(err.message);
               } finally {
                 qrStartAbort = null;
-                cancelQrStartBtn.style.display = "none";
                 startQrBtn.disabled = false;
                 startQrBtn.textContent = "📷 Сгенерировать QR-код";
               }
             });
+            qrStartActions.appendChild(startQrBtn);
+            qrStartActions.appendChild(cancelQrStartBtn);
             panel.appendChild(proxyPicker.element);
-            panel.appendChild(startQrBtn);
-            panel.appendChild(cancelQrStartBtn);
+            panel.appendChild(qrStartActions);
           } else if (qf.status === "2fa_required") {
             let qr2faAbort = null;
             const note = document.createElement("div"); note.className = "info-row";
             note.textContent = "QR-код отсканирован! Введите облачный пароль (2FA).";
             const pInp = document.createElement("input"); pInp.type = "password"; pInp.className = "field-inp"; pInp.placeholder = "Пароль 2FA";
-            const okBtn = document.createElement("button"); okBtn.type = "button"; okBtn.className = "btn-glass primary"; okBtn.textContent = "🔐 Подтвердить 2FA";
-            const cancelQr2faBtn = document.createElement("button"); cancelQr2faBtn.type = "button"; cancelQr2faBtn.className = "btn-glass danger sm"; cancelQr2faBtn.textContent = "Отменить";
+            const qr2faRow = document.createElement("div"); qr2faRow.className = "modal-actions-row";
+            const okBtn = document.createElement("button"); okBtn.type = "button"; okBtn.className = "btn-glass primary action-main"; okBtn.textContent = "🔐 Подтвердить 2FA";
+            const cancelQr2faBtn = document.createElement("button"); cancelQr2faBtn.type = "button"; cancelQr2faBtn.className = "btn-glass danger action-cancel"; cancelQr2faBtn.textContent = "Отменить";
             cancelQr2faBtn.addEventListener("click", () => {
               if (qr2faAbort) { try { qr2faAbort.abort(); } catch (_) {} }
               stopQrPolling();
@@ -12481,7 +12612,8 @@
                 okBtn.textContent = "🔐 Подтвердить 2FA";
               }
             });
-            panel.appendChild(note); panel.appendChild(pInp); panel.appendChild(okBtn); panel.appendChild(cancelQr2faBtn);
+            qr2faRow.appendChild(okBtn); qr2faRow.appendChild(cancelQr2faBtn);
+            panel.appendChild(note); panel.appendChild(pInp); panel.appendChild(qr2faRow);
           } else {
             const qrCard = document.createElement("div");
             qrCard.className = "qr-box";
@@ -12499,16 +12631,15 @@
             qrStat.textContent = "Отсканируйте в Telegram → Настройки → Устройства → Подключить устройство (обновление " + (qf.attempt || 1) + "/" + (qf.max_attempts || 5) + ")";
 
             const qrBtns = document.createElement("div");
-            qrBtns.className = "lg-tile-grid";
-            qrBtns.style.width = "100%";
+            qrBtns.className = "modal-actions-row";
             const copyLinkBtn = document.createElement("button");
-            copyLinkBtn.type = "button"; copyLinkBtn.className = "btn-glass sm";
+            copyLinkBtn.type = "button"; copyLinkBtn.className = "btn-glass action-main";
             copyLinkBtn.textContent = "📋 Копировать tg:// ссылку";
             copyLinkBtn.addEventListener("click", () => {
               if (state.qrFlow && state.qrFlow.qr_url) copyText(state.qrFlow.qr_url, "QR-ссылка");
             });
             const cancelQrBtn = document.createElement("button");
-            cancelQrBtn.type = "button"; cancelQrBtn.className = "btn-glass danger sm";
+            cancelQrBtn.type = "button"; cancelQrBtn.className = "btn-glass danger action-cancel";
             cancelQrBtn.textContent = "Отменить";
             cancelQrBtn.addEventListener("click", () => {
               stopQrPolling();
@@ -12643,9 +12774,18 @@
             }
           };
 
+          const filesActRow = document.createElement("div");
+          filesActRow.className = "modal-actions-row";
           const upBtn = document.createElement("button");
-          upBtn.type = "button"; upBtn.className = "btn-glass primary";
+          upBtn.type = "button"; upBtn.className = "btn-glass primary action-main";
           upBtn.textContent = "⬆️ Загрузить и импортировать";
+          const cancelFilesBtn = document.createElement("button");
+          cancelFilesBtn.type = "button"; cancelFilesBtn.className = "btn-glass danger action-cancel";
+          cancelFilesBtn.textContent = "Отменить";
+          cancelFilesBtn.addEventListener("click", () => {
+            state.homeSub = "main";
+            onAdded();
+          });
           upBtn.addEventListener("click", async () => {
             if (!selectedFiles.length) return showToast("Выберите файлы для загрузки");
             const pCfg = proxyPicker.getPayload();
@@ -12796,11 +12936,13 @@
             }
           });
 
+          filesActRow.appendChild(upBtn);
+          filesActRow.appendChild(cancelFilesBtn);
           panel.appendChild(fileInp);
           panel.appendChild(dropBtn);
           panel.appendChild(filesSummary);
           panel.appendChild(proxyPicker.element);
-          panel.appendChild(upBtn);
+          panel.appendChild(filesActRow);
         }
       }
 
@@ -12941,7 +13083,7 @@
         const sInp = document.createElement("input");
         sInp.type = "search";
         sInp.className = "field-inp";
-        sInp.placeholder = "Поиск: имя, @username, номер, ID, #тег...";
+        sInp.placeholder = "Поиск: имя, @username, номер, ID, метка...";
         sInp.value = state.homeSearchQuery || "";
         sInp.addEventListener("input", () => {
           state.homeSearchQuery = sInp.value;
@@ -13166,7 +13308,8 @@
               invB.textContent = "Невалиден";
               bdg.appendChild(invB);
             }
-            const tc = buildTagChip(acc.tag_label, acc.tag_color);
+            const bInfo = getAccountBadgeInfo(acc);
+            const tc = buildTagChip(bInfo.label, bInfo.color);
             if (tc) bdg.appendChild(tc);
             if (selected) {
               const sTag = document.createElement("span");
@@ -14056,16 +14199,31 @@
             mPanel.appendChild(pTrack);
           }
 
+          const massActRow = document.createElement("div");
+          massActRow.className = "modal-actions-row";
           const runBtn = document.createElement("button");
           runBtn.type = "button";
           const isDangerRun = state.accModalMassAction === "delete";
-          runBtn.className = "btn-glass sm " + (isDangerRun ? "danger" : "primary");
+          runBtn.className = "btn-glass action-main " + (isDangerRun ? "danger" : "primary");
           runBtn.disabled = !!state.accModalMassRunning || selCount === 0;
           runBtn.textContent = state.accModalMassRunning
             ? "⏳ Выполняется..."
             : ("Выполнить для " + selCount + " акк.");
           runBtn.addEventListener("click", () => runAccountModalMassAction());
-          mPanel.appendChild(runBtn);
+          const cancelMassBtn = document.createElement("button");
+          cancelMassBtn.type = "button";
+          cancelMassBtn.className = "btn-glass danger action-cancel";
+          cancelMassBtn.disabled = !!state.accModalMassRunning;
+          cancelMassBtn.textContent = "Отменить";
+          cancelMassBtn.addEventListener("click", () => {
+            if (state.accModalMassRunning) return;
+            state.accModalMassMode = false;
+            state.accModalSelectedIds.clear();
+            renderAccountModal();
+          });
+          massActRow.appendChild(runBtn);
+          massActRow.appendChild(cancelMassBtn);
+          mPanel.appendChild(massActRow);
 
           list.appendChild(mPanel);
         }
@@ -14123,7 +14281,8 @@
             pe.textContent = "⚠️ прокси завис";
             badges.appendChild(pe);
           }
-          const tagChip = buildTagChip(acc.tag_label, acc.tag_color);
+          const modBadge = getAccountBadgeInfo(acc);
+          const tagChip = buildTagChip(modBadge.label, modBadge.color);
           if (tagChip) badges.appendChild(tagChip);
           if (!state.accModalMassMode) {
             if (selected) {
@@ -18682,7 +18841,8 @@
         }
         const modal = el("batchTagTdataModal");
         const body = el("batchTagTdataModalBody");
-        if (!modal || !body) return;
+        const footer = el("batchTagTdataFooter");
+        if (!modal || !body || !footer) return;
 
         if (!Array.isArray(state.tagPresets) || !state.tagPresets.length) {
           try {
@@ -18695,8 +18855,7 @@
         }
 
         const prefs = getEffectiveBatchTagTdataPrefs();
-        const existingSet = new Set(state.accounts.map((a) => String(a.account_id)));
-        let selectedIds = new Set((prefs.account_ids || []).filter((id) => existingSet.has(id)));
+        let selectedIds = new Set();
         let applyTag = !!prefs.apply_tag;
         let tagLabel = prefs.tag_label || "";
         let tagColor = prefs.tag_color || "#38bdf8";
@@ -18716,7 +18875,7 @@
 
         const persist = () => {
           saveBatchTagTdataPrefs({
-            account_ids: Array.from(selectedIds),
+            account_ids: [],
             apply_tag: applyTag,
             tag_label: tagLabel,
             tag_color: tagColor,
@@ -18725,10 +18884,26 @@
           });
         };
 
+        const abortActiveBatch = (silent) => {
+          if (!isRunning) return;
+          isCancelled = true;
+          if (batchAbortCtrl) { try { batchAbortCtrl.abort(); } catch (_) {} }
+          if (runningJobId) {
+            apiFetch("/api/accounts/batch_tag_tdata/cancel?job_id=" + encodeURIComponent(runningJobId), {
+              method: "POST",
+              timeoutMs: 4000,
+            }).catch(() => {});
+          }
+          isRunning = false;
+          if (!silent) showToast("Операция отменена");
+        };
+        modal._abortActiveJob = abortActiveBatch;
+
         const renderModal = () => {
           body.textContent = "";
+          footer.textContent = "";
 
-          // ШАГ 1 (СРАЗУ НАВЕРХУ): Прямой выбор аккаунтов
+          // ШАГ 1 (СРАЗУ НАВЕРХУ): Список аккаунтов с ручным выбором (чекбоксами)
           const accHead = document.createElement("div");
           accHead.style.display = "flex";
           accHead.style.alignItems = "center";
@@ -18743,23 +18918,8 @@
           selBtns.style.display = "flex";
           selBtns.style.gap = "6px";
           const bAll = document.createElement("button"); bAll.type = "button"; bAll.className = "seg-btn sm"; bAll.textContent = "Все";
-          bAll.addEventListener("click", () => {
-            selectedIds = new Set(state.accounts.map((a) => String(a.account_id)));
-            persist();
-            renderModal();
-          });
           const bVal = document.createElement("button"); bVal.type = "button"; bVal.className = "seg-btn sm"; bVal.textContent = "Валидные";
-          bVal.addEventListener("click", () => {
-            selectedIds = new Set(state.accounts.filter((a) => a.session_active !== false).map((a) => String(a.account_id)));
-            persist();
-            renderModal();
-          });
           const bClr = document.createElement("button"); bClr.type = "button"; bClr.className = "seg-btn sm"; bClr.textContent = "Снять";
-          bClr.addEventListener("click", () => {
-            selectedIds = new Set();
-            persist();
-            renderModal();
-          });
           selBtns.appendChild(bAll);
           selBtns.appendChild(bVal);
           selBtns.appendChild(bClr);
@@ -18767,15 +18927,12 @@
           accHead.appendChild(selBtns);
           body.appendChild(accHead);
 
-          let accSearchInp = null;
-          if (state.accounts.length > 5) {
-            accSearchInp = document.createElement("input");
-            accSearchInp.type = "search";
-            accSearchInp.className = "field-inp";
-            accSearchInp.placeholder = "Фильтр по имени или номеру...";
-            accSearchInp.value = nameFilter;
-            body.appendChild(accSearchInp);
-          }
+          const accSearchInp = document.createElement("input");
+          accSearchInp.type = "search";
+          accSearchInp.className = "field-inp";
+          accSearchInp.placeholder = "Фильтр по имени или номеру...";
+          accSearchInp.value = nameFilter;
+          body.appendChild(accSearchInp);
 
           const listBox = document.createElement("div");
           listBox.className = "batch-acc-list";
@@ -18966,19 +19123,13 @@
           resBox.style.gap = "6px";
           body.appendChild(resBox);
 
-          const btnActions = document.createElement("div");
-          btnActions.style.display = "flex";
-          btnActions.style.gap = "8px";
-          btnActions.style.alignItems = "center";
-
           const startBtn = document.createElement("button");
           startBtn.type = "button";
-          startBtn.className = "btn-glass primary";
-          startBtn.style.flex = "1";
+          startBtn.className = "btn-glass primary modal-footer-main";
 
           const cancelModalBtn = document.createElement("button");
           cancelModalBtn.type = "button";
-          cancelModalBtn.className = "btn-glass danger";
+          cancelModalBtn.className = "btn-glass danger modal-footer-cancel";
 
           const updateStartBtnState = () => {
             const actionText = (applyTag && createTdata)
@@ -18992,6 +19143,7 @@
           };
 
           const renderAccRows = () => {
+            const prevScrollTop = listBox.scrollTop;
             listBox.textContent = "";
             const sq = nameFilter.trim().toLowerCase();
             const matched = state.accounts.filter((a) => {
@@ -19009,16 +19161,13 @@
             for (const a of matched) {
               const aid = String(a.account_id);
               const checked = selectedIds.has(aid);
-              const row = document.createElement("button");
-              row.type = "button";
+              const row = document.createElement("label");
               row.className = "batch-acc-row" + (checked ? " selected" : "");
 
               const cb = document.createElement("input");
               cb.type = "checkbox";
               cb.checked = checked;
-              cb.tabIndex = -1;
-              cb.style.pointerEvents = "none";
-              cb.style.accentColor = "#8b5cf6";
+              cb.disabled = isRunning;
 
               const av = document.createElement("div");
               av.className = "avatar sm";
@@ -19038,8 +19187,9 @@
               const nmSp = document.createElement("span");
               nmSp.textContent = nm + (a.has_passkey ? " · 🔑" : "");
               tLine.appendChild(nmSp);
-              if (a.tag_label) {
-                const curTagChip = buildTagChip(a.tag_label, a.tag_color);
+              const badgeInfo = getAccountBadgeInfo(a);
+              if (badgeInfo.label) {
+                const curTagChip = buildTagChip(badgeInfo.label, badgeInfo.color);
                 if (curTagChip) tLine.appendChild(curTagChip);
               }
               const sLine = document.createElement("div");
@@ -19052,25 +19202,44 @@
               row.appendChild(cb);
               row.appendChild(av);
               row.appendChild(info);
-              row.addEventListener("click", () => {
-                if (isRunning) return;
-                if (selectedIds.has(aid)) selectedIds.delete(aid);
-                else selectedIds.add(aid);
-                cb.checked = selectedIds.has(aid);
+              cb.addEventListener("change", () => {
+                if (isRunning) {
+                  cb.checked = selectedIds.has(aid);
+                  return;
+                }
+                if (cb.checked) selectedIds.add(aid);
+                else selectedIds.delete(aid);
                 row.classList.toggle("selected", cb.checked);
-                persist();
                 updateStartBtnState();
               });
               listBox.appendChild(row);
             }
+            listBox.scrollTop = prevScrollTop;
           };
 
-          if (accSearchInp) {
-            accSearchInp.addEventListener("input", () => {
-              nameFilter = accSearchInp.value;
-              renderAccRows();
-            });
-          }
+          bAll.addEventListener("click", () => {
+            if (isRunning) return;
+            selectedIds = new Set(state.accounts.map((a) => String(a.account_id)));
+            renderAccRows();
+            updateStartBtnState();
+          });
+          bVal.addEventListener("click", () => {
+            if (isRunning) return;
+            selectedIds = new Set(state.accounts.filter((a) => a.session_active !== false).map((a) => String(a.account_id)));
+            renderAccRows();
+            updateStartBtnState();
+          });
+          bClr.addEventListener("click", () => {
+            if (isRunning) return;
+            selectedIds = new Set();
+            renderAccRows();
+            updateStartBtnState();
+          });
+
+          accSearchInp.addEventListener("input", () => {
+            nameFilter = accSearchInp.value;
+            renderAccRows();
+          });
 
           const triggerZipItemDownload = (jobIdVal, it) => {
             const relPath =
@@ -19178,17 +19347,9 @@
 
           cancelModalBtn.addEventListener("click", () => {
             if (isRunning) {
-              isCancelled = true;
-              if (batchAbortCtrl) { try { batchAbortCtrl.abort(); } catch (_) {} }
-              if (runningJobId) {
-                apiFetch("/api/accounts/batch_tag_tdata/cancel?job_id=" + encodeURIComponent(runningJobId), {
-                  method: "POST",
-                  timeoutMs: 4000,
-                }).catch(() => {});
-              }
-              isRunning = false;
+              abortActiveBatch(false);
+              renderAccRows();
               updateStartBtnState();
-              showToast("Операция отменена");
             } else {
               modal.classList.remove("visible");
               updateBackButton();
@@ -19242,11 +19403,13 @@
               if (updatedAccounts) {
                 state.accounts = updatedAccounts;
                 syncAccountBadgesWithServer(state.accounts);
+                renderAccRows();
                 renderHeaderAndCapsules();
                 renderBottomDock();
                 if (state.mainTab === "home") renderHomeTab();
               } else if (!isCancelled) {
                 await refreshAccountsList({ skipDialogs: true });
+                renderAccRows();
               }
               if (!isCancelled && lastJobState && lastJobState.status === "done") {
                 showToast("Готово: " + (lastJobState.detail || "выполнено"), "success");
@@ -19261,9 +19424,8 @@
               updateStartBtnState();
             }
           });
-          btnActions.appendChild(startBtn);
-          btnActions.appendChild(cancelModalBtn);
-          body.appendChild(btnActions);
+          footer.appendChild(startBtn);
+          footer.appendChild(cancelModalBtn);
         };
 
         renderModal();
@@ -19368,8 +19530,31 @@
         if (!cfg.keepOpen) closeAllModals();
         const modal = el("reauthModal");
         const body = el("reauthModalBody");
+        const footer = el("reauthModalFooter");
         const titleEl = el("reauthModalTitle");
         if (titleEl) titleEl.textContent = cfg.title || "📧 Пошаговая привязка почты";
+        const setWizardFooter = (btns) => {
+          if (!footer) return;
+          footer.textContent = "";
+          const list = Array.isArray(btns) ? btns.filter(Boolean) : [];
+          if (!list.length) {
+            footer.style.display = "none";
+            return;
+          }
+          list.forEach((b) => footer.appendChild(b));
+          footer.style.display = "flex";
+        };
+        const makeWizardCancelBtn = () => {
+          const cb = document.createElement("button");
+          cb.type = "button";
+          cb.className = "btn-glass danger modal-footer-cancel";
+          cb.textContent = "Отменить";
+          cb.addEventListener("click", () => {
+            closeAllModals();
+            showToast("Настройка отменена");
+          });
+          return cb;
+        };
 
         const bindLogin = cfg.bindLogin !== false && !!cfg.bindLogin;
         const bindRecovery = cfg.bindRecovery !== false && !!cfg.bindRecovery;
@@ -19465,7 +19650,7 @@
 
               const sendBtn = document.createElement("button");
               sendBtn.type = "button";
-              sendBtn.className = "btn-glass primary";
+              sendBtn.className = "btn-glass primary modal-footer-main";
               sendBtn.textContent = "📩 Отправить код на почту";
               sendBtn.addEventListener("click", async () => {
                 const em = eInp.value.trim();
@@ -19494,13 +19679,12 @@
               const skipBtn = document.createElement("button");
               skipBtn.type = "button";
               skipBtn.className = "btn-glass sm";
-              skipBtn.textContent = bindRecovery ? "Пропустить → к почте восстановления" : "Пропустить";
+              skipBtn.textContent = bindRecovery ? "Пропустить →" : "Пропустить";
               skipBtn.addEventListener("click", () => advanceAfterLogin());
 
               body.appendChild(eLbl);
               body.appendChild(eInp);
-              body.appendChild(sendBtn);
-              body.appendChild(skipBtn);
+              setWizardFooter([sendBtn, skipBtn, makeWizardCancelBtn()]);
               setTimeout(() => eInp.focus(), 50);
             } else {
               const pInfo = document.createElement("div");
@@ -19518,8 +19702,8 @@
 
               const confBtn = document.createElement("button");
               confBtn.type = "button";
-              confBtn.className = "btn-glass primary";
-              confBtn.textContent = bindRecovery ? "✅ Подтвердить и перейти дальше" : "✅ Подтвердить почту для входа";
+              confBtn.className = "btn-glass primary modal-footer-main";
+              confBtn.textContent = bindRecovery ? "✅ Подтвердить и дальше" : "✅ Подтвердить почту";
               confBtn.addEventListener("click", async () => {
                 const c = cInp.value.trim();
                 if (!c) return showToast("Введите код из письма");
@@ -19559,15 +19743,15 @@
               const skipBtn = document.createElement("button");
               skipBtn.type = "button";
               skipBtn.className = "btn-glass sm";
-              skipBtn.textContent = bindRecovery ? "Дальше без входа →" : "Закрыть";
+              skipBtn.textContent = bindRecovery ? "Без входа →" : "Пропустить";
               skipBtn.addEventListener("click", () => advanceAfterLogin());
               rowB.appendChild(chgBtn);
               rowB.appendChild(skipBtn);
 
               body.appendChild(cLbl);
               body.appendChild(cInp);
-              body.appendChild(confBtn);
               body.appendChild(rowB);
+              setWizardFooter([confBtn, makeWizardCancelBtn()]);
               setTimeout(() => cInp.focus(), 50);
             }
             return;
@@ -19586,6 +19770,7 @@
               ld.className = "status-note";
               ld.textContent = "Проверяю статус пароля 2FA...";
               body.appendChild(ld);
+              setWizardFooter([makeWizardCancelBtn()]);
               try {
                 recoveryStatusCache = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/email");
                 if (recoveryStatusCache && recoveryStatusCache.email_unconfirmed_pattern) {
@@ -19597,9 +19782,9 @@
                 const sk = document.createElement("button");
                 sk.type = "button";
                 sk.className = "btn-glass sm";
-                sk.textContent = "Закрыть";
+                sk.textContent = "Пропустить";
                 sk.addEventListener("click", () => renderWizardStep("wizard_done", { hidePre: true }));
-                body.appendChild(sk);
+                setWizardFooter([sk, makeWizardCancelBtn()]);
               }
               return;
             }
@@ -19621,8 +19806,8 @@
 
               const confBtn = document.createElement("button");
               confBtn.type = "button";
-              confBtn.className = "btn-glass primary";
-              confBtn.textContent = "✅ Подтвердить почту восстановления";
+              confBtn.className = "btn-glass primary modal-footer-main";
+              confBtn.textContent = "✅ Подтвердить почту";
               confBtn.addEventListener("click", async () => {
                 const c = cInp.value.trim();
                 if (!c) return showToast("Введите код из письма");
@@ -19661,7 +19846,7 @@
               });
               const canBtn = document.createElement("button");
               canBtn.type = "button";
-              canBtn.className = "btn-glass danger sm";
+              canBtn.className = "btn-glass sm";
               canBtn.textContent = "Пропустить";
               canBtn.addEventListener("click", () => renderWizardStep("wizard_done", { hidePre: true }));
               actRow.appendChild(resBtn);
@@ -19669,8 +19854,8 @@
 
               body.appendChild(cLbl);
               body.appendChild(cInp);
-              body.appendChild(confBtn);
               body.appendChild(actRow);
+              setWizardFooter([confBtn, makeWizardCancelBtn()]);
               setTimeout(() => cInp.focus(), 50);
               return;
             }
@@ -19732,8 +19917,8 @@
 
             const reqBtn = document.createElement("button");
             reqBtn.type = "button";
-            reqBtn.className = "btn-glass primary";
-            reqBtn.textContent = "📩 Отправить код подтверждения";
+            reqBtn.className = "btn-glass primary modal-footer-main";
+            reqBtn.textContent = "📩 Отправить код";
             reqBtn.addEventListener("click", async () => {
               const em = eInp.value.trim();
               if (!em) return showToast("Введите email-адрес");
@@ -19746,7 +19931,7 @@
                   if (!np) {
                     showToast("Введите пароль 2FA");
                     reqBtn.disabled = false;
-                    reqBtn.textContent = "📩 Отправить код подтверждения";
+                    reqBtn.textContent = "📩 Отправить код";
                     return;
                   }
                   const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/password", {
@@ -19763,7 +19948,7 @@
                   if (res && res.recovery_error) {
                     showToast(res.recovery_error);
                     reqBtn.disabled = false;
-                    reqBtn.textContent = "📩 Отправить код подтверждения";
+                    reqBtn.textContent = "📩 Отправить код";
                     return;
                   }
                   if (res && res.recovery_status === "code_sent") {
@@ -19803,7 +19988,7 @@
               } catch (err) {
                 showToast(err.message);
                 reqBtn.disabled = false;
-                reqBtn.textContent = "📩 Отправить код подтверждения";
+                reqBtn.textContent = "📩 Отправить код";
               }
             });
 
@@ -19813,8 +19998,7 @@
             skipBtn.textContent = "Пропустить";
             skipBtn.addEventListener("click", () => renderWizardStep("wizard_done", { hidePre: true }));
 
-            body.appendChild(reqBtn);
-            body.appendChild(skipBtn);
+            setWizardFooter([reqBtn, skipBtn, makeWizardCancelBtn()]);
             return;
           }
 
@@ -19830,7 +20014,7 @@
 
           const doneBtn = document.createElement("button");
           doneBtn.type = "button";
-          doneBtn.className = "btn-glass primary";
+          doneBtn.className = "btn-glass primary modal-footer-main";
           doneBtn.textContent = "Готово";
           doneBtn.addEventListener("click", () => {
             const cb = state.pendingPostEmailCb || cfg.onDone;
@@ -19839,7 +20023,7 @@
             refreshAccountsList({ skipDialogs: true });
             if (typeof cb === "function") cb();
           });
-          body.appendChild(doneBtn);
+          setWizardFooter([doneBtn]);
         };
 
         renderWizardStep(bindLogin ? "email_login" : "email_recovery");
@@ -19858,8 +20042,20 @@
         closeAllModals();
         const modal = el("reauthModal");
         const body = el("reauthModalBody");
+        const footer = el("reauthModalFooter");
         const titleEl = el("reauthModalTitle");
         if (titleEl) titleEl.textContent = cfg.title || "🔄 Переавторизация аккаунта";
+        const setReauthFooter = (btns) => {
+          if (!footer) return;
+          footer.textContent = "";
+          const list = Array.isArray(btns) ? btns.filter(Boolean) : [];
+          if (!list.length) {
+            footer.style.display = "none";
+            return;
+          }
+          list.forEach((b) => footer.appendChild(b));
+          footer.style.display = "flex";
+        };
         const savedReauthPrefs = getEffectiveReauthPrefs();
         let platform = savedReauthPrefs.platform === "desktop" ? "desktop" : "ios";
         let passwordHint = "";
@@ -20019,10 +20215,10 @@
             let reauthAbort = null;
             const goBtn = document.createElement("button");
             goBtn.type = "button";
-            goBtn.className = "btn-glass primary";
+            goBtn.className = "btn-glass primary modal-footer-main";
             goBtn.appendChild(makeActionSvg("refresh"));
             const goBtnTxt = document.createElement("span");
-            goBtnTxt.textContent = "Переавторизовать сейчас";
+            goBtnTxt.textContent = "Переавторизовать";
             goBtn.appendChild(goBtnTxt);
             goBtn.addEventListener("click", async () => {
               reauthAbort = new AbortController();
@@ -20064,14 +20260,13 @@
             });
             const cancelReadyBtn = document.createElement("button");
             cancelReadyBtn.type = "button";
-            cancelReadyBtn.className = "btn-glass danger sm";
+            cancelReadyBtn.className = "btn-glass danger modal-footer-cancel";
             cancelReadyBtn.textContent = "Отменить";
             cancelReadyBtn.addEventListener("click", () => {
               cancelPendingReauthFlow();
               closeAllModals();
             });
-            body.appendChild(goBtn);
-            body.appendChild(cancelReadyBtn);
+            setReauthFooter([goBtn, cancelReadyBtn]);
             return;
           }
 
@@ -20098,7 +20293,7 @@
             body.appendChild(box);
             const cLoadBtn = document.createElement("button");
             cLoadBtn.type = "button";
-            cLoadBtn.className = "btn-glass danger sm";
+            cLoadBtn.className = "btn-glass danger modal-footer-cancel";
             cLoadBtn.textContent = "Отменить";
             cLoadBtn.addEventListener("click", () => {
               if (typeof info.onCancel === "function") info.onCancel();
@@ -20108,7 +20303,7 @@
                 showToast("Операция отменена");
               }
             });
-            body.appendChild(cLoadBtn);
+            setReauthFooter([cLoadBtn]);
             return;
           }
 
@@ -20139,8 +20334,8 @@
             let codeAbort = null;
             const sendCodeBtn = document.createElement("button");
             sendCodeBtn.type = "button";
-            sendCodeBtn.className = "btn-glass primary";
-            sendCodeBtn.textContent = "✅ Подтвердить код и завершить";
+            sendCodeBtn.className = "btn-glass primary modal-footer-main";
+            sendCodeBtn.textContent = "✅ Подтвердить код";
             sendCodeBtn.addEventListener("click", async () => {
               const code = cInp.value.trim();
               if (!code) return showToast("Введите код подтверждения");
@@ -20198,7 +20393,7 @@
 
             const cancelCodeBtn = document.createElement("button");
             cancelCodeBtn.type = "button";
-            cancelCodeBtn.className = "btn-glass danger sm";
+            cancelCodeBtn.className = "btn-glass danger modal-footer-cancel";
             cancelCodeBtn.textContent = "Отменить";
             cancelCodeBtn.addEventListener("click", () => {
               cancelPendingReauthFlow();
@@ -20206,9 +20401,8 @@
               showToast("Переавторизация отменена");
             });
 
-            body.appendChild(sendCodeBtn);
             body.appendChild(resendBtn);
-            body.appendChild(cancelCodeBtn);
+            setReauthFooter([sendCodeBtn, cancelCodeBtn]);
             setTimeout(() => cInp.focus(), 60);
             return;
           }
@@ -20235,8 +20429,8 @@
             let reauth2faAbort = null;
             const ok2faBtn = document.createElement("button");
             ok2faBtn.type = "button";
-            ok2faBtn.className = "btn-glass primary";
-            ok2faBtn.textContent = "🔐 Войти и удалить старые сессии";
+            ok2faBtn.className = "btn-glass primary modal-footer-main";
+            ok2faBtn.textContent = "🔐 Завершить вход";
             ok2faBtn.addEventListener("click", async () => {
               const pwd = pInp.value.trim();
               if (!pwd) return showToast("Введите облачный пароль");
@@ -20271,15 +20465,14 @@
             });
             const cancel2faReauthBtn = document.createElement("button");
             cancel2faReauthBtn.type = "button";
-            cancel2faReauthBtn.className = "btn-glass danger sm";
+            cancel2faReauthBtn.className = "btn-glass danger modal-footer-cancel";
             cancel2faReauthBtn.textContent = "Отменить";
             cancel2faReauthBtn.addEventListener("click", () => {
               cancelPendingReauthFlow();
               closeAllModals();
               showToast("Переавторизация отменена");
             });
-            body.appendChild(ok2faBtn);
-            body.appendChild(cancel2faReauthBtn);
+            setReauthFooter([ok2faBtn, cancel2faReauthBtn]);
             setTimeout(() => pInp.focus(), 60);
             return;
           }
@@ -20303,10 +20496,10 @@
 
             const okBtn = document.createElement("button");
             okBtn.type = "button";
-            okBtn.className = "btn-glass primary";
+            okBtn.className = "btn-glass primary modal-footer-main";
             okBtn.textContent = "ОК";
             okBtn.addEventListener("click", closeAllModals);
-            body.appendChild(okBtn);
+            setReauthFooter([okBtn]);
             showToast("Сессия обновлена!");
             return;
           }
@@ -20320,13 +20513,21 @@
 
           const retryBtn = document.createElement("button");
           retryBtn.type = "button";
-          retryBtn.className = "btn-glass primary";
+          retryBtn.className = "btn-glass primary modal-footer-main";
           retryBtn.textContent = "Попробовать снова";
           retryBtn.addEventListener("click", () => {
             cancelPendingReauthFlow();
             renderStep("ready");
           });
-          body.appendChild(retryBtn);
+          const cancelErrBtn = document.createElement("button");
+          cancelErrBtn.type = "button";
+          cancelErrBtn.className = "btn-glass danger modal-footer-cancel";
+          cancelErrBtn.textContent = "Отменить";
+          cancelErrBtn.addEventListener("click", () => {
+            cancelPendingReauthFlow();
+            closeAllModals();
+          });
+          setReauthFooter([retryBtn, cancelErrBtn]);
         };
 
         if (cfg.resumeFlow && cfg.resumeFlow.flow_id) {
@@ -20444,7 +20645,8 @@
           topName.appendChild(nmSpan);
           const topPkBadge = buildPasskeyBadge(acc, true);
           if (topPkBadge) topName.appendChild(topPkBadge);
-          const hchip = buildTagChip(acc.tag_label, acc.tag_color);
+          const topBadge = getAccountBadgeInfo(acc);
+          const hchip = buildTagChip(topBadge.label, topBadge.color);
           if (hchip) topName.appendChild(hchip);
 
           const topSub = document.createElement("div");
@@ -20658,7 +20860,11 @@
               tt.textContent = t.title;
               const ts = document.createElement("div");
               ts.className = "menu-drawer-sub";
-              ts.textContent = t.subTxt;
+              if (t.subEl) {
+                ts.appendChild(t.subEl);
+              } else {
+                ts.textContent = t.subTxt;
+              }
               txt.appendChild(tt);
               txt.appendChild(ts);
               btn.appendChild(ico);
@@ -20670,6 +20876,17 @@
             sheet.appendChild(grp);
           };
 
+          const drawerBadge = getAccountBadgeInfo(acc);
+          let tagSubEl = null;
+          if (drawerBadge.label) {
+            tagSubEl = document.createDocumentFragment();
+            const dChip = buildTagChip(drawerBadge.label, drawerBadge.color);
+            if (dChip) tagSubEl.appendChild(dChip);
+            const dSuffix = document.createElement("span");
+            dSuffix.textContent = "обводка";
+            tagSubEl.appendChild(dSuffix);
+          }
+
           appendDrawerGroup("Быстрые операции", [
             { action: () => openReauthModal(accId), ico: ICONS.reauth, title: "Переавторизация", subTxt: "Новая свежая сессия", featured: true },
             {
@@ -20680,7 +20897,7 @@
               featured: true,
             },
             { sub: "proxy", ico: ICONS.globe, title: "Прокси страны", subTxt: acc.has_proxy ? formatVpnCountryLabel(acc) : "Подключить VPN" },
-            { sub: "tag", ico: ICONS.tag, title: "Метка и цвет", subTxt: acc.tag_label ? ("#" + acc.tag_label + " · обводка") : "Тег до 8 букв" },
+            { sub: "tag", ico: ICONS.tag, title: "Метка и цвет", subEl: tagSubEl, subTxt: "Тег до 8 букв" },
           ]);
 
           appendDrawerGroup("Профиль и безопасность", [
@@ -23107,7 +23324,7 @@
         }
 
         if (state.accountSub === "tag") {
-          let currentLabel = String(acc.tag_label || "").trim().slice(0, 8);
+          let currentLabel = String(acc.tag_label || "").trim().replace(/^#+/, "").slice(0, 8);
           const initSpec = parseTagStyleSpec(acc.tag_color) || parseTagStyleSpec(TAG_COLOR_PRESETS[0]);
           let colorMode = initSpec.mode; // solid | grad | rgb
           let color1 = initSpec.c1 || TAG_COLOR_PRESETS[0];
@@ -24764,8 +24981,8 @@
       }
       el("refreshAccsBtn").addEventListener("click", () => refreshAccountsList({ skipDialogs: true }));
 
-      ["closeAccModalBtn", "closeAccDetailsBtn", "closeFragmentModalBtn", "closeInfoModalBtn", "closeMsgActionBtn", "closeForwardBtn", "closeConfirmBtn", "confirmCancelBtn", "closeReauthModalBtn", "closeLoginCodeModalBtn", "closeAttachChoiceBtn", "closeTrollModalBtn", "closeAvatarCropBtn", "avatarCropCancelBtn", "lightbox"].forEach((id) => {
-        el(id).addEventListener("click", closeAllModals);
+      ["closeAccModalBtn", "closeAccDetailsBtn", "closeFragmentModalBtn", "closeInfoModalBtn", "closeMsgActionBtn", "closeForwardBtn", "closeConfirmBtn", "confirmCancelBtn", "closeReauthModalBtn", "closeLoginCodeModalBtn", "closeAttachChoiceBtn", "closeTrollModalBtn", "trollCancelBtn", "closeAvatarCropBtn", "avatarCropCancelBtn", "lightbox"].forEach((id) => {
+        if (el(id)) el(id).addEventListener("click", closeAllModals);
       });
       el("clearProgressCloseBtn").addEventListener("click", () => {
         el("clearProgressModal").classList.remove("visible");
