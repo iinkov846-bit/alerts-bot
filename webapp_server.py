@@ -22,7 +22,7 @@ import zipfile
 from collections import OrderedDict
 from datetime import timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import parse_qsl, quote, unquote, urlparse
 
 from aiohttp import ClientSession, ClientTimeout, FormData, WSMsgType, web
