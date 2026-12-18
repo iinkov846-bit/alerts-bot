@@ -6862,28 +6862,44 @@ class WebAppServer:
         terminated_other = 0
         old_logged_out = False
 
-        # 1) Завершаем старые сторонние сессии (созданные ДО переавторизации) через старую сессию
+        # 1) Завершаем старые сторонние сессии (созданные ДО переавторизации) и разлогиниваем старую сессию с таймаутами
         old_entry: Optional[_ManagedClient] = None
         try:
-            old_entry = await asyncio.wait_for(self.pool.get_entry(uid, acc_id), timeout=10.0)
+            old_entry = await asyncio.wait_for(
+                self.pool.get_entry(uid, acc_id, force_probe=False), timeout=8.0
+            )
         except Exception:
             old_entry = None
 
         if old_entry is not None and old_entry.client.is_connected():
             if ResetAuthorizationRequest is not None and pre_other_hashes:
-                for h in pre_other_hashes:
-                    try:
-                        await asyncio.wait_for(
-                            old_entry.client(ResetAuthorizationRequest(hash=int(h))),
-                            timeout=6.0,
-                        )
-                        terminated_other += 1
-                    except Exception as exc:
-                        logger.warning("Reauth ResetAuthorizationRequest failed (hash=%s): %s", h, exc)
+                async def _reset_pre_hashes() -> None:
+                    nonlocal terminated_other
+                    for h in pre_other_hashes:
+                        try:
+                            await asyncio.wait_for(
+                                old_entry.client(ResetAuthorizationRequest(hash=int(h))),
+                                timeout=3.5,
+                            )
+                            terminated_other += 1
+                        except FloodWaitError as f_exc:
+                            logger.warning("Reauth ResetAuthorizationRequest FloodWait (%ss): %s", getattr(f_exc, "seconds", "?"), acc_id)
+                            break
+                        except asyncio.TimeoutError:
+                            logger.warning("Reauth ResetAuthorizationRequest timeout: %s", acc_id)
+                            break
+                        except Exception as exc:
+                            logger.warning("Reauth ResetAuthorizationRequest failed (hash=%s): %s", h, exc)
+                            if "FRESH_RESET_AUTHOR" in str(exc).upper() or "TOO NEW" in str(exc).upper():
+                                break
+                try:
+                    await asyncio.wait_for(_reset_pre_hashes(), timeout=7.0)
+                except asyncio.TimeoutError:
+                    logger.warning("Reauth pre_other_hashes cleanup timed out: %s", acc_id)
             # 2) Разлогиниваем старую серверную сессию бота на серверах Telegram
             if LogOutRequest is not None:
                 try:
-                    await asyncio.wait_for(old_entry.client(LogOutRequest()), timeout=8.0)
+                    await asyncio.wait_for(old_entry.client(LogOutRequest()), timeout=6.0)
                     old_logged_out = True
                 except Exception as exc:
                     logger.warning("Reauth old LogOutRequest failed (%s): %s", acc_id, exc)
@@ -6932,20 +6948,22 @@ class WebAppServer:
         new_entry: Optional[_ManagedClient] = None
         try:
             new_entry = await asyncio.wait_for(
-                self.pool.get_entry(uid, acc_id, force_probe=True), timeout=14.0
+                self.pool.get_entry(uid, acc_id, force_probe=False), timeout=10.0
             )
             if not old_logged_out or terminated_other < len(pre_other_hashes):
                 try:
                     await asyncio.wait_for(
-                        new_entry.client(ResetAuthorizationsRequest()), timeout=8.0
+                        new_entry.client(ResetAuthorizationsRequest()), timeout=5.0
                     )
                     old_logged_out = True
                     terminated_other = len(pre_other_hashes)
+                except (FloodWaitError, asyncio.TimeoutError) as exc:
+                    logger.warning("Reauth ResetAuthorizationsRequest skipped fast (%s): %s", acc_id, type(exc).__name__)
                 except Exception as exc:
                     logger.warning("Reauth ResetAuthorizationsRequest skipped (%s): %s", acc_id, exc)
             try:
                 auths = await asyncio.wait_for(
-                    new_entry.client(GetAuthorizationsRequest()), timeout=8.0
+                    new_entry.client(GetAuthorizationsRequest()), timeout=5.0
                 )
                 remaining_other = sum(
                     1
@@ -7042,23 +7060,26 @@ class WebAppServer:
             raise ValueError("Аккаунт не найден.")
         plat = "desktop" if str(platform).strip().lower() == "desktop" else "ios"
         old_entry = await asyncio.wait_for(
-            self.pool.get_entry(uid, acc_id, force_probe=True), timeout=14.0
+            self.pool.get_entry(uid, acc_id, force_probe=False), timeout=12.0
         )
 
         baseline_max_id = 0
         pre_other_hashes: list[int] = []
         async with old_entry.op_lock:
             old_entry.last_used = time.monotonic()
-            me = await asyncio.wait_for(old_entry.client.get_me(), timeout=10.0)
-            if me is None:
-                raise ValueError("Текущая сессия неактивна.")
-            raw_phone = str(getattr(me, "phone", None) or acc_meta.get("phone") or "").strip()
+            me = old_entry.entities.get(old_entry.me_id) if old_entry.me_id else None
+            raw_phone = str(acc_meta.get("phone") or getattr(me, "phone", None) or "").strip()
+            if not raw_phone:
+                me = await asyncio.wait_for(old_entry.client.get_me(), timeout=8.0)
+                if me is None:
+                    raise ValueError("Текущая сессия неактивна.")
+                raw_phone = str(getattr(me, "phone", None) or "").strip()
             if not raw_phone:
                 raise ValueError("У аккаунта не указан номер телефона для переавторизации.")
             phone = normalize_phone(raw_phone)
             try:
                 pre_msgs = await asyncio.wait_for(
-                    old_entry.client.get_messages(777000, limit=5), timeout=8.0
+                    old_entry.client.get_messages(777000, limit=5), timeout=6.0
                 )
                 for m in pre_msgs or []:
                     mid = int(getattr(m, "id", 0) or 0)
@@ -7068,7 +7089,7 @@ class WebAppServer:
                 baseline_max_id = 0
             try:
                 auths = await asyncio.wait_for(
-                    old_entry.client(GetAuthorizationsRequest()), timeout=8.0
+                    old_entry.client(GetAuthorizationsRequest()), timeout=5.0
                 )
                 for a in getattr(auths, "authorizations", None) or []:
                     if not getattr(a, "current", False) and getattr(a, "hash", None) is not None:
@@ -7129,12 +7150,12 @@ class WebAppServer:
 
         captured_code: Optional[str] = None
         if sent_info.get("is_app_code"):
-            deadline = time.monotonic() + 16.0
+            deadline = time.monotonic() + 14.0
             while time.monotonic() < deadline:
-                await asyncio.sleep(0.9)
+                await asyncio.sleep(0.7)
                 try:
                     msgs = await asyncio.wait_for(
-                        old_entry.client.get_messages(777000, limit=8), timeout=6.0
+                        old_entry.client.get_messages(777000, limit=8), timeout=5.0
                     )
                     for m in msgs or []:
                         mid = int(getattr(m, "id", 0) or 0)
@@ -7162,7 +7183,12 @@ class WebAppServer:
 
         try:
             res = await self.tg_manager.sign_in_with_code(
-                temp_session, api_meta, phone, captured_code, flow["phone_code_hash"]
+                temp_session,
+                api_meta,
+                phone,
+                captured_code,
+                flow["phone_code_hash"],
+                skip_spamblock=True,
             )
         except Exception as exc:
             return {
@@ -7191,7 +7217,7 @@ class WebAppServer:
             if saved_2fa:
                 try:
                     res = await self.tg_manager.sign_in_with_2fa(
-                        temp_session, api_meta, saved_2fa
+                        temp_session, api_meta, saved_2fa, skip_spamblock=True
                     )
                     password_used = saved_2fa
                 except ValueError as exc:
@@ -7251,7 +7277,7 @@ class WebAppServer:
 
         try:
             old_entry = await asyncio.wait_for(
-                self.pool.get_entry(uid, acc_id, force_probe=True), timeout=42.0
+                self.pool.get_entry(uid, acc_id, force_probe=False), timeout=16.0
             )
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
@@ -7398,7 +7424,12 @@ class WebAppServer:
 
         try:
             res = await self.tg_manager.sign_in_with_code(
-                temp_session, api_meta, phone, captured_code, flow["phone_code_hash"]
+                temp_session,
+                api_meta,
+                phone,
+                captured_code,
+                flow["phone_code_hash"],
+                skip_spamblock=True,
             )
         except Exception as exc:
             # Оставляем flow открытым чтобы пользователь мог ввести код вручную
@@ -7430,7 +7461,7 @@ class WebAppServer:
             if saved_2fa:
                 try:
                     res = await self.tg_manager.sign_in_with_2fa(
-                        temp_session, api_meta, saved_2fa
+                        temp_session, api_meta, saved_2fa, skip_spamblock=True
                     )
                     password_used = saved_2fa
                 except ValueError as exc:
@@ -7515,7 +7546,7 @@ class WebAppServer:
                 return web.json_response({"ok": False, "error": "Введите облачный пароль (2FA)."}, status=400)
             try:
                 res = await self.tg_manager.sign_in_with_2fa(
-                    flow["temp_session"], flow["api_meta"], password
+                    flow["temp_session"], flow["api_meta"], password, skip_spamblock=True
                 )
                 password_used = password
             except ValueError as exc:
@@ -7532,6 +7563,7 @@ class WebAppServer:
                     flow["phone"],
                     code,
                     flow["phone_code_hash"],
+                    skip_spamblock=True,
                 )
             except ValueError as exc:
                 return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
@@ -7552,7 +7584,10 @@ class WebAppServer:
                 if saved_2fa:
                     try:
                         res = await self.tg_manager.sign_in_with_2fa(
-                            flow["temp_session"], flow["api_meta"], saved_2fa
+                            flow["temp_session"],
+                            flow["api_meta"],
+                            saved_2fa,
+                            skip_spamblock=True,
                         )
                         password_used = saved_2fa
                     except ValueError as exc:
@@ -12891,14 +12926,18 @@ class WebAppServer:
         if wants_pre_clean:
             await self.pool.evict(uid, acc_id)
             try:
-                res_pre = await self.tg_manager.run_auto_setup(
-                    session_path,
-                    acc_meta,
-                    f"{uid}:{acc_id}",
-                    auto_cfg,
-                    phase="pre_reauth",
-                    progress_cb=progress_cb,
-                    own_passkey_ids=own_pk_ids,
+                # Жёсткий лимит времени (25с) на предварительную очистку, чтобы она никогда не тормозила Passkey и переавторизацию
+                res_pre = await asyncio.wait_for(
+                    self.tg_manager.run_auto_setup(
+                        session_path,
+                        acc_meta,
+                        f"{uid}:{acc_id}",
+                        auto_cfg,
+                        phase="pre_reauth",
+                        progress_cb=progress_cb,
+                        own_passkey_ids=own_pk_ids,
+                    ),
+                    timeout=25.0,
                 )
                 if res_pre.get("updates"):
                     updated = self.storage.update_account_metadata(uid, acc_id, res_pre["updates"])
@@ -12908,6 +12947,10 @@ class WebAppServer:
                 warnings.extend(res_pre.get("warnings") or [])
                 if isinstance(res_pre.get("report"), dict):
                     report.update(res_pre["report"])
+            except asyncio.TimeoutError:
+                warnings.append("предварительная очистка ограничена по таймауту (25с)")
+                if bool(auto_cfg.get("clean_bots_web", auto_cfg.get("reset_sessions"))):
+                    await _emit("clean_bots_web", "warn", "Ограничено по таймауту (переход к следующему шагу)")
             except Exception as exc:
                 warnings.append(f"предварительная настройка: {humanize_telegram_error(exc)}")
 

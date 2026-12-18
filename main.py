@@ -6204,7 +6204,10 @@ async def _apply_post_import_addons(
             f_cnt = int(rep.get("dialog_bots_found") or 0)
             blk_cnt = int(rep.get("dialog_bots_blocked") or 0)
             del_cnt = int(rep.get("dialog_bots_deleted") or 0)
-            out.append(f"• Боты в чатах (блок/удал.): <b>{blk_cnt}/{del_cnt}</b> (найдено: {f_cnt})")
+            if blk_cnt > 0:
+                out.append(f"• Боты в чатах (блок/удал.): <b>{blk_cnt}/{del_cnt}</b> (найдено: {f_cnt})")
+            else:
+                out.append(f"• Удалено ботов из диалогов: <b>{del_cnt}</b> (найдено: {f_cnt})")
         return out
 
     def _collect_fallback_own_pks() -> set[str]:

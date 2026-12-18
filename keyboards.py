@@ -1868,7 +1868,7 @@ def auto_setup_kb(auto_cfg: dict[str, Any]) -> InlineKeyboardMarkup:
     )
     builder.row(
         InlineKeyboardButton(
-            text=f"{'✅' if clean_bw else '▫️'} 1б. Веб-сессии и блокировка ботов",
+            text=f"{'✅' if clean_bw else '▫️'} 1б. Веб-сессии и удаление ботов",
             callback_data="set:auto:toggle_bots_web",
         )
     )

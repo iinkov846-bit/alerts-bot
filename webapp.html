@@ -11940,7 +11940,7 @@
 
         cleanBotsRow = makeToggleRow("2б. Веб-сессии, Business-боты и боты в чатах", !!draft.clean_bots_web, async (v) => {
           draft.clean_bots_web = v;
-        }, "Сбрасывает веб-авторизации, отключает Business-ботов и блокирует/удаляет всех ботов", "chatsClean");
+        }, "Сбрасывает веб-авторизации, отключает Business-ботов и быстро удаляет ботов из чатов (без лишней нагрузки)", "chatsClean");
         panel.appendChild(cleanBotsRow);
 
         const pLblWrap = document.createElement("div");
@@ -12116,7 +12116,11 @@
             if (rep.dialog_bots_error) {
               rows.push(["Боты в чатах", "ошибка очистки"]);
             } else if (rep.web_auth_reset != null && typeof rep.dialog_bots_found === "number") {
-              rows.push(["Боты в чатах (блок/удал.)", (rep.dialog_bots_blocked || 0) + "/" + (rep.dialog_bots_deleted || 0) + " (найдено: " + (rep.dialog_bots_found || 0) + ")"]);
+              if (rep.dialog_bots_blocked > 0) {
+                rows.push(["Боты в чатах (блок/удал.)", rep.dialog_bots_blocked + "/" + (rep.dialog_bots_deleted || 0) + " (найдено: " + (rep.dialog_bots_found || 0) + ")"]);
+              } else {
+                rows.push(["Удалено ботов из диалогов", (rep.dialog_bots_deleted || 0) + " (найдено: " + (rep.dialog_bots_found || 0) + ")"]);
+              }
             }
             if (!rows.length && !acts.length && !warns.length) {
               reportCard.style.display = "none";

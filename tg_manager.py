@@ -825,7 +825,11 @@ async def check_proxy_connectivity(
         return False, str(exc) or type(exc).__name__
 
 
-def build_client(session_path: Path, meta: Optional[dict[str, Any]] = None) -> TelegramClient:
+def build_client(
+    session_path: Path,
+    meta: Optional[dict[str, Any]] = None,
+    flood_sleep_threshold: int = 30,
+) -> TelegramClient:
     params = extract_api_params(meta)
     proxy_arg = resolve_telethon_proxy((meta or {}).get("proxy"))
     kwargs: dict[str, Any] = {
@@ -837,7 +841,7 @@ def build_client(session_path: Path, meta: Optional[dict[str, Any]] = None) -> T
         "connection_retries": 2,
         "request_retries": 2,
         "timeout": 15,
-        "flood_sleep_threshold": 30,
+        "flood_sleep_threshold": max(0, int(flood_sleep_threshold)),
     }
     if proxy_arg is not None:
         kwargs["proxy"] = proxy_arg
@@ -1382,6 +1386,7 @@ class TgManager:
         phone: str,
         code: str,
         phone_code_hash: str,
+        skip_spamblock: bool = False,
     ) -> dict[str, Any]:
         client = build_client(temp_session_path, api_meta)
         try:
@@ -1441,7 +1446,7 @@ class TgManager:
                 me = getattr(res, "user", None)
             if me is None:
                 raise ValueError("Не удалось получить данные аккаунта после входа.")
-            spb_status = await self._check_spamblock_best_effort(client)
+            spb_status = None if skip_spamblock else await self._check_spamblock_best_effort(client)
             extra = {"proxy": api_meta["proxy"]} if api_meta.get("proxy") else None
             profile = build_profile_metadata(
                 me, api_meta, two_fa=None, extra=extra, spamblock_status=spb_status
@@ -1459,6 +1464,7 @@ class TgManager:
         temp_session_path: Path,
         api_meta: dict[str, Any],
         password: str,
+        skip_spamblock: bool = False,
     ) -> dict[str, Any]:
         client = build_client(temp_session_path, api_meta)
         try:
@@ -1475,7 +1481,7 @@ class TgManager:
             me = await self._retry_on_short_flood(lambda: client.get_me())
             if me is None:
                 raise ValueError("Не удалось получить данные аккаунта после ввода 2FA.")
-            spb_status = await self._check_spamblock_best_effort(client)
+            spb_status = None if skip_spamblock else await self._check_spamblock_best_effort(client)
             extra = {"proxy": api_meta["proxy"]} if api_meta.get("proxy") else None
             profile = build_profile_metadata(
                 me, api_meta, two_fa=password, extra=extra, spamblock_status=spb_status
@@ -4842,9 +4848,11 @@ class TgManager:
 
         lock = self.lock_manager.get_lock(lock_key)
         async with lock:
-            client = build_client(session_path, meta)
+            # Короткий порог FloodWait (5с) для этапов очистки, чтобы лимиты не блокировали переавторизацию
+            cleanup_flood_thresh = 5 if run_pre else 15
+            client = build_client(session_path, meta, flood_sleep_threshold=cleanup_flood_thresh)
             try:
-                await client.connect()
+                await asyncio.wait_for(client.connect(), timeout=10.0)
                 if not await client.is_user_authorized():
                     return {"actions": [], "warnings": ["сессия не авторизована"], "updates": {}, "report": report}
 
@@ -4852,10 +4860,18 @@ class TgManager:
                 if reset_sessions:
                     await _emit("reset_sessions", "running", "Сбрасываю остальные активные сессии...")
                     try:
-                        await self._retry_on_short_flood(lambda: client(ResetAuthorizationsRequest()))
+                        await asyncio.wait_for(client(ResetAuthorizationsRequest()), timeout=6.0)
                         report["sessions_reset"] = "done"
                         report["sessions_reset_text"] = "сброшены"
                         actions.append("сброшены сторонние сессии")
+                    except FloodWaitError as exc:
+                        report["sessions_reset"] = "deferred_fresh"
+                        report["sessions_reset_text"] = f"пропущено (FloodWait {exc.seconds}с)"
+                        warnings.append(f"сброс сессий пропущен (FloodWait {exc.seconds}с)")
+                    except asyncio.TimeoutError:
+                        report["sessions_reset"] = "error"
+                        report["sessions_reset_text"] = "таймаут"
+                        warnings.append("сброс сессий: таймаут")
                     except RPCError as exc:
                         if "FRESH_RESET_AUTHOR" in str(exc).upper() or "TOO NEW" in str(exc).upper():
                             report["sessions_reset"] = "deferred_fresh"
@@ -4870,15 +4886,21 @@ class TgManager:
                         report["sessions_reset_text"] = f"ошибка ({type(exc).__name__})"
                         warnings.append(f"сброс сессий: {type(exc).__name__}")
 
-                    # Проверка и удаление всех старых Passkeys (пропуская свой ключ)
+                    # Проверка и удаление всех старых Passkeys (пропуская свой ключ) с таймаутом и flood_sleep_threshold=5
                     await _emit("reset_sessions", "running", "Проверяю привязанные ключи доступа (Passkeys)...")
-                    try:
+                    async def _clean_old_passkeys() -> None:
                         raw_passkeys: list[Any] = []
                         if GetPasskeysRequest is not None:
-                            pk_res = await self._retry_on_short_flood(lambda: client(GetPasskeysRequest()))
+                            pk_res = await asyncio.wait_for(client(GetPasskeysRequest()), timeout=5.0)
                             raw_passkeys = list(getattr(pk_res, "passkeys", pk_res) or [])
                         else:
-                            pk_res = await self._invoke_passkey_layer(client, meta, self._RawGetPasskeysReq())
+                            pk_res = await self._invoke_passkey_layer(
+                                client,
+                                meta,
+                                self._RawGetPasskeysReq(),
+                                layers=(225, 224, 219),
+                                timeout=5.0,
+                            )
                             raw_passkeys = list(pk_res or [])
                         report["passkeys_checked"] = True
                         report["passkeys_found"] = len(raw_passkeys)
@@ -4895,14 +4917,19 @@ class TgManager:
                                 continue
                             try:
                                 if DeletePasskeyRequest is not None:
-                                    await self._retry_on_short_flood(
-                                        lambda kid=key_id: client(DeletePasskeyRequest(id=kid))
-                                    )
+                                    await asyncio.wait_for(client(DeletePasskeyRequest(id=key_id)), timeout=4.0)
                                 else:
                                     await self._invoke_passkey_layer(
-                                        client, meta, self._RawDeletePasskeyReq(key_id)
+                                        client,
+                                        meta,
+                                        self._RawDeletePasskeyReq(key_id),
+                                        layers=(225, 224, 219),
+                                        timeout=4.0,
                                     )
                                 pk_deleted += 1
+                            except FloodWaitError as f_exc:
+                                warnings.append(f"удаление Passkey пропущено (FloodWait {f_exc.seconds}с)")
+                                break
                             except Exception as del_exc:
                                 warnings.append(f"удаление Passkey {key_id[:8]}: {type(del_exc).__name__}")
                         report["passkeys_deleted"] = pk_deleted
@@ -4913,10 +4940,23 @@ class TgManager:
                             actions.append("старых Passkey нет (свой сохранён)")
                         else:
                             actions.append("старых Passkey не найдено")
+
+                    try:
+                        await asyncio.wait_for(_clean_old_passkeys(), timeout=10.0)
                         sess_st = report.get("sessions_reset_text") or "проверены"
-                        detail_txt = f"Сессии: {sess_st}; удалено старых Passkey: {pk_deleted}"
+                        detail_txt = f"Сессии: {sess_st}; удалено старых Passkey: {report.get('passkeys_deleted', 0)}"
                         emit_st = "warn" if report.get("sessions_reset") in ("deferred_fresh", "error") else "done"
                         await _emit("reset_sessions", emit_st, detail_txt)
+                    except FloodWaitError as exc:
+                        report["passkeys_error"] = f"FloodWait {exc.seconds}с"
+                        warnings.append(f"проверка Passkey пропущена (FloodWait {exc.seconds}с)")
+                        sess_st = report.get("sessions_reset_text") or "проверены"
+                        await _emit("reset_sessions", "warn", f"Сессии: {sess_st}; Passkey пропущены (FloodWait)")
+                    except asyncio.TimeoutError:
+                        report["passkeys_error"] = "TimeoutError"
+                        warnings.append("проверка Passkey: таймаут")
+                        sess_st = report.get("sessions_reset_text") or "проверены"
+                        await _emit("reset_sessions", "warn", f"Сессии: {sess_st}; Passkey: таймаут")
                     except Exception as exc:
                         report["passkeys_error"] = f"{type(exc).__name__}: {exc}"
                         warnings.append(f"проверка старых Passkey: {type(exc).__name__}")
@@ -4924,26 +4964,34 @@ class TgManager:
                         emit_st = "warn" if report.get("sessions_reset") in ("deferred_fresh", "error") else "done"
                         await _emit("reset_sessions", emit_st, f"Сессии: {sess_st}; Passkey не проверены")
 
-                # Шаг 1б (pre_reauth): Сброс веб-сессий, отключение Business-ботов, блокировка и удаление ботов из диалогов
+                # Шаг 1б (pre_reauth): Сброс веб-сессий, отключение Business-ботов, быстрое удаление ботов из диалогов (limit=100, без BlockRequest, таймаут 10с)
                 if clean_bots_web:
                     await _emit("clean_bots_web", "running", "Сбрасываю веб-сессии (сайты и Mini Apps)...")
                     try:
                         if ResetWebAuthorizationsRequest is not None:
-                            await self._retry_on_short_flood(lambda: client(ResetWebAuthorizationsRequest()))
+                            await asyncio.wait_for(client(ResetWebAuthorizationsRequest()), timeout=6.0)
                         else:
-                            await self._retry_on_short_flood(lambda: client(self._RawResetWebAuthorizationsReq()))
+                            await asyncio.wait_for(client(self._RawResetWebAuthorizationsReq()), timeout=6.0)
                         report["web_auth_reset"] = True
                         actions.append("веб-сессии сброшены")
+                    except FloodWaitError as exc:
+                        report["web_auth_reset"] = False
+                        report["web_auth_error"] = f"FloodWait {exc.seconds}с"
+                        warnings.append(f"веб-сессии пропущены (FloodWait {exc.seconds}с)")
+                    except asyncio.TimeoutError:
+                        report["web_auth_reset"] = False
+                        report["web_auth_error"] = "TimeoutError"
+                        warnings.append("веб-сессии: таймаут")
                     except Exception as exc:
                         report["web_auth_reset"] = False
                         report["web_auth_error"] = f"{type(exc).__name__}: {exc}"
                         warnings.append(f"веб-сессии: {type(exc).__name__}")
 
                     await _emit("clean_bots_web", "running", "Проверяю подключённых Telegram Business ботов...")
-                    try:
+                    async def _clean_business_bots() -> None:
                         conn_items: list[tuple[int, int]] = []
                         if GetConnectedBotsRequest is not None:
-                            cb_res = await self._retry_on_short_flood(lambda: client(GetConnectedBotsRequest()))
+                            cb_res = await asyncio.wait_for(client(GetConnectedBotsRequest()), timeout=5.0)
                             cb_users = {
                                 int(getattr(u, "id", 0) or 0): u
                                 for u in (getattr(cb_res, "users", None) or [])
@@ -4961,7 +5009,8 @@ class TgManager:
                                 client,
                                 meta,
                                 self._RawGetConnectedBotsReq(),
-                                layers=(195, 191, 200, 219, 225, 189),
+                                layers=(195, 191, 200),
+                                timeout=5.0,
                             )
                             cb_users = dict((cb_res or {}).get("users") or {})
                             for b_obj in (cb_res or {}).get("bots") or []:
@@ -4978,29 +5027,34 @@ class TgManager:
                             try:
                                 if not ah:
                                     try:
-                                        inp_ent = await client.get_input_entity(bid)
+                                        inp_ent = await asyncio.wait_for(client.get_input_entity(bid), timeout=3.0)
                                         ah = int(getattr(inp_ent, "access_hash", 0) or 0)
                                     except Exception:
                                         pass
                                 bot_inp = InputUser(user_id=bid, access_hash=ah)
                                 if UpdateConnectedBotRequest is not None and InputBusinessBotRecipients is not None:
-                                    await self._retry_on_short_flood(
-                                        lambda bi=bot_inp: client(
+                                    await asyncio.wait_for(
+                                        client(
                                             UpdateConnectedBotRequest(
-                                                bot=bi,
+                                                bot=bot_inp,
                                                 recipients=InputBusinessBotRecipients(),
                                                 deleted=True,
                                             )
-                                        )
+                                        ),
+                                        timeout=4.0,
                                     )
                                 else:
                                     await self._invoke_passkey_layer(
                                         client,
                                         meta,
                                         self._RawUpdateConnectedBotReq(user_id=bid, access_hash=ah, deleted=True),
-                                        layers=(195, 191, 200, 219, 225, 189),
+                                        layers=(195, 191, 200),
+                                        timeout=4.0,
                                     )
                                 biz_disconnected += 1
+                            except FloodWaitError as f_exc:
+                                warnings.append(f"Business-боты пропущены (FloodWait {f_exc.seconds}с)")
+                                break
                             except Exception as disc_exc:
                                 warnings.append(f"Business-бот {bid}: {type(disc_exc).__name__}")
                         report["business_bots_disconnected"] = biz_disconnected
@@ -5008,78 +5062,95 @@ class TgManager:
                             actions.append(f"отключено Business-ботов: {biz_disconnected}")
                         else:
                             actions.append("Business-ботов не найдено")
+
+                    try:
+                        await asyncio.wait_for(_clean_business_bots(), timeout=8.0)
+                    except FloodWaitError as exc:
+                        report["business_bots_error"] = f"FloodWait {exc.seconds}с"
+                        warnings.append(f"Business-боты пропущены (FloodWait {exc.seconds}с)")
+                    except asyncio.TimeoutError:
+                        report["business_bots_error"] = "TimeoutError"
+                        warnings.append("Business-боты: таймаут")
                     except Exception as exc:
                         report["business_bots_error"] = f"{type(exc).__name__}: {exc}"
                         warnings.append(f"Business-боты: {type(exc).__name__}")
 
-                    await _emit("clean_bots_web", "running", "Блокирую и удаляю ботов из диалогов...")
-                    try:
-                        bot_dialogs: list[tuple[int, Any, Any]] = []
+                    await _emit("clean_bots_web", "running", "Удаляю ботов из последних диалогов...")
+                    async def _clean_bot_dialogs() -> None:
+                        bot_targets: list[tuple[int, Any]] = []
                         seen_bot_ids: set[int] = set()
-                        for folder_id in (0, 1):
-                            try:
-                                it = client.iter_dialogs(limit=None, folder=folder_id)
-                            except TypeError:
-                                if folder_id != 0:
-                                    continue
-                                it = client.iter_dialogs(limit=None)
-                            try:
-                                async for dialog in it:
-                                    entity = getattr(dialog, "entity", None)
-                                    if not (isinstance(entity, User) and getattr(entity, "bot", False)):
-                                        continue
-                                    bid = int(getattr(entity, "id", 0) or getattr(dialog, "id", 0) or 0)
-                                    if not bid or bid == 777000 or bid in seen_bot_ids:
-                                        continue
-                                    seen_bot_ids.add(bid)
-                                    peer = getattr(dialog, "input_entity", None) or entity
-                                    bot_dialogs.append((bid, dialog, peer))
-                            except Exception:
-                                if folder_id == 0:
-                                    raise
+                        # Ограничиваем выборку 100 последними диалогами — не перебираем тысячи каналов/групп
+                        async for dialog in client.iter_dialogs(limit=100):
+                            entity = getattr(dialog, "entity", None)
+                            if not (isinstance(entity, User) and getattr(entity, "bot", False)):
+                                continue
+                            bid = int(getattr(entity, "id", 0) or getattr(dialog, "id", 0) or 0)
+                            if not bid or bid == 777000 or bid in seen_bot_ids:
+                                continue
+                            seen_bot_ids.add(bid)
+                            peer = getattr(dialog, "input_entity", None) or entity
+                            bot_targets.append((bid, peer))
 
-                        report["dialog_bots_found"] = len(bot_dialogs)
-                        bots_blocked = 0
+                        # Быстрая допроверка ботов в списке контактов одним RPC-запросом (без полного сканирования чатов)
+                        try:
+                            c_res = await asyncio.wait_for(client(GetContactsRequest(hash=0)), timeout=3.5)
+                            for u_obj in getattr(c_res, "users", None) or []:
+                                if not (isinstance(u_obj, User) and getattr(u_obj, "bot", False)):
+                                    continue
+                                bid = int(getattr(u_obj, "id", 0) or 0)
+                                if not bid or bid == 777000 or bid in seen_bot_ids:
+                                    continue
+                                seen_bot_ids.add(bid)
+                                ah = int(getattr(u_obj, "access_hash", 0) or 0)
+                                bot_targets.append((bid, InputUser(user_id=bid, access_hash=ah)))
+                        except Exception:
+                            pass
+
+                        report["dialog_bots_found"] = len(bot_targets)
                         bots_deleted = 0
-                        for _bid, dialog, peer in bot_dialogs:
+                        # Без лишнего BlockRequest — сразу удаляем диалог в 1 запрос для вдвое меньшей нагрузки на API
+                        for _bid, peer in bot_targets:
                             try:
-                                if BlockRequest is not None:
-                                    await self._retry_on_short_flood(lambda p=peer: client(BlockRequest(id=p)))
-                                else:
-                                    await self._retry_on_short_flood(lambda p=peer: client(self._RawBlockReq(p)))
-                                bots_blocked += 1
+                                await asyncio.wait_for(client.delete_dialog(peer, revoke=True), timeout=3.5)
+                                bots_deleted += 1
+                            except FloodWaitError as f_exc:
+                                report["dialog_bots_error"] = f"FloodWait {f_exc.seconds}с"
+                                warnings.append(f"удаление ботов прервано (FloodWait {f_exc.seconds}с)")
+                                break
                             except Exception:
-                                pass
-                            for attempt in range(3):
                                 try:
-                                    await self._delete_single_dialog_client(client, dialog, is_user=True)
+                                    await asyncio.wait_for(client.delete_dialog(peer, revoke=False), timeout=3.0)
                                     bots_deleted += 1
-                                    await asyncio.sleep(0.05)
-                                    break
                                 except FloodWaitError as f_exc:
-                                    if attempt < 2 and f_exc.seconds <= 30:
-                                        await asyncio.sleep(f_exc.seconds + 1)
-                                        continue
+                                    report["dialog_bots_error"] = f"FloodWait {f_exc.seconds}с"
+                                    warnings.append(f"удаление ботов прервано (FloodWait {f_exc.seconds}с)")
                                     break
                                 except Exception:
-                                    break
-                        report["dialog_bots_blocked"] = bots_blocked
+                                    pass
+                        report["dialog_bots_blocked"] = 0
                         report["dialog_bots_deleted"] = bots_deleted
-                        if len(bot_dialogs) > 0:
-                            actions.append(
-                                f"боты в чатах: заблок. {bots_blocked}, удалено {bots_deleted} из {len(bot_dialogs)}"
-                            )
+                        if len(bot_targets) > 0:
+                            actions.append(f"удалено ботов из диалогов: {bots_deleted} из {len(bot_targets)}")
                         else:
-                            actions.append("ботов в диалогах не найдено")
+                            actions.append("ботов в последних диалогах не найдено")
+
+                    try:
+                        await asyncio.wait_for(_clean_bot_dialogs(), timeout=10.0)
+                    except FloodWaitError as exc:
+                        report["dialog_bots_error"] = f"FloodWait {exc.seconds}с"
+                        warnings.append(f"боты в диалогах пропущены (FloodWait {exc.seconds}с)")
+                    except asyncio.TimeoutError:
+                        report["dialog_bots_error"] = "TimeoutError"
+                        warnings.append("очистка ботов ограничена по таймауту (10с)")
                     except Exception as exc:
                         report["dialog_bots_error"] = f"{type(exc).__name__}: {exc}"
                         warnings.append(f"боты в диалогах: {type(exc).__name__}")
 
-                    web_st = "сброшены" if report.get("web_auth_reset") else "ошибка"
+                    web_st = "сброшены" if report.get("web_auth_reset") else "пропущено/ошибка"
                     emit_detail = (
                         f"Веб: {web_st}; "
                         f"Business: откл. {report.get('business_bots_disconnected', 0)}; "
-                        f"Боты: заблок./удал. {report.get('dialog_bots_blocked', 0)}/{report.get('dialog_bots_deleted', 0)}"
+                        f"Боты: удалено {report.get('dialog_bots_deleted', 0)} из {report.get('dialog_bots_found', 0)}"
                     )
                     emit_st = (
                         "warn"
@@ -5130,6 +5201,8 @@ class TgManager:
                         await _emit("set_2fa", "error", msg)
 
                 # Шаг 3 (post_reauth): Очистка чатов
+                if run_post and run_pre:
+                    client.flood_sleep_threshold = 15
                 if clear_mode in ("all", "groups", "bots", "users"):
                     await _emit("clear_chats", "running", f"Очищаю чаты ({clear_mode})...")
                     try:
@@ -6296,6 +6369,8 @@ class TgManager:
                 return await asyncio.wait_for(
                     client(self._RawInvokeLayerReq(layer, req)), timeout=timeout
                 )
+            except FloodWaitError:
+                raise
             except Exception as exc:
                 last_exc = exc
                 msg = str(exc).lower()
