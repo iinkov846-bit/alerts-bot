@@ -1684,6 +1684,9 @@ class WebAppClientPool:
             if item:
                 self._media_cache_bytes = max(0, self._media_cache_bytes - len(item[1]))
 
+    async def drop_client(self, user_id: int, account_id: str) -> None:
+        await self.evict(user_id, account_id)
+
     async def evict_all(self) -> None:
         self._proxy_fail_cache.clear()
         async with self._pool_lock:
@@ -9077,7 +9080,7 @@ class WebAppServer:
 
         async def _run_autoreg_job() -> None:
             try:
-                await self.pool.drop_client(uid, acc_id)
+                await self.pool.evict(uid, acc_id)
 
                 async def _on_progress(step_idx: int, total_steps: int, title: str, detail: str) -> None:
                     job["status"] = "running"
@@ -18709,7 +18712,7 @@ class WebAppServer:
             )
             profile["session_active"] = True
             self.storage.update_account_metadata(uid, target_acc_id, profile)
-            await self.pool.drop_client(uid, target_acc_id)
+            await self.pool.evict(uid, target_acc_id)
             await self.pool.get_entry(uid, target_acc_id, force_probe=True)
             self.storage.append_account_event(
                 uid, target_acc_id, "Вход по Ключу доступа", rec.get("label") or ""

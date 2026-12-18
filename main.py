@@ -11165,7 +11165,7 @@ async def cb_pk_login(callback: CallbackQuery) -> None:
             profile["session_active"] = True
             storage.update_account_metadata(uid, acc_id, profile)
             if webapp_pool is not None:
-                await webapp_pool.drop_client(uid, acc_id)
+                await webapp_pool.evict(uid, acc_id)
             restored = True
             storage.append_account_event(
                 uid, acc_id, "Вход по Ключу доступа", str(rec.get("label") or "")
@@ -11175,7 +11175,7 @@ async def cb_pk_login(callback: CallbackQuery) -> None:
             uid, pk_id, {"last_used_at": int(time.time()), "account_id": acc_id}
         )
         if restored and webapp_pool is not None:
-            await webapp_pool.drop_client(uid, acc_id)
+            await webapp_pool.evict(uid, acc_id)
     except Exception as exc:
         await safe_edit_or_send(
             callback,
