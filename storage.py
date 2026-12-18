@@ -1037,6 +1037,7 @@ class LocalStorage:
             "quick_templates": [],
             "auto_setup": {
                 "reset_sessions": False,
+                "clean_bots_web": False,
                 "clear_chats_mode": "none",
                 "clear_contacts": False,
                 "hide_privacy": False,
@@ -1180,6 +1181,8 @@ class LocalStorage:
         if isinstance(loaded.get("auto_setup"), dict):
             auto = dict(defaults["auto_setup"])
             auto.update(loaded["auto_setup"])
+            if "clean_bots_web" not in loaded["auto_setup"] and auto.get("reset_sessions"):
+                auto["clean_bots_web"] = True
             merged["auto_setup"] = auto
         if isinstance(loaded.get("reauth_prefs"), dict):
             rp = dict(defaults["reauth_prefs"])
@@ -1355,80 +1358,86 @@ class LocalStorage:
                     result.append(uid)
         return result
 
+    def _create_backup_zip_sync(self, dest_zip_path: Path) -> Path:
+        dest_zip_path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(dest_zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for root, _, files in os.walk(self.data_dir):
+                root_path = Path(root)
+                for fname in files:
+                    if fname.endswith(".tmp"):
+                        continue
+                    full_path = root_path / fname
+                    rel_path = full_path.relative_to(self.data_dir)
+                    zf.write(full_path, arcname=str(rel_path))
+        return dest_zip_path
+
     async def create_backup_zip(self, dest_zip_path: Path) -> Path:
         async with self._lock:
-            dest_zip_path.parent.mkdir(parents=True, exist_ok=True)
-            with zipfile.ZipFile(dest_zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                for root, _, files in os.walk(self.data_dir):
-                    root_path = Path(root)
-                    for fname in files:
-                        if fname.endswith(".tmp"):
-                            continue
-                        full_path = root_path / fname
-                        rel_path = full_path.relative_to(self.data_dir)
-                        zf.write(full_path, arcname=str(rel_path))
-            return dest_zip_path
+            return await asyncio.to_thread(self._create_backup_zip_sync, dest_zip_path)
 
-    async def restore_backup_zip(self, src_zip_path: Path, staging_dir: Path) -> None:
+    def _restore_backup_zip_sync(self, src_zip_path: Path, staging_dir: Path) -> None:
         if not zipfile.is_zipfile(src_zip_path):
             raise ValueError("Файл не является корректным ZIP-архивом.")
 
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
+        staging_dir.mkdir(parents=True, exist_ok=True)
+
+        staging_resolved = staging_dir.resolve()
+        with zipfile.ZipFile(src_zip_path, "r") as zf:
+            members = zf.infolist()
+            if not members:
+                raise ValueError("ZIP-архив пуст.")
+
+            total_uncompressed = 0
+            for member in members:
+                total_uncompressed += member.file_size
+                if total_uncompressed > 512 * 1024 * 1024:
+                    raise ValueError("Распакованный размер архива превышает 512 МБ.")
+                target_path = (staging_dir / member.filename).resolve()
+                if (
+                    target_path != staging_resolved
+                    and staging_resolved not in target_path.parents
+                ):
+                    raise ValueError("Обнаружен небезопасный путь в архиве (ZipSlip).")
+            zf.extractall(staging_dir)
+
+        source_root = staging_dir
+        if not (staging_dir / "licenses.json").exists():
+            nested_data = staging_dir / "data"
+            if (nested_data / "licenses.json").exists():
+                source_root = nested_data
+            else:
+                raise ValueError(
+                    "Некорректная структура архива: отсутствует файл licenses.json."
+                )
+
+        try:
+            with open(source_root / "licenses.json", "r", encoding="utf-8") as f:
+                parsed = json.load(f)
+            if not isinstance(parsed, dict) or not isinstance(parsed.get("users"), list):
+                raise ValueError("Поврежденный формат licenses.json в архиве.")
+        except (OSError, ValueError, TypeError) as exc:
+            raise ValueError(f"Ошибка чтения licenses.json: {exc}") from exc
+
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        for item in list(self.data_dir.iterdir()):
+            if item.is_dir():
+                shutil.rmtree(item)
+            else:
+                item.unlink()
+
+        for item in source_root.iterdir():
+            dest = self.data_dir / item.name
+            if item.is_dir():
+                shutil.copytree(item, dest, dirs_exist_ok=True)
+            else:
+                shutil.copy2(item, dest)
+
+        self._load_licenses_sync()
+        self._load_tickets_sync()
+        self._load_public_proxies_sync()
+
+    async def restore_backup_zip(self, src_zip_path: Path, staging_dir: Path) -> None:
         async with self._lock:
-            if staging_dir.exists():
-                shutil.rmtree(staging_dir, ignore_errors=True)
-            staging_dir.mkdir(parents=True, exist_ok=True)
-
-            staging_resolved = staging_dir.resolve()
-            with zipfile.ZipFile(src_zip_path, "r") as zf:
-                members = zf.infolist()
-                if not members:
-                    raise ValueError("ZIP-архив пуст.")
-
-                total_uncompressed = 0
-                for member in members:
-                    total_uncompressed += member.file_size
-                    if total_uncompressed > 512 * 1024 * 1024:
-                        raise ValueError("Распакованный размер архива превышает 512 МБ.")
-                    target_path = (staging_dir / member.filename).resolve()
-                    if (
-                        target_path != staging_resolved
-                        and staging_resolved not in target_path.parents
-                    ):
-                        raise ValueError("Обнаружен небезопасный путь в архиве (ZipSlip).")
-                zf.extractall(staging_dir)
-
-            source_root = staging_dir
-            if not (staging_dir / "licenses.json").exists():
-                nested_data = staging_dir / "data"
-                if (nested_data / "licenses.json").exists():
-                    source_root = nested_data
-                else:
-                    raise ValueError(
-                        "Некорректная структура архива: отсутствует файл licenses.json."
-                    )
-
-            try:
-                with open(source_root / "licenses.json", "r", encoding="utf-8") as f:
-                    parsed = json.load(f)
-                if not isinstance(parsed, dict) or not isinstance(parsed.get("users"), list):
-                    raise ValueError("Поврежденный формат licenses.json в архиве.")
-            except (OSError, ValueError, TypeError) as exc:
-                raise ValueError(f"Ошибка чтения licenses.json: {exc}") from exc
-
-            self.data_dir.mkdir(parents=True, exist_ok=True)
-            for item in list(self.data_dir.iterdir()):
-                if item.is_dir():
-                    shutil.rmtree(item)
-                else:
-                    item.unlink()
-
-            for item in source_root.iterdir():
-                dest = self.data_dir / item.name
-                if item.is_dir():
-                    shutil.copytree(item, dest, dirs_exist_ok=True)
-                else:
-                    shutil.copy2(item, dest)
-
-            self._load_licenses_sync()
-            self._load_tickets_sync()
-            self._load_public_proxies_sync()
+            await asyncio.to_thread(self._restore_backup_zip_sync, src_zip_path, staging_dir)

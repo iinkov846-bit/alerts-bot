@@ -7799,6 +7799,7 @@
         pendingPostEmailCb: null,
         autoSetup: {
           reset_sessions: false,
+          clean_bots_web: false,
           clear_chats_mode: "none",
           clear_contacts: false,
           hide_privacy: false,
@@ -9591,7 +9592,10 @@
       }
 
       function openConfirm(text, okLabel, onConfirm, opts) {
-        el("confirmText").textContent = text;
+        const confirmTextEl = el("confirmText");
+        confirmTextEl.textContent = text;
+        confirmTextEl.style.whiteSpace = (opts && opts.multiline) ? "pre-line" : "";
+        confirmTextEl.style.lineHeight = (opts && opts.multiline) ? "1.45" : "";
         const extraWrap = el("confirmExtraWrap");
         const extraCb = el("confirmExtraCb");
         const extraLbl = el("confirmExtraLbl");
@@ -11898,6 +11902,7 @@
 
         const draft = Object.assign({
           reset_sessions: false,
+          clean_bots_web: false,
           clear_chats_mode: "none",
           clear_contacts: false,
           hide_privacy: false,
@@ -11907,23 +11912,36 @@
           bind_login_email: false,
           bind_recovery_email: false,
         }, state.autoSetup);
+        if (draft.reset_sessions && typeof state.autoSetup.clean_bots_web === "undefined") {
+          draft.clean_bots_web = true;
+        }
 
         const desc = document.createElement("div");
         desc.className = "autosetup-pipeline-banner";
         desc.innerHTML =
           "<strong>Последовательность работы автонастройки при входе:</strong><br>" +
-          "1. Вход → 2. Сброс остальных сессий → 3. Установка пароля 2FA → 4. Passkey → 5. Переавторизация → 6. Смена почты → 7. Очистка чатов и контактов → 8. Приватность";
+          "1. Вход → 2. Сброс сессий и старых Passkey → 2б. Веб-сессии, Business-боты и боты в чатах → 3. Пароль 2FA → 4. Свой Passkey → 5. Переавторизация → 6. Почта → 7. Очистка → 8. Приватность";
         panel.appendChild(desc);
 
         const secPreTitle = document.createElement("div");
         secPreTitle.className = "lg-section-title";
         secPreTitle.style.marginTop = "4px";
-        secPreTitle.textContent = "Этап 1: Сессии, 2FA, Passkey и Переавторизация";
+        secPreTitle.textContent = "Этап 1: Сессии, Passkey, Боты, Веб, 2FA и Переавторизация";
         panel.appendChild(secPreTitle);
 
-        panel.appendChild(makeToggleRow("2. Сбросить остальные сессии", !!draft.reset_sessions, async (v) => {
+        let cleanBotsRow = null;
+        panel.appendChild(makeToggleRow("2. Сбросить остальные сессии + старые Passkey", !!draft.reset_sessions, async (v) => {
           draft.reset_sessions = v;
-        }, "Завершает чужие устройства сразу после входа", "sessionsReset"));
+          if (v && !draft.clean_bots_web) {
+            draft.clean_bots_web = true;
+            if (cleanBotsRow && typeof cleanBotsRow._setOn === "function") cleanBotsRow._setOn(true);
+          }
+        }, "Завершает чужие устройства и удаляет старые Passkey (кроме своего)", "sessionsReset"));
+
+        cleanBotsRow = makeToggleRow("2б. Веб-сессии, Business-боты и боты в чатах", !!draft.clean_bots_web, async (v) => {
+          draft.clean_bots_web = v;
+        }, "Сбрасывает веб-авторизации, отключает Business-ботов и блокирует/удаляет всех ботов", "chatsClean");
+        panel.appendChild(cleanBotsRow);
 
         const pLblWrap = document.createElement("div");
         pLblWrap.className = "field-lbl-with-ico";
@@ -12065,6 +12083,76 @@
         panel.appendChild(saveBtn);
 
         if (accId && acc) {
+          const reportCard = document.createElement("div");
+          reportCard.className = "rule-card";
+          reportCard.style.display = "none";
+          reportCard.style.marginTop = "8px";
+
+          const renderAutoReportCard = (resObj) => {
+            reportCard.textContent = "";
+            const rep = (resObj && resObj.report) || {};
+            const acts = (resObj && resObj.actions) || [];
+            const warns = (resObj && resObj.warnings) || [];
+            const rows = [];
+            if (rep.sessions_reset != null) {
+              const stTxt = rep.sessions_reset_text || (rep.sessions_reset === "done" ? "сброшены" : String(rep.sessions_reset));
+              rows.push(["Сессии", stTxt]);
+            }
+            if (rep.passkeys_checked || rep.passkeys_error) {
+              if (rep.passkeys_error) rows.push(["Старые Passkey", "пропущено (ошибка проверки)"]);
+              else {
+                const extra = rep.passkeys_skipped_own ? (" (свой сохранён: " + rep.passkeys_skipped_own + ")") : "";
+                rows.push(["Удалено старых Passkey", String(rep.passkeys_deleted || 0) + extra]);
+              }
+            }
+            if (rep.web_auth_reset != null) {
+              rows.push(["Веб-сессии", rep.web_auth_reset ? "сброшены" : "ошибка сброса"]);
+            }
+            if (rep.business_bots_error) {
+              rows.push(["Business-боты", "не поддерживается / ошибка"]);
+            } else if (rep.web_auth_reset != null && typeof rep.business_bots_disconnected === "number") {
+              rows.push(["Отключено Business-ботов", String(rep.business_bots_disconnected || 0)]);
+            }
+            if (rep.dialog_bots_error) {
+              rows.push(["Боты в чатах", "ошибка очистки"]);
+            } else if (rep.web_auth_reset != null && typeof rep.dialog_bots_found === "number") {
+              rows.push(["Боты в чатах (блок/удал.)", (rep.dialog_bots_blocked || 0) + "/" + (rep.dialog_bots_deleted || 0) + " (найдено: " + (rep.dialog_bots_found || 0) + ")"]);
+            }
+            if (!rows.length && !acts.length && !warns.length) {
+              reportCard.style.display = "none";
+              return;
+            }
+            const hd = document.createElement("div");
+            hd.className = "rule-title";
+            hd.style.marginBottom = "6px";
+            hd.textContent = "📋 Отчёт автонастройки";
+            reportCard.appendChild(hd);
+            for (const [kLbl, vTxt] of rows) {
+              const ln = document.createElement("div");
+              ln.style.fontSize = "12px";
+              ln.style.lineHeight = "1.45";
+              ln.style.color = "var(--text-sec)";
+              ln.textContent = "• " + kLbl + ": " + vTxt;
+              reportCard.appendChild(ln);
+            }
+            if (acts.length) {
+              const aLn = document.createElement("div");
+              aLn.style.fontSize = "12px";
+              aLn.style.marginTop = rows.length ? "6px" : "0";
+              aLn.textContent = "⚡ Выполнено: " + acts.join(", ");
+              reportCard.appendChild(aLn);
+            }
+            if (warns.length) {
+              const wLn = document.createElement("div");
+              wLn.style.fontSize = "12px";
+              wLn.style.marginTop = "4px";
+              wLn.style.color = "#f59e0b";
+              wLn.textContent = "⚠️ Замечания: " + warns.join(", ");
+              reportCard.appendChild(wLn);
+            }
+            reportCard.style.display = "block";
+          };
+
           const applyNowBtn = document.createElement("button");
           applyNowBtn.type = "button";
           applyNowBtn.className = "btn-glass";
@@ -12091,6 +12179,7 @@
               if (r && Array.isArray(r.accounts)) state.accounts = r.accounts;
               renderHeaderAndCapsules();
               if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
+              renderAutoReportCard(r);
               const acts = (r && r.actions) || [];
               const warns = (r && r.warnings) || [];
               showToast(acts.length ? ("Готово: " + acts.join(", ")) : (warns[0] || "Автонастройка завершена"));
@@ -12111,6 +12200,7 @@
             }
           });
           panel.appendChild(applyNowBtn);
+          panel.appendChild(reportCard);
         }
       }
 
@@ -12357,7 +12447,108 @@
             info.textContent = (pf.phone_badge || pf.phone) + " • " + (pf.delivery || "") + " • " + (pf.proxy_geo || pf.proxy_display || "Без прокси");
             panel.appendChild(info);
 
-            if (pf.needs2FA) {
+            if (pf.needs_email_setup) {
+              if (!pf.setupEmailSent) {
+                const hintBox = document.createElement("div");
+                hintBox.className = "info-row";
+                hintBox.textContent = "Telegram запросил привязку e-mail для входа. Введите адрес почты, на него придёт код подтверждения.";
+                const emLbl = document.createElement("label"); emLbl.className = "field-lbl"; emLbl.textContent = "Email для входа";
+                const emInp = document.createElement("input"); emInp.type = "email"; emInp.className = "field-inp"; emInp.placeholder = "example@domain.com";
+                if (pf.login_email) emInp.value = pf.login_email;
+                const rowEm = document.createElement("div"); rowEm.className = "modal-actions-row";
+                const sendEmBtn = document.createElement("button"); sendEmBtn.type = "button"; sendEmBtn.className = "btn-glass primary action-main"; sendEmBtn.textContent = "📧 Отправить код на почту";
+                const cancelEmBtn = document.createElement("button"); cancelEmBtn.type = "button"; cancelEmBtn.className = "btn-glass danger action-cancel"; cancelEmBtn.textContent = "Отменить";
+                cancelEmBtn.addEventListener("click", () => {
+                  state.addPhoneFlow = null;
+                  rerender();
+                  showToast("Вход отменён");
+                });
+                sendEmBtn.addEventListener("click", async () => {
+                  const email = emInp.value.trim();
+                  if (!email || !email.includes("@")) return showToast("Введите корректный email");
+                  sendEmBtn.disabled = true;
+                  sendEmBtn.textContent = "Отправляю письмо...";
+                  try {
+                    const rr = await apiFetch("/api/accounts/add/phone/setup_email", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ flow_id: pf.flow_id, email }),
+                      timeoutMs: 45000,
+                    });
+                    pf.setupEmailSent = true;
+                    pf.login_email = rr.email || email;
+                    pf.email_pattern = rr.email_pattern || email;
+                    showToast("Код отправлен на " + pf.login_email);
+                    rerender();
+                  } catch (err) {
+                    showToast(err.message);
+                  } finally {
+                    sendEmBtn.disabled = false;
+                    sendEmBtn.textContent = "📧 Отправить код на почту";
+                  }
+                });
+                rowEm.appendChild(sendEmBtn); rowEm.appendChild(cancelEmBtn);
+                panel.appendChild(hintBox); panel.appendChild(emLbl); panel.appendChild(emInp); panel.appendChild(rowEm);
+              } else {
+                const emHint = document.createElement("div");
+                emHint.className = "info-row";
+                emHint.textContent = "Код отправлен на почту: " + (pf.email_pattern || pf.login_email || "");
+                const ecLbl = document.createElement("label"); ecLbl.className = "field-lbl"; ecLbl.textContent = "Код из письма";
+                const ecInp = document.createElement("input"); ecInp.className = "field-inp"; ecInp.placeholder = "Введите код из email"; ecInp.inputMode = "numeric";
+                const vEmBtn = document.createElement("button"); vEmBtn.type = "button"; vEmBtn.className = "btn-glass primary"; vEmBtn.textContent = "✅ Подтвердить почту";
+                vEmBtn.addEventListener("click", async () => {
+                  const ecode = ecInp.value.trim();
+                  if (!ecode) return showToast("Введите код из письма");
+                  vEmBtn.disabled = true;
+                  vEmBtn.textContent = "Проверяю код...";
+                  try {
+                    const vr = await apiFetch("/api/accounts/add/phone/verify_setup_email", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ flow_id: pf.flow_id, code: ecode }),
+                      timeoutMs: 45000,
+                    });
+                    pf.needs_email_setup = false;
+                    pf.setupEmailSent = false;
+                    if (vr.phone_code_hash) pf.phone_code_hash = vr.phone_code_hash;
+                    if (vr.delivery) pf.delivery = vr.delivery;
+                    showToast("Почта подтверждена! Введите код Telegram");
+                    rerender();
+                  } catch (err) {
+                    showToast(err.message);
+                  } finally {
+                    vEmBtn.disabled = false;
+                    vEmBtn.textContent = "✅ Подтвердить почту";
+                  }
+                });
+                const emActions = document.createElement("div"); emActions.className = "modal-actions-row";
+                const reEmBtn = document.createElement("button"); reEmBtn.type = "button"; reEmBtn.className = "btn-glass action-main"; reEmBtn.textContent = "↻ Повторить";
+                reEmBtn.addEventListener("click", async () => {
+                  try {
+                    await apiFetch("/api/accounts/add/phone/setup_email", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ flow_id: pf.flow_id, email: pf.login_email }),
+                      timeoutMs: 45000,
+                    });
+                    showToast("Код повторно отправлен на почту");
+                  } catch (err) { showToast(err.message); }
+                });
+                const chgEmBtn = document.createElement("button"); chgEmBtn.type = "button"; chgEmBtn.className = "btn-glass"; chgEmBtn.textContent = "✏️ Другая почта";
+                chgEmBtn.addEventListener("click", () => {
+                  pf.setupEmailSent = false;
+                  rerender();
+                });
+                const cancelEcBtn = document.createElement("button"); cancelEcBtn.type = "button"; cancelEcBtn.className = "btn-glass danger action-cancel"; cancelEcBtn.textContent = "Отменить";
+                cancelEcBtn.addEventListener("click", () => {
+                  state.addPhoneFlow = null;
+                  rerender();
+                  showToast("Вход отменён");
+                });
+                emActions.appendChild(reEmBtn); emActions.appendChild(chgEmBtn); emActions.appendChild(cancelEcBtn);
+                panel.appendChild(emHint); panel.appendChild(ecLbl); panel.appendChild(ecInp); panel.appendChild(vEmBtn); panel.appendChild(emActions);
+              }
+            } else if (pf.needs2FA) {
               let phone2faAbort = null;
               const pwdLbl = document.createElement("label"); pwdLbl.className = "field-lbl"; pwdLbl.textContent = "Облачный пароль (2FA)";
               const pwdInp = document.createElement("input"); pwdInp.type = "password"; pwdInp.className = "field-inp"; pwdInp.placeholder = "Введите пароль 2FA";
@@ -18458,6 +18649,10 @@
 
         row.appendChild(main);
         row.appendChild(ctrl);
+        row._setOn = (next) => {
+          isOn = !!next;
+          syncVisual(false);
+        };
         return row;
       }
 
@@ -20666,6 +20861,9 @@
           if (pStr) subPieces.push(pStr);
           if (acc.proxy_country) subPieces.push(acc.proxy_country);
           else subPieces.push(acc.has_proxy ? "VPN подключён" : "Без VPN");
+          if (acc.account_type || acc.origin === "autoreg") {
+            subPieces.push("Тип: " + (acc.account_type || "Авторег"));
+          }
           sumSub.textContent = subPieces.join(" · ");
           sumMeta.appendChild(sumName);
           sumMeta.appendChild(sumSub);
@@ -22832,7 +23030,8 @@
                   counterEl.textContent = proc + " из " + total;
                   fillEl.style.width = (total > 0 ? Math.max(5, pct) : 100) + "%";
                   if (job.status === "running") {
-                    subEl.textContent = (job.current_label ? (job.current_label + " • ") : "") + pct + "%";
+                    const extraDet = job.current_detail ? (" — " + job.current_detail) : "";
+                    subEl.textContent = (job.current_label ? (job.current_label + extraDet + " • ") : "") + pct + "%";
                   } else if (job.status === "refreshing") {
                     fillEl.style.width = "100%";
                     subEl.textContent = "Обновляю аккаунт и все чаты...";
@@ -22886,6 +23085,51 @@
               if (state.mainTab === "account" && state.activeAccountId === accId) {
                 renderHeaderAndCapsules();
                 renderBottomDock();
+              }
+
+              if (finalJob.mode === "autoreg" && finalJob.report) {
+                const rep = finalJob.report;
+                modal.classList.remove("visible");
+                const infoM = el("infoModal");
+                const infoT = el("infoModalTitle");
+                const infoB = el("infoModalBody");
+                if (infoM && infoT && infoB) {
+                  infoT.textContent = "🤖 Авторег готов!";
+                  infoB.innerHTML = "";
+                  const repBox = document.createElement("div");
+                  repBox.className = "info-row";
+                  repBox.style.whiteSpace = "pre-line";
+                  repBox.style.lineHeight = "1.5";
+                  const lines = [
+                    "✅ Аккаунт полностью очищен и переведён в статус «Авторег».",
+                    "",
+                    "• Удалено диалогов и каналов: " + Number(rep.chats_deleted || 0) + (rep.chats_failed ? (" (ост.: " + rep.chats_failed + ")") : ""),
+                    "• «Избранное»: " + (rep.saved_cleared ? "очищено" : "без изменений"),
+                    "• Удалено контактов: " + Number(rep.contacts_deleted || 0),
+                    "• Приватность: " + (rep.privacy_updated ? "максимально скрыта (Никто)" : "не изменена"),
+                    "• Удалено аватарок: " + Number(rep.photos_deleted || 0),
+                    "• @username: " + (rep.username_cleared ? "удалён" : "не изменён"),
+                    "• Профиль и био: " + (rep.profile_reset ? ("сброшен (имя «" + (rep.neutral_first_name || "User") + "»)") : "не изменён"),
+                    "• Остальные сессии: " + (rep.sessions_reset ? "завершены" : (rep.sessions_reset_note || "не завершены")),
+                    "• Тип аккаунта: " + (rep.account_type || "Авторег"),
+                  ];
+                  repBox.textContent = lines.join("\n");
+                  const okRepBtn = document.createElement("button");
+                  okRepBtn.type = "button";
+                  okRepBtn.className = "btn-glass primary";
+                  okRepBtn.textContent = "Готово";
+                  okRepBtn.addEventListener("click", () => {
+                    infoM.classList.remove("visible");
+                    updateBackButton();
+                  });
+                  infoB.appendChild(repBox);
+                  infoB.appendChild(okRepBtn);
+                  infoM.classList.add("visible");
+                  updateBackButton();
+                } else {
+                  showToast("Аккаунт переведён в Авторег!");
+                }
+                return;
               }
 
               subEl.textContent = totalDone === 0
@@ -22969,6 +23213,30 @@
             }
           ));
           panel.appendChild(fullBtn);
+
+          const autoregBtn = document.createElement("button"); autoregBtn.type = "button";
+          autoregBtn.className = "btn-glass primary";
+          autoregBtn.textContent = "🤖 Сделать Авторег";
+          autoregBtn.addEventListener("click", () => openConfirm(
+            "Вы уверены, что хотите превратить этот аккаунт в чистый «Авторег»?\n\n" +
+            "Будут выполнены следующие действия:\n" +
+            "• Удалены все диалоги, группы, каналы, боты, архив и «Избранное»\n" +
+            "• Удалены все контакты\n" +
+            "• Настройки приватности скрыты (Никто)\n" +
+            "• Удалены аватарки, @username, био и сброшено имя на «User»\n" +
+            "• Завершены все остальные активные сессии\n" +
+            "• Проставлен тип «Авторег» в базе",
+            "Подтвердить / Запустить",
+            () => {
+              runClearWithProgress(
+                "🤖 Сделать Авторег",
+                "/api/accounts/" + encodeURIComponent(accId) + "/make_autoreg",
+                {}
+              );
+            },
+            { multiline: true }
+          ));
+          panel.appendChild(autoregBtn);
           return;
         }
 

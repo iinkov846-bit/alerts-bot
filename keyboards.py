@@ -176,6 +176,60 @@ def phone_wait_code_kb(
     return builder.as_markup()
 
 
+def phone_setup_email_kb(
+    has_proxy_pool: bool = False,
+    using_proxy: bool = False,
+) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    if using_proxy:
+        proxy_btns = []
+        if has_proxy_pool:
+            proxy_btns.append(
+                InlineKeyboardButton(
+                    text="🔄 Другой прокси", callback_data="add:phone:next_proxy"
+                )
+            )
+        proxy_btns.append(
+            InlineKeyboardButton(
+                text="🌐 Без прокси", callback_data="add:phone:no_proxy"
+            )
+        )
+        builder.row(*proxy_btns)
+    elif has_proxy_pool:
+        builder.row(
+            InlineKeyboardButton(
+                text="🌐 Запросить через прокси",
+                callback_data="add:phone:next_proxy",
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(text="🔙 Другой номер", callback_data="add:phone"),
+        InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:add"),
+    )
+    return builder.as_markup()
+
+
+def phone_setup_email_code_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🔄 Отправить код повторно",
+            callback_data="add:phone:email_resend",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="✏️ Ввести другой Email",
+            callback_data="add:phone:email_change",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="🔙 Другой номер", callback_data="add:phone"),
+        InlineKeyboardButton(text="❌ Отмена", callback_data="flow:cancel:add"),
+    )
+    return builder.as_markup()
+
+
 def _plural_acc_word(n: int) -> str:
     if 11 <= n % 100 <= 19:
         return "аккаунтов"
@@ -599,7 +653,10 @@ def account_card_kb(
     builder.row(
         InlineKeyboardButton(
             text="📩 Получить код", callback_data=f"acc:code:{account_id}:{page}"
-        )
+        ),
+        InlineKeyboardButton(
+            text="🔄 Обновить", callback_data=f"acc:refresh:{account_id}:{page}"
+        ),
     )
     proxy_lbl = "🌐 Прокси ✅" if has_proxy else "🌐 Прокси"
     builder.row(
@@ -696,6 +753,12 @@ def account_tools_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
         InlineKeyboardButton(
             text="💥 Удалить всё (чаты + контакты + ЧС)",
             callback_data=f"acc:clearall_ask:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🤖 Сделать Авторег",
+            callback_data=f"acc:autoreg_ask:{account_id}:{page}",
         )
     )
     builder.row(
@@ -890,6 +953,23 @@ def clear_all_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
     builder.row(
         InlineKeyboardButton(
             text="❌ Нет, отмена", callback_data=f"acc:tools:{account_id}:{page}"
+        )
+    )
+    return builder.as_markup()
+
+
+def autoreg_confirm_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="✅ Подтвердить / Запустить",
+            callback_data=f"acc:autoreg_yes:{account_id}:{page}",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="❌ Отмена",
+            callback_data=f"acc:tools:{account_id}:{page}",
         )
     )
     return builder.as_markup()
@@ -1765,6 +1845,7 @@ def monitor_settings_kb(
 def auto_setup_kb(auto_cfg: dict[str, Any]) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     reset_s = bool(auto_cfg.get("reset_sessions"))
+    clean_bw = bool(auto_cfg.get("clean_bots_web", reset_s))
     clear_c = bool(auto_cfg.get("clear_contacts"))
     hide_p = bool(auto_cfg.get("hide_privacy"))
     auto_pk = bool(auto_cfg.get("auto_passkey"))
@@ -1781,8 +1862,14 @@ def auto_setup_kb(auto_cfg: dict[str, Any]) -> InlineKeyboardMarkup:
 
     builder.row(
         InlineKeyboardButton(
-            text=f"{'✅' if reset_s else '▫️'} 1. Сбросить чужие сессии",
+            text=f"{'✅' if reset_s else '▫️'} 1. Сброс сессий и старых Passkey",
             callback_data="set:auto:toggle_reset",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"{'✅' if clean_bw else '▫️'} 1б. Веб-сессии и блокировка ботов",
+            callback_data="set:auto:toggle_bots_web",
         )
     )
     builder.row(
@@ -1865,7 +1952,11 @@ def profile_edit_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
         InlineKeyboardButton(
             text="🔒 Настройки приватности",
             callback_data=f"acc:privacy:{account_id}:{page}",
-        )
+        ),
+        InlineKeyboardButton(
+            text="🔄 Обновить",
+            callback_data=f"acc:edit_refresh:{account_id}:{page}",
+        ),
     )
     builder.row(
         InlineKeyboardButton(
@@ -1913,6 +2004,12 @@ def privacy_settings_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
             text="👥 Звонки: Контакты",
             callback_data=f"acc:priv_set:call:contacts:{account_id}:{page}",
         ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🔄 Обновить приватность",
+            callback_data=f"acc:privacy_refresh:{account_id}:{page}",
+        )
     )
     builder.row(
         InlineKeyboardButton(

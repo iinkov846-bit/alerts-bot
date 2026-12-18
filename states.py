@@ -3,6 +3,8 @@ from aiogram.fsm.state import State, StatesGroup
 
 class AddAccountPhoneState(StatesGroup):
     waiting_phone = State()
+    waiting_setup_email = State()
+    waiting_setup_email_code = State()
     waiting_code = State()
     waiting_2fa = State()
 

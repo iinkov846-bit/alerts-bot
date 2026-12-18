@@ -110,9 +110,85 @@ from telethon.tl.types import (
     User,
 )
 try:
+    from telethon.errors import FreshResetAuthorisationForbiddenError  # type: ignore
+except ImportError:
+    FreshResetAuthorisationForbiddenError = None  # type: ignore
+try:
+    from telethon.tl.functions.account import (  # type: ignore
+        SendVerifyEmailCodeRequest,
+        VerifyEmailRequest,
+    )
+except ImportError:
+    SendVerifyEmailCodeRequest = None  # type: ignore
+    VerifyEmailRequest = None  # type: ignore
+try:
+    from telethon.tl.functions.photos import DeletePhotosRequest  # type: ignore
+except ImportError:
+    DeletePhotosRequest = None  # type: ignore
+try:
+    from telethon.tl.types import (  # type: ignore
+        EmailVerificationCode,
+        EmailVerifyPurposeLoginSetup,
+        InputPeerSelf,
+        InputPhoto,
+    )
+except ImportError:
+    EmailVerificationCode = None  # type: ignore
+    EmailVerifyPurposeLoginSetup = None  # type: ignore
+    InputPeerSelf = None  # type: ignore
+    InputPhoto = None  # type: ignore
+try:
+    from telethon.tl.types import (  # type: ignore
+        InputPrivacyKeyAbout,
+        InputPrivacyKeyAddedByPhone,
+        InputPrivacyKeyBirthday,
+        InputPrivacyKeyForwards,
+        InputPrivacyKeyPhoneP2P,
+        InputPrivacyKeyProfilePhoto,
+        InputPrivacyKeyStatusTimestamp,
+        InputPrivacyKeyVoiceMessages,
+    )
+except ImportError:
+    InputPrivacyKeyAbout = None  # type: ignore
+    InputPrivacyKeyAddedByPhone = None  # type: ignore
+    InputPrivacyKeyBirthday = None  # type: ignore
+    InputPrivacyKeyForwards = None  # type: ignore
+    InputPrivacyKeyPhoneP2P = None  # type: ignore
+    InputPrivacyKeyProfilePhoto = None  # type: ignore
+    InputPrivacyKeyStatusTimestamp = None  # type: ignore
+    InputPrivacyKeyVoiceMessages = None  # type: ignore
+try:
     from telethon.tl.functions.contacts import GetBlockedRequest  # type: ignore
 except ImportError:
     GetBlockedRequest = None  # type: ignore
+try:
+    from telethon.tl.functions.contacts import BlockRequest  # type: ignore
+except ImportError:
+    BlockRequest = None  # type: ignore
+try:
+    from telethon.tl.functions.account import ResetWebAuthorizationsRequest  # type: ignore
+except ImportError:
+    ResetWebAuthorizationsRequest = None  # type: ignore
+try:
+    from telethon.tl.functions.account import (  # type: ignore
+        DeletePasskeyRequest,
+        GetPasskeysRequest,
+    )
+except ImportError:
+    GetPasskeysRequest = None  # type: ignore
+    DeletePasskeyRequest = None  # type: ignore
+try:
+    from telethon.tl.functions.account import (  # type: ignore
+        GetConnectedBotsRequest,
+        UpdateConnectedBotRequest,
+    )
+except ImportError:
+    GetConnectedBotsRequest = None  # type: ignore
+    UpdateConnectedBotRequest = None  # type: ignore
+try:
+    from telethon.tl.types import InputBusinessBotRecipients  # type: ignore
+except ImportError:
+    InputBusinessBotRecipients = None  # type: ignore
 try:
     from telethon.tl.functions.channels import LeaveChannelRequest  # type: ignore
 except ImportError:
@@ -1166,6 +1242,136 @@ class TgManager:
                     "Срок действия предыдущего кода истёк. Введите номер заново."
                 ) from exc
             raise ValueError(f"Ошибка повторного запроса кода: {exc}") from exc
+        finally:
+            await self._safe_disconnect(client)
+
+    async def send_login_setup_email_code(
+        self,
+        temp_session_path: Path,
+        api_meta: dict[str, Any],
+        phone: str,
+        phone_code_hash: str,
+        email: str,
+    ) -> dict[str, Any]:
+        if SendVerifyEmailCodeRequest is None or EmailVerifyPurposeLoginSetup is None:
+            raise ValueError(
+                "Установленная версия Telethon не поддерживает привязку почты при входе (EmailVerifyPurposeLoginSetup)."
+            )
+        clean_email = str(email or "").strip()
+        if not clean_email or "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+            raise ValueError("Введите корректный email-адрес (например: name@gmail.com).")
+
+        client = build_client(temp_session_path, api_meta)
+        try:
+            await client.connect()
+            res = await self._retry_on_short_flood(
+                lambda: client(
+                    SendVerifyEmailCodeRequest(
+                        purpose=EmailVerifyPurposeLoginSetup(
+                            phone_number=str(phone),
+                            phone_code_hash=str(phone_code_hash),
+                        ),
+                        email=clean_email,
+                    )
+                )
+            )
+            try:
+                client.session.save()
+            except Exception:
+                pass
+            return {
+                "email": clean_email,
+                "email_pattern": str(getattr(res, "email_pattern", None) or clean_email),
+                "length": int(getattr(res, "length", 6) or 6),
+            }
+        except FloodWaitError as exc:
+            raise ValueError(
+                f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+            ) from exc
+        except RPCError as exc:
+            msg_up = str(exc).upper()
+            if "EMAIL_INVALID" in msg_up:
+                raise ValueError("Некорректный email-адрес. Проверьте адрес и попробуйте снова.") from exc
+            if "EMAIL_NOT_ALLOWED" in msg_up:
+                raise ValueError(
+                    "Этот почтовый домен не принимается Telegram. Используйте другой email."
+                ) from exc
+            if "EMAIL_OCCUPIED" in msg_up or "EMAIL_ALREADY" in msg_up:
+                raise ValueError("Этот email уже привязан к другому аккаунту. Укажите другой email.") from exc
+            if "PHONE_CODE_EXPIRED" in msg_up:
+                raise ValueError("Срок действия сессии входа истёк. Нажмите «Другой номер» и начните заново.") from exc
+            raise ValueError(f"Не удалось отправить код на почту: {exc}") from exc
+        finally:
+            await self._safe_disconnect(client)
+
+    async def verify_login_setup_email_code(
+        self,
+        temp_session_path: Path,
+        api_meta: dict[str, Any],
+        phone: str,
+        phone_code_hash: str,
+        code: str,
+    ) -> dict[str, Any]:
+        if (
+            VerifyEmailRequest is None
+            or EmailVerifyPurposeLoginSetup is None
+            or EmailVerificationCode is None
+        ):
+            raise ValueError(
+                "Установленная версия Telethon не поддерживает подтверждение email при входе."
+            )
+        clean_code = str(code or "").strip()
+        if not clean_code:
+            raise ValueError("Введите код подтверждения из письма.")
+
+        client = build_client(temp_session_path, api_meta)
+        try:
+            await client.connect()
+            res = await self._retry_on_short_flood(
+                lambda: client(
+                    VerifyEmailRequest(
+                        purpose=EmailVerifyPurposeLoginSetup(
+                            phone_number=str(phone),
+                            phone_code_hash=str(phone_code_hash),
+                        ),
+                        verification=EmailVerificationCode(code=clean_code),
+                    )
+                )
+            )
+            sent_code = getattr(res, "sent_code", None)
+            new_hash = str(getattr(sent_code, "phone_code_hash", None) or phone_code_hash)
+            sent_info = (
+                self._describe_phone_sent_code(
+                    sent_code,
+                    api_meta=api_meta,
+                    proxy_uri=api_meta.get("proxy"),
+                )
+                if sent_code is not None
+                else None
+            )
+            try:
+                client.session.save()
+            except Exception:
+                pass
+            return {
+                "verified": True,
+                "email": str(getattr(res, "email", None) or ""),
+                "phone_code_hash": new_hash,
+                "sent_code_info": sent_info,
+            }
+        except FloodWaitError as exc:
+            raise ValueError(
+                f"Ограничение Telegram (FloodWait). Повторите через {exc.seconds} сек."
+            ) from exc
+        except RPCError as exc:
+            msg_up = str(exc).upper()
+            if "CODE_INVALID" in msg_up or "EMAIL_VERIFY_INVALID" in msg_up:
+                raise ValueError("Неверный код из письма. Проверьте код и введите его снова.") from exc
+            if "EMAIL_VERIFY_EXPIRED" in msg_up or "EMAIL_HASH_EXPIRED" in msg_up:
+                raise ValueError("Срок действия кода из письма истёк. Нажмите «Отправить код повторно».") from exc
+            if "PHONE_CODE_EXPIRED" in msg_up:
+                raise ValueError("Срок действия сессии входа истёк. Нажмите «Другой номер» и запросите код заново.") from exc
+            raise ValueError(f"Ошибка подтверждения почты: {exc}") from exc
         finally:
             await self._safe_disconnect(client)
 
@@ -3411,6 +3617,19 @@ class TgManager:
                     "phone": f"+{phone_raw.lstrip('+')}" if phone_raw else meta.get("phone", ""),
                     "last_check_ts": int(datetime.now(timezone.utc).timestamp()),
                 }
+                if has_password is not None:
+                    updates["has_2fa"] = bool(has_password)
+                if has_recovery is not None:
+                    updates["has_recovery"] = bool(has_recovery)
+                if email_pattern:
+                    updates["email_unconfirmed_pattern"] = email_pattern
+                if chats_count is not None:
+                    updates["chats_count"] = int(chats_count)
+                if contacts_count is not None:
+                    updates["contacts_count"] = int(contacts_count)
+                if session_age_short != "неизвестно":
+                    updates["session_age_short"] = session_age_short
+                    updates["session_age_text"] = session_age_text
                 if sessions_count is not None:
                     updates["last_sessions_count"] = int(sessions_count)
                 if include_spamblock:
@@ -3958,7 +4177,10 @@ class TgManager:
                 await client.delete_dialog(peer, revoke=False)
 
     async def _delete_chats_with_client(
-        self, client: TelegramClient, mode: str = "all"
+        self,
+        client: TelegramClient,
+        mode: str = "all",
+        keep_notifications: bool = True,
     ) -> dict[str, Any]:
         kept_notifications = False
 
@@ -3980,7 +4202,7 @@ class TgManager:
                             continue
                         entity_id = getattr(entity, "id", None)
                         did = int(getattr(dialog, "id", 0) or entity_id or 0)
-                        if entity_id == 777000 or did == 777000:
+                        if keep_notifications and (entity_id == 777000 or did == 777000):
                             kept_notifications = True
                             continue
                         if did and did in seen_ids:
@@ -4550,9 +4772,10 @@ class TgManager:
         auto_cfg: dict[str, Any],
         phase: str = "all",
         progress_cb: Optional[Callable[[str, str, str], Awaitable[None]]] = None,
+        own_passkey_ids: Optional[set[str]] = None,
     ) -> dict[str, Any]:
         """Выполняет шаги автонастройки в строгой последовательности:
-        pre_reauth: reset_sessions -> set_2fa_password
+        pre_reauth: reset_sessions + old passkeys -> web auth reset + business bots + dialog bots -> set_2fa_password
         post_reauth: clear_chats_mode -> clear_contacts -> hide_privacy
         all: оба этапа подряд.
         """
@@ -4560,10 +4783,41 @@ class TgManager:
         run_post = phase in ("all", "post_reauth")
 
         reset_sessions = bool(auto_cfg.get("reset_sessions")) if run_pre else False
+        clean_bots_web = bool(auto_cfg.get("clean_bots_web", reset_sessions)) if run_pre else False
         new_2fa = str(auto_cfg.get("set_2fa_password") or "").strip() if run_pre else ""
         clear_mode = str(auto_cfg.get("clear_chats_mode") or "none") if run_post else "none"
         clear_contacts = bool(auto_cfg.get("clear_contacts")) if run_post else False
         hide_privacy = bool(auto_cfg.get("hide_privacy")) if run_post else False
+
+        own_pk_set: set[str] = set()
+        for src in (
+            own_passkey_ids or (),
+            auto_cfg.get("own_passkey_ids") or (),
+            (meta.get("telegram_passkey_id"), meta.get("own_passkey_id")),
+        ):
+            for x in src:
+                s = str(x or "").strip()
+                if s:
+                    own_pk_set.add(s)
+
+        report: dict[str, Any] = {
+            "sessions_reset": None,
+            "sessions_reset_text": "",
+            "passkeys_checked": False,
+            "passkeys_found": 0,
+            "passkeys_deleted": 0,
+            "passkeys_skipped_own": 0,
+            "passkeys_error": "",
+            "web_auth_reset": None,
+            "web_auth_error": "",
+            "business_bots_found": 0,
+            "business_bots_disconnected": 0,
+            "business_bots_error": "",
+            "dialog_bots_found": 0,
+            "dialog_bots_blocked": 0,
+            "dialog_bots_deleted": 0,
+            "dialog_bots_error": "",
+        }
 
         async def _emit(step_key: str, status: str, detail: str = "") -> None:
             if progress_cb is not None:
@@ -4574,12 +4828,13 @@ class TgManager:
 
         if not (
             reset_sessions
+            or clean_bots_web
             or new_2fa
             or clear_mode in ("all", "groups", "bots", "users")
             or clear_contacts
             or hide_privacy
         ):
-            return {"actions": [], "warnings": [], "updates": {}}
+            return {"actions": [], "warnings": [], "updates": {}, "report": report}
 
         actions: list[str] = []
         warnings: list[str] = []
@@ -4591,24 +4846,251 @@ class TgManager:
             try:
                 await client.connect()
                 if not await client.is_user_authorized():
-                    return {"actions": [], "warnings": ["сессия не авторизована"], "updates": {}}
+                    return {"actions": [], "warnings": ["сессия не авторизована"], "updates": {}, "report": report}
 
-                # Шаг 1 (pre_reauth): Сброс остальных сессий
+                # Шаг 1 (pre_reauth): Сброс остальных сессий + проверка и удаление старых Passkeys
                 if reset_sessions:
                     await _emit("reset_sessions", "running", "Сбрасываю остальные активные сессии...")
                     try:
-                        await client(ResetAuthorizationsRequest())
+                        await self._retry_on_short_flood(lambda: client(ResetAuthorizationsRequest()))
+                        report["sessions_reset"] = "done"
+                        report["sessions_reset_text"] = "сброшены"
                         actions.append("сброшены сторонние сессии")
-                        await _emit("reset_sessions", "done", "Сторонние сессии сброшены")
                     except RPCError as exc:
                         if "FRESH_RESET_AUTHOR" in str(exc).upper() or "TOO NEW" in str(exc).upper():
-                            msg = "сброс сессий отложен (сессия слишком свежая)"
-                            warnings.append(msg)
-                            await _emit("reset_sessions", "warn", msg)
+                            report["sessions_reset"] = "deferred_fresh"
+                            report["sessions_reset_text"] = "отложено (сессия < 24ч)"
+                            warnings.append("сброс сессий отложен (сессия слишком свежая)")
                         else:
-                            msg = f"сброс сессий: {type(exc).__name__}"
-                            warnings.append(msg)
-                            await _emit("reset_sessions", "error", msg)
+                            report["sessions_reset"] = "error"
+                            report["sessions_reset_text"] = f"ошибка ({type(exc).__name__})"
+                            warnings.append(f"сброс сессий: {type(exc).__name__}")
+                    except Exception as exc:
+                        report["sessions_reset"] = "error"
+                        report["sessions_reset_text"] = f"ошибка ({type(exc).__name__})"
+                        warnings.append(f"сброс сессий: {type(exc).__name__}")
+
+                    # Проверка и удаление всех старых Passkeys (пропуская свой ключ)
+                    await _emit("reset_sessions", "running", "Проверяю привязанные ключи доступа (Passkeys)...")
+                    try:
+                        raw_passkeys: list[Any] = []
+                        if GetPasskeysRequest is not None:
+                            pk_res = await self._retry_on_short_flood(lambda: client(GetPasskeysRequest()))
+                            raw_passkeys = list(getattr(pk_res, "passkeys", pk_res) or [])
+                        else:
+                            pk_res = await self._invoke_passkey_layer(client, meta, self._RawGetPasskeysReq())
+                            raw_passkeys = list(pk_res or [])
+                        report["passkeys_checked"] = True
+                        report["passkeys_found"] = len(raw_passkeys)
+                        pk_deleted = 0
+                        pk_skipped = 0
+                        for pk_item in raw_passkeys:
+                            key_id = str(
+                                (pk_item.get("id") if isinstance(pk_item, dict) else getattr(pk_item, "id", "")) or ""
+                            ).strip()
+                            if not key_id:
+                                continue
+                            if key_id in own_pk_set:
+                                pk_skipped += 1
+                                continue
+                            try:
+                                if DeletePasskeyRequest is not None:
+                                    await self._retry_on_short_flood(
+                                        lambda kid=key_id: client(DeletePasskeyRequest(id=kid))
+                                    )
+                                else:
+                                    await self._invoke_passkey_layer(
+                                        client, meta, self._RawDeletePasskeyReq(key_id)
+                                    )
+                                pk_deleted += 1
+                            except Exception as del_exc:
+                                warnings.append(f"удаление Passkey {key_id[:8]}: {type(del_exc).__name__}")
+                        report["passkeys_deleted"] = pk_deleted
+                        report["passkeys_skipped_own"] = pk_skipped
+                        if pk_deleted > 0:
+                            actions.append(f"удалено старых Passkey: {pk_deleted}")
+                        elif pk_skipped > 0:
+                            actions.append("старых Passkey нет (свой сохранён)")
+                        else:
+                            actions.append("старых Passkey не найдено")
+                        sess_st = report.get("sessions_reset_text") or "проверены"
+                        detail_txt = f"Сессии: {sess_st}; удалено старых Passkey: {pk_deleted}"
+                        emit_st = "warn" if report.get("sessions_reset") in ("deferred_fresh", "error") else "done"
+                        await _emit("reset_sessions", emit_st, detail_txt)
+                    except Exception as exc:
+                        report["passkeys_error"] = f"{type(exc).__name__}: {exc}"
+                        warnings.append(f"проверка старых Passkey: {type(exc).__name__}")
+                        sess_st = report.get("sessions_reset_text") or "проверены"
+                        emit_st = "warn" if report.get("sessions_reset") in ("deferred_fresh", "error") else "done"
+                        await _emit("reset_sessions", emit_st, f"Сессии: {sess_st}; Passkey не проверены")
+
+                # Шаг 1б (pre_reauth): Сброс веб-сессий, отключение Business-ботов, блокировка и удаление ботов из диалогов
+                if clean_bots_web:
+                    await _emit("clean_bots_web", "running", "Сбрасываю веб-сессии (сайты и Mini Apps)...")
+                    try:
+                        if ResetWebAuthorizationsRequest is not None:
+                            await self._retry_on_short_flood(lambda: client(ResetWebAuthorizationsRequest()))
+                        else:
+                            await self._retry_on_short_flood(lambda: client(self._RawResetWebAuthorizationsReq()))
+                        report["web_auth_reset"] = True
+                        actions.append("веб-сессии сброшены")
+                    except Exception as exc:
+                        report["web_auth_reset"] = False
+                        report["web_auth_error"] = f"{type(exc).__name__}: {exc}"
+                        warnings.append(f"веб-сессии: {type(exc).__name__}")
+
+                    await _emit("clean_bots_web", "running", "Проверяю подключённых Telegram Business ботов...")
+                    try:
+                        conn_items: list[tuple[int, int]] = []
+                        if GetConnectedBotsRequest is not None:
+                            cb_res = await self._retry_on_short_flood(lambda: client(GetConnectedBotsRequest()))
+                            cb_users = {
+                                int(getattr(u, "id", 0) or 0): u
+                                for u in (getattr(cb_res, "users", None) or [])
+                                if getattr(u, "id", None) is not None
+                            }
+                            for b_obj in getattr(cb_res, "connected_bots", None) or []:
+                                bid = int(getattr(b_obj, "bot_id", 0) or 0)
+                                if not bid:
+                                    continue
+                                u_obj = cb_users.get(bid)
+                                ah = int(getattr(u_obj, "access_hash", 0) or 0) if u_obj is not None else 0
+                                conn_items.append((bid, ah))
+                        else:
+                            cb_res = await self._invoke_passkey_layer(
+                                client,
+                                meta,
+                                self._RawGetConnectedBotsReq(),
+                                layers=(195, 191, 200, 219, 225, 189),
+                            )
+                            cb_users = dict((cb_res or {}).get("users") or {})
+                            for b_obj in (cb_res or {}).get("bots") or []:
+                                bid = int((b_obj or {}).get("bot_id") or 0)
+                                if not bid:
+                                    continue
+                                u_obj = cb_users.get(bid)
+                                ah = int(getattr(u_obj, "access_hash", 0) or 0) if u_obj is not None else 0
+                                conn_items.append((bid, ah))
+
+                        report["business_bots_found"] = len(conn_items)
+                        biz_disconnected = 0
+                        for bid, ah in conn_items:
+                            try:
+                                if not ah:
+                                    try:
+                                        inp_ent = await client.get_input_entity(bid)
+                                        ah = int(getattr(inp_ent, "access_hash", 0) or 0)
+                                    except Exception:
+                                        pass
+                                bot_inp = InputUser(user_id=bid, access_hash=ah)
+                                if UpdateConnectedBotRequest is not None and InputBusinessBotRecipients is not None:
+                                    await self._retry_on_short_flood(
+                                        lambda bi=bot_inp: client(
+                                            UpdateConnectedBotRequest(
+                                                bot=bi,
+                                                recipients=InputBusinessBotRecipients(),
+                                                deleted=True,
+                                            )
+                                        )
+                                    )
+                                else:
+                                    await self._invoke_passkey_layer(
+                                        client,
+                                        meta,
+                                        self._RawUpdateConnectedBotReq(user_id=bid, access_hash=ah, deleted=True),
+                                        layers=(195, 191, 200, 219, 225, 189),
+                                    )
+                                biz_disconnected += 1
+                            except Exception as disc_exc:
+                                warnings.append(f"Business-бот {bid}: {type(disc_exc).__name__}")
+                        report["business_bots_disconnected"] = biz_disconnected
+                        if biz_disconnected > 0:
+                            actions.append(f"отключено Business-ботов: {biz_disconnected}")
+                        else:
+                            actions.append("Business-ботов не найдено")
+                    except Exception as exc:
+                        report["business_bots_error"] = f"{type(exc).__name__}: {exc}"
+                        warnings.append(f"Business-боты: {type(exc).__name__}")
+
+                    await _emit("clean_bots_web", "running", "Блокирую и удаляю ботов из диалогов...")
+                    try:
+                        bot_dialogs: list[tuple[int, Any, Any]] = []
+                        seen_bot_ids: set[int] = set()
+                        for folder_id in (0, 1):
+                            try:
+                                it = client.iter_dialogs(limit=None, folder=folder_id)
+                            except TypeError:
+                                if folder_id != 0:
+                                    continue
+                                it = client.iter_dialogs(limit=None)
+                            try:
+                                async for dialog in it:
+                                    entity = getattr(dialog, "entity", None)
+                                    if not (isinstance(entity, User) and getattr(entity, "bot", False)):
+                                        continue
+                                    bid = int(getattr(entity, "id", 0) or getattr(dialog, "id", 0) or 0)
+                                    if not bid or bid == 777000 or bid in seen_bot_ids:
+                                        continue
+                                    seen_bot_ids.add(bid)
+                                    peer = getattr(dialog, "input_entity", None) or entity
+                                    bot_dialogs.append((bid, dialog, peer))
+                            except Exception:
+                                if folder_id == 0:
+                                    raise
+
+                        report["dialog_bots_found"] = len(bot_dialogs)
+                        bots_blocked = 0
+                        bots_deleted = 0
+                        for _bid, dialog, peer in bot_dialogs:
+                            try:
+                                if BlockRequest is not None:
+                                    await self._retry_on_short_flood(lambda p=peer: client(BlockRequest(id=p)))
+                                else:
+                                    await self._retry_on_short_flood(lambda p=peer: client(self._RawBlockReq(p)))
+                                bots_blocked += 1
+                            except Exception:
+                                pass
+                            for attempt in range(3):
+                                try:
+                                    await self._delete_single_dialog_client(client, dialog, is_user=True)
+                                    bots_deleted += 1
+                                    await asyncio.sleep(0.05)
+                                    break
+                                except FloodWaitError as f_exc:
+                                    if attempt < 2 and f_exc.seconds <= 30:
+                                        await asyncio.sleep(f_exc.seconds + 1)
+                                        continue
+                                    break
+                                except Exception:
+                                    break
+                        report["dialog_bots_blocked"] = bots_blocked
+                        report["dialog_bots_deleted"] = bots_deleted
+                        if len(bot_dialogs) > 0:
+                            actions.append(
+                                f"боты в чатах: заблок. {bots_blocked}, удалено {bots_deleted} из {len(bot_dialogs)}"
+                            )
+                        else:
+                            actions.append("ботов в диалогах не найдено")
+                    except Exception as exc:
+                        report["dialog_bots_error"] = f"{type(exc).__name__}: {exc}"
+                        warnings.append(f"боты в диалогах: {type(exc).__name__}")
+
+                    web_st = "сброшены" if report.get("web_auth_reset") else "ошибка"
+                    emit_detail = (
+                        f"Веб: {web_st}; "
+                        f"Business: откл. {report.get('business_bots_disconnected', 0)}; "
+                        f"Боты: заблок./удал. {report.get('dialog_bots_blocked', 0)}/{report.get('dialog_bots_deleted', 0)}"
+                    )
+                    emit_st = (
+                        "warn"
+                        if (
+                            report.get("web_auth_error")
+                            or report.get("business_bots_error")
+                            or report.get("dialog_bots_error")
+                        )
+                        else "done"
+                    )
+                    await _emit("clean_bots_web", emit_st, emit_detail)
 
                 # Шаг 2 (pre_reauth): Установка пароля 2FA
                 if new_2fa:
@@ -4717,7 +5199,304 @@ class TgManager:
                         warnings.append(msg)
                         await _emit("hide_privacy", "error", msg)
 
-                return {"actions": actions, "warnings": warnings, "updates": updates}
+                return {"actions": actions, "warnings": warnings, "updates": updates, "report": report}
+            finally:
+                await self._safe_disconnect(client)
+
+    async def make_autoreg(
+        self,
+        session_path: Path,
+        meta: dict[str, Any],
+        lock_key: str,
+        progress_cb: Optional[Callable[[int, int, str, str], Awaitable[None]]] = None,
+    ) -> dict[str, Any]:
+        """Полная очистка и подготовка аккаунта под чистый «Авторег» через назначенный прокси."""
+        total_steps = 6
+        warnings: list[str] = []
+
+        async def _emit(step_idx: int, title: str, detail: str = "") -> None:
+            if progress_cb is not None:
+                try:
+                    await progress_cb(step_idx, total_steps, title, detail)
+                except Exception:
+                    pass
+
+        lock = self.lock_manager.get_lock(lock_key)
+        async with lock:
+            client = build_client(session_path, meta)
+            try:
+                await _emit(1, "Подключение к аккаунту", "Подключаюсь через прокси и проверяю сессию...")
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise ValueError("Сессия не авторизована. Преобразование в Авторег невозможно.")
+
+                me = await self._retry_on_short_flood(lambda: client.get_me())
+                if me is None:
+                    raise ValueError("Не удалось получить данные текущего аккаунта.")
+
+                # Шаг 2: Удаление всех диалогов, групп, каналов, ботов, архива и «Избранного»
+                await _emit(2, "Очистка чатов и «Избранного»", "Удаляю диалоги, группы, каналы, ботов, архив и Избранное...")
+                chats_deleted = 0
+                chats_failed = 0
+                try:
+                    chats_res = await self._delete_chats_with_client(
+                        client, mode="all", keep_notifications=False
+                    )
+                    chats_deleted = int(chats_res.get("deleted") or 0)
+                    chats_failed = int(chats_res.get("failed") or 0)
+                except Exception as exc:
+                    warnings.append(f"часть диалогов не удалена: {type(exc).__name__}")
+
+                saved_cleared = False
+                if InputPeerSelf is not None:
+                    try:
+                        for _ in range(15):
+                            dh_res = await self._retry_on_short_flood(
+                                lambda: client(
+                                    DeleteHistoryRequest(
+                                        peer=InputPeerSelf(),
+                                        max_id=0,
+                                        just_clear=True,
+                                        revoke=True,
+                                    )
+                                )
+                            )
+                            saved_cleared = True
+                            offset = int(getattr(dh_res, "offset", 0) or 0)
+                            pts_count = int(getattr(dh_res, "pts_count", 0) or 0)
+                            if offset <= 0 or pts_count <= 0:
+                                break
+                            await asyncio.sleep(0.05)
+                    except Exception as exc:
+                        warnings.append(f"история «Избранного»: {type(exc).__name__}")
+
+                # Шаг 3: Удаление всех контактов
+                await _emit(3, "Удаление контактов", "Удаляю все контакты и сбрасываю сохранённых пользователей...")
+                contacts_deleted = 0
+                contacts_failed = 0
+                try:
+                    c_res = await self._retry_on_short_flood(lambda: client(GetContactsRequest(hash=0)))
+                    contacts = list(getattr(c_res, "contacts", []) or [])
+                    users = list(getattr(c_res, "users", []) or [])
+                    users_by_id = {
+                        int(u.id): u for u in users if getattr(u, "id", None) is not None
+                    }
+                    seen_cids: set[int] = set()
+                    input_users: list[Any] = []
+                    for c in contacts:
+                        uid_c = getattr(c, "user_id", None)
+                        if uid_c is None:
+                            continue
+                        uid_int = int(uid_c)
+                        if uid_int in seen_cids:
+                            continue
+                        seen_cids.add(uid_int)
+                        u_obj = users_by_id.get(uid_int)
+                        if u_obj is not None:
+                            input_users.append(
+                                InputUser(
+                                    user_id=int(u_obj.id),
+                                    access_hash=int(getattr(u_obj, "access_hash", 0) or 0),
+                                )
+                            )
+                        else:
+                            try:
+                                input_users.append(await client.get_input_entity(uid_int))
+                            except Exception:
+                                pass
+
+                    for start in range(0, len(input_users), 50):
+                        batch = input_users[start : start + 50]
+                        try:
+                            await self._retry_on_short_flood(
+                                lambda b=batch: client(DeleteContactsRequest(id=b))
+                            )
+                            contacts_deleted += len(batch)
+                        except Exception:
+                            for item in batch:
+                                try:
+                                    await client(DeleteContactsRequest(id=[item]))
+                                    contacts_deleted += 1
+                                except Exception:
+                                    contacts_failed += 1
+                    try:
+                        await client(ResetSavedRequest())
+                    except Exception:
+                        pass
+                except Exception as exc:
+                    warnings.append(f"контакты: {type(exc).__name__}")
+
+                # Шаг 4: Сброс настроек приватности на стандартные закрытые
+                await _emit(4, "Сброс приватности", "Устанавливаю строгие закрытые правила приватности...")
+                privacy_updated = 0
+                nobody_rules = [InputPrivacyValueDisallowAll()]
+                privacy_keys: list[Any] = [
+                    InputPrivacyKeyPhoneNumber(),
+                    InputPrivacyKeyChatInvite(),
+                    InputPrivacyKeyPhoneCall(),
+                ]
+                for opt_cls in (
+                    InputPrivacyKeyStatusTimestamp,
+                    InputPrivacyKeyProfilePhoto,
+                    InputPrivacyKeyForwards,
+                    InputPrivacyKeyAddedByPhone,
+                    InputPrivacyKeyAbout,
+                    InputPrivacyKeyPhoneP2P,
+                    InputPrivacyKeyVoiceMessages,
+                    InputPrivacyKeyBirthday,
+                ):
+                    if opt_cls is not None:
+                        try:
+                            privacy_keys.append(opt_cls())
+                        except Exception:
+                            pass
+                for key_obj in privacy_keys:
+                    try:
+                        await self._retry_on_short_flood(
+                            lambda ko=key_obj: client(SetPrivacyRequest(key=ko, rules=nobody_rules))
+                        )
+                        privacy_updated += 1
+                    except Exception:
+                        pass
+
+                # Шаг 5: Очистка аватарок, имени/юзернейма/описания профиля
+                await _emit(5, "Очистка профиля", "Удаляю аватарки, юзернейм, описание и устанавливаю нейтральное имя...")
+                photos_deleted = 0
+                try:
+                    photos = await self._retry_on_short_flood(
+                        lambda: client.get_profile_photos("me", limit=100)
+                    )
+                    photo_list = list(photos or [])
+                    if photo_list:
+                        if DeletePhotosRequest is not None and InputPhoto is not None:
+                            inp_photos = [
+                                InputPhoto(
+                                    id=int(p.id),
+                                    access_hash=int(p.access_hash),
+                                    file_reference=bytes(getattr(p, "file_reference", b"") or b""),
+                                )
+                                for p in photo_list
+                                if getattr(p, "id", None) is not None
+                            ]
+                            if inp_photos:
+                                await self._retry_on_short_flood(
+                                    lambda: client(DeletePhotosRequest(id=inp_photos))
+                                )
+                                photos_deleted = len(inp_photos)
+                        else:
+                            await client.delete_profile_photos(photo_list)
+                            photos_deleted = len(photo_list)
+                except Exception as exc:
+                    warnings.append(f"удаление фото: {type(exc).__name__}")
+
+                username_cleared = False
+                try:
+                    await self._retry_on_short_flood(
+                        lambda: client(UpdateUsernameRequest(username=""))
+                    )
+                    username_cleared = True
+                except UsernameNotModifiedError:
+                    username_cleared = True
+                except Exception as exc:
+                    warnings.append(f"сброс @username: {type(exc).__name__}")
+
+                neutral_first_name = "User"
+                profile_reset = False
+                try:
+                    await self._retry_on_short_flood(
+                        lambda: client(
+                            UpdateProfileRequest(
+                                first_name=neutral_first_name,
+                                last_name="",
+                                about="",
+                            )
+                        )
+                    )
+                    profile_reset = True
+                except Exception as exc:
+                    warnings.append(f"сброс имени/bio: {type(exc).__name__}")
+
+                # Шаг 6: Завершение других активных сессий и обновление метаданных
+                await _emit(6, "Сброс сессий и сохранение", "Завершаю остальные активные сессии и обновляю базу...")
+                sessions_reset = False
+                sessions_reset_note = "Другие активные сессии завершены"
+                try:
+                    await self._retry_on_short_flood(lambda: client(ResetAuthorizationsRequest()))
+                    sessions_reset = True
+                except Exception as exc:
+                    is_fresh = (
+                        (
+                            FreshResetAuthorisationForbiddenError is not None
+                            and isinstance(exc, FreshResetAuthorisationForbiddenError)
+                        )
+                        or "FRESH_RESET_AUTHOR" in str(exc).upper()
+                        or "TOO NEW" in str(exc).upper()
+                    )
+                    if is_fresh:
+                        sessions_reset_note = (
+                            "Сброс остальных сессий отложен Telegram (новая сессия — повторите позже)"
+                        )
+                        warnings.append(sessions_reset_note)
+                    else:
+                        sessions_reset_note = f"Не удалось сбросить сессии ({type(exc).__name__})"
+                        warnings.append(sessions_reset_note)
+
+                sessions_count: Optional[int] = None
+                try:
+                    auths_res = await client(GetAuthorizationsRequest())
+                    sessions_count = len(list(getattr(auths_res, "authorizations", []) or []))
+                except Exception:
+                    pass
+
+                remaining_chats = 0
+                try:
+                    rem_dialogs = await client.get_dialogs(limit=1)
+                    total_rem = getattr(rem_dialogs, "total", None)
+                    remaining_chats = (
+                        int(total_rem) if total_rem is not None else len(rem_dialogs)
+                    )
+                except Exception:
+                    remaining_chats = chats_failed
+
+                now_ts = int(datetime.now(timezone.utc).timestamp())
+                updates: dict[str, Any] = {
+                    "first_name": neutral_first_name if profile_reset else (getattr(me, "first_name", None) or neutral_first_name),
+                    "last_name": "" if profile_reset else (getattr(me, "last_name", None) or ""),
+                    "username": None if username_cleared else getattr(me, "username", None),
+                    "about": "" if profile_reset else "",
+                    "origin": "autoreg",
+                    "account_type": "Авторег",
+                    "chats_count": remaining_chats,
+                    "contacts_count": contacts_failed,
+                    "autoreg_at": now_ts,
+                    "last_check_ts": now_ts,
+                    "phone_privacy": "Никто",
+                    "invite_privacy": "Никто",
+                    "call_privacy": "Никто",
+                    "session_active": True,
+                }
+                if sessions_count is not None:
+                    updates["last_sessions_count"] = int(sessions_count)
+
+                report = {
+                    "chats_deleted": chats_deleted,
+                    "chats_failed": chats_failed,
+                    "saved_cleared": saved_cleared,
+                    "contacts_deleted": contacts_deleted,
+                    "contacts_failed": contacts_failed,
+                    "privacy_updated": privacy_updated,
+                    "photos_deleted": photos_deleted,
+                    "username_cleared": username_cleared,
+                    "profile_reset": profile_reset,
+                    "neutral_first_name": neutral_first_name,
+                    "sessions_reset": sessions_reset,
+                    "sessions_reset_note": sessions_reset_note,
+                    "sessions_count": sessions_count,
+                    "origin": "autoreg",
+                    "account_type": "Авторег",
+                    "warnings": warnings,
+                }
+                return {"report": report, "updates": updates}
             finally:
                 await self._safe_disconnect(client)
 
@@ -5373,6 +6152,101 @@ class TgManager:
         def read_result(reader: Any) -> bool:
             val = reader.read_int(signed=False)
             return val == 0x997275B5  # boolTrue
+
+    class _RawResetWebAuthorizationsReq(TLRequest):
+        def _bytes(self) -> bytes:
+            return struct.pack("<I", 0x682D2594)
+
+        @staticmethod
+        def read_result(reader: Any) -> bool:
+            val = reader.read_int(signed=False)
+            return val == 0x997275B5
+
+    class _RawBlockReq(TLRequest):
+        def __init__(self, peer: Any) -> None:
+            self.peer = peer
+
+        def _bytes(self) -> bytes:
+            return struct.pack("<Ii", 0x2E2E8734, 0) + self.peer._bytes()
+
+        @staticmethod
+        def read_result(reader: Any) -> bool:
+            val = reader.read_int(signed=False)
+            return val == 0x997275B5
+
+    class _RawGetConnectedBotsReq(TLRequest):
+        def _bytes(self) -> bytes:
+            return struct.pack("<I", 0x4EA4C80F)
+
+        @staticmethod
+        def read_result(reader: Any) -> dict[str, Any]:
+            ctor = reader.read_int(signed=False)
+            if ctor != 0x17D7F87B:
+                raise ValueError(f"Неожиданный ответ getConnectedBots: 0x{ctor:08x}")
+            vec_id = reader.read_int(signed=False)
+            if vec_id != 0x1CB5C415:
+                raise ValueError(f"Ожидался Vector<ConnectedBot>, получено: 0x{vec_id:08x}")
+            count = reader.read_int(signed=False)
+            bots: list[dict[str, Any]] = []
+            for _ in range(min(count, 200)):
+                cb_ctor = reader.read_int(signed=False)
+                if cb_ctor != 0xCD64636C:
+                    raise ValueError(f"Неожиданный ConnectedBot: 0x{cb_ctor:08x}")
+                _cb_flags = reader.read_int(signed=False)
+                bot_id = int(reader.read_long())
+                rc_ctor = reader.read_int(signed=False)
+                if rc_ctor != 0xB88CF373:
+                    raise ValueError(f"Неожиданный BusinessBotRecipients: 0x{rc_ctor:08x}")
+                rc_flags = reader.read_int(signed=False)
+                if rc_flags & (1 << 4):
+                    v_id = reader.read_int(signed=False)
+                    if v_id != 0x1CB5C415:
+                        raise ValueError("Ожидался Vector<long> users")
+                    n_u = reader.read_int(signed=False)
+                    for _u in range(min(n_u, 10000)):
+                        reader.read_long()
+                if rc_flags & (1 << 6):
+                    v_id2 = reader.read_int(signed=False)
+                    if v_id2 != 0x1CB5C415:
+                        raise ValueError("Ожидался Vector<long> exclude_users")
+                    n_ex = reader.read_int(signed=False)
+                    for _u in range(min(n_ex, 10000)):
+                        reader.read_long()
+                rg_ctor = reader.read_int(signed=False)
+                if rg_ctor != 0xA0624CF7:
+                    raise ValueError(f"Неожиданный BusinessBotRights: 0x{rg_ctor:08x}")
+                _rg_flags = reader.read_int(signed=False)
+                bots.append({"bot_id": bot_id})
+            users_map: dict[int, Any] = {}
+            try:
+                u_vec = reader.read_int(signed=False)
+                if u_vec == 0x1CB5C415:
+                    u_cnt = reader.read_int(signed=False)
+                    for _ in range(min(u_cnt, 500)):
+                        u_obj = reader.tgread_object()
+                        uid = getattr(u_obj, "id", None)
+                        if uid is not None:
+                            users_map[int(uid)] = u_obj
+            except Exception:
+                pass
+            return {"bots": bots, "users": users_map}
+
+    class _RawUpdateConnectedBotReq(TLRequest):
+        def __init__(self, user_id: int, access_hash: int = 0, deleted: bool = True) -> None:
+            self.user_id = int(user_id)
+            self.access_hash = int(access_hash)
+            self.deleted = bool(deleted)
+
+        def _bytes(self) -> bytes:
+            flags = (1 << 1) if self.deleted else 0
+            bot_bytes = struct.pack("<Iqq", 0xF21158C6, self.user_id, self.access_hash)
+            rec_bytes = struct.pack("<Ii", 0xC4E5921E, 0)
+            return struct.pack("<Ii", 0x66A08C7E, flags) + bot_bytes + rec_bytes
+
+        @staticmethod
+        def read_result(reader: Any) -> bool:
+            _ctor = reader.read_int(signed=False)
+            return True
 
     class _RawInvokeLayerReq(TLRequest):
         def __init__(self, layer: int, query: TLRequest) -> None:

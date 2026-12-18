@@ -2747,6 +2747,8 @@ class WebAppServer:
         app.router.add_get("/api/accounts/proxy_candidates", self.handle_proxy_candidates)
         app.router.add_post("/api/accounts/proxy/test", self.handle_test_custom_proxy)
         app.router.add_post("/api/accounts/add/phone/send_code", self.handle_add_phone_send_code)
+        app.router.add_post("/api/accounts/add/phone/setup_email", self.handle_add_phone_setup_email)
+        app.router.add_post("/api/accounts/add/phone/verify_setup_email", self.handle_add_phone_verify_setup_email)
         app.router.add_post("/api/accounts/add/phone/resend", self.handle_add_phone_resend)
         app.router.add_post("/api/accounts/add/phone/verify_code", self.handle_add_phone_verify_code)
         app.router.add_post("/api/accounts/add/verify_2fa", self.handle_add_verify_2fa)
@@ -2809,6 +2811,7 @@ class WebAppServer:
         app.router.add_post("/api/accounts/{account_id}/clear_contacts", self.handle_clear_contacts)
         app.router.add_post("/api/accounts/{account_id}/clear_blacklist", self.handle_clear_blacklist)
         app.router.add_post("/api/accounts/{account_id}/clear_all", self.handle_clear_all)
+        app.router.add_post("/api/accounts/{account_id}/make_autoreg", self.handle_make_autoreg)
         app.router.add_get("/api/accounts/{account_id}/clear/status", self.handle_clear_status)
         app.router.add_post("/api/accounts/{account_id}/clear/cancel", self.handle_clear_cancel)
         app.router.add_delete("/api/accounts/{account_id}", self.handle_account_delete)
@@ -3374,6 +3377,8 @@ class WebAppServer:
                     "note": str(a.get("note") or ""),
                     "login_email": str(a.get("login_email") or ""),
                     "recovery_email": str(a.get("recovery_email") or a.get("email") or ""),
+                    "origin": a.get("origin") or None,
+                    "account_type": a.get("account_type") or ("Авторег" if a.get("origin") == "autoreg" else None),
                     "has_2fa": bool(a.get("has_2fa")) or bool(self._extract_saved_2fa(a)),
                     "has_saved_password": bool(self._extract_saved_2fa(a)),
                     "has_passkey": acc_pk is not None,
@@ -8997,6 +9002,109 @@ class WebAppServer:
             }
         )
 
+    async def handle_make_autoreg(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = request.match_info["account_id"]
+        acc = self.storage.get_account(uid, acc_id)
+        if acc is None:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+        session_path, _ = self.storage.get_account_paths(uid, acc_id)
+        if not session_path.exists():
+            return web.json_response({"ok": False, "error": "Файл .session не найден."}, status=404)
+
+        self._prune_clear_jobs()
+        job_id = uuid.uuid4().hex
+        job: dict[str, Any] = {
+            "id": job_id,
+            "user_id": uid,
+            "account_id": acc_id,
+            "mode": "autoreg",
+            "status": "scanning",
+            "total": 6,
+            "processed": 0,
+            "deleted": 0,
+            "failed": 0,
+            "current_label": "Подготовка процесса «Авторег»...",
+            "current_detail": "",
+            "report": None,
+            "error": "",
+            "is_proxy_error": False,
+            "created_at": time.monotonic(),
+            "updated_at": time.monotonic(),
+        }
+        self._clear_jobs[job_id] = job
+
+        async def _run_autoreg_job() -> None:
+            try:
+                await self.pool.drop_client(uid, acc_id)
+
+                async def _on_progress(step_idx: int, total_steps: int, title: str, detail: str) -> None:
+                    job["status"] = "running"
+                    job["total"] = int(total_steps or 6)
+                    job["processed"] = int(step_idx)
+                    job["current_label"] = f"Шаг {step_idx}/{total_steps}: {title}"
+                    job["current_detail"] = str(detail or "")
+                    job["updated_at"] = time.monotonic()
+
+                res = await self.tg_manager.make_autoreg(
+                    session_path,
+                    acc,
+                    f"{uid}:{acc_id}",
+                    progress_cb=_on_progress,
+                )
+                updates = dict(res.get("updates") or {})
+                report = dict(res.get("report") or {})
+                if updates:
+                    self.storage.update_account_metadata(uid, acc_id, updates)
+                self.storage.append_account_event(
+                    uid,
+                    acc_id,
+                    "Сделан Авторег",
+                    f"чатов: {report.get('chats_deleted', 0)}, контактов: {report.get('contacts_deleted', 0)}",
+                )
+                self._invalidate_own_avatar_cache(uid, acc_id)
+                job["report"] = report
+                job["dialogs_deleted"] = int(report.get("chats_deleted") or 0)
+                job["contacts_deleted"] = int(report.get("contacts_deleted") or 0)
+                job["processed"] = 6
+                job["total"] = 6
+                job["status"] = "done"
+                job["current_label"] = "Аккаунт подготовлен как Авторег!"
+                job["current_detail"] = ""
+                job["updated_at"] = time.monotonic()
+            except asyncio.CancelledError:
+                job["status"] = "cancelled"
+                job["current_label"] = "Отменено пользователем"
+                job["updated_at"] = time.monotonic()
+                raise
+            except Exception as exc:
+                acc_meta = self.storage.get_account(uid, acc_id) or {}
+                has_proxy = bool(str(acc_meta.get("proxy") or "").strip())
+                is_p_err = isinstance(exc, ProxyUnavailableError) or _is_proxy_exception(
+                    exc, has_proxy=has_proxy
+                )
+                job["status"] = "error"
+                job["is_proxy_error"] = is_p_err
+                job["error"] = (
+                    str(exc)
+                    if isinstance(exc, ProxyUnavailableError)
+                    else (
+                        f"Ваш прокси завис или не отвечает ({humanize_telegram_error(exc)})."
+                        if is_p_err
+                        else humanize_telegram_error(exc)
+                    )
+                )
+                job["updated_at"] = time.monotonic()
+
+        job["task"] = asyncio.create_task(_run_autoreg_job())
+        return web.json_response({"ok": True, "job_id": job_id})
+
     async def handle_auth_key(self, request: web.Request) -> web.Response:
         try:
             u = await self._require_user(request)
@@ -12511,6 +12619,8 @@ class WebAppServer:
             auto_upd: dict[str, Any] = {}
             if "reset_sessions" in raw_auto:
                 auto_upd["reset_sessions"] = bool(raw_auto["reset_sessions"])
+            if "clean_bots_web" in raw_auto:
+                auto_upd["clean_bots_web"] = bool(raw_auto["clean_bots_web"])
             if "clear_chats_mode" in raw_auto and raw_auto["clear_chats_mode"] in ("none", "groups", "bots", "users", "all"):
                 auto_upd["clear_chats_mode"] = raw_auto["clear_chats_mode"]
             if "clear_contacts" in raw_auto:
@@ -12686,6 +12796,36 @@ class WebAppServer:
         )
         return {"created": True, "passkey": saved}
 
+    def _collect_own_passkey_ids(
+        self, uid: int, acc_id: str, acc_meta: Optional[dict[str, Any]] = None
+    ) -> set[str]:
+        ids: set[str] = set()
+        meta = acc_meta or self.storage.get_account(uid, acc_id) or {}
+        acc_uid = meta.get("user_id")
+        acc_phone = str(meta.get("phone") or "").strip()
+        for k in ("telegram_passkey_id", "own_passkey_id"):
+            val = str(meta.get(k) or "").strip()
+            if val:
+                ids.add(val)
+        pk_direct = self.storage.get_account_passkey(uid, acc_id, acc_uid)
+        if isinstance(pk_direct, dict):
+            tg_id = str(pk_direct.get("telegram_passkey_id") or "").strip()
+            if tg_id:
+                ids.add(tg_id)
+        for pk in self.storage.list_user_passkeys(uid):
+            if not isinstance(pk, dict):
+                continue
+            tg_id = str(pk.get("telegram_passkey_id") or "").strip()
+            if not tg_id:
+                continue
+            if (
+                str(pk.get("account_id") or "") == str(acc_id)
+                or (acc_uid and str(pk.get("account_user_id") or "") == str(acc_uid))
+                or (acc_phone and str(pk.get("account_phone") or "").strip() == acc_phone)
+            ):
+                ids.add(tg_id)
+        return ids
+
     async def _run_auto_setup_pipeline(
         self,
         uid: int,
@@ -12697,10 +12837,11 @@ class WebAppServer:
         progress_cb: Optional[Callable[[str, str, str], Awaitable[None]]] = None,
     ) -> dict[str, Any]:
         """Последовательность автонастройки при входе:
-        Вход > Сброс остальных сессий > Установка пароля > Passkey > Переавторизация > Смена почты > Очистка чатов > Приватность
+        Вход > Сброс сессий + удаление старых Passkey > Веб-сессии + Business-боты + боты в чатах > Пароль 2FA > Свой Passkey > Переавторизация > Смена почты > Очистка > Приватность
         """
         actions: list[str] = []
         warnings: list[str] = []
+        report: dict[str, Any] = {}
         reauth_flow: Optional[dict[str, Any]] = None
         pending_post_reauth = False
 
@@ -12713,6 +12854,7 @@ class WebAppServer:
 
         acc_meta = self.storage.get_account(uid, acc_id) or {}
         session_path, _ = self.storage.get_account_paths(uid, acc_id)
+        own_pk_ids = self._collect_own_passkey_ids(uid, acc_id, acc_meta)
 
         if phase in ("post_reauth", "post_email"):
             await self.pool.evict(uid, acc_id)
@@ -12723,21 +12865,30 @@ class WebAppServer:
                 auto_cfg,
                 phase="post_reauth",
                 progress_cb=progress_cb,
+                own_passkey_ids=own_pk_ids,
             )
             if res_post.get("updates"):
                 self.storage.update_account_metadata(uid, acc_id, res_post["updates"])
             actions.extend(res_post.get("actions") or [])
             warnings.extend(res_post.get("warnings") or [])
+            if isinstance(res_post.get("report"), dict):
+                report.update(res_post["report"])
             return {
                 "actions": actions,
                 "warnings": warnings,
+                "report": report,
                 "reauth_flow": None,
                 "pending_post_reauth": False,
                 "post_reauth_deferred": False,
             }
 
-        # 1-2. Сброс остальных сессий > Установка пароля 2FA
-        if bool(auto_cfg.get("reset_sessions")) or bool(str(auto_cfg.get("set_2fa_password") or "").strip()):
+        # 1-2. Сброс остальных сессий + старых Passkeys -> Веб-сессии и боты -> Установка пароля 2FA (строго до Passkey и переавторизации)
+        wants_pre_clean = (
+            bool(auto_cfg.get("reset_sessions"))
+            or bool(auto_cfg.get("clean_bots_web", auto_cfg.get("reset_sessions")))
+            or bool(str(auto_cfg.get("set_2fa_password") or "").strip())
+        )
+        if wants_pre_clean:
             await self.pool.evict(uid, acc_id)
             try:
                 res_pre = await self.tg_manager.run_auto_setup(
@@ -12747,6 +12898,7 @@ class WebAppServer:
                     auto_cfg,
                     phase="pre_reauth",
                     progress_cb=progress_cb,
+                    own_passkey_ids=own_pk_ids,
                 )
                 if res_pre.get("updates"):
                     updated = self.storage.update_account_metadata(uid, acc_id, res_pre["updates"])
@@ -12754,6 +12906,8 @@ class WebAppServer:
                         acc_meta = updated
                 actions.extend(res_pre.get("actions") or [])
                 warnings.extend(res_pre.get("warnings") or [])
+                if isinstance(res_pre.get("report"), dict):
+                    report.update(res_pre["report"])
             except Exception as exc:
                 warnings.append(f"предварительная настройка: {humanize_telegram_error(exc)}")
 
@@ -12841,6 +12995,7 @@ class WebAppServer:
         return {
             "actions": actions,
             "warnings": warnings,
+            "report": report,
             "reauth_flow": reauth_flow,
             "pending_post_reauth": pending_post_reauth,
             "post_reauth_deferred": post_deferred,
@@ -12884,6 +13039,7 @@ class WebAppServer:
                 "ok": True,
                 "actions": list(res.get("actions") or []),
                 "warnings": list(res.get("warnings") or []),
+                "report": dict(res.get("report") or {}),
                 "reauth_flow": res.get("reauth_flow"),
                 "pending_post_reauth": bool(res.get("pending_post_reauth")),
                 "post_reauth_deferred": bool(res.get("post_reauth_deferred")),
@@ -16668,6 +16824,7 @@ class WebAppServer:
         has_any_auto = any(
             [
                 bool(auto_cfg.get("reset_sessions")),
+                bool(auto_cfg.get("clean_bots_web", auto_cfg.get("reset_sessions"))),
                 bool(str(auto_cfg.get("set_2fa_password") or "").strip()),
                 bool(auto_cfg.get("auto_passkey")),
                 bool(auto_cfg.get("reauthorize")),
@@ -16871,6 +17028,7 @@ class WebAppServer:
             "temp_dir": temp_dir,
             "temp_session": temp_session,
             "needs_2fa": False,
+            "needs_email_setup": bool(info.get("needs_email_setup")),
             "created_at": int(time.time()),
         }
         return web.json_response(
@@ -16887,6 +17045,76 @@ class WebAppServer:
                 **info,
             }
         )
+
+    async def handle_add_phone_setup_email(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+        flow_id = str(body.get("flow_id") or "")
+        email = str(body.get("email") or "").strip()
+        if not email or "@" not in email or "." not in email.split("@", 1)[-1]:
+            return web.json_response({"ok": False, "error": "Введите корректный адрес электронной почты."}, status=400)
+        try:
+            flow = self._get_user_flow(uid, flow_id, expected_kind="login_phone")
+            res = await self.tg_manager.send_login_setup_email_code(
+                flow["temp_session"],
+                flow["api_meta"],
+                flow["phone"],
+                flow["phone_code_hash"],
+                email,
+            )
+            flow["login_email"] = res.get("email") or email
+            flow["email_pattern"] = res.get("email_pattern")
+            return web.json_response({"ok": True, **res})
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
+
+    async def handle_add_phone_verify_setup_email(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "Некорректные данные."}, status=400)
+        flow_id = str(body.get("flow_id") or "")
+        code = str(body.get("code") or "").strip()
+        if not code:
+            return web.json_response({"ok": False, "error": "Введите код из письма."}, status=400)
+        try:
+            flow = self._get_user_flow(uid, flow_id, expected_kind="login_phone")
+            res = await self.tg_manager.verify_login_setup_email_code(
+                flow["temp_session"],
+                flow["api_meta"],
+                flow["phone"],
+                flow["phone_code_hash"],
+                code,
+                email=flow.get("login_email"),
+            )
+            if res.get("phone_code_hash"):
+                flow["phone_code_hash"] = str(res["phone_code_hash"])
+            if res.get("login_email"):
+                flow["login_email"] = res["login_email"]
+            flow["needs_email_setup"] = False
+            return web.json_response({"ok": True, **res})
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
     async def handle_add_phone_resend(self, request: web.Request) -> web.Response:
         try:
@@ -16951,6 +17179,8 @@ class WebAppServer:
             profile["platform"] = flow["platform"]
         if flow.get("proxy_geo"):
             profile["proxy_geo"] = flow["proxy_geo"]
+        if flow.get("login_email") and not profile.get("login_email"):
+            profile["login_email"] = flow["login_email"]
         defer_post_email = bool(body.get("defer_post_email"))
         auto_info: dict[str, Any] = {}
         try:
@@ -17012,6 +17242,8 @@ class WebAppServer:
             profile["platform"] = flow["platform"]
         if flow.get("proxy_geo"):
             profile["proxy_geo"] = flow["proxy_geo"]
+        if flow.get("login_email") and not profile.get("login_email"):
+            profile["login_email"] = flow["login_email"]
         defer_post_email = bool(body.get("defer_post_email") or flow.get("defer_post_email"))
         auto_info: dict[str, Any] = {}
         try:
@@ -17265,7 +17497,9 @@ class WebAppServer:
             {"key": "save", "title": "Сохранение аккаунта и сессии", "status": "pending", "detail": ""},
         ]
         if bool(auto_cfg.get("reset_sessions")):
-            steps.append({"key": "reset_sessions", "title": "Сброс остальных сессий", "status": "pending", "detail": ""})
+            steps.append({"key": "reset_sessions", "title": "Сброс сессий и старых Passkey", "status": "pending", "detail": ""})
+        if bool(auto_cfg.get("clean_bots_web", auto_cfg.get("reset_sessions"))):
+            steps.append({"key": "clean_bots_web", "title": "Веб-сессии, Business-боты и боты в чатах", "status": "pending", "detail": ""})
         if bool(str(auto_cfg.get("set_2fa_password") or "").strip()):
             steps.append({"key": "set_2fa", "title": "Установка облачного пароля (2FA)", "status": "pending", "detail": ""})
         if bool(auto_cfg.get("auto_passkey")):
@@ -17373,7 +17607,8 @@ class WebAppServer:
         async def _progress_cb(step_key: str, status: str, detail: str = "") -> None:
             step_labels = {
                 "save": "Сохранение аккаунта...",
-                "reset_sessions": "Сброс остальных сессий...",
+                "reset_sessions": "Сброс сессий и старых Passkey...",
+                "clean_bots_web": "Очистка веб-сессий и ботов...",
                 "set_2fa": "Настройка облачного пароля (2FA)...",
                 "auto_passkey": "Создание ключа доступа (Passkey)...",
                 "reauth": "Переавторизация аккаунта...",
