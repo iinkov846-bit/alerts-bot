@@ -4917,7 +4917,7 @@ class WebAppServer:
                         await sresp.write_eof()
                         return sresp
                     except Exception as exc:
-                        logger.debug("Media range stream failed (%s): %s", mid, exc)
+                        logger.debug("Media range stream failed (%s): %s", msg_id, exc)
 
                 # 4. Потоковая передача оригинала напрямую из памяти MTProto (Chunked Streaming),
                 # без сохранения на диск сервера и без раздувания RAM-кэша.
@@ -4934,12 +4934,12 @@ class WebAppServer:
                     await sresp.write_eof()
                     return sresp
                 except Exception as stream_exc:
-                    logger.debug("Media iter_download stream interrupted (%s): %s", mid, stream_exc)
+                    logger.debug("Media iter_download stream interrupted (%s): %s", msg_id, stream_exc)
                     if wrote_any:
                         try:
                             await sresp.write_eof()
                         except Exception as eof_exc:
-                            logger.debug("Media stream EOF failed (%s): %s", mid, eof_exc)
+                            logger.debug("Media stream EOF failed (%s): %s", msg_id, eof_exc)
                         return sresp
                     # Резервный поток через временный файл в /tmp с мгновенным автоудалением
                     tmp_path: Optional[Path] = None
@@ -4967,7 +4967,7 @@ class WebAppServer:
                             except Exception as unlink_exc:
                                 logger.debug("Temp media file unlink failed (%s): %s", tmp_path, unlink_exc)
         except Exception as exc:
-            logger.warning("handle_media failed (%s/%s mid=%s): %s", uid, acc_id, mid, exc)
+            logger.warning("handle_media failed (%s/%s mid=%s): %s", uid, acc_id, msg_id, exc)
             return web.Response(status=404)
 
     async def handle_search_messages(self, request: web.Request) -> web.Response:
