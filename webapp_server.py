@@ -20,7 +20,7 @@ import time
 import uuid
 import zipfile
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import parse_qsl, quote, unquote, urlparse
@@ -246,6 +246,8 @@ from tg_manager import (
     validate_email_syntax,
 )
 
+logging.getLogger("telethon.client.updates").setLevel(logging.WARNING)
+logging.getLogger("telethon.network.mtprotosender").setLevel(logging.WARNING)
 logger = logging.getLogger("tg_account_manager.webapp")
 
 _BASE_DIR = Path(__file__).resolve().parent
@@ -1629,8 +1631,8 @@ class _ManagedClient:
         self.dialogs_lock = asyncio.Lock()
         self.prefetch_lock = asyncio.Lock()
         self.layer_lock = asyncio.Lock()
-        self.avatar_sem = asyncio.Semaphore(5)
-        self.media_sem = asyncio.Semaphore(4)
+        self.avatar_sem = asyncio.Semaphore(2)
+        self.media_sem = asyncio.Semaphore(2)
         self.last_used = time.monotonic()
         self.dialogs_warmed = False
         self.entities: dict[int, Any] = {}
@@ -2317,7 +2319,7 @@ class WebAppClientPool:
                     )
 
             if proxy_uri:
-                ok, p_detail = await check_proxy_connectivity(proxy_uri, timeout=3.5)
+                ok, p_detail = await check_proxy_connectivity(proxy_uri, timeout=7.0)
                 if not ok:
                     msg = self.mark_proxy_error(user_id, account_id, proxy_uri, p_detail)
                     raise ProxyUnavailableError(
@@ -2351,9 +2353,10 @@ class WebAppClientPool:
                 "app_version": str(params["app_version"]),
                 "lang_code": str(params["lang_code"]),
                 "system_lang_code": str(params["system_lang_code"]),
-                "connection_retries": 1,
-                "request_retries": 1,
-                "timeout": 8,
+                "receive_updates": False,
+                "connection_retries": 2,
+                "request_retries": 2,
+                "timeout": 15,
                 "flood_sleep_threshold": 30,
             }
             if proxy_arg is not None:
@@ -2450,8 +2453,37 @@ class WebAppClientPool:
             asyncio.create_task(self.ensure_updates_primed(entry))
             return entry
 
+    def sync_receive_updates(
+        self, entry: _ManagedClient, has_active_troll: bool = False
+    ) -> None:
+        """Включает приём MTProto updates только при открытом WS или активном троллинге."""
+        if entry is None:
+            return
+        should_receive = len(entry.websockets) > 0 or bool(has_active_troll)
+        setter = getattr(entry.client, "set_receive_updates", None)
+        if not callable(setter):
+            return
+        try:
+            setter(should_receive)
+            if not should_receive:
+                entry.updates_primed = False
+        except Exception as exc:
+            logger.debug(
+                "set_receive_updates(%s) failed (%s/%s): %s",
+                should_receive,
+                entry.user_id,
+                entry.account_id,
+                exc,
+            )
+
     async def ensure_updates_primed(self, entry: _ManagedClient) -> None:
         if entry.updates_primed or GetStateRequest is None:
+            return
+        updates_enabled = (
+            getattr(entry.client, "_updates_handle", None) is not None
+            or bool(entry.websockets)
+        )
+        if not updates_enabled:
             return
         async with entry.updates_prime_lock:
             if entry.updates_primed:
@@ -13280,6 +13312,29 @@ class WebAppServer:
             if task is not None and not task.done():
                 task.cancel()
 
+    def _has_active_troll_for_account(self, uid: int, acc_id: str) -> bool:
+        uid_i = int(uid)
+        acc_s = str(acc_id)
+        for (j_uid, j_acc, _j_peer), job in list(self._troll_jobs.items()):
+            if int(j_uid) == uid_i and str(j_acc) == acc_s:
+                if job and job.get("enabled") and job.get("status") == "running":
+                    return True
+        return False
+
+    def _sync_entry_updates(
+        self, uid: int, acc_id: str, entry: Optional[_ManagedClient] = None
+    ) -> None:
+        target = entry
+        if target is None:
+            entries_map = getattr(self.pool, "_clients", None)
+            if isinstance(entries_map, dict):
+                target = entries_map.get((int(uid), str(acc_id)))
+        if target is not None:
+            self.pool.sync_receive_updates(
+                target,
+                has_active_troll=self._has_active_troll_for_account(uid, acc_id),
+            )
+
     @staticmethod
     def _parse_troll_templates(raw: str) -> list[str]:
         out: list[str] = []
@@ -14452,6 +14507,7 @@ class WebAppServer:
                     try:
                         entry = await self.pool.get_entry(uid, acc_id)
                         entry.last_used = time.monotonic()
+                        self.pool.sync_receive_updates(entry, has_active_troll=True)
                         await self.pool.ensure_updates_primed(entry)
                         chat_entity = await self.pool.resolve_peer_entity(entry, int(peer_id))
                         poll_min_id = job.get("_poll_min_id")
@@ -14882,6 +14938,8 @@ class WebAppServer:
                 await self._broadcast_troll_status(uid, acc_id, peer_id, job)
             except Exception:
                 logger.exception("[TROLL] Ошибка отправки статуса сбоя в WS")
+        finally:
+            self._sync_entry_updates(uid, acc_id)
 
     async def handle_troll_get(self, request: web.Request) -> web.Response:
         try:
@@ -14942,6 +15000,7 @@ class WebAppServer:
                 job["status"] = "stopped"
                 job["last_error"] = ""
             self._cancel_troll_task(key)
+            self._sync_entry_updates(uid, acc_id)
             self._persist_troll_jobs()
             updated_s = self.storage.update_user_settings(uid, {"troll_config": {"last_action": "stop"}})
             await self._broadcast_troll_status(uid, acc_id, peer_id, self._troll_jobs.get(key))
@@ -15255,6 +15314,7 @@ class WebAppServer:
             "task": None,
         }
         self._troll_jobs[key] = job
+        self._sync_entry_updates(uid, acc_id, entry)
         task = asyncio.create_task(self._run_troll_loop(uid, acc_id, peer_id, job))
         job["task"] = task
         self._register_troll_task(key, task)
@@ -15309,6 +15369,8 @@ class WebAppServer:
             stopped.append((str(j_acc), int(j_peer), job))
         self._persist_troll_jobs()
         updated_s = self.storage.update_user_settings(uid, {"troll_config": {"last_action": "stop"}})
+        for j_acc in {acc for acc, _peer, _job in stopped}:
+            self._sync_entry_updates(uid, j_acc)
         for j_acc, j_peer, job in stopped:
             await self._broadcast_troll_status(uid, j_acc, j_peer, job)
         return web.json_response(
@@ -16518,8 +16580,9 @@ class WebAppServer:
         entry: Optional[_ManagedClient] = None
         try:
             entry = await self.pool.get_entry(uid, acc_id)
-            await self.pool.ensure_updates_primed(entry)
             entry.websockets.add(ws)
+            self._sync_entry_updates(uid, acc_id, entry)
+            await self.pool.ensure_updates_primed(entry)
             await ws.send_json({"type": "ready", "account_id": acc_id})
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
@@ -16547,6 +16610,7 @@ class WebAppServer:
         finally:
             if entry is not None:
                 entry.websockets.discard(ws)
+                self._sync_entry_updates(uid, acc_id, entry)
         return ws
 
     # ==========================================================================
