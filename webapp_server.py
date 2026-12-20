@@ -623,6 +623,109 @@ def _is_proxy_exception(exc: BaseException, has_proxy: bool = False) -> bool:
     return False
 
 
+_TG_ID_YEAR_ANCHORS: tuple[tuple[int, int, int], ...] = (
+    (1_000_000, 2013, 8),
+    (5_000_000, 2013, 11),
+    (15_000_000, 2014, 2),
+    (45_000_000, 2014, 6),
+    (100_000_000, 2015, 1),
+    (175_000_000, 2015, 10),
+    (250_000_000, 2016, 7),
+    (350_000_000, 2017, 3),
+    (500_000_000, 2017, 12),
+    (650_000_000, 2018, 8),
+    (850_000_000, 2019, 5),
+    (1_100_000_000, 2020, 2),
+    (1_500_000_000, 2020, 12),
+    (2_000_000_000, 2021, 9),
+    (5_000_000_000, 2022, 1),
+    (5_500_000_000, 2022, 8),
+    (6_100_000_000, 2023, 3),
+    (6_700_000_000, 2023, 10),
+    (7_200_000_000, 2024, 5),
+    (7_700_000_000, 2024, 11),
+    (8_150_000_000, 2025, 6),
+    (8_600_000_000, 2026, 2),
+    (9_100_000_000, 2026, 10),
+)
+
+_RU_MONTHS_NOM = (
+    "",
+    "январь",
+    "февраль",
+    "март",
+    "апрель",
+    "май",
+    "июнь",
+    "июль",
+    "август",
+    "сентябрь",
+    "октябрь",
+    "ноябрь",
+    "декабрь",
+)
+
+
+def _plural_years_ru(n: int) -> str:
+    n = abs(int(n))
+    if n % 10 == 1 and n % 100 != 11:
+        return f"{n} год"
+    if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
+        return f"{n} года"
+    return f"{n} лет"
+
+
+def _estimate_tg_account_age(
+    user_id: int,
+    earliest_known_dt: Optional[datetime] = None,
+    now_dt: Optional[datetime] = None,
+) -> tuple[Optional[int], Optional[int], str]:
+    now_ref = now_dt or datetime.now(timezone.utc)
+    if user_id <= 0:
+        if earliest_known_dt is not None:
+            ry, rm = earliest_known_dt.year, earliest_known_dt.month
+            yrs = max(0, now_ref.year - ry)
+            m_name = _RU_MONTHS_NOM[rm]
+            lbl = f"~{m_name} {ry} г. ({_plural_years_ru(yrs)})" if yrs > 0 else f"~{m_name} {ry} г. (менее года)"
+            return ry, rm, lbl
+        return None, None, "Не определено"
+
+    # Linear interpolation across calibrated Telegram ID anchors
+    reg_y, reg_m = _TG_ID_YEAR_ANCHORS[0][1], _TG_ID_YEAR_ANCHORS[0][2]
+    if user_id <= _TG_ID_YEAR_ANCHORS[0][0]:
+        reg_y, reg_m = 2013, 8
+    elif user_id >= _TG_ID_YEAR_ANCHORS[-1][0]:
+        reg_y, reg_m = now_ref.year, now_ref.month
+    else:
+        for idx in range(len(_TG_ID_YEAR_ANCHORS) - 1):
+            id0, y0, m0 = _TG_ID_YEAR_ANCHORS[idx]
+            id1, y1, m1 = _TG_ID_YEAR_ANCHORS[idx + 1]
+            if id0 <= user_id <= id1:
+                t0 = y0 * 12 + (m0 - 1)
+                t1 = y1 * 12 + (m1 - 1)
+                ratio = (user_id - id0) / max(1, (id1 - id0))
+                t_est = round(t0 + (t1 - t0) * ratio)
+                reg_y = t_est // 12
+                reg_m = (t_est % 12) + 1
+                break
+
+    # Clamp so estimated registration is never newer than the current session creation date
+    if earliest_known_dt is not None:
+        if (reg_y, reg_m) > (earliest_known_dt.year, earliest_known_dt.month):
+            reg_y, reg_m = earliest_known_dt.year, earliest_known_dt.month
+    if (reg_y, reg_m) > (now_ref.year, now_ref.month):
+        reg_y, reg_m = now_ref.year, now_ref.month
+
+    total_months = max(0, (now_ref.year - reg_y) * 12 + (now_ref.month - reg_m))
+    yrs = total_months // 12
+    m_name = _RU_MONTHS_NOM[reg_m]
+    if yrs >= 1:
+        label = f"~{m_name} {reg_y} г. ({_plural_years_ru(yrs)})"
+    else:
+        label = f"~{m_name} {reg_y} г. (менее года)"
+    return reg_y, reg_m, label
+
+
 _SESSION_INVALID_ERROR_CLASSES = tuple(
     cls
     for cls in (
@@ -2849,6 +2952,7 @@ class WebAppServer:
 
         # Ключи доступа (Passkeys)
         app.router.add_get("/api/passkeys", self.handle_passkeys_list)
+        app.router.add_post("/api/passkeys/check_all", self.handle_passkeys_check_all)
         app.router.add_post("/api/passkeys/login/discover", self.handle_passkey_login_discover)
         app.router.add_post("/api/passkeys/{passkey_id}/login/init", self.handle_passkey_login_init)
         app.router.add_post("/api/passkeys/{passkey_id}/login", self.handle_passkey_login)
@@ -6753,14 +6857,23 @@ class WebAppServer:
             return self._rpc_error_response(exc, uid, acc_id)
 
         items: list[dict[str, Any]] = []
+        now_dt = datetime.now(timezone.utc)
+        now_ts = int(now_dt.timestamp())
+        current_created_dt = None
         for a in getattr(res, "authorizations", None) or []:
             da = getattr(a, "date_active", None)
             if da is not None and da.tzinfo is None:
                 da = da.replace(tzinfo=timezone.utc)
+            dc = getattr(a, "date_created", None)
+            if dc is not None and dc.tzinfo is None:
+                dc = dc.replace(tzinfo=timezone.utc)
+            is_cur = bool(getattr(a, "current", False))
+            if is_cur and dc is not None:
+                current_created_dt = dc
             items.append(
                 {
                     "hash": str(getattr(a, "hash", 0)),
-                    "current": bool(getattr(a, "current", False)),
+                    "current": is_cur,
                     "device_model": str(getattr(a, "device_model", "") or "Неизвестно"),
                     "platform": str(getattr(a, "platform", "") or ""),
                     "app_name": str(getattr(a, "app_name", "") or "Telegram"),
@@ -6768,10 +6881,43 @@ class WebAppServer:
                     "ip": str(getattr(a, "ip", "") or ""),
                     "country": str(getattr(a, "country", "") or ""),
                     "date_active": da.strftime("%d.%m %H:%M UTC") if da else "",
+                    "date_created": dc.strftime("%d.%m.%Y") if dc else "",
                 }
             )
         items.sort(key=lambda x: (0 if x["current"] else 1))
-        return web.json_response({"ok": True, "sessions": items})
+
+        session_age_days: Optional[int] = None
+        session_created_at = ""
+        session_created_ts: Optional[int] = None
+        if current_created_dt is not None:
+            session_created_ts = int(current_created_dt.timestamp())
+            session_age_days = max(0, int((now_ts - session_created_ts) // 86400))
+            session_created_at = current_created_dt.strftime("%d.%m.%Y")
+
+        acc_meta = self.storage.get_account(uid, acc_id) or {}
+        try:
+            tg_user_id = int(acc_meta.get("user_id") or 0)
+        except (TypeError, ValueError):
+            tg_user_id = 0
+
+        account_reg_year, account_reg_month, account_age_label = _estimate_tg_account_age(
+            tg_user_id,
+            earliest_known_dt=current_created_dt,
+            now_dt=now_dt,
+        )
+
+        return web.json_response(
+            {
+                "ok": True,
+                "sessions": items,
+                "session_age_days": session_age_days,
+                "session_created_at": session_created_at,
+                "session_created_ts": session_created_ts,
+                "account_reg_year": account_reg_year,
+                "account_reg_month": account_reg_month,
+                "account_age_label": account_age_label,
+            }
+        )
 
     async def handle_sessions_reset(self, request: web.Request) -> web.Response:
         try:
@@ -18229,6 +18375,9 @@ class WebAppServer:
             "transports": list(rec.get("transports") or []),
             "telegram_passkey_id": rec.get("telegram_passkey_id"),
             "tg_synced": bool(rec.get("telegram_passkey_id")),
+            "check_status": str(rec.get("last_check_status") or ("valid" if is_valid else ("invalid" if account_status == "invalid" else "unchecked"))),
+            "last_checked_at": int(rec.get("last_checked_at") or 0) or None,
+            "invalid_reason": str(rec.get("invalid_reason") or (live_acc.get("invalid_reason") if live_acc else "") or ""),
             "created_at": int(rec.get("created_at") or 0),
             "last_used_at": int(rec.get("last_used_at") or 0) or None,
         }
@@ -18935,4 +19084,171 @@ class WebAppServer:
             }
         )
 
+    async def handle_passkeys_check_all(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        all_keys = list(self.storage.list_user_passkeys(uid) or [])
+        now_ts = int(time.time())
+        sem = asyncio.Semaphore(4)
+
+        async def _probe_one(rec: dict[str, Any]) -> dict[str, Any]:
+            pk_id = str(rec.get("passkey_id") or "")
+            acc_id = str(rec.get("account_id") or "").strip()
+            live_acc = self._find_live_account_for_passkey(uid, rec)
+            target_acc_id = str((live_acc or {}).get("account_id") or acc_id)
+            has_proxy = bool((live_acc or {}).get("proxy"))
+            status = "unchecked"
+            invalid_reason = ""
+
+            async with sem:
+                # 1) Try live account entry first if present
+                if live_acc is not None and target_acc_id:
+                    try:
+                        entry = await asyncio.wait_for(
+                            self.pool.get_entry(uid, target_acc_id, force_probe=True),
+                            timeout=12.0,
+                        )
+                        me = await asyncio.wait_for(entry.client.get_me(), timeout=8.0)
+                        if me is not None:
+                            status = "valid"
+                            invalid_reason = ""
+                            self.storage.update_account_metadata(
+                                uid,
+                                target_acc_id,
+                                {
+                                    "session_active": True,
+                                    "invalid_reason": "",
+                                    "user_id": int(getattr(me, "id", 0) or live_acc.get("user_id") or 0),
+                                    "first_name": str(getattr(me, "first_name", "") or live_acc.get("first_name") or ""),
+                                    "last_name": str(getattr(me, "last_name", "") or ""),
+                                    "username": getattr(me, "username", None),
+                                },
+                            )
+                        else:
+                            status = "invalid"
+                            invalid_reason = "Сессия не авторизована."
+                    except Exception as exc:
+                        is_inv, reason = _is_session_invalid_exception(exc, has_proxy=has_proxy)
+                        if is_inv:
+                            status = "invalid"
+                            invalid_reason = reason or "Сессия отозвана или истекла."
+                            try:
+                                self.storage.update_account_metadata(
+                                    uid,
+                                    target_acc_id,
+                                    {"session_active": False, "invalid_reason": invalid_reason},
+                                )
+                            except Exception:
+                                pass
+                            try:
+                                await self.pool.evict(uid, target_acc_id)
+                            except Exception:
+                                pass
+                        else:
+                            invalid_reason = str(exc or "Ошибка проверки.")[:140]
+
+                # 2) If missing or live probe did not validate, check encrypted_session snapshot directly
+                enc_ss = str(rec.get("encrypted_session") or "").strip()
+                if status != "valid" and enc_ss:
+                    tmp_client = None
+                    try:
+                        ss_str = self._passkey_unseal_secret(uid, enc_ss)
+                        meta = dict(live_acc or rec.get("account_meta") or {})
+                        params = extract_api_params(meta)
+                        proxy_arg = resolve_telethon_proxy(meta.get("proxy"))
+                        kw: dict[str, Any] = {
+                            "device_model": str(params["device"]),
+                            "system_version": str(params["sdk"]),
+                            "app_version": str(params["app_version"]),
+                            "lang_code": str(params["lang_code"]),
+                            "system_lang_code": str(params["system_lang_code"]),
+                            "connection_retries": 1,
+                            "request_retries": 1,
+                            "timeout": 8,
+                            "flood_sleep_threshold": 5,
+                        }
+                        if proxy_arg is not None:
+                            kw["proxy"] = proxy_arg
+                        tmp_client = TelegramClient(
+                            StringSession(ss_str),
+                            int(params["app_id"]),
+                            str(params["app_hash"]),
+                            **kw,
+                        )
+                        await asyncio.wait_for(tmp_client.connect(), timeout=8.0)
+                        me = await asyncio.wait_for(tmp_client.get_me(), timeout=8.0)
+                        if me is not None:
+                            status = "valid"
+                            invalid_reason = ""
+                            if live_acc is not None and target_acc_id:
+                                self.storage.update_account_metadata(
+                                    uid,
+                                    target_acc_id,
+                                    {"session_active": True, "invalid_reason": ""},
+                                )
+                        else:
+                            status = "invalid"
+                            invalid_reason = "Снимок сессии не авторизован."
+                    except Exception as snap_exc:
+                        is_inv, reason = _is_session_invalid_exception(snap_exc, has_proxy=has_proxy)
+                        if is_inv:
+                            status = "invalid"
+                            invalid_reason = reason or "Снимок сессии отозван или истёк."
+                        elif status != "invalid":
+                            status = "unchecked"
+                            invalid_reason = str(snap_exc or "Таймаут или ошибка сети.")[:140]
+                    finally:
+                        if tmp_client is not None:
+                            try:
+                                await asyncio.wait_for(tmp_client.disconnect(), timeout=4.0)
+                            except Exception:
+                                pass
+
+                elif status == "unchecked" and live_acc is None and not enc_ss:
+                    status = "invalid"
+                    invalid_reason = "Аккаунт удалён и снимок сессии отсутствует."
+
+                patch: dict[str, Any] = {
+                    "last_check_status": status,
+                    "last_checked_at": now_ts,
+                    "invalid_reason": invalid_reason if status != "valid" else "",
+                }
+                if pk_id:
+                    try:
+                        await self.storage.update_user_passkey(uid, pk_id, patch)
+                    except Exception:
+                        pass
+                return {"passkey_id": pk_id, "status": status, "invalid_reason": invalid_reason}
+
+        results = await asyncio.gather(*(_probe_one(r) for r in all_keys), return_exceptions=False)
+        valid_cnt = sum(1 for x in results if x["status"] == "valid")
+        invalid_cnt = sum(1 for x in results if x["status"] == "invalid")
+        unchecked_cnt = sum(1 for x in results if x["status"] not in ("valid", "invalid"))
+
+        payload = await self._build_passkeys_payload(uid, uname)
+        return web.json_response(
+            {
+                "ok": True,
+                "checked": len(results),
+                "valid": valid_cnt,
+                "invalid": invalid_cnt,
+                "unchecked": unchecked_cnt,
+                "results": results,
+                "summary": {
+                    "total": len(results),
+                    "valid": valid_cnt,
+                    "invalid": invalid_cnt,
+                    "unchecked": unchecked_cnt,
+                },
+                "accounts": self._serialize_user_accounts(uid),
+                **payload,
+            }
+        )
 
