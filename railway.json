@@ -1,6 +1,9 @@
 {
   "$schema": "https://railway.com",
   "build": {
-    "buildCommand": "pip install -r requirements.txt && pip install --upgrade --no-deps telethon>=1.46.0"
+    "buildCommand": "pip install -r requirements.txt && pip install --upgrade --no-deps \"telethon>=1.46.0\""
+  },
+  "deploy": {
+    "startCommand": "python webapp_server.py & python bot.py"
   }
 }
