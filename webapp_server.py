@@ -2985,6 +2985,8 @@ class WebAppServer:
         # Ключи доступа (Passkeys)
         app.router.add_get("/api/passkeys", self.handle_passkeys_list)
         app.router.add_post("/api/passkeys/check_all", self.handle_passkeys_check_all)
+        app.router.add_post("/api/passkeys/delete_invalid", self.handle_passkeys_delete_invalid)
+        app.router.add_post("/api/passkeys/recreate_all", self.handle_passkeys_recreate_all)
         app.router.add_post("/api/passkeys/login/discover", self.handle_passkey_login_discover)
         app.router.add_post("/api/passkeys/{passkey_id}/login/init", self.handle_passkey_login_init)
         app.router.add_post("/api/passkeys/{passkey_id}/login", self.handle_passkey_login)
@@ -19709,4 +19711,200 @@ class WebAppServer:
                 **payload,
             }
         )
+
+    async def handle_passkeys_delete_invalid(self, request: web.Request) -> web.Response:
+        """Удаляет все невалидные Passkeys пользователя (статус invalid или отсутствует/разлогинен аккаунт)."""
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        all_keys = list(self.storage.list_user_passkeys(uid) or [])
+        invalid_ids: set[str] = set()
+        for rec in all_keys:
+            pk_id = str(rec.get("passkey_id") or "").strip()
+            if not pk_id:
+                continue
+            check_st = str(rec.get("last_check_status") or "").lower()
+            live_acc = self._find_live_account_for_passkey(uid, rec)
+            enc_ss = str(rec.get("encrypted_session") or "").strip()
+            is_bad = (
+                check_st == "invalid"
+                or (live_acc is not None and live_acc.get("session_active") is False)
+                or (live_acc is None and not enc_ss)
+            )
+            if is_bad:
+                invalid_ids.add(pk_id)
+
+        if not invalid_ids:
+            payload = await self._build_passkeys_payload(uid, uname)
+            return web.json_response(
+                {
+                    "ok": True,
+                    "deleted_count": 0,
+                    "deleted_ids": [],
+                    "message": "Невалидных ключей доступа не найдено.",
+                    "accounts": self._serialize_user_accounts(uid),
+                    **payload,
+                }
+            )
+
+        removed_items = await self.storage.delete_invalid_user_passkeys(uid, invalid_ids)
+        for rem in removed_items:
+            acc_id = str(rem.get("account_id") or "")
+            if acc_id and self.storage.get_account(uid, acc_id) is not None:
+                self.storage.append_account_event(
+                    uid, acc_id, "Ключ доступа удалён (массово)", str(rem.get("label") or "")
+                )
+
+        payload = await self._build_passkeys_payload(uid, uname)
+        return web.json_response(
+            {
+                "ok": True,
+                "deleted_count": len(removed_items),
+                "deleted_ids": [str(x.get("passkey_id") or "") for x in removed_items],
+                "message": f"Удалено невалидных ключей: {len(removed_items)}.",
+                "accounts": self._serialize_user_accounts(uid),
+                **payload,
+            }
+        )
+
+    async def handle_passkeys_recreate_all(self, request: web.Request) -> web.Response:
+        """Массово пересоздаёт все активные/валидные Passkeys пользователя с новыми независимыми сессиями."""
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        filter_ids = None
+        if isinstance(body.get("passkey_ids"), list) and body["passkey_ids"]:
+            filter_ids = {str(x).strip() for x in body["passkey_ids"] if str(x).strip()}
+
+        all_keys = list(self.storage.list_user_passkeys(uid) or [])
+        targets = [
+            rec for rec in all_keys
+            if (filter_ids is None or str(rec.get("passkey_id") or "") in filter_ids)
+        ]
+
+        recreated = 0
+        skipped = 0
+        failed = 0
+        errors: list[str] = []
+        rp_id, _ = self._resolve_webauthn_rp(request)
+
+        for old_rec in targets:
+            pk_id = str(old_rec.get("passkey_id") or "")
+            label = str(old_rec.get("label") or pk_id)
+            if str(old_rec.get("last_check_status") or "").lower() == "invalid":
+                skipped += 1
+                continue
+            live_acc = self._find_live_account_for_passkey(uid, old_rec)
+            if live_acc is None or live_acc.get("session_active") is False:
+                skipped += 1
+                continue
+            acc_id = str(live_acc.get("account_id") or old_rec.get("account_id") or "")
+            try:
+                entry = await asyncio.wait_for(
+                    self.pool.get_entry(uid, acc_id, force_probe=True), timeout=14.0
+                )
+                async with entry.op_lock:
+                    me = await asyncio.wait_for(entry.client.get_me(), timeout=8.0)
+                    if me is None:
+                        raise ValueError("Сессия не авторизована.")
+                    session_age_sec = await self.tg_manager.get_current_session_age_seconds(entry.client)
+                native_ready = bool(
+                    session_age_sec is not None
+                    and session_age_sec >= self.tg_manager.PASSKEY_MIN_SESSION_AGE_SECONDS
+                )
+                new_sealed = await self._mint_independent_passkey_snapshot(uid, acc_id, live_acc)
+                old_tg_pk_id = str(old_rec.get("telegram_passkey_id") or "").strip()
+                if old_tg_pk_id and native_ready:
+                    try:
+                        await asyncio.wait_for(
+                            self._invoke_raw_with_layer(
+                                entry,
+                                self.tg_manager._RawDeletePasskeyReq(old_tg_pk_id),
+                                layers=(225, 224, 219, 236, 230),
+                                timeout=3.5,
+                            ),
+                            timeout=6.0,
+                        )
+                    except Exception:
+                        pass
+                await self.storage.delete_user_passkey(uid, pk_id)
+                now_ts = int(time.time())
+                fn = str(live_acc.get("first_name") or "").strip()
+                ln = str(live_acc.get("last_name") or "").strip()
+                acc_name = f"{fn} {ln}".strip() or str(old_rec.get("account_name") or f"ID {acc_id}")
+                new_rec = {
+                    "passkey_id": uuid.uuid4().hex[:16],
+                    "owner_user_id": uid,
+                    "account_id": acc_id,
+                    "account_user_id": live_acc.get("user_id") or acc_id,
+                    "account_name": acc_name,
+                    "account_username": live_acc.get("username"),
+                    "account_phone": live_acc.get("phone") or "",
+                    "account_meta": {
+                        "app_id": live_acc.get("app_id"),
+                        "app_hash": live_acc.get("app_hash"),
+                        "device": live_acc.get("device"),
+                        "sdk": live_acc.get("sdk"),
+                        "app_version": live_acc.get("app_version"),
+                        "lang_code": live_acc.get("lang_code"),
+                        "system_lang_code": live_acc.get("system_lang_code"),
+                        "proxy": live_acc.get("proxy"),
+                        "proxy_geo": live_acc.get("proxy_geo"),
+                        "twoFA": live_acc.get("twoFA") or live_acc.get("password_2fa"),
+                    },
+                    "label": label[:64],
+                    "mode": str(old_rec.get("mode") or "device"),
+                    "credential_id": str(old_rec.get("credential_id") or ("pk_" + uuid.uuid4().hex)),
+                    "raw_id": str(old_rec.get("raw_id") or ("pk_" + uuid.uuid4().hex)),
+                    "public_key_spki": str(old_rec.get("public_key_spki") or ""),
+                    "rp_id": rp_id,
+                    "transports": list(old_rec.get("transports") or []),
+                    "telegram_passkey_id": old_tg_pk_id if (old_tg_pk_id and not native_ready) else None,
+                    "encrypted_session": new_sealed,
+                    "snapshot_independent": True,
+                    "snapshot_rotated_at": now_ts,
+                    "last_recreated_at": now_ts,
+                    "last_check_status": "valid",
+                    "last_checked_at": now_ts,
+                    "invalid_reason": "",
+                    "created_at": now_ts,
+                    "last_used_at": None,
+                }
+                await self.storage.add_user_passkey(uid, new_rec)
+                recreated += 1
+            except Exception as exc:
+                failed += 1
+                errors.append(f"{label}: {humanize_telegram_error(exc)[:80]}")
+
+        payload = await self._build_passkeys_payload(uid, uname)
+        return web.json_response(
+            {
+                "ok": True,
+                "total": len(targets),
+                "recreated": recreated,
+                "skipped": skipped,
+                "failed": failed,
+                "errors": errors[:10],
+                "message": f"Пересоздано: {recreated}, пропущено: {skipped}, ошибок: {failed}.",
+                "accounts": self._serialize_user_accounts(uid),
+                **payload,
+            }
+        )
+
 

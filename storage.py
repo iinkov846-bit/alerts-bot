@@ -1021,6 +1021,26 @@ class LocalStorage:
                 self._save_user_passkeys_sync(user_id, kept)
             return removed
 
+    async def delete_invalid_user_passkeys(
+        self, user_id: int, target_ids: Optional[set[str]] = None
+    ) -> list[dict[str, Any]]:
+        """Атомарно удаляет невалидные ключи доступа (по списку ID или по last_check_status == 'invalid')."""
+        async with self._lock:
+            items = self._load_user_passkeys_sync(user_id)
+            removed: list[dict[str, Any]] = []
+            kept: list[dict[str, Any]] = []
+            for item in items:
+                pid = str(item.get("passkey_id") or "")
+                st = str(item.get("last_check_status") or "").lower()
+                should_drop = (pid in target_ids) if target_ids is not None else (st == "invalid")
+                if should_drop:
+                    removed.append(dict(item))
+                else:
+                    kept.append(item)
+            if removed:
+                self._save_user_passkeys_sync(user_id, kept)
+            return removed
+
     @staticmethod
     def default_user_settings() -> dict[str, Any]:
         return {
