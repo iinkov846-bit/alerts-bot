@@ -7854,20 +7854,24 @@
       height: 14px !important;
     }
 
-    /* Вкладка Добавить: 2 переключаемые подвкладки сверху */
+    /* Вкладка Добавить: 3 компактных переключателя в одну строку */
     .add-hub-tabs {
       display: grid !important;
-      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-      gap: 6px !important;
+      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+      gap: 5px !important;
       margin: 0 0 10px !important;
     }
     .add-hub-tabs .seg-btn {
       justify-content: center !important;
       text-align: center !important;
-      padding: 8px 10px !important;
+      padding: 7px 4px !important;
       min-height: 36px !important;
-      font-size: 12px !important;
+      font-size: 11px !important;
       font-weight: 650 !important;
+      white-space: nowrap !important;
+      overflow: hidden !important;
+      text-overflow: clip !important;
+      letter-spacing: -0.01em !important;
     }
 
     /* Плитки «Быстрые операции» и 3 кнопки под карточкой аккаунта */
@@ -8188,15 +8192,220 @@
       line-height: 1.2 !important;
     }
 
-    /* Полностью убираем громоздкие стационарные строки поиска и пустую полосу в Чатах */
-    .acc-list-search-row,
-    .pk-search-wrap,
+    .pk-bulk-row {
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 6px !important;
+      margin: 0 !important;
+    }
+    .pk-bulk-row .btn-glass.sm {
+      width: 100% !important;
+      min-height: 36px !important;
+      padding: 6px 8px !important;
+      font-size: 11.5px !important;
+      justify-content: center !important;
+      text-align: center !important;
+      white-space: nowrap !important;
+      line-height: 1.15 !important;
+    }
+
+    /* Аккуратные верхние строки поиска остаются на Главной и в Passkey; в Чатах пустая полоса скрыта */
+    .acc-list-search-row {
+      display: flex !important;
+      height: auto !important;
+      min-height: 0 !important;
+      padding: 0 !important;
+      margin: 0 !important;
+    }
+    .acc-list-search-row .field-inp {
+      width: 100% !important;
+      padding: 8px 11px !important;
+      font-size: 12.5px !important;
+      border-radius: 12px !important;
+      min-height: 38px !important;
+    }
+    .pk-search-wrap {
+      display: flex !important;
+      height: 40px !important;
+      min-height: 40px !important;
+      padding: 0 11px !important;
+      margin: 0 !important;
+      border-radius: 12px !important;
+    }
     .search-box {
       display: none !important;
       height: 0 !important;
       min-height: 0 !important;
       padding: 0 !important;
       margin: 0 !important;
+    }
+
+    /* Встроенная панель «Метка + TData» внутри вкладки «➕ Добавить» */
+    .batch-inline-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .batch-inline-footer {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    /* Модалка «Массовые действия» на Главной */
+    .mass-scope-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 5px;
+    }
+    .mass-scope-row .seg-btn {
+      justify-content: center;
+      text-align: center;
+      padding: 7px 4px;
+      font-size: 11px;
+      font-weight: 650;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .mass-actions-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 6px;
+    }
+    .mass-action-btn {
+      width: 100%;
+      justify-content: flex-start !important;
+      text-align: left !important;
+      padding: 9px 11px !important;
+      min-height: 40px !important;
+      font-size: 12.5px !important;
+      border-radius: 12px !important;
+      gap: 8px !important;
+    }
+    .mass-action-btn span {
+      white-space: normal;
+      line-height: 1.2;
+    }
+    .mass-2fa-box {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: var(--surface-3);
+      border: 1px solid var(--glass-border);
+    }
+    .mass-2fa-box .field-inp {
+      padding: 7px 10px;
+      font-size: 12.5px;
+      min-height: 36px;
+    }
+    .mass-acc-picker {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    /* Центральная модалка прогресса (0% → 100%) для массовых операций и Passkey */
+    .global-progress-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 260;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(0, 0, 0, 0.58);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+    .global-progress-overlay.is-open {
+      display: flex;
+    }
+    .global-progress-card {
+      width: min(360px, 100%);
+      border-radius: 18px;
+      padding: 18px 16px 15px;
+      background: var(--surface-2);
+      border: 1px solid var(--glass-active-border);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.78), inset 0 1px 0 var(--glass-specular);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      text-align: center;
+    }
+    .gp-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1.25;
+    }
+    .gp-percent {
+      font-size: 34px;
+      font-weight: 800;
+      line-height: 1;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+    .gp-bar-track {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--surface-3);
+      border: 1px solid var(--glass-border);
+      overflow: hidden;
+    }
+    .gp-bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+      transition: width 0.22s ease;
+    }
+    .gp-counter {
+      font-size: 12.5px;
+      font-weight: 650;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    .gp-current {
+      font-size: 11.5px;
+      color: var(--text-sec);
+      min-height: 16px;
+      line-height: 1.3;
+      word-break: break-word;
+    }
+    .gp-summary {
+      display: none;
+      flex-direction: column;
+      gap: 5px;
+      text-align: left;
+      padding: 9px 11px;
+      border-radius: 12px;
+      background: var(--surface-3);
+      border: 1px solid var(--glass-border);
+      font-size: 12px;
+      color: var(--text);
+      line-height: 1.35;
+      max-height: 150px;
+      overflow-y: auto;
+    }
+    .gp-summary.is-visible {
+      display: flex;
+    }
+    .gp-summary-errors {
+      font-size: 11px;
+      color: var(--accent-rose, #fb7185);
+      word-break: break-word;
+    }
+    .gp-done-btn {
+      width: 100%;
+      justify-content: center;
+      min-height: 38px;
+      margin-top: 2px;
     }
 
     /* Полностью скрываем двойные плавающие кнопки ^ и v */
@@ -8227,9 +8436,17 @@
       .menu-drawer-item {
         padding: 8px 9px !important;
       }
+      .add-hub-tabs .seg-btn {
+        font-size: 10.5px !important;
+        padding: 7px 2px !important;
+      }
+      .pk-bulk-row .btn-glass.sm {
+        font-size: 11px !important;
+        padding: 6px 5px !important;
+      }
     }
 
-    /* Плавающая кнопка поиска (ЛУПА) — строго СЛЕВА над нижней панелью */
+    /* Плавающая кнопка поиска (ЛУПА) — строго СЛЕВА над нижней панелью, появляется при scrollTop > 200 */
     .floating-search-fab {
       position: fixed;
       left: 14px;
@@ -8248,7 +8465,15 @@
       box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58), inset 0 1px 0 var(--glass-specular);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
-      transition: transform 0.16s ease, opacity 0.16s ease;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px) scale(0.92);
+      transition: transform 0.18s ease, opacity 0.18s ease;
+    }
+    .floating-search-fab.is-scrolled:not(.is-hidden) {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
     }
     .floating-search-fab.is-hidden {
       display: none !important;
@@ -9040,6 +9265,33 @@
       </div>
       <div class="modal-body" id="batchTagTdataModalBody"></div>
       <div class="modal-footer" id="batchTagTdataFooter"></div>
+    </div>
+  </div>
+
+  <!-- Mass Actions Modal (Home) -->
+  <div class="modal-backdrop" id="massActionsModal">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <span><svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>Массовые действия</span></span>
+        <button type="button" class="glass-icon-btn" id="closeMassActionsBtn" style="width:32px;height:32px;border-radius:10px" aria-label="Закрыть"><svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <div class="modal-body" id="massActionsModalBody"></div>
+      <div class="modal-footer" id="massActionsFooter"></div>
+    </div>
+  </div>
+
+  <!-- Global Centered Progress Modal (0% -> 100%) -->
+  <div class="global-progress-overlay" id="globalProgressModal" role="dialog" aria-modal="true" aria-labelledby="gpTitle">
+    <div class="global-progress-card">
+      <div class="gp-title" id="gpTitle">Выполняется операция...</div>
+      <div class="gp-percent" id="gpPercent">0%</div>
+      <div class="gp-bar-track" aria-hidden="true">
+        <div class="gp-bar-fill" id="gpBarFill"></div>
+      </div>
+      <div class="gp-counter" id="gpCounter">Обработано: 0 из 0</div>
+      <div class="gp-current" id="gpCurrent">Подготовка...</div>
+      <div class="gp-summary" id="gpSummary"></div>
+      <button type="button" class="btn-glass primary gp-done-btn" id="gpDoneBtn" disabled>Выполняется...</button>
     </div>
   </div>
 
@@ -11170,7 +11422,151 @@
       }
 
       function getAllModalIds() {
-        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "avatarCropModal", "batchTagTdataModal", "lightbox"];
+        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "avatarCropModal", "batchTagTdataModal", "massActionsModal", "lightbox"];
+      }
+
+      function openProgressOverlay(title) {
+        const overlay = el("globalProgressModal");
+        const titleEl = el("gpTitle");
+        const pctEl = el("gpPercent");
+        const barEl = el("gpBarFill");
+        const cntEl = el("gpCounter");
+        const curEl = el("gpCurrent");
+        const sumEl = el("gpSummary");
+        const doneBtn = el("gpDoneBtn");
+        let onCloseCb = null;
+
+        if (titleEl) titleEl.textContent = title || "Выполняется операция...";
+        if (pctEl) pctEl.textContent = "0%";
+        if (barEl) barEl.style.width = "0%";
+        if (cntEl) cntEl.textContent = "Обработано: 0 из 0";
+        if (curEl) curEl.textContent = "Подготовка...";
+        if (sumEl) {
+          sumEl.classList.remove("is-visible");
+          sumEl.textContent = "";
+        }
+        if (doneBtn) {
+          doneBtn.disabled = true;
+          doneBtn.textContent = "Выполняется...";
+          doneBtn.onclick = () => {
+            if (doneBtn.disabled) return;
+            if (overlay) overlay.classList.remove("is-open");
+            if (typeof onCloseCb === "function") {
+              const fn = onCloseCb;
+              onCloseCb = null;
+              fn();
+            }
+          };
+        }
+        if (overlay) overlay.classList.add("is-open");
+
+        return {
+          update(opts) {
+            const p = Math.max(0, Math.min(100, Math.round(Number(opts && opts.percent || 0))));
+            if (pctEl) pctEl.textContent = p + "%";
+            if (barEl) barEl.style.width = p + "%";
+            if (opts && typeof opts.counter === "string" && cntEl) cntEl.textContent = opts.counter;
+            if (opts && typeof opts.current === "string" && curEl) curEl.textContent = opts.current;
+          },
+          finish(opts) {
+            const p = opts && typeof opts.percent === "number" ? Math.max(0, Math.min(100, Math.round(opts.percent))) : 100;
+            if (pctEl) pctEl.textContent = p + "%";
+            if (barEl) barEl.style.width = p + "%";
+            if (opts && typeof opts.counter === "string" && cntEl) cntEl.textContent = opts.counter;
+            if (curEl) curEl.textContent = (opts && opts.current) || "Завершено";
+            if (sumEl) {
+              sumEl.textContent = "";
+              if (opts && opts.summaryText) {
+                const mainLine = document.createElement("div");
+                mainLine.style.fontWeight = "650";
+                mainLine.textContent = opts.summaryText;
+                sumEl.appendChild(mainLine);
+              }
+              if (opts && Array.isArray(opts.errorLines) && opts.errorLines.length) {
+                const errWrap = document.createElement("div");
+                errWrap.className = "gp-summary-errors";
+                opts.errorLines.slice(0, 6).forEach((line) => {
+                  const row = document.createElement("div");
+                  row.textContent = "• " + line;
+                  errWrap.appendChild(row);
+                });
+                if (opts.errorLines.length > 6) {
+                  const more = document.createElement("div");
+                  more.textContent = "…и ещё " + (opts.errorLines.length - 6);
+                  errWrap.appendChild(more);
+                }
+                sumEl.appendChild(errWrap);
+              }
+              if (sumEl.childNodes.length) sumEl.classList.add("is-visible");
+            }
+            onCloseCb = (opts && opts.onClose) || null;
+            if (doneBtn) {
+              doneBtn.disabled = false;
+              doneBtn.textContent = "Готово";
+            }
+          },
+          close() {
+            if (overlay) overlay.classList.remove("is-open");
+          },
+        };
+      }
+
+      async function runWithProgressModal(cfg) {
+        const items = Array.isArray(cfg && cfg.items) ? cfg.items : [];
+        const total = items.length;
+        const getLabel = (cfg && cfg.getItemLabel) || ((it) => String(it || ""));
+        const ctrl = openProgressOverlay((cfg && cfg.title) || "Выполняется операция...");
+        ctrl.update({ percent: 0, counter: "Обработано: 0 из " + total, current: total ? "Запуск..." : "Нет элементов" });
+        let okCount = 0;
+        let skipCount = 0;
+        let errCount = 0;
+        const errorLines = [];
+        for (let i = 0; i < total; i++) {
+          const item = items[i];
+          const label = getLabel(item, i);
+          const beforePct = total ? Math.round((i / total) * 100) : 0;
+          ctrl.update({
+            percent: beforePct,
+            counter: "Обработано: " + i + " из " + total,
+            current: label || ("Элемент " + (i + 1)),
+          });
+          try {
+            const res = await cfg.runItem(item, i);
+            if (res && res.status === "skipped") {
+              skipCount += 1;
+            } else if (res && res.status === "error") {
+              errCount += 1;
+              errorLines.push(label + ": " + (res.detail || "Ошибка"));
+            } else {
+              okCount += 1;
+            }
+          } catch (err) {
+            errCount += 1;
+            errorLines.push(label + ": " + ((err && err.message) || "Ошибка"));
+          }
+          const done = i + 1;
+          ctrl.update({
+            percent: total ? Math.round((done / total) * 100) : 100,
+            counter: "Обработано: " + done + " из " + total,
+            current: label || "",
+          });
+        }
+        const summaryParts = ["Успешно: " + okCount];
+        if (skipCount > 0) summaryParts.push("Пропущено: " + skipCount);
+        summaryParts.push("Ошибок: " + errCount);
+        ctrl.finish({
+          percent: 100,
+          counter: "Обработано: " + total + " из " + total,
+          current: "Операция завершена",
+          summaryText: summaryParts.join(" · "),
+          errorLines,
+          onClose: cfg && cfg.onClose,
+        });
+        const stats = { total, ok: okCount, skipped: skipCount, error: errCount, errors: errorLines };
+        if (cfg && typeof cfg.onDone === "function") {
+          try { await cfg.onDone(stats); } catch (_) {}
+        }
+        return stats;
       }
 
       function updateBackButton() {
@@ -12687,6 +13083,21 @@
         pkCheckToolbar.appendChild(pkCheckAllBtn);
         panel.appendChild(pkCheckToolbar);
 
+        // Две компактные массовые кнопки: удаление невалидных и пересоздание всех активных ключей
+        const pkBulkRow = document.createElement("div");
+        pkBulkRow.className = "pk-bulk-row";
+        const pkDelInvalidBtn = document.createElement("button");
+        pkDelInvalidBtn.type = "button";
+        pkDelInvalidBtn.className = "btn-glass danger sm";
+        pkDelInvalidBtn.textContent = "🗑 Удалить невалидные";
+        const pkRecreateAllBtn = document.createElement("button");
+        pkRecreateAllBtn.type = "button";
+        pkRecreateAllBtn.className = "btn-glass sm";
+        pkRecreateAllBtn.textContent = "🔄 Пересоздать все";
+        pkBulkRow.appendChild(pkDelInvalidBtn);
+        pkBulkRow.appendChild(pkRecreateAllBtn);
+        panel.appendChild(pkBulkRow);
+
         const pkCheckSummary = document.createElement("div");
         pkCheckSummary.className = "pk-check-summary";
         panel.appendChild(pkCheckSummary);
@@ -12737,11 +13148,17 @@
 
         pkSearchInp.addEventListener("input", () => {
           _lastKeysQuery = pkSearchInp.value || "";
+          if (window.__tgAppBridge && typeof window.__tgAppBridge.syncFloatingQuery === "function") {
+            window.__tgAppBridge.syncFloatingQuery(_lastKeysQuery);
+          }
           renderFilteredPasskeys();
         });
         pkSearchClear.addEventListener("click", () => {
           pkSearchInp.value = "";
           _lastKeysQuery = "";
+          if (window.__tgAppBridge && typeof window.__tgAppBridge.syncFloatingQuery === "function") {
+            window.__tgAppBridge.syncFloatingQuery("");
+          }
           renderFilteredPasskeys();
           pkSearchInp.focus();
         });
@@ -12752,22 +13169,48 @@
           renderFilteredPasskeys();
         };
 
+        const isPasskeyItemInvalid = (pk) => {
+          if (!pk) return false;
+          const cst = String(pk.check_status || "").toLowerCase();
+          const ast = String(pk.account_status || "").toLowerCase();
+          return cst === "invalid" || ast === "invalid" || pk.session_active === false || (!pk.account_exists && !pk.has_snapshot);
+        };
+        const getPkDisplayLabel = (pk) => {
+          const name = pk.account_name || pk.label || ("ID " + (pk.account_user_id || pk.account_id || ""));
+          const ph = pk.account_phone || pk.phone || "";
+          return ph ? (name + " · " + ph) : name;
+        };
+
         pkCheckAllBtn.addEventListener("click", async () => {
           pkCheckAllBtn.disabled = true;
-          pkCheckAllBtn.textContent = "";
-          const spin = document.createElement("span");
-          spin.className = "pk-check-spin";
-          const lbl = document.createElement("span");
-          lbl.textContent = "Проверяю все Passkey...";
-          pkCheckAllBtn.appendChild(spin);
-          pkCheckAllBtn.appendChild(lbl);
+          pkDelInvalidBtn.disabled = true;
+          pkRecreateAllBtn.disabled = true;
           pkCheckSummary.classList.remove("is-visible");
+          const totalHint = _lastKeysItems.length || 0;
+          const prog = openProgressOverlay("Проверка всех Passkey");
+          prog.update({
+            percent: 6,
+            counter: "Обработано: 0 из " + (totalHint || "…"),
+            current: "Проверяем валидность ключей и сессий...",
+          });
+          let fakePct = 6;
+          const ticker = setInterval(() => {
+            if (fakePct < 88) {
+              fakePct = Math.min(88, fakePct + (fakePct < 50 ? 9 : 4));
+              const approx = totalHint ? Math.min(totalHint - 1, Math.floor((fakePct / 100) * totalHint)) : 0;
+              prog.update({
+                percent: fakePct,
+                counter: totalHint ? ("Обработано: " + approx + " из " + totalHint) : "Выполняется проверка...",
+              });
+            }
+          }, 280);
           try {
             const res = await apiFetch("/api/passkeys/check_all", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({}),
             });
+            clearInterval(ticker);
             _lastCheckSummary = res.summary || {
               total: Number(res.checked || 0),
               valid: Number(res.valid || 0),
@@ -12776,16 +13219,134 @@
             };
             renderKeysPayload(res);
             renderCheckSummary(_lastCheckSummary);
-            showToast(
-              "Проверка завершена: валидных " + (_lastCheckSummary.valid || 0) +
-              ", невалидных " + (_lastCheckSummary.invalid || 0)
-            );
+            const tot = Number(_lastCheckSummary.total || totalHint || 0);
+            prog.finish({
+              percent: 100,
+              counter: "Обработано: " + tot + " из " + tot,
+              current: "Проверка всех ключей завершена",
+              summaryText:
+                "Валидных: " + (_lastCheckSummary.valid || 0) +
+                " · Невалидных: " + (_lastCheckSummary.invalid || 0) +
+                (_lastCheckSummary.unchecked ? (" · Не проверено: " + _lastCheckSummary.unchecked) : ""),
+            });
           } catch (err) {
-            showToast((err && err.message) || "Не удалось проверить Passkey");
+            clearInterval(ticker);
+            const msg = (err && err.message) || "Не удалось проверить Passkey";
+            prog.finish({
+              percent: 100,
+              counter: "Ошибка проверки",
+              current: msg,
+              summaryText: "Успешно: 0 · Ошибок: 1",
+              errorLines: [msg],
+            });
           } finally {
             pkCheckAllBtn.disabled = false;
+            pkDelInvalidBtn.disabled = false;
+            pkRecreateAllBtn.disabled = false;
             setBtnIconLabel(pkCheckAllBtn, ICONS.shield, "Проверить все на валидность");
           }
+        });
+
+        pkDelInvalidBtn.addEventListener("click", () => {
+          const invalidItems = _lastKeysItems.filter(isPasskeyItemInvalid);
+          if (!invalidItems.length) {
+            showToast("Невалидных Passkey не найдено. Сначала можно запустить проверку.");
+            return;
+          }
+          openConfirm(
+            "Удалить все невалидные Ключи доступа (" + invalidItems.length + " шт.)?",
+            "Удалить",
+            async () => {
+              pkCheckAllBtn.disabled = true;
+              pkDelInvalidBtn.disabled = true;
+              pkRecreateAllBtn.disabled = true;
+              let latestPayload = null;
+              try {
+                await runWithProgressModal({
+                  title: "Удаление невалидных Passkey",
+                  items: invalidItems,
+                  getItemLabel: getPkDisplayLabel,
+                  runItem: async (pk) => {
+                    const res = await apiFetch("/api/passkeys/" + encodeURIComponent(pk.passkey_id), { method: "DELETE" });
+                    latestPayload = res;
+                    return { status: "ok" };
+                  },
+                  onDone: () => {
+                    if (latestPayload) {
+                      renderKeysPayload(latestPayload);
+                    } else {
+                      const ep = selectedAccId
+                        ? ("/api/accounts/" + encodeURIComponent(selectedAccId) + "/passkeys")
+                        : "/api/passkeys";
+                      apiFetch(ep).then(renderKeysPayload).catch(() => {});
+                    }
+                  },
+                });
+              } finally {
+                pkCheckAllBtn.disabled = false;
+                pkDelInvalidBtn.disabled = false;
+                pkRecreateAllBtn.disabled = false;
+              }
+            }
+          );
+        });
+
+        pkRecreateAllBtn.addEventListener("click", () => {
+          if (!_lastKeysItems.length) {
+            showToast("Нет сохранённых Passkey для пересоздания");
+            return;
+          }
+          const activeItems = _lastKeysItems.filter((pk) => !isPasskeyItemInvalid(pk));
+          const skippedInvalid = _lastKeysItems.length - activeItems.length;
+          if (!activeItems.length) {
+            showToast("Нет валидных/активных Passkey для пересоздания");
+            return;
+          }
+          const note = skippedInvalid > 0
+            ? ("\nНевалидные ключи (" + skippedInvalid + " шт.) будут пропущены.")
+            : "";
+          openConfirm(
+            "Пересоздать все активные Passkey (" + activeItems.length + " шт.) со свежими независимыми сессиями?" + note,
+            "Пересоздать все",
+            async () => {
+              pkCheckAllBtn.disabled = true;
+              pkDelInvalidBtn.disabled = true;
+              pkRecreateAllBtn.disabled = true;
+              let latestPayload = null;
+              try {
+                await runWithProgressModal({
+                  title: "Пересоздание всех Passkey",
+                  items: _lastKeysItems.slice(),
+                  getItemLabel: getPkDisplayLabel,
+                  runItem: async (pk) => {
+                    if (isPasskeyItemInvalid(pk)) return { status: "skipped" };
+                    const res = await apiFetch("/api/passkeys/" + encodeURIComponent(pk.passkey_id) + "/recreate", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({}),
+                    });
+                    latestPayload = res;
+                    return { status: "ok" };
+                  },
+                  onDone: () => {
+                    if (latestPayload) {
+                      renderKeysPayload(latestPayload);
+                    } else {
+                      const ep = selectedAccId
+                        ? ("/api/accounts/" + encodeURIComponent(selectedAccId) + "/passkeys")
+                        : "/api/passkeys";
+                      apiFetch(ep).then(renderKeysPayload).catch(() => {});
+                    }
+                  },
+                });
+              } finally {
+                pkCheckAllBtn.disabled = false;
+                pkDelInvalidBtn.disabled = false;
+                pkRecreateAllBtn.disabled = false;
+              }
+            },
+            { multiline: true }
+          );
         });
 
         const renderKeysPayload = (data) => {
@@ -13277,10 +13838,11 @@
         root.textContent = "";
         const subTabs = document.createElement("div");
         subTabs.className = "add-hub-tabs";
-        const cur = state.addHubSub === "autosetup" ? "autosetup" : "add";
+        const cur = (state.addHubSub === "autosetup" || state.addHubSub === "batch") ? state.addHubSub : "add";
         [
           { id: "add", label: "Добавить аккаунт" },
-          { id: "autosetup", label: "⚡ Автонастройка" },
+          { id: "autosetup", label: "Автонастройка" },
+          { id: "batch", label: "Метка + TData" },
         ].forEach((st) => {
           const btn = document.createElement("button");
           btn.type = "button";
@@ -13311,7 +13873,7 @@
               switchMainTab("home");
             },
           });
-        } else {
+        } else if (cur === "autosetup") {
           const accId = state.activeAccountId;
           const acc = state.accounts.find((a) => a.account_id === accId);
           const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
@@ -13320,6 +13882,24 @@
             acc,
             accSignal,
             isAlive: () => state.mainTab === "add" && state.addHubSub === "autosetup",
+          });
+        } else {
+          if (!state.accounts.length) {
+            const empty = document.createElement("div");
+            empty.className = "status-note";
+            empty.textContent = "Сначала добавьте хотя бы один аккаунт во вкладке «Добавить аккаунт».";
+            panel.appendChild(empty);
+            return;
+          }
+          const inlineBody = document.createElement("div");
+          inlineBody.className = "batch-inline-wrap";
+          const inlineFooter = document.createElement("div");
+          inlineFooter.className = "batch-inline-footer";
+          panel.appendChild(inlineBody);
+          panel.appendChild(inlineFooter);
+          renderBatchTagTdataUI(inlineBody, inlineFooter, {
+            inline: true,
+            isAlive: () => state.mainTab === "add" && state.addHubSub === "batch",
           });
         }
       }
@@ -15334,7 +15914,7 @@
         };
 
         acts.appendChild(makeHomeActBtn("Балансы", "Обновить балансы и спамблок", "", refreshAllVisibleMetrics, ICONS.refresh));
-        acts.appendChild(makeHomeActBtn("Метка+TData", "Массовая установка метки, выгрузка TData и .session + .json в чат с ботом", "", () => openBatchTagTdataModal(), ICONS.tag));
+        acts.appendChild(makeHomeActBtn("Массовые действия", "Массовые операции над аккаунтами", "", () => openMassActionsModal(), ICONS.zap));
 
         tbHead.appendChild(acts);
         toolbar.appendChild(tbHead);
@@ -15388,6 +15968,9 @@
         sInp.value = state.homeSearchQuery || "";
         sInp.addEventListener("input", () => {
           state.homeSearchQuery = sInp.value;
+          if (window.__tgAppBridge && typeof window.__tgAppBridge.syncFloatingQuery === "function") {
+            window.__tgAppBridge.syncFloatingQuery(sInp.value);
+          }
           renderFilteredListItems();
         });
         sRow.appendChild(sInp);
@@ -21136,15 +21719,19 @@
         };
       }
 
-      async function openBatchTagTdataModal() {
+      async function renderBatchTagTdataUI(body, footer, opts) {
+        const isInline = !!(opts && opts.inline);
+        const modal = (!isInline && opts && opts.modal) ? opts.modal : null;
+        if (!body || !footer) return;
         if (!state.accounts.length) {
-          showToast("Сначала добавьте хотя бы один аккаунт");
+          body.textContent = "";
+          footer.textContent = "";
+          const emp = document.createElement("div");
+          emp.className = "status-note";
+          emp.textContent = "Сначала добавьте хотя бы один аккаунт";
+          body.appendChild(emp);
           return;
         }
-        const modal = el("batchTagTdataModal");
-        const body = el("batchTagTdataModalBody");
-        const footer = el("batchTagTdataFooter");
-        if (!modal || !body || !footer) return;
 
         if (!Array.isArray(state.tagPresets) || !state.tagPresets.length) {
           try {
@@ -21199,7 +21786,7 @@
           isRunning = false;
           if (!silent) showToast("Операция отменена");
         };
-        modal._abortActiveJob = abortActiveBatch;
+        if (modal) modal._abortActiveJob = abortActiveBatch;
 
         const renderModal = () => {
           body.textContent = "";
@@ -21649,14 +22236,25 @@
           updateStartBtnState();
           if (lastJobState) renderJobBox(lastJobState);
 
+          const isUiAlive = () => {
+            if (isInline) {
+              return !(opts && typeof opts.isAlive === "function") || opts.isAlive();
+            }
+            return !!(modal && modal.classList.contains("visible"));
+          };
+
           cancelModalBtn.addEventListener("click", () => {
             if (isRunning) {
               abortActiveBatch(false);
               renderAccRows();
               updateStartBtnState();
-            } else {
+            } else if (!isInline && modal) {
               modal.classList.remove("visible");
               updateBackButton();
+            } else {
+              selectedIds = new Set();
+              renderAccRows();
+              updateStartBtnState();
             }
           });
 
@@ -21691,7 +22289,7 @@
               let updatedAccounts = null;
               while (!isCancelled) {
                 await new Promise((r) => setTimeout(r, 420));
-                if (isCancelled || !el("batchTagTdataModal").classList.contains("visible")) break;
+                if (isCancelled || !isUiAlive()) break;
                 const stRes = await apiFetch("/api/accounts/batch_tag_tdata/status?job_id=" + encodeURIComponent(runningJobId), {
                   timeoutMs: 15000,
                   signal: batchAbortCtrl.signal,
@@ -21729,10 +22327,496 @@
             }
           });
           footer.appendChild(startBtn);
-          footer.appendChild(cancelModalBtn);
+          if (!isInline || isRunning) {
+            footer.appendChild(cancelModalBtn);
+          }
         };
 
         renderModal();
+        if (!isInline && modal) {
+          modal.classList.add("visible");
+          updateBackButton();
+        }
+      }
+
+      async function openBatchTagTdataModal() {
+        if (!state.accounts.length) {
+          showToast("Сначала добавьте хотя бы один аккаунт");
+          return;
+        }
+        const modal = el("batchTagTdataModal");
+        const body = el("batchTagTdataModalBody");
+        const footer = el("batchTagTdataFooter");
+        if (!modal || !body || !footer) return;
+        await renderBatchTagTdataUI(body, footer, { inline: false, modal });
+      }
+
+      function getHomeFilteredAccountsList() {
+        const hasSb = (acc) => {
+          const st = String((acc && acc.spamblock_state) || "").toLowerCase();
+          const rawLow = String((acc && acc.spamblock_status) || "").toLowerCase();
+          return (
+            st === "temp" || st === "perm" ||
+            (acc && acc.spamblock_has === true) ||
+            rawLow.includes("времен") || rawLow.includes("вечн") ||
+            rawLow.includes("спамблок") || rawLow.includes("заморож") ||
+            rawLow.includes("frozen") || rawLow.includes("заблок") || rawLow.includes("🔴")
+          );
+        };
+        const isClean = (acc) => {
+          const st = String((acc && acc.spamblock_state) || "").toLowerCase();
+          const rawLow = String((acc && acc.spamblock_status) || "").toLowerCase();
+          return !hasSb(acc) && (st === "clean" || (acc && acc.spamblock_has === false) || rawLow.includes("чист"));
+        };
+        const q = (state.homeSearchQuery || "").trim().toLowerCase();
+        const qTag = q.startsWith("#") ? q.slice(1) : "";
+        const tf = String(state.homeTagFilter || "").toLowerCase();
+        return (state.accounts || []).filter((acc) => {
+          if (state.homeFilter === "sb_yes" && !hasSb(acc)) return false;
+          if (state.homeFilter === "sb_no" && !isClean(acc)) return false;
+          if (state.homeFilter === "invalid" && acc.session_active !== false) return false;
+          if (state.homeFilter === "premium" && !acc.is_premium) return false;
+          if (state.homeFilter === "fragment" && !(acc.fragment_status && acc.fragment_status.linked)) return false;
+          if (state.homeFilter === "proxy_err" && !(state.proxyErrors.has(acc.account_id) || acc.proxy_status === "error")) return false;
+          const accTagLow = String(acc.tag_label || "").trim().replace(/^#+/, "").toLowerCase();
+          const accTagsList = Array.isArray(acc.tags)
+            ? acc.tags.map((x) => String(typeof x === "string" ? x : (x && x.label) || "").trim().replace(/^#+/, "").toLowerCase()).filter(Boolean)
+            : [];
+          if (tf && accTagLow !== tf && !accTagsList.includes(tf)) return false;
+          if (!q) return true;
+          if (qTag) return accTagLow.includes(qTag) || accTagsList.some((t) => t.includes(qTag));
+          const hay = [
+            acc.first_name, acc.last_name, acc.username, acc.phone,
+            acc.account_id, acc.tag_label, acc.tag_label ? ("#" + acc.tag_label) : "", acc.ton_address,
+          ].concat(accTagsList).filter(Boolean).join(" ").toLowerCase();
+          return hay.includes(q);
+        });
+      }
+
+      function openMassActionsModal() {
+        if (!state.accounts.length) {
+          showToast("Сначала добавьте хотя бы один аккаунт");
+          return;
+        }
+        const modal = el("massActionsModal");
+        const body = el("massActionsModalBody");
+        const footer = el("massActionsFooter");
+        if (!modal || !body || !footer) return;
+
+        let scope = "all"; // all | filtered | selected
+        let manualIds = new Set();
+        let custom2faPwd = String((state.autoSetup && state.autoSetup.set_2fa_password) || "");
+
+        const getAccLabel = (acc) => {
+          const nm = (String(acc.first_name || "") + " " + String(acc.last_name || "")).trim() || (acc.username ? "@" + acc.username : "") || String(acc.account_id || "");
+          return acc.phone ? (nm + " · " + acc.phone) : nm;
+        };
+
+        const getTargets = () => {
+          if (scope === "filtered") return getHomeFilteredAccountsList();
+          if (scope === "selected") return (state.accounts || []).filter((a) => manualIds.has(String(a.account_id)));
+          return (state.accounts || []).slice();
+        };
+
+        const syncAfterMassOp = async () => {
+          try {
+            await refreshAccountsList({ skipDialogs: true });
+          } catch (_) {}
+          renderHeaderAndCapsules();
+          renderBottomDock();
+          if (state.mainTab === "home") renderHomeTab();
+        };
+
+        const ensureTargetsOrToast = () => {
+          const targets = getTargets();
+          if (!targets.length) {
+            showToast(scope === "selected" ? "Отметьте хотя бы один аккаунт" : "Нет подходящих аккаунтов");
+            return null;
+          }
+          return targets;
+        };
+
+        const runMassZipExport = async (targets) => {
+          modal.classList.remove("visible");
+          updateBackButton();
+          const prog = openProgressOverlay("Экспорт .session + .json в ZIP");
+          prog.update({
+            percent: 5,
+            counter: "Обработано: 0 из " + targets.length,
+            current: "Запускаем сборку архива...",
+          });
+          try {
+            const startRes = await apiFetch("/api/accounts/batch_tag_tdata/start", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                account_ids: targets.map((a) => String(a.account_id)),
+                apply_tag: false,
+                tag_label: "",
+                tag_color: "",
+                create_tdata: false,
+                create_session: true,
+              }),
+              timeoutMs: 30000,
+            });
+            const jobId = startRes && startRes.job_id ? startRes.job_id : "";
+            if (!jobId) throw new Error("Не удалось запустить задачу экспорта");
+            let lastJob = null;
+            for (let step = 0; step < 300; step++) {
+              await new Promise((r) => setTimeout(r, 420));
+              const stRes = await apiFetch("/api/accounts/batch_tag_tdata/status?job_id=" + encodeURIComponent(jobId), { timeoutMs: 15000 });
+              if (stRes && stRes.job) {
+                lastJob = stRes.job;
+                prog.update({
+                  percent: Number(lastJob.percent || 10),
+                  counter: "Обработано: " + Number(lastJob.done || 0) + " из " + Number(lastJob.total || targets.length),
+                  current: lastJob.detail || lastJob.label || "Формирование ZIP...",
+                });
+                if (lastJob.status === "done" || lastJob.status === "error" || lastJob.status === "cancelled") break;
+              }
+            }
+            const sa = lastJob && lastJob.session_archive;
+            if (lastJob && lastJob.status === "done") {
+              prog.finish({
+                percent: 100,
+                counter: "Обработано: " + targets.length + " из " + targets.length,
+                current: "Архив отправлен в чат с ботом",
+                summaryText: sa && sa.filename
+                  ? ("Файл: " + sa.filename + " (" + Number(sa.count || targets.length) + " акк.)")
+                  : (lastJob.detail || "Экспорт завершён"),
+              });
+            } else {
+              const errMsg = (lastJob && (lastJob.error || lastJob.detail)) || "Ошибка экспорта";
+              prog.finish({
+                percent: 100,
+                counter: "Ошибка экспорта",
+                current: errMsg,
+                summaryText: "Успешно: 0 · Ошибок: 1",
+                errorLines: [errMsg],
+              });
+            }
+          } catch (err) {
+            const msg = (err && err.message) || "Ошибка экспорта ZIP";
+            prog.finish({
+              percent: 100,
+              counter: "Ошибка экспорта",
+              current: msg,
+              summaryText: "Успешно: 0 · Ошибок: 1",
+              errorLines: [msg],
+            });
+          }
+        };
+
+        const renderBody = () => {
+          body.textContent = "";
+          footer.textContent = "";
+          const filteredList = getHomeFilteredAccountsList();
+
+          const scopeLbl = document.createElement("div");
+          scopeLbl.className = "field-lbl";
+          scopeLbl.textContent = "Область применения";
+          body.appendChild(scopeLbl);
+
+          const scopeRow = document.createElement("div");
+          scopeRow.className = "mass-scope-row";
+          [
+            { id: "all", label: "Все (" + state.accounts.length + ")" },
+            { id: "filtered", label: "Фильтр (" + filteredList.length + ")" },
+            { id: "selected", label: "Выбрать (" + manualIds.size + ")" },
+          ].forEach((sc) => {
+            const sb = document.createElement("button");
+            sb.type = "button";
+            sb.className = "seg-btn sm" + (scope === sc.id ? " active" : "");
+            sb.textContent = sc.label;
+            sb.addEventListener("click", () => {
+              scope = sc.id;
+              renderBody();
+            });
+            scopeRow.appendChild(sb);
+          });
+          body.appendChild(scopeRow);
+
+          if (scope === "selected") {
+            const picker = document.createElement("div");
+            picker.className = "mass-acc-picker";
+            const qBar = document.createElement("div");
+            qBar.style.display = "flex";
+            qBar.style.gap = "5px";
+            const bAll = document.createElement("button"); bAll.type = "button"; bAll.className = "seg-btn sm"; bAll.textContent = "Все";
+            const bVal = document.createElement("button"); bVal.type = "button"; bVal.className = "seg-btn sm"; bVal.textContent = "Валидные";
+            const bInv = document.createElement("button"); bInv.type = "button"; bInv.className = "seg-btn sm"; bInv.textContent = "Невалидные";
+            const bClr = document.createElement("button"); bClr.type = "button"; bClr.className = "seg-btn sm"; bClr.textContent = "Снять";
+            bAll.addEventListener("click", () => { manualIds = new Set(state.accounts.map((a) => String(a.account_id))); renderBody(); });
+            bVal.addEventListener("click", () => { manualIds = new Set(state.accounts.filter((a) => a.session_active !== false).map((a) => String(a.account_id))); renderBody(); });
+            bInv.addEventListener("click", () => { manualIds = new Set(state.accounts.filter((a) => a.session_active === false).map((a) => String(a.account_id))); renderBody(); });
+            bClr.addEventListener("click", () => { manualIds = new Set(); renderBody(); });
+            qBar.appendChild(bAll);
+            qBar.appendChild(bVal);
+            qBar.appendChild(bInv);
+            qBar.appendChild(bClr);
+            picker.appendChild(qBar);
+
+            const list = document.createElement("div");
+            list.className = "batch-acc-list";
+            state.accounts.forEach((a) => {
+              const aid = String(a.account_id);
+              const row = document.createElement("label");
+              row.className = "batch-acc-row" + (manualIds.has(aid) ? " selected" : "");
+              const cb = document.createElement("input");
+              cb.type = "checkbox";
+              cb.checked = manualIds.has(aid);
+              const info = document.createElement("div");
+              info.style.minWidth = "0";
+              info.style.flex = "1";
+              const t1 = document.createElement("div");
+              t1.style.fontSize = "12px";
+              t1.style.fontWeight = "600";
+              t1.textContent = getAccLabel(a);
+              const t2 = document.createElement("div");
+              t2.style.fontSize = "10.5px";
+              t2.style.color = "var(--text-sec)";
+              t2.textContent = a.session_active === false ? "Невалиден" : "Валиден";
+              info.appendChild(t1);
+              info.appendChild(t2);
+              row.appendChild(cb);
+              row.appendChild(info);
+              cb.addEventListener("change", () => {
+                if (cb.checked) manualIds.add(aid);
+                else manualIds.delete(aid);
+                row.classList.toggle("selected", cb.checked);
+                const selBtn = scopeRow.children[2];
+                if (selBtn) selBtn.textContent = "Выбрать (" + manualIds.size + ")";
+              });
+              list.appendChild(row);
+            });
+            picker.appendChild(list);
+            body.appendChild(picker);
+          }
+
+          const pwdBox = document.createElement("div");
+          pwdBox.className = "mass-2fa-box";
+          const pwdLbl = document.createElement("div");
+          pwdLbl.className = "field-lbl";
+          pwdLbl.style.margin = "0";
+          pwdLbl.textContent = "Пароль для «Массовый 2FA» (оставьте пустым, чтобы взять сохранённый)";
+          const pwdInp = document.createElement("input");
+          pwdInp.type = "text";
+          pwdInp.className = "field-inp";
+          pwdInp.placeholder = "Новый 2FA пароль или пусто";
+          pwdInp.value = custom2faPwd;
+          pwdInp.addEventListener("input", () => { custom2faPwd = pwdInp.value; });
+          pwdBox.appendChild(pwdLbl);
+          pwdBox.appendChild(pwdInp);
+          body.appendChild(pwdBox);
+
+          const actsLbl = document.createElement("div");
+          actsLbl.className = "field-lbl";
+          actsLbl.textContent = "Выберите операцию";
+          body.appendChild(actsLbl);
+
+          const grid = document.createElement("div");
+          grid.className = "mass-actions-grid";
+
+          const addOpBtn = (label, isDanger, onClick) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "btn-glass mass-action-btn" + (isDanger ? " danger" : "");
+            const sp = document.createElement("span");
+            sp.textContent = label;
+            b.appendChild(sp);
+            b.addEventListener("click", onClick);
+            grid.appendChild(b);
+          };
+
+          addOpBtn("🔍 Проверить все сессии", false, async () => {
+            const targets = ensureTargetsOrToast();
+            if (!targets) return;
+            modal.classList.remove("visible");
+            updateBackButton();
+            await runWithProgressModal({
+              title: "Проверка сессий аккаунтов",
+              items: targets,
+              getItemLabel: getAccLabel,
+              runItem: async (acc) => {
+                await apiFetch("/api/accounts/" + encodeURIComponent(acc.account_id) + "/check", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({}),
+                });
+                return { status: "ok" };
+              },
+              onDone: syncAfterMassOp,
+            });
+          });
+
+          addOpBtn("🛡 Проверить СпамБлок", false, async () => {
+            const targets = ensureTargetsOrToast();
+            if (!targets) return;
+            modal.classList.remove("visible");
+            updateBackButton();
+            await runWithProgressModal({
+              title: "Проверка СпамБлока",
+              items: targets,
+              getItemLabel: getAccLabel,
+              runItem: async (acc) => {
+                await apiFetch("/api/accounts/" + encodeURIComponent(acc.account_id) + "/check", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({}),
+                });
+                return { status: "ok" };
+              },
+              onDone: syncAfterMassOp,
+            });
+          });
+
+          addOpBtn("🔐 Массовый 2FA", false, () => {
+            const targets = ensureTargetsOrToast();
+            if (!targets) return;
+            const pwd = custom2faPwd.trim();
+            openConfirm(
+              "Установить облачный пароль 2FA на выбранные аккаунты (" + targets.length + " шт.)?" +
+              (pwd ? "\nБудет использован введённый пароль." : "\nБудет использован сохранённый пароль из Автонастройки."),
+              "Установить",
+              async () => {
+                await runWithProgressModal({
+                  title: "Массовая установка 2FA",
+                  items: targets,
+                  getItemLabel: getAccLabel,
+                  runItem: async (acc) => {
+                    if (acc.session_active === false) return { status: "skipped" };
+                    await apiFetch("/api/accounts/" + encodeURIComponent(acc.account_id) + "/password", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        action: "set",
+                        use_saved: !pwd,
+                        new_password: pwd,
+                      }),
+                    });
+                    return { status: "ok" };
+                  },
+                  onDone: syncAfterMassOp,
+                });
+              },
+              { multiline: true }
+            );
+          });
+
+          addOpBtn("🔒 Максимальная приватность", false, () => {
+            const targets = ensureTargetsOrToast();
+            if (!targets) return;
+            openConfirm(
+              "Применить максимальную приватность (Никто) на выбранные аккаунты (" + targets.length + " шт.)?",
+              "Применить",
+              async () => {
+                await runWithProgressModal({
+                  title: "Максимальная приватность",
+                  items: targets,
+                  getItemLabel: getAccLabel,
+                  runItem: async (acc) => {
+                    if (acc.session_active === false) return { status: "skipped" };
+                    await apiFetch("/api/accounts/" + encodeURIComponent(acc.account_id) + "/privacy", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ target: "all_strict", mode: "nobody" }),
+                    });
+                    return { status: "ok" };
+                  },
+                  onDone: syncAfterMassOp,
+                });
+              }
+            );
+          });
+
+          addOpBtn("🔥 Массовый прогрев", false, async () => {
+            const targets = ensureTargetsOrToast();
+            if (!targets) return;
+            modal.classList.remove("visible");
+            updateBackButton();
+            await runWithProgressModal({
+              title: "Массовый прогрев аккаунтов",
+              items: targets,
+              getItemLabel: getAccLabel,
+              runItem: async (acc) => {
+                if (acc.session_active === false) return { status: "skipped" };
+                await apiFetch("/api/accounts/" + encodeURIComponent(acc.account_id) + "/warmup", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({}),
+                });
+                return { status: "ok" };
+              },
+              onDone: syncAfterMassOp,
+            });
+          });
+
+          addOpBtn("📦 Экспорт в ZIP (.session + .json)", false, async () => {
+            const targets = ensureTargetsOrToast();
+            if (!targets) return;
+            await runMassZipExport(targets);
+          });
+
+          addOpBtn("🗑 Удалить невалидные аккаунты", true, () => {
+            const targets = ensureTargetsOrToast();
+            if (!targets) return;
+            const invalids = targets.filter((a) => a.session_active === false);
+            if (!invalids.length) {
+              showToast("В выбранной области нет невалидных аккаунтов");
+              return;
+            }
+            openConfirm(
+              "Удалить все невалидные аккаунты (" + invalids.length + " шт.)?",
+              "Удалить",
+              async () => {
+                const prog = openProgressOverlay("Удаление невалидных аккаунтов");
+                prog.update({
+                  percent: 25,
+                  counter: "Обработано: 0 из " + invalids.length,
+                  current: "Удаляем невалидные сессии...",
+                });
+                try {
+                  const res = await apiFetch("/api/accounts/batch_delete", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ account_ids: invalids.map((a) => String(a.account_id)) }),
+                  });
+                  const delCnt = Number((res && res.deleted_count) || invalids.length);
+                  await syncAfterMassOp();
+                  prog.finish({
+                    percent: 100,
+                    counter: "Обработано: " + delCnt + " из " + invalids.length,
+                    current: "Удаление завершено",
+                    summaryText: "Успешно удалено: " + delCnt + " · Ошибок: 0",
+                  });
+                } catch (err) {
+                  const msg = (err && err.message) || "Не удалось удалить невалидные аккаунты";
+                  prog.finish({
+                    percent: 100,
+                    counter: "Ошибка удаления",
+                    current: msg,
+                    summaryText: "Успешно: 0 · Ошибок: 1",
+                    errorLines: [msg],
+                  });
+                }
+              }
+            );
+          });
+
+          body.appendChild(grid);
+
+          const closeBtn = document.createElement("button");
+          closeBtn.type = "button";
+          closeBtn.className = "btn-glass modal-footer-cancel";
+          closeBtn.textContent = "Закрыть";
+          closeBtn.addEventListener("click", () => {
+            modal.classList.remove("visible");
+            updateBackButton();
+          });
+          footer.appendChild(closeBtn);
+        };
+
+        renderBody();
         modal.classList.add("visible");
         updateBackButton();
       }
@@ -27440,11 +28524,14 @@
           acknowledgeAnnouncement(aid);
         });
       });
-      ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "reauthModal", "loginCodeModal", "attachChoiceModal", "trollModal", "avatarCropModal", "batchTagTdataModal"].forEach((id) => {
+      ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "reauthModal", "loginCodeModal", "attachChoiceModal", "trollModal", "avatarCropModal", "batchTagTdataModal", "massActionsModal"].forEach((id) => {
         el(id).addEventListener("click", (ev) => { if (ev.target === el(id)) closeAllModals(); });
       });
       if (el("closeBatchTagTdataBtn")) {
         el("closeBatchTagTdataBtn").addEventListener("click", () => closeAllModals());
+      }
+      if (el("closeMassActionsBtn")) {
+        el("closeMassActionsBtn").addEventListener("click", () => closeAllModals());
       }
       el("accQuickActionModal").addEventListener("click", (ev) => {
         if (ev.target === el("accQuickActionModal") || ev.target === el("accQuickActionStack")) {
@@ -28673,12 +29760,17 @@
         },
         setHomeQuery: (val) => {
           state.homeSearchQuery = val;
+          const topInp = document.querySelector("#tabHome .acc-list-search-row input");
+          if (topInp && topInp.value !== String(val || "")) {
+            topInp.value = String(val || "");
+          }
           const homeRoot = document.getElementById("tabHome");
           if (homeRoot && homeRoot._homeMeta && typeof homeRoot._homeMeta.refreshInPlace === "function") {
             homeRoot._homeMeta.refreshInPlace();
           }
         },
         getHomeQuery: () => String(state.homeSearchQuery || ""),
+        syncFloatingQuery: null,
         onContextChange: null,
       };
 
@@ -28736,16 +29828,40 @@
         return "home:main";
       };
 
-      // Лупа показывается СТРОГО только на вкладках «Главная», «Чаты» и «Passkey»
+      // Лупа показывается СТРОГО только на вкладках «Главная» и «Passkey» (убрана из «Чатов» полностью)
       const isSearchAllowed = (key) => {
-        return key === "home:main" || key.startsWith("chats:") || key === "passkeys:main" || key === "account:passkeys";
+        return key === "home:main" || key === "passkeys:main" || key === "account:passkeys";
       };
 
       const getPlaceholderForContext = (key) => {
         if (key === "home:main") return "Поиск аккаунтов: имя, @user, номер, ID...";
-        if (key.startsWith("chats:")) return "Поиск чатов, @username, сообщений...";
         if (key === "passkeys:main" || key === "account:passkeys") return "Passkey: название, Name, @user, номер, ID...";
         return "Поиск...";
+      };
+
+      const getSearchScroller = (key) => {
+        if (key === "home:main") return document.getElementById("tabHome");
+        if (key === "passkeys:main") return document.getElementById("tabPasskeys");
+        if (key === "account:passkeys") return document.getElementById("tabAccount");
+        return document.querySelector(".tab-page.active");
+      };
+
+      const updateSearchFabByScroll = () => {
+        const key = getContextKey();
+        const allowed = isSearchAllowed(key);
+        if (!allowed) {
+          fab.classList.add("is-hidden");
+          fab.classList.remove("is-scrolled");
+          panel.classList.remove("is-open");
+          return;
+        }
+        fab.classList.remove("is-hidden");
+        const scroller = getSearchScroller(key);
+        const scrolled = !!(scroller && scroller.scrollTop > 200);
+        fab.classList.toggle("is-scrolled", scrolled);
+        if (!scrolled) {
+          panel.classList.remove("is-open");
+        }
       };
 
       const dispatchFilter = (val) => {
@@ -28759,14 +29875,6 @@
           window.__tgAppBridge.setHomeQuery(val);
           return;
         }
-        if (key.startsWith("chats:")) {
-          const nativeInp = document.getElementById("searchInput");
-          if (nativeInp) {
-            nativeInp.value = val;
-            nativeInp.dispatchEvent(new Event("input", { bubbles: true }));
-          }
-          return;
-        }
         if ((key === "passkeys:main" || key === "account:passkeys") && typeof window.__tgPasskeysFilter === "function") {
           window.__tgPasskeysFilter(val);
         }
@@ -28775,11 +29883,13 @@
       const syncPanelContext = () => {
         const key = getContextKey();
         const allowed = isSearchAllowed(key);
-        fab.classList.toggle("is-hidden", !allowed);
         if (!allowed) {
+          fab.classList.add("is-hidden");
+          fab.classList.remove("is-scrolled");
           panel.classList.remove("is-open");
           return;
         }
+        fab.classList.remove("is-hidden");
         inp.placeholder = getPlaceholderForContext(key);
         let saved = tabQueries[key] || "";
         if (!saved && key === "home:main" && window.__tgAppBridge && typeof window.__tgAppBridge.getHomeQuery === "function") {
@@ -28789,10 +29899,12 @@
         const hasQ = saved.trim().length > 0;
         clr.classList.toggle("hidden", !hasQ);
         fab.classList.toggle("has-query", hasQ);
+        updateSearchFabByScroll();
       };
 
       const openSearch = () => {
-        if (!isSearchAllowed(getContextKey())) return;
+        const key = getContextKey();
+        if (!isSearchAllowed(key)) return;
         syncPanelContext();
         panel.classList.add("is-open");
         setTimeout(() => { try { inp.focus(); } catch (_) {} }, 30);
@@ -28866,13 +29978,24 @@
 
       document.addEventListener("scroll", () => {
         updateSingleScrollTop();
+        updateSearchFabByScroll();
       }, { capture: true, passive: true });
 
       window.addEventListener("resize", () => {
         updateSingleScrollTop();
+        updateSearchFabByScroll();
       }, { passive: true });
 
       if (window.__tgAppBridge) {
+        window.__tgAppBridge.syncFloatingQuery = (val) => {
+          const key = getContextKey();
+          const str = String(val || "");
+          tabQueries[key] = str;
+          if (inp.value !== str) inp.value = str;
+          const hasQ = str.trim().length > 0;
+          clr.classList.toggle("hidden", !hasQ);
+          fab.classList.toggle("has-query", hasQ);
+        };
         window.__tgAppBridge.onContextChange = () => {
           syncPanelContext();
           updateSingleScrollTop();
