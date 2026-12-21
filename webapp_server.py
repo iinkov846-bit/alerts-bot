@@ -2799,6 +2799,7 @@ class WebAppServer:
         self._clear_jobs: dict[str, dict[str, Any]] = {}
         self._export_jobs: dict[str, dict[str, Any]] = {}
         self._batch_jobs: dict[str, dict[str, Any]] = {}
+        self._bulk_jobs: dict[str, dict[str, Any]] = {}
         self._import_jobs: dict[str, dict[str, Any]] = {}
         self._troll_jobs: dict[tuple[int, str, int], dict[str, Any]] = {}
         self._troll_tasks: dict[str, dict[tuple[int, str, int], asyncio.Task[None]]] = {}
@@ -2966,6 +2967,9 @@ class WebAppServer:
         app.router.add_post("/api/accounts/batch_tag_tdata/start", self.handle_batch_tag_tdata_start)
         app.router.add_get("/api/accounts/batch_tag_tdata/status", self.handle_batch_tag_tdata_status)
         app.router.add_post("/api/accounts/batch_tag_tdata/cancel", self.handle_batch_tag_tdata_cancel)
+        app.router.add_post("/api/accounts/bulk/start", self.handle_accounts_bulk_start)
+        app.router.add_get("/api/accounts/bulk/status", self.handle_accounts_bulk_status)
+        app.router.add_post("/api/accounts/bulk/cancel", self.handle_accounts_bulk_cancel)
         app.router.add_post("/api/accounts/{account_id}/meta", self.handle_account_meta)
         app.router.add_post("/api/accounts/badges/sync", self.handle_accounts_badges_sync)
         app.router.add_get("/api/tags/presets", self.handle_tag_presets_get)
@@ -19904,6 +19908,593 @@ class WebAppServer:
                 "message": f"Пересоздано: {recreated}, пропущено: {skipped}, ошибок: {failed}.",
                 "accounts": self._serialize_user_accounts(uid),
                 **payload,
+            }
+        )
+
+    def _serialize_bulk_job(self, job: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "job_id": job.get("job_id"),
+            "action": job.get("action"),
+            "title": job.get("title"),
+            "status": job.get("status"),
+            "cancelled": bool(job.get("cancelled")),
+            "total": int(job.get("total") or 0),
+            "done": int(job.get("done") or 0),
+            "succeeded": int(job.get("succeeded") or 0),
+            "skipped": int(job.get("skipped") or 0),
+            "failed": int(job.get("failed") or 0),
+            "percent": int(job.get("percent") or 0),
+            "current": str(job.get("current") or ""),
+            "detail": str(job.get("detail") or ""),
+            "error": str(job.get("error") or ""),
+            "errors": list(job.get("errors") or [])[:12],
+            "session_archive": job.get("session_archive"),
+        }
+
+    def _prune_old_bulk_jobs(self) -> None:
+        cutoff = time.monotonic() - 1800.0
+        stale = [
+            jid
+            for jid, jb in list(self._bulk_jobs.items())
+            if jb.get("status") in ("done", "error", "cancelled")
+            and float(jb.get("updated_at") or 0.0) < cutoff
+        ]
+        for jid in stale:
+            self._bulk_jobs.pop(jid, None)
+
+    async def handle_accounts_bulk_start(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        action = str(body.get("action") or "").strip().lower()
+        action_titles = {
+            "check_sessions": "Проверка сессий аккаунтов",
+            "check_spamblock": "Проверка СпамБлока",
+            "set_2fa": "Массовая установка 2FA",
+            "privacy_strict": "Максимальная приватность",
+            "warmup": "Массовый прогрев аккаунтов",
+            "export_zip": "Экспорт в ZIP (.session + .json)",
+            "delete_invalid": "Удаление невалидных аккаунтов",
+        }
+        if action not in action_titles:
+            return web.json_response(
+                {"ok": False, "error": f"Неизвестное массовое действие: {action or 'пусто'}."},
+                status=400,
+            )
+
+        raw_ids = body.get("account_ids")
+        if isinstance(raw_ids, list) and raw_ids:
+            req_ids: list[str] = []
+            seen: set[str] = set()
+            for raw_aid in raw_ids:
+                aid = str(raw_aid or "").strip()
+                if not aid or aid in seen:
+                    continue
+                if self.storage.get_account(uid, aid) is not None:
+                    seen.add(aid)
+                    req_ids.append(aid)
+        else:
+            req_ids = [
+                str(a.get("account_id") or "").strip()
+                for a in (self.storage.list_accounts(uid) or [])
+                if str(a.get("account_id") or "").strip()
+            ]
+
+        if action == "delete_invalid":
+            req_ids = [
+                aid
+                for aid in req_ids
+                if (self.storage.get_account(uid, aid) or {}).get("session_active") is False
+            ]
+
+        if not req_ids:
+            msg = (
+                "В выбранной области нет невалидных аккаунтов."
+                if action == "delete_invalid"
+                else "Выберите хотя бы один аккаунт."
+            )
+            return web.json_response({"ok": False, "error": msg}, status=400)
+
+        new_2fa_pwd = str(body.get("new_password") or "").strip()
+        if action == "set_2fa" and not new_2fa_pwd:
+            try:
+                user_cfg = self.storage.get_user_settings(uid) or {}
+                auto_cfg = user_cfg.get("auto_setup") or {}
+                new_2fa_pwd = str(auto_cfg.get("set_2fa_password") or "").strip()
+            except Exception:
+                new_2fa_pwd = ""
+        if action == "set_2fa" and not new_2fa_pwd:
+            return web.json_response(
+                {"ok": False, "error": "Введите новый пароль 2FA перед запуском."},
+                status=400,
+            )
+        pwd_hint = str(body.get("hint") or "").strip()[:64]
+
+        self._prune_old_bulk_jobs()
+        job_id = f"bulk_{uid}_{secrets.token_hex(6)}"
+        job: dict[str, Any] = {
+            "job_id": job_id,
+            "user_id": uid,
+            "action": action,
+            "title": action_titles[action],
+            "status": "running",
+            "cancelled": False,
+            "total": len(req_ids),
+            "done": 0,
+            "succeeded": 0,
+            "skipped": 0,
+            "failed": 0,
+            "percent": 0,
+            "current": "Подготовка...",
+            "detail": "",
+            "error": "",
+            "errors": [],
+            "session_archive": None,
+            "created_at": time.monotonic(),
+            "updated_at": time.monotonic(),
+        }
+        self._bulk_jobs[job_id] = job
+
+        def _acc_label(acc: dict[str, Any], aid: str) -> str:
+            full = (f"{acc.get('first_name') or ''} {acc.get('last_name') or ''}").strip()
+            name = full or (f"@{acc['username']}" if acc.get("username") else "") or f"ID {aid}"
+            phone = str(acc.get("phone") or "").strip()
+            return f"{name} · {phone}" if phone else name
+
+        async def _runner() -> None:
+            total = len(req_ids)
+            session_entries: list[dict[str, Any]] = []
+            used_stems: set[str] = set()
+            exports_dir = self._flows_root / "exports"
+            exports_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                for idx, aid in enumerate(req_ids):
+                    if job.get("cancelled"):
+                        break
+                    acc = self.storage.get_account(uid, aid)
+                    if acc is None:
+                        job["skipped"] += 1
+                        job["done"] = idx + 1
+                        job["percent"] = int((job["done"] / total) * 100)
+                        job["updated_at"] = time.monotonic()
+                        continue
+
+                    label = _acc_label(acc, aid)
+                    job["current"] = label
+                    job["updated_at"] = time.monotonic()
+
+                    try:
+                        if action == "delete_invalid":
+                            ok_del = await self._delete_single_account(uid, aid)
+                            if ok_del:
+                                job["succeeded"] += 1
+                            else:
+                                job["failed"] += 1
+                                job["errors"].append(f"{label}: Не удалось удалить аккаунт")
+
+                        elif action == "check_sessions":
+                            proxy_uri = acc.get("proxy")
+                            has_proxy = bool(str(proxy_uri or "").strip())
+                            if has_proxy:
+                                p_ok, p_detail = await check_proxy_connectivity(str(proxy_uri), timeout=4.0)
+                                if p_ok:
+                                    self.pool.clear_proxy_error(uid, aid)
+                                else:
+                                    self.pool.mark_proxy_error(uid, aid, str(proxy_uri), p_detail)
+                                    raise ProxyUnavailableError(f"Прокси недоступен: {p_detail}")
+                            entry = await asyncio.wait_for(
+                                self.pool.get_entry(uid, aid, force_probe=True),
+                                timeout=18.0,
+                            )
+                            me = await asyncio.wait_for(entry.client.get_me(), timeout=10.0)
+                            if me is None:
+                                self._mark_account_invalid_sync(uid, aid, "Сессия не авторизована")
+                                job["failed"] += 1
+                                job["errors"].append(f"{label}: Сессия не авторизована")
+                            else:
+                                self.storage.update_account_metadata(
+                                    uid,
+                                    aid,
+                                    {"session_active": True, "invalid_reason": ""},
+                                )
+                                job["succeeded"] += 1
+
+                        elif action == "check_spamblock":
+                            proxy_uri = acc.get("proxy")
+                            has_proxy = bool(str(proxy_uri or "").strip())
+                            if has_proxy:
+                                p_ok, p_detail = await check_proxy_connectivity(str(proxy_uri), timeout=4.0)
+                                if p_ok:
+                                    self.pool.clear_proxy_error(uid, aid)
+                                else:
+                                    self.pool.mark_proxy_error(uid, aid, str(proxy_uri), p_detail)
+                                    raise ProxyUnavailableError(f"Прокси недоступен: {p_detail}")
+                            entry = await asyncio.wait_for(self.pool.get_entry(uid, aid), timeout=18.0)
+                            async with entry.op_lock:
+                                entry.last_used = time.monotonic()
+
+                                async def _spb_check() -> str:
+                                    spambot = await asyncio.wait_for(
+                                        entry.client.get_input_entity("SpamBot"), timeout=25
+                                    )
+                                    try:
+                                        sent = await entry.client.send_message(spambot, "/start")
+                                    except RPCError as rpc_exc:
+                                        if (
+                                            UnblockRequest is not None
+                                            and (
+                                                "YOU_BLOCKED_USER" in str(rpc_exc).upper()
+                                                or type(rpc_exc).__name__ == "YouBlockedUserError"
+                                            )
+                                        ):
+                                            await entry.client(UnblockRequest(id=spambot))
+                                            sent = await entry.client.send_message(spambot, "/start")
+                                        else:
+                                            raise
+                                    reply_msg = None
+                                    for _ in range(7):
+                                        if job.get("cancelled"):
+                                            raise asyncio.CancelledError()
+                                        await asyncio.sleep(0.5)
+                                        msgs = await entry.client.get_messages(spambot, limit=3)
+                                        for m in msgs:
+                                            if not getattr(m, "out", False) and m.id > sent.id:
+                                                reply_msg = m
+                                                break
+                                        if reply_msg is not None:
+                                            break
+                                    if reply_msg is not None:
+                                        txt = TgManager._parse_spambot_reply(reply_msg.message or "")
+                                        try:
+                                            await entry.client.delete_messages(spambot, [sent.id, reply_msg.id])
+                                        except Exception:
+                                            pass
+                                        return txt
+                                    return "⚠️ Нет ответа от @SpamBot"
+
+                                spb_status = await _with_short_flood_retry(_spb_check)
+                            spb_cls = classify_spamblock(spb_status)
+                            self.storage.update_account_metadata(
+                                uid,
+                                aid,
+                                {
+                                    "session_active": True,
+                                    "invalid_reason": "",
+                                    "spamblock_status": spb_status,
+                                    "spamblock_state": spb_cls,
+                                    "spamblock_has": True if spb_cls in ("temp", "perm") else (False if spb_cls == "clean" else None),
+                                },
+                            )
+                            job["succeeded"] += 1
+
+                        elif action == "set_2fa":
+                            if acc.get("session_active") is False:
+                                job["skipped"] += 1
+                            else:
+                                saved_pwd = self._extract_saved_2fa(acc)
+                                entry = await asyncio.wait_for(self.pool.get_entry(uid, aid), timeout=18.0)
+                                async with entry.op_lock:
+                                    entry.last_used = time.monotonic()
+                                    pwd_info = await _with_short_flood_retry(
+                                        lambda: asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=20)
+                                    )
+                                    has_pwd = bool(getattr(pwd_info, "has_password", False))
+                                    if has_pwd and not saved_pwd:
+                                        raise ValueError("Установлен неизвестный 2FA пароль")
+                                    await _with_short_flood_retry(
+                                        lambda: asyncio.wait_for(
+                                            entry.client.edit_2fa(
+                                                current_password=saved_pwd if has_pwd else None,
+                                                new_password=new_2fa_pwd,
+                                                hint=pwd_hint,
+                                            ),
+                                            timeout=25,
+                                        )
+                                    )
+                                self.storage.update_account_metadata(
+                                    uid,
+                                    aid,
+                                    {"has_2fa": True, "password_2fa": new_2fa_pwd, "twoFA": new_2fa_pwd},
+                                )
+                                job["succeeded"] += 1
+
+                        elif action == "privacy_strict":
+                            if acc.get("session_active") is False:
+                                job["skipped"] += 1
+                            elif SetPrivacyRequest is None:
+                                raise RuntimeError("SetPrivacyRequest не поддерживается")
+                            else:
+                                entry = await asyncio.wait_for(self.pool.get_entry(uid, aid), timeout=18.0)
+                                async with entry.op_lock:
+                                    entry.last_used = time.monotonic()
+                                    for p_key, key_cls in _PRIVACY_KEYS.items():
+                                        if job.get("cancelled"):
+                                            raise asyncio.CancelledError()
+                                        if key_cls is None:
+                                            continue
+                                        p_mode = "contacts" if p_key == "added_by_phone" else "nobody"
+                                        tl_rules = self._mode_to_privacy_rules(p_mode)
+                                        try:
+                                            await _with_short_flood_retry(
+                                                lambda kc=key_cls, ro=tl_rules: asyncio.wait_for(
+                                                    entry.client(SetPrivacyRequest(key=kc(), rules=ro)),
+                                                    timeout=20,
+                                                )
+                                            )
+                                        except RPCError:
+                                            continue
+                                job["succeeded"] += 1
+
+                        elif action == "warmup":
+                            if acc.get("session_active") is False:
+                                job["skipped"] += 1
+                            else:
+                                entry = await asyncio.wait_for(self.pool.get_entry(uid, aid), timeout=18.0)
+                                async with entry.op_lock:
+                                    entry.last_used = time.monotonic()
+                                    if UpdateStatusRequest is not None:
+                                        try:
+                                            await asyncio.wait_for(
+                                                entry.client(UpdateStatusRequest(offline=False)), timeout=6
+                                            )
+                                        except Exception:
+                                            pass
+                                    dialogs = await asyncio.wait_for(
+                                        entry.client.get_dialogs(limit=40), timeout=15
+                                    )
+                                    targets = [d for d in dialogs if isinstance(d.entity, (Channel, Chat))]
+                                    random.shuffle(targets)
+                                    chats_read = 0
+                                    for dlg in targets[:4]:
+                                        if job.get("cancelled"):
+                                            raise asyncio.CancelledError()
+                                        try:
+                                            msgs = await asyncio.wait_for(
+                                                entry.client.get_messages(dlg.entity, limit=5), timeout=8
+                                            )
+                                            msg_ids = [m.id for m in msgs if getattr(m, "id", None)]
+                                            if msg_ids:
+                                                await asyncio.wait_for(
+                                                    entry.client.send_read_acknowledge(
+                                                        dlg.entity, max_id=max(msg_ids)
+                                                    ),
+                                                    timeout=6,
+                                                )
+                                                chats_read += 1
+                                                if isinstance(dlg.entity, Channel) and GetMessagesViewsRequest is not None:
+                                                    try:
+                                                        await asyncio.wait_for(
+                                                            entry.client(
+                                                                GetMessagesViewsRequest(
+                                                                    peer=dlg.entity,
+                                                                    id=msg_ids[:3],
+                                                                    increment=True,
+                                                                )
+                                                            ),
+                                                            timeout=6,
+                                                        )
+                                                    except Exception:
+                                                        pass
+                                            await asyncio.sleep(0.25)
+                                        except asyncio.CancelledError:
+                                            raise
+                                        except Exception:
+                                            continue
+                                    if chats_read == 0 and GetMessagesViewsRequest is not None:
+                                        for pub_uname in ("telegram", "durov"):
+                                            try:
+                                                ent = await asyncio.wait_for(
+                                                    entry.client.get_entity(pub_uname), timeout=8
+                                                )
+                                                msgs = await asyncio.wait_for(
+                                                    entry.client.get_messages(ent, limit=3), timeout=8
+                                                )
+                                                msg_ids = [m.id for m in msgs if getattr(m, "id", None)]
+                                                if msg_ids:
+                                                    await asyncio.wait_for(
+                                                        entry.client(
+                                                            GetMessagesViewsRequest(
+                                                                peer=ent, id=msg_ids, increment=True
+                                                            )
+                                                        ),
+                                                        timeout=6,
+                                                    )
+                                            except Exception:
+                                                continue
+                                    if UpdateStatusRequest is not None:
+                                        try:
+                                            await asyncio.wait_for(
+                                                entry.client(UpdateStatusRequest(offline=True)), timeout=6
+                                            )
+                                        except Exception:
+                                            pass
+                                job["succeeded"] += 1
+
+                        elif action == "export_zip":
+                            session_path, json_path = self.storage.get_account_paths(uid, aid)
+                            if not session_path.exists():
+                                job["failed"] += 1
+                                job["errors"].append(f"{label}: Файл .session не найден")
+                            else:
+                                if not json_path.exists():
+                                    self.storage.update_account_metadata(uid, aid, acc)
+                                raw_phone = re.sub(r"\D+", "", str(acc.get("phone") or ""))
+                                base_stem = raw_phone or re.sub(r"[^a-zA-Z0-9_-]+", "_", aid).strip("_") or f"acc_{idx + 1}"
+                                stem = base_stem
+                                if stem in used_stems:
+                                    stem = f"{base_stem}_{idx + 1}"
+                                used_stems.add(stem)
+                                session_entries.append(
+                                    {
+                                        "account_id": aid,
+                                        "stem": stem,
+                                        "title": label,
+                                        "session_path": session_path,
+                                        "json_path": json_path,
+                                    }
+                                )
+                                job["succeeded"] += 1
+
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        if action in ("check_sessions", "check_spamblock"):
+                            has_proxy = bool(str(acc.get("proxy") or "").strip())
+                            is_inv, inv_reason = _is_session_invalid_exception(exc, has_proxy=has_proxy)
+                            if is_inv:
+                                self._mark_account_invalid_sync(uid, aid, inv_reason)
+                        job["failed"] += 1
+                        job["errors"].append(f"{label}: {humanize_telegram_error(exc)[:90]}")
+
+                    job["done"] = idx + 1
+                    scale = 85 if action == "export_zip" else 100
+                    job["percent"] = max(1, int((job["done"] / total) * scale))
+                    job["updated_at"] = time.monotonic()
+
+                if job.get("cancelled"):
+                    job["status"] = "cancelled"
+                    job["current"] = "Операция отменена"
+                    job["detail"] = f"Остановлено. Обработано: {job['done']} из {total}"
+                    job["updated_at"] = time.monotonic()
+                    return
+
+                if action == "export_zip":
+                    if not session_entries:
+                        job["status"] = "error"
+                        job["error"] = "Нет валидных файлов .session для архива"
+                        job["percent"] = 100
+                        job["updated_at"] = time.monotonic()
+                        return
+                    job["current"] = f"Формирование ZIP и отправка в чат с ботом ({len(session_entries)} акк.)..."
+                    job["percent"] = 90
+                    job["updated_at"] = time.monotonic()
+                    arc_name = (
+                        f"session_{session_entries[0]['stem']}.zip"
+                        if len(session_entries) == 1
+                        else f"sessions_{len(session_entries)}_acc.zip"
+                    )
+                    tmp_zip = exports_dir / f"{job_id}_{arc_name}"
+                    try:
+                        def _pack_zip() -> bytes:
+                            with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                                for ent in session_entries:
+                                    sp: Path = ent["session_path"]
+                                    jp: Path = ent["json_path"]
+                                    st: str = ent["stem"]
+                                    if sp.exists():
+                                        zf.write(sp, arcname=f"{st}.session")
+                                    if jp.exists():
+                                        zf.write(jp, arcname=f"{st}.json")
+                            return tmp_zip.read_bytes()
+
+                        zip_bytes = await asyncio.to_thread(_pack_zip)
+                        if job.get("cancelled"):
+                            job["status"] = "cancelled"
+                            job["current"] = "Операция отменена"
+                            job["updated_at"] = time.monotonic()
+                            return
+                        caption = f"📦 Архив .session + .json ({len(session_entries)} акк.)"
+                        sent_ok, send_err = await self._send_bot_document(uid, zip_bytes, arc_name, caption)
+                        job["session_archive"] = {
+                            "filename": arc_name,
+                            "size": len(zip_bytes),
+                            "count": len(session_entries),
+                            "sent_to_bot": sent_ok,
+                            "error": send_err,
+                        }
+                        if not sent_ok:
+                            job["status"] = "error"
+                            job["error"] = send_err or "Не удалось отправить архив в чат с ботом"
+                            job["failed"] = max(job["failed"], 1)
+                            job["errors"].append(job["error"])
+                            job["percent"] = 100
+                            job["updated_at"] = time.monotonic()
+                            return
+                    finally:
+                        tmp_zip.unlink(missing_ok=True)
+
+                job["status"] = "done"
+                job["percent"] = 100
+                job["current"] = "Операция завершена"
+                job["detail"] = f"Успешно: {job['succeeded']} · Пропущено: {job['skipped']} · Ошибок: {job['failed']}"
+                job["updated_at"] = time.monotonic()
+            except asyncio.CancelledError:
+                job["cancelled"] = True
+                job["status"] = "cancelled"
+                job["current"] = "Операция отменена"
+                job["detail"] = f"Остановлено. Обработано: {job['done']} из {total}"
+                job["updated_at"] = time.monotonic()
+            except Exception as exc:
+                job["status"] = "error"
+                job["error"] = humanize_telegram_error(exc)
+                job["percent"] = 100
+                job["updated_at"] = time.monotonic()
+
+        job["task"] = asyncio.create_task(_runner())
+        return web.json_response({"ok": True, "job_id": job_id, "job": self._serialize_bulk_job(job)})
+
+    async def handle_accounts_bulk_status(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        job_id = str(request.query.get("job_id") or "").strip()
+        job = self._bulk_jobs.get(job_id)
+        if not job or int(job.get("user_id") or 0) != uid:
+            return web.json_response({"ok": False, "error": "Задача не найдена."}, status=404)
+        safe = self._serialize_bulk_job(job)
+        payload: dict[str, Any] = {"ok": True, "job": safe}
+        if safe.get("status") in ("done", "cancelled", "error"):
+            payload["accounts"] = self._serialize_user_accounts(uid)
+        return web.json_response(payload)
+
+    async def handle_accounts_bulk_cancel(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        job_id = str(request.query.get("job_id") or "").strip()
+        if not job_id:
+            try:
+                body = await request.json()
+                job_id = str(body.get("job_id") or "").strip()
+            except Exception:
+                job_id = ""
+        job = self._bulk_jobs.get(job_id)
+        if not job or int(job.get("user_id") or 0) != uid:
+            return web.json_response(
+                {"ok": True, "cancelled": True, "accounts": self._serialize_user_accounts(uid)}
+            )
+        job["cancelled"] = True
+        if job.get("status") not in ("done", "error"):
+            job["status"] = "cancelled"
+            job["current"] = "Операция отменена"
+            job["detail"] = f"Остановлено. Обработано: {job.get('done', 0)} из {job.get('total', 0)}"
+        job["updated_at"] = time.monotonic()
+        task = job.get("task")
+        if task is not None and not task.done():
+            task.cancel()
+        return web.json_response(
+            {
+                "ok": True,
+                "cancelled": True,
+                "job": self._serialize_bulk_job(job),
+                "accounts": self._serialize_user_accounts(uid),
             }
         )
 

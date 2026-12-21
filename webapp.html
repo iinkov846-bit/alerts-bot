@@ -8407,6 +8407,20 @@
       min-height: 38px;
       margin-top: 2px;
     }
+    .gp-done-btn.is-hidden,
+    .gp-cancel-btn.is-hidden {
+      display: none !important;
+    }
+    .gp-cancel-btn {
+      width: 100%;
+      justify-content: center;
+      min-height: 38px;
+      margin-top: 2px;
+    }
+    /* Гарантируем, что окно подтверждения всегда поверх «Массовых действий» и любых других модалок */
+    #confirmModal {
+      z-index: 240 !important;
+    }
 
     /* Полностью скрываем двойные плавающие кнопки ^ и v */
     .float-scroll-stack {
@@ -9291,7 +9305,8 @@
       <div class="gp-counter" id="gpCounter">Обработано: 0 из 0</div>
       <div class="gp-current" id="gpCurrent">Подготовка...</div>
       <div class="gp-summary" id="gpSummary"></div>
-      <button type="button" class="btn-glass primary gp-done-btn" id="gpDoneBtn" disabled>Выполняется...</button>
+      <button type="button" class="btn-glass danger gp-cancel-btn" id="gpCancelBtn">Отменить</button>
+      <button type="button" class="btn-glass primary gp-done-btn is-hidden" id="gpDoneBtn">Готово</button>
     </div>
   </div>
 
@@ -11425,7 +11440,7 @@
         return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "avatarCropModal", "batchTagTdataModal", "massActionsModal", "lightbox"];
       }
 
-      function openProgressOverlay(title) {
+      function openProgressOverlay(title, overlayOpts) {
         const overlay = el("globalProgressModal");
         const titleEl = el("gpTitle");
         const pctEl = el("gpPercent");
@@ -11433,8 +11448,11 @@
         const cntEl = el("gpCounter");
         const curEl = el("gpCurrent");
         const sumEl = el("gpSummary");
+        const cancelBtn = el("gpCancelBtn");
         const doneBtn = el("gpDoneBtn");
         let onCloseCb = null;
+        let onCancelCb = (overlayOpts && typeof overlayOpts.onCancel === "function") ? overlayOpts.onCancel : null;
+        let isFinished = false;
 
         if (titleEl) titleEl.textContent = title || "Выполняется операция...";
         if (pctEl) pctEl.textContent = "0%";
@@ -11445,7 +11463,19 @@
           sumEl.classList.remove("is-visible");
           sumEl.textContent = "";
         }
+        if (cancelBtn) {
+          cancelBtn.classList.toggle("is-hidden", !onCancelCb);
+          cancelBtn.disabled = false;
+          cancelBtn.textContent = "Отменить";
+          cancelBtn.onclick = () => {
+            if (isFinished || cancelBtn.disabled || !onCancelCb) return;
+            cancelBtn.disabled = true;
+            cancelBtn.textContent = "Отменяем...";
+            try { onCancelCb(); } catch (_) {}
+          };
+        }
         if (doneBtn) {
+          doneBtn.classList.toggle("is-hidden", !!onCancelCb);
           doneBtn.disabled = true;
           doneBtn.textContent = "Выполняется...";
           doneBtn.onclick = () => {
@@ -11461,7 +11491,19 @@
         if (overlay) overlay.classList.add("is-open");
 
         return {
+          setOnCancel(fn) {
+            onCancelCb = typeof fn === "function" ? fn : null;
+            if (!isFinished && cancelBtn) {
+              cancelBtn.classList.toggle("is-hidden", !onCancelCb);
+              cancelBtn.disabled = false;
+              cancelBtn.textContent = "Отменить";
+            }
+            if (!isFinished && doneBtn) {
+              doneBtn.classList.toggle("is-hidden", !!onCancelCb);
+            }
+          },
           update(opts) {
+            if (isFinished) return;
             const p = Math.max(0, Math.min(100, Math.round(Number(opts && opts.percent || 0))));
             if (pctEl) pctEl.textContent = p + "%";
             if (barEl) barEl.style.width = p + "%";
@@ -11469,6 +11511,7 @@
             if (opts && typeof opts.current === "string" && curEl) curEl.textContent = opts.current;
           },
           finish(opts) {
+            isFinished = true;
             const p = opts && typeof opts.percent === "number" ? Math.max(0, Math.min(100, Math.round(opts.percent))) : 100;
             if (pctEl) pctEl.textContent = p + "%";
             if (barEl) barEl.style.width = p + "%";
@@ -11499,13 +11542,16 @@
               }
               if (sumEl.childNodes.length) sumEl.classList.add("is-visible");
             }
+            if (cancelBtn) cancelBtn.classList.add("is-hidden");
             onCloseCb = (opts && opts.onClose) || null;
             if (doneBtn) {
+              doneBtn.classList.remove("is-hidden");
               doneBtn.disabled = false;
               doneBtn.textContent = "Готово";
             }
           },
           close() {
+            isFinished = true;
             if (overlay) overlay.classList.remove("is-open");
           },
         };
@@ -11515,13 +11561,18 @@
         const items = Array.isArray(cfg && cfg.items) ? cfg.items : [];
         const total = items.length;
         const getLabel = (cfg && cfg.getItemLabel) || ((it) => String(it || ""));
-        const ctrl = openProgressOverlay((cfg && cfg.title) || "Выполняется операция...");
+        let cancelled = false;
+        const ctrl = openProgressOverlay((cfg && cfg.title) || "Выполняется операция...", {
+          onCancel: () => { cancelled = true; },
+        });
         ctrl.update({ percent: 0, counter: "Обработано: 0 из " + total, current: total ? "Запуск..." : "Нет элементов" });
         let okCount = 0;
         let skipCount = 0;
         let errCount = 0;
+        let processedCount = 0;
         const errorLines = [];
         for (let i = 0; i < total; i++) {
+          if (cancelled) break;
           const item = items[i];
           const label = getLabel(item, i);
           const beforePct = total ? Math.round((i / total) * 100) : 0;
@@ -11544,25 +11595,27 @@
             errCount += 1;
             errorLines.push(label + ": " + ((err && err.message) || "Ошибка"));
           }
-          const done = i + 1;
-          ctrl.update({
-            percent: total ? Math.round((done / total) * 100) : 100,
-            counter: "Обработано: " + done + " из " + total,
-            current: label || "",
-          });
+          processedCount = i + 1;
+          if (!cancelled) {
+            ctrl.update({
+              percent: total ? Math.round((processedCount / total) * 100) : 100,
+              counter: "Обработано: " + processedCount + " из " + total,
+              current: label || "",
+            });
+          }
         }
-        const summaryParts = ["Успешно: " + okCount];
+        const summaryParts = [(cancelled ? "Отменено · Успешно: " : "Успешно: ") + okCount];
         if (skipCount > 0) summaryParts.push("Пропущено: " + skipCount);
         summaryParts.push("Ошибок: " + errCount);
         ctrl.finish({
-          percent: 100,
-          counter: "Обработано: " + total + " из " + total,
-          current: "Операция завершена",
+          percent: total ? Math.round((processedCount / total) * 100) : 100,
+          counter: "Обработано: " + processedCount + " из " + total,
+          current: cancelled ? "Операция отменена" : "Операция завершена",
           summaryText: summaryParts.join(" · "),
           errorLines,
           onClose: cfg && cfg.onClose,
         });
-        const stats = { total, ok: okCount, skipped: skipCount, error: errCount, errors: errorLines };
+        const stats = { total, done: processedCount, cancelled, ok: okCount, skipped: skipCount, error: errCount, errors: errorLines };
         if (cfg && typeof cfg.onDone === "function") {
           try { await cfg.onDone(stats); } catch (_) {}
         }
@@ -22418,10 +22471,13 @@
           return (state.accounts || []).slice();
         };
 
-        const syncAfterMassOp = async () => {
-          try {
-            await refreshAccountsList({ skipDialogs: true });
-          } catch (_) {}
+        const syncAfterMassOp = async (serverAccounts) => {
+          if (Array.isArray(serverAccounts)) {
+            state.accounts = serverAccounts;
+            try { syncAccountBadgesWithServer(state.accounts); } catch (_) {}
+          } else {
+            try { await refreshAccountsList({ skipDialogs: true }); } catch (_) {}
+          }
           renderHeaderAndCapsules();
           renderBottomDock();
           if (state.mainTab === "home") renderHomeTab();
@@ -22436,76 +22492,181 @@
           return targets;
         };
 
-        const runMassZipExport = async (targets) => {
+        const runBulkServerJob = async (action, title, targets, extraBody) => {
           modal.classList.remove("visible");
           updateBackButton();
-          const prog = openProgressOverlay("Экспорт .session + .json в ZIP");
-          prog.update({
-            percent: 5,
-            counter: "Обработано: 0 из " + targets.length,
-            current: "Запускаем сборку архива...",
+          let activeJobId = "";
+          let cancelledByUser = false;
+          const pollAbort = new AbortController();
+          const prog = openProgressOverlay(title, {
+            onCancel: () => {
+              cancelledByUser = true;
+              try { pollAbort.abort(); } catch (_) {}
+              if (activeJobId) {
+                apiFetch("/api/accounts/bulk/cancel?job_id=" + encodeURIComponent(activeJobId), {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ job_id: activeJobId }),
+                  timeoutMs: 8000,
+                })
+                  .then((cRes) => {
+                    if (cRes && Array.isArray(cRes.accounts)) {
+                      syncAfterMassOp(cRes.accounts);
+                    }
+                  })
+                  .catch(() => {});
+              }
+            },
           });
+          prog.update({
+            percent: 0,
+            counter: "Обработано: 0 из " + targets.length,
+            current: "Запуск задачи на сервере...",
+          });
+
           try {
-            const startRes = await apiFetch("/api/accounts/batch_tag_tdata/start", {
+            const payload = Object.assign(
+              {
+                action,
+                account_ids: targets.map((a) => String(a.account_id)),
+              },
+              extraBody || {}
+            );
+            const startRes = await apiFetch("/api/accounts/bulk/start", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                account_ids: targets.map((a) => String(a.account_id)),
-                apply_tag: false,
-                tag_label: "",
-                tag_color: "",
-                create_tdata: false,
-                create_session: true,
-              }),
-              timeoutMs: 30000,
+              body: JSON.stringify(payload),
+              timeoutMs: 25000,
+              signal: pollAbort.signal,
             });
-            const jobId = startRes && startRes.job_id ? startRes.job_id : "";
-            if (!jobId) throw new Error("Не удалось запустить задачу экспорта");
-            let lastJob = null;
-            for (let step = 0; step < 300; step++) {
-              await new Promise((r) => setTimeout(r, 420));
-              const stRes = await apiFetch("/api/accounts/batch_tag_tdata/status?job_id=" + encodeURIComponent(jobId), { timeoutMs: 15000 });
+            activeJobId = (startRes && startRes.job_id) ? String(startRes.job_id) : "";
+            if (!activeJobId) {
+              throw new Error((startRes && startRes.error) || "Не удалось запустить массовую задачу");
+            }
+            if (cancelledByUser) {
+              await apiFetch("/api/accounts/bulk/cancel?job_id=" + encodeURIComponent(activeJobId), {
+                method: "POST",
+                timeoutMs: 8000,
+              }).catch(() => {});
+              prog.finish({
+                percent: 0,
+                counter: "Обработано: 0 из " + targets.length,
+                current: "Операция отменена",
+                summaryText: "Отменено пользователем · Успешно: 0",
+              });
+              await syncAfterMassOp(null);
+              return;
+            }
+
+            let lastJob = (startRes && startRes.job) || null;
+            let finalAccounts = null;
+            if (lastJob) {
+              prog.update({
+                percent: Number(lastJob.percent || 0),
+                counter: "Обработано: " + Number(lastJob.done || 0) + " из " + Number(lastJob.total || targets.length),
+                current: lastJob.current || "Выполняется...",
+              });
+            }
+
+            while (!cancelledByUser) {
+              await new Promise((resolve) => {
+                const t = setTimeout(resolve, 380);
+                pollAbort.signal.addEventListener("abort", () => {
+                  clearTimeout(t);
+                  resolve();
+                }, { once: true });
+              });
+              if (cancelledByUser) break;
+              const stRes = await apiFetch("/api/accounts/bulk/status?job_id=" + encodeURIComponent(activeJobId), {
+                timeoutMs: 20000,
+                signal: pollAbort.signal,
+              });
+              if (stRes && Array.isArray(stRes.accounts)) {
+                finalAccounts = stRes.accounts;
+              }
               if (stRes && stRes.job) {
                 lastJob = stRes.job;
                 prog.update({
-                  percent: Number(lastJob.percent || 10),
+                  percent: Number(lastJob.percent || 0),
                   counter: "Обработано: " + Number(lastJob.done || 0) + " из " + Number(lastJob.total || targets.length),
-                  current: lastJob.detail || lastJob.label || "Формирование ZIP...",
+                  current: lastJob.current || lastJob.detail || "Выполняется...",
                 });
-                if (lastJob.status === "done" || lastJob.status === "error" || lastJob.status === "cancelled") break;
+                if (lastJob.status === "done" || lastJob.status === "error" || lastJob.status === "cancelled") {
+                  break;
+                }
               }
             }
-            const sa = lastJob && lastJob.session_archive;
-            if (lastJob && lastJob.status === "done") {
+
+            await syncAfterMassOp(finalAccounts);
+
+            const doneCnt = Number((lastJob && lastJob.done) || 0);
+            const totalCnt = Number((lastJob && lastJob.total) || targets.length);
+            const okCnt = Number((lastJob && lastJob.succeeded) || 0);
+            const skipCnt = Number((lastJob && lastJob.skipped) || 0);
+            const failCnt = Number((lastJob && lastJob.failed) || 0);
+            const errLines = (lastJob && Array.isArray(lastJob.errors)) ? lastJob.errors.slice() : [];
+            if (lastJob && lastJob.error && !errLines.includes(lastJob.error)) {
+              errLines.unshift(lastJob.error);
+            }
+
+            if (cancelledByUser || (lastJob && lastJob.status === "cancelled")) {
+              const parts = ["Отменено · Успешно: " + okCnt];
+              if (skipCnt > 0) parts.push("Пропущено: " + skipCnt);
+              parts.push("Ошибок: " + failCnt);
+              prog.finish({
+                percent: totalCnt ? Math.round((doneCnt / totalCnt) * 100) : 0,
+                counter: "Обработано: " + doneCnt + " из " + totalCnt,
+                current: "Операция отменена",
+                summaryText: parts.join(" · "),
+                errorLines: errLines,
+              });
+            } else if (lastJob && lastJob.status === "error") {
               prog.finish({
                 percent: 100,
-                counter: "Обработано: " + targets.length + " из " + targets.length,
-                current: "Архив отправлен в чат с ботом",
-                summaryText: sa && sa.filename
-                  ? ("Файл: " + sa.filename + " (" + Number(sa.count || targets.length) + " акк.)")
-                  : (lastJob.detail || "Экспорт завершён"),
+                counter: "Обработано: " + doneCnt + " из " + totalCnt,
+                current: lastJob.error || "Ошибка выполнения",
+                summaryText: "Успешно: " + okCnt + (skipCnt ? (" · Пропущено: " + skipCnt) : "") + " · Ошибок: " + Math.max(failCnt, 1),
+                errorLines: errLines,
               });
             } else {
-              const errMsg = (lastJob && (lastJob.error || lastJob.detail)) || "Ошибка экспорта";
+              const parts = ["Успешно: " + okCnt];
+              if (skipCnt > 0) parts.push("Пропущено: " + skipCnt);
+              parts.push("Ошибок: " + failCnt);
+              let sumTxt = parts.join(" · ");
+              if (action === "export_zip" && lastJob && lastJob.session_archive && lastJob.session_archive.filename) {
+                sumTxt += " · " + lastJob.session_archive.filename + " (в чате с ботом)";
+              }
               prog.finish({
                 percent: 100,
-                counter: "Ошибка экспорта",
-                current: errMsg,
-                summaryText: "Успешно: 0 · Ошибок: 1",
-                errorLines: [errMsg],
+                counter: "Обработано: " + totalCnt + " из " + totalCnt,
+                current: action === "export_zip" ? "Архив отправлен в чат с ботом" : "Операция завершена",
+                summaryText: sumTxt,
+                errorLines: errLines,
               });
             }
           } catch (err) {
-            const msg = (err && err.message) || "Ошибка экспорта ZIP";
+            if (cancelledByUser || (err && (err.isAbort || err.name === "AbortError"))) {
+              await syncAfterMassOp(null);
+              prog.finish({
+                percent: 0,
+                counter: "Операция отменена",
+                current: "Остановлено пользователем",
+                summaryText: "Операция отменена пользователем",
+              });
+              return;
+            }
+            const msg = (err && err.message) || "Не удалось выполнить массовую операцию";
             prog.finish({
               percent: 100,
-              counter: "Ошибка экспорта",
+              counter: "Ошибка запуска",
               current: msg,
               summaryText: "Успешно: 0 · Ошибок: 1",
               errorLines: [msg],
             });
           }
         };
+
+        let pwdInpRef = null;
 
         const renderBody = () => {
           body.textContent = "";
@@ -22598,13 +22759,17 @@
           const pwdLbl = document.createElement("div");
           pwdLbl.className = "field-lbl";
           pwdLbl.style.margin = "0";
-          pwdLbl.textContent = "Пароль для «Массовый 2FA» (оставьте пустым, чтобы взять сохранённый)";
+          pwdLbl.textContent = "Пароль для «Массовый 2FA» (обязателен, если не задан в Автонастройке)";
           const pwdInp = document.createElement("input");
           pwdInp.type = "text";
           pwdInp.className = "field-inp";
-          pwdInp.placeholder = "Новый 2FA пароль или пусто";
+          pwdInp.placeholder = "Введите новый 2FA пароль";
           pwdInp.value = custom2faPwd;
-          pwdInp.addEventListener("input", () => { custom2faPwd = pwdInp.value; });
+          pwdInp.addEventListener("input", () => {
+            custom2faPwd = pwdInp.value;
+            pwdInp.style.borderColor = "";
+          });
+          pwdInpRef = pwdInp;
           pwdBox.appendChild(pwdLbl);
           pwdBox.appendChild(pwdInp);
           body.appendChild(pwdBox);
@@ -22624,80 +22789,42 @@
             const sp = document.createElement("span");
             sp.textContent = label;
             b.appendChild(sp);
-            b.addEventListener("click", onClick);
+            b.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              onClick();
+            });
             grid.appendChild(b);
           };
 
-          addOpBtn("🔍 Проверить все сессии", false, async () => {
+          addOpBtn("🔍 Проверить все сессии", false, () => {
             const targets = ensureTargetsOrToast();
             if (!targets) return;
-            modal.classList.remove("visible");
-            updateBackButton();
-            await runWithProgressModal({
-              title: "Проверка сессий аккаунтов",
-              items: targets,
-              getItemLabel: getAccLabel,
-              runItem: async (acc) => {
-                await apiFetch("/api/accounts/" + encodeURIComponent(acc.account_id) + "/check", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({}),
-                });
-                return { status: "ok" };
-              },
-              onDone: syncAfterMassOp,
-            });
+            runBulkServerJob("check_sessions", "Проверка сессий аккаунтов", targets);
           });
 
-          addOpBtn("🛡 Проверить СпамБлок", false, async () => {
+          addOpBtn("🛡 Проверить СпамБлок", false, () => {
             const targets = ensureTargetsOrToast();
             if (!targets) return;
-            modal.classList.remove("visible");
-            updateBackButton();
-            await runWithProgressModal({
-              title: "Проверка СпамБлока",
-              items: targets,
-              getItemLabel: getAccLabel,
-              runItem: async (acc) => {
-                await apiFetch("/api/accounts/" + encodeURIComponent(acc.account_id) + "/check", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({}),
-                });
-                return { status: "ok" };
-              },
-              onDone: syncAfterMassOp,
-            });
+            runBulkServerJob("check_spamblock", "Проверка СпамБлока", targets);
           });
 
           addOpBtn("🔐 Массовый 2FA", false, () => {
             const targets = ensureTargetsOrToast();
             if (!targets) return;
-            const pwd = custom2faPwd.trim();
+            const pwd = (custom2faPwd || "").trim();
+            if (!pwd) {
+              showToast("Введите новый пароль 2FA в поле выше");
+              if (pwdInpRef) {
+                pwdInpRef.style.borderColor = "var(--accent, #E54856)";
+                try { pwdInpRef.focus(); } catch (_) {}
+              }
+              return;
+            }
             openConfirm(
-              "Установить облачный пароль 2FA на выбранные аккаунты (" + targets.length + " шт.)?" +
-              (pwd ? "\nБудет использован введённый пароль." : "\nБудет использован сохранённый пароль из Автонастройки."),
+              "Установить облачный пароль 2FA на выбранные аккаунты (" + targets.length + " шт.)?\nНовый пароль: " + pwd,
               "Установить",
-              async () => {
-                await runWithProgressModal({
-                  title: "Массовая установка 2FA",
-                  items: targets,
-                  getItemLabel: getAccLabel,
-                  runItem: async (acc) => {
-                    if (acc.session_active === false) return { status: "skipped" };
-                    await apiFetch("/api/accounts/" + encodeURIComponent(acc.account_id) + "/password", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        action: "set",
-                        use_saved: !pwd,
-                        new_password: pwd,
-                      }),
-                    });
-                    return { status: "ok" };
-                  },
-                  onDone: syncAfterMassOp,
-                });
+              () => {
+                runBulkServerJob("set_2fa", "Массовая установка 2FA", targets, { new_password: pwd });
               },
               { multiline: true }
             );
@@ -22709,52 +22836,22 @@
             openConfirm(
               "Применить максимальную приватность (Никто) на выбранные аккаунты (" + targets.length + " шт.)?",
               "Применить",
-              async () => {
-                await runWithProgressModal({
-                  title: "Максимальная приватность",
-                  items: targets,
-                  getItemLabel: getAccLabel,
-                  runItem: async (acc) => {
-                    if (acc.session_active === false) return { status: "skipped" };
-                    await apiFetch("/api/accounts/" + encodeURIComponent(acc.account_id) + "/privacy", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ target: "all_strict", mode: "nobody" }),
-                    });
-                    return { status: "ok" };
-                  },
-                  onDone: syncAfterMassOp,
-                });
+              () => {
+                runBulkServerJob("privacy_strict", "Максимальная приватность", targets);
               }
             );
           });
 
-          addOpBtn("🔥 Массовый прогрев", false, async () => {
+          addOpBtn("🔥 Массовый прогрев", false, () => {
             const targets = ensureTargetsOrToast();
             if (!targets) return;
-            modal.classList.remove("visible");
-            updateBackButton();
-            await runWithProgressModal({
-              title: "Массовый прогрев аккаунтов",
-              items: targets,
-              getItemLabel: getAccLabel,
-              runItem: async (acc) => {
-                if (acc.session_active === false) return { status: "skipped" };
-                await apiFetch("/api/accounts/" + encodeURIComponent(acc.account_id) + "/warmup", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({}),
-                });
-                return { status: "ok" };
-              },
-              onDone: syncAfterMassOp,
-            });
+            runBulkServerJob("warmup", "Массовый прогрев аккаунтов", targets);
           });
 
-          addOpBtn("📦 Экспорт в ZIP (.session + .json)", false, async () => {
+          addOpBtn("📦 Экспорт в ZIP (.session + .json)", false, () => {
             const targets = ensureTargetsOrToast();
             if (!targets) return;
-            await runMassZipExport(targets);
+            runBulkServerJob("export_zip", "Экспорт в ZIP (.session + .json)", targets);
           });
 
           addOpBtn("🗑 Удалить невалидные аккаунты", true, () => {
@@ -22768,37 +22865,8 @@
             openConfirm(
               "Удалить все невалидные аккаунты (" + invalids.length + " шт.)?",
               "Удалить",
-              async () => {
-                const prog = openProgressOverlay("Удаление невалидных аккаунтов");
-                prog.update({
-                  percent: 25,
-                  counter: "Обработано: 0 из " + invalids.length,
-                  current: "Удаляем невалидные сессии...",
-                });
-                try {
-                  const res = await apiFetch("/api/accounts/batch_delete", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ account_ids: invalids.map((a) => String(a.account_id)) }),
-                  });
-                  const delCnt = Number((res && res.deleted_count) || invalids.length);
-                  await syncAfterMassOp();
-                  prog.finish({
-                    percent: 100,
-                    counter: "Обработано: " + delCnt + " из " + invalids.length,
-                    current: "Удаление завершено",
-                    summaryText: "Успешно удалено: " + delCnt + " · Ошибок: 0",
-                  });
-                } catch (err) {
-                  const msg = (err && err.message) || "Не удалось удалить невалидные аккаунты";
-                  prog.finish({
-                    percent: 100,
-                    counter: "Ошибка удаления",
-                    current: msg,
-                    summaryText: "Успешно: 0 · Ошибок: 1",
-                    errorLines: [msg],
-                  });
-                }
+              () => {
+                runBulkServerJob("delete_invalid", "Удаление невалидных аккаунтов", invalids);
               }
             );
           });
