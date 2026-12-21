@@ -7658,9 +7658,15 @@
       line-height: 1.3;
     }
     /* =====================================================================
-       OPT-GEOMETRY: Компактная геометрия, плотные сетки, защита от overflow
-       и плавающий поиск. Цветовая гамма оставлена строго без изменений.
+       OPT-GEOMETRY: Компактная геометрия, 5-кнопочный таб-бар, плавающая лупа
+       слева, одиночная стрелка «↑» справа, компактные Passkey и защита от
+       overflow. Цветовая гамма оставлена строго без изменений.
        ===================================================================== */
+    :root {
+      --bottom-nav-height: 82px;
+      --dock-h: 82px;
+    }
+
     .btn-glass,
     .btn-glass.sm,
     .btn-glass.lg,
@@ -7672,7 +7678,9 @@
     .acc-passkey-badge,
     .tag-chip,
     .pill-btn,
-    .dock-item {
+    .dock-item,
+    .mgmt-quick-btn,
+    .menu-drawer-item {
       box-sizing: border-box !important;
       min-width: 0 !important;
       max-width: 100% !important;
@@ -7719,12 +7727,13 @@
     .seg-btn,
     .home-filter-btn {
       font-size: 12px !important;
-      padding: 6px 9px !important;
+      padding: 5px 9px !important;
       min-height: 28px !important;
       line-height: 1.2 !important;
       white-space: nowrap !important;
       overflow: hidden !important;
       text-overflow: ellipsis !important;
+      flex-shrink: 0 !important;
     }
 
     .glass-icon-btn {
@@ -7734,7 +7743,7 @@
       min-height: 32px !important;
     }
 
-    /* Более компактные карточки, шапки, панели и плотные сетки */
+    /* Более компактные карточки, шапки, панели и устранение пустых зон снизу/сверху */
     .home-page,
     .account-page,
     .admin-page,
@@ -7746,12 +7755,37 @@
       box-sizing: border-box !important;
       max-width: 100% !important;
     }
+    .tab-page {
+      bottom: calc(var(--bottom-nav-height, 82px) + env(safe-area-inset-bottom)) !important;
+      padding: 8px 12px 14px !important;
+    }
+    .home-page {
+      padding: 6px 0 12px !important;
+      gap: 6px !important;
+    }
+    .tab-page.chats-page {
+      padding: 0 !important;
+    }
+    .acc-list-view {
+      padding: 0 12px 8px !important;
+      gap: 6px !important;
+    }
+    .dialog-list {
+      padding: 4px 10px 8px !important;
+      gap: 3px !important;
+    }
     .panel-card,
-    .pk-item-card,
     .acc-list-card {
       padding: 10px 11px !important;
       gap: 7px !important;
       border-radius: 14px !important;
+    }
+    .pk-item-card {
+      position: relative !important;
+      padding: 10px 12px !important;
+      gap: 6px !important;
+      border-radius: 14px !important;
+      overflow: visible !important;
     }
     .info-row {
       padding: 7px 10px !important;
@@ -7762,15 +7796,81 @@
       padding: 7px 10px !important;
       gap: 9px !important;
     }
-    .filter-strip,
-    .home-filter-strip {
-      gap: 5px !important;
-      padding: 5px 8px !important;
-    }
-    .home-actions-grid,
-    .home-quick-actions {
+
+    /* Очищенный верхний блок Главной */
+    .home-toolbar {
+      padding: 0 12px !important;
       gap: 6px !important;
     }
+    .home-toolbar-head {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 8px !important;
+      flex-wrap: nowrap !important;
+    }
+    .home-toolbar-compact-actions {
+      display: flex !important;
+      align-items: center !important;
+      gap: 5px !important;
+      flex-shrink: 0 !important;
+    }
+    .home-toolbar-compact-actions .home-act-btn {
+      grid-column: auto !important;
+      height: 30px !important;
+      padding: 0 9px !important;
+      border-radius: 10px !important;
+      font-size: 11px !important;
+      gap: 4px !important;
+    }
+    .home-toolbar-compact-actions .home-act-btn svg {
+      width: 13px !important;
+      height: 13px !important;
+    }
+    .home-filter-strip {
+      gap: 4px !important;
+      padding: 0 !important;
+    }
+    .filter-strip {
+      display: flex !important;
+      align-items: center !important;
+      gap: 5px !important;
+      padding: 6px 10px 5px !important;
+      margin: 0 !important;
+      overflow-x: auto !important;
+      flex-shrink: 0 !important;
+    }
+    .filter-strip .filter-refresh-btn {
+      margin-left: auto !important;
+      width: 28px !important;
+      height: 28px !important;
+      min-width: 28px !important;
+      min-height: 28px !important;
+      border-radius: 9px !important;
+      flex-shrink: 0 !important;
+    }
+    .filter-strip .filter-refresh-btn svg {
+      width: 14px !important;
+      height: 14px !important;
+    }
+
+    /* Вкладка Добавить: 2 переключаемые подвкладки сверху */
+    .add-hub-tabs {
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 6px !important;
+      margin: 0 0 10px !important;
+    }
+    .add-hub-tabs .seg-btn {
+      justify-content: center !important;
+      text-align: center !important;
+      padding: 8px 10px !important;
+      min-height: 36px !important;
+      font-size: 12px !important;
+      font-weight: 650 !important;
+    }
+
+    /* Плитки «Быстрые операции» и 3 кнопки под карточкой аккаунта */
     .mgmt-grid,
     .acc-sub-grid,
     .actions-grid {
@@ -7778,24 +7878,188 @@
       gap: 6px !important;
     }
     .mgmt-tile {
-      padding: 9px 10px !important;
+      padding: 8px 10px !important;
       gap: 6px !important;
       border-radius: 13px !important;
       overflow: hidden !important;
     }
-    .mgmt-tile-title {
-      font-size: 12.5px !important;
+    .menu-drawer-grid {
+      gap: 6px !important;
+    }
+    .menu-drawer-item {
+      padding: 8px 10px !important;
+      gap: 7px !important;
+      border-radius: 13px !important;
+      align-items: center !important;
+      overflow: hidden !important;
+    }
+    .menu-drawer-ico {
+      width: 28px !important;
+      height: 28px !important;
+      border-radius: 8px !important;
+    }
+    .menu-drawer-ico svg {
+      width: 15px !important;
+      height: 15px !important;
+    }
+    .menu-drawer-title {
+      font-size: 12px !important;
+      font-weight: 600 !important;
       line-height: 1.2 !important;
       white-space: normal !important;
-      word-break: break-word !important;
-      overflow-wrap: anywhere !important;
+      display: -webkit-box !important;
+      -webkit-line-clamp: 2 !important;
+      -webkit-box-orient: vertical !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+      overflow-wrap: break-word !important;
     }
-    .mgmt-tile-sub {
+    .menu-drawer-sub {
+      font-size: 10.5px !important;
+      line-height: 1.2 !important;
+      margin-top: 1px !important;
+      white-space: normal !important;
+      display: -webkit-box !important;
+      -webkit-line-clamp: 2 !important;
+      -webkit-box-orient: vertical !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+      overflow-wrap: break-word !important;
+    }
+    .menu-drawer-sub.has-chip {
+      display: flex !important;
+      flex-wrap: wrap !important;
+      align-items: center !important;
+      gap: 4px !important;
+    }
+    .menu-drawer-item.admin-owner-tile {
+      grid-column: 1 / -1 !important;
+    }
+    .mgmt-quick-row {
+      gap: 5px !important;
+    }
+    .mgmt-quick-btn {
+      padding: 6px 8px !important;
+      min-height: 36px !important;
+      font-size: 11.5px !important;
+      line-height: 1.15 !important;
+      gap: 4px !important;
+      overflow: hidden !important;
+      border-radius: 12px !important;
+    }
+    .mgmt-quick-btn svg {
+      width: 14px !important;
+      height: 14px !important;
+    }
+    .mgmt-quick-btn span {
+      white-space: nowrap !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+      min-width: 0 !important;
+    }
+
+    /* Нижняя панель навигации: 5 компактных кнопок + интерактивная строка номера */
+    .bottom-dock {
+      min-height: 0 !important;
+      padding: 4px 8px max(6px, env(safe-area-inset-bottom)) !important;
+    }
+    .bottom-dock-capsule {
+      border-radius: 18px !important;
+    }
+    .dock-nav-row {
+      display: grid !important;
+      grid-auto-flow: unset !important;
+      grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+      gap: 2px !important;
+      padding: 4px 4px 2px !important;
+    }
+    .dock-pill-track {
+      inset: 4px 4px 2px !important;
+      border-radius: 12px !important;
+    }
+    .dock-item {
+      height: 44px !important;
+      padding: 3px 1px 5px !important;
+      gap: 2px !important;
+      border-radius: 12px !important;
+      overflow: visible !important;
+    }
+    .dock-item svg {
+      width: 18px !important;
+      height: 18px !important;
+    }
+    .dock-item.is-add-accent .dock-ico-wrap {
+      width: 28px !important;
+      height: 22px !important;
+      border-radius: 9px !important;
+      background: var(--accent-strong) !important;
+      border: 1px solid var(--glass-active-border) !important;
+      color: #FFFFFF !important;
+      box-shadow: 0 2px 10px rgba(229, 72, 86, 0.42) !important;
+    }
+    .dock-item.is-add-accent .dock-ico-wrap::after {
+      display: none !important;
+    }
+    .dock-item.is-add-accent svg {
+      width: 15px !important;
+      height: 15px !important;
+      color: #FFFFFF !important;
+    }
+    .dock-lbl {
+      font-size: 10px !important;
+      font-weight: 600 !important;
+      letter-spacing: -0.015em !important;
+      line-height: 1.05 !important;
+      white-space: nowrap !important;
+      overflow: visible !important;
+      text-overflow: clip !important;
+    }
+    .dock-account-caption {
+      padding: 3px 8px !important;
       font-size: 11px !important;
       line-height: 1.2 !important;
-      white-space: normal !important;
-      word-break: break-word !important;
+      border-radius: 0 0 17px 17px !important;
+      gap: 5px !important;
+      user-select: none !important;
     }
+    .dock-account-caption .dock-copy-ico {
+      display: inline-flex !important;
+      opacity: 0.72 !important;
+      flex-shrink: 0 !important;
+    }
+    .dock-account-caption .dock-copy-ico svg {
+      width: 11px !important;
+      height: 11px !important;
+    }
+
+    @media (min-width: 768px) {
+      .dock-nav-row {
+        display: flex !important;
+        flex-direction: column !important;
+        grid-template-columns: none !important;
+        gap: 6px !important;
+        padding: 0 !important;
+      }
+      .dock-item {
+        height: 44px !important;
+        padding: 0 12px !important;
+        gap: 10px !important;
+      }
+      .dock-lbl {
+        font-size: 13px !important;
+        letter-spacing: 0.01em !important;
+      }
+      .tab-page {
+        bottom: 0 !important;
+        padding: 12px 16px 20px !important;
+      }
+      .dock-account-caption {
+        padding: 8px 10px !important;
+        font-size: 11px !important;
+      }
+    }
+
+    /* Компактные карточки Passkey + меню «Три точки» (⋮) */
     .pk-item-top {
       gap: 6px !important;
       align-items: flex-start !important;
@@ -7815,37 +8079,98 @@
       white-space: nowrap !important;
     }
     .pk-owner-pill {
-      padding: 6px 8px !important;
+      padding: 5px 8px !important;
       gap: 7px !important;
     }
     .pk-status-badge {
-      font-size: 11px !important;
-      padding: 3px 7px !important;
+      font-size: 10.5px !important;
+      padding: 2px 7px !important;
       flex-shrink: 0 !important;
       white-space: nowrap !important;
     }
     .pk-item-actions {
+      position: relative !important;
       display: flex !important;
-      flex-wrap: wrap !important;
-      gap: 5px !important;
+      flex-wrap: nowrap !important;
+      align-items: center !important;
+      gap: 6px !important;
     }
     .pk-item-actions .btn-glass.sm {
-      flex: 1 1 auto !important;
       min-width: 0 !important;
       justify-content: center !important;
-      white-space: normal !important;
-      line-height: 1.18 !important;
-      word-break: break-word !important;
-      text-align: center !important;
-      padding: 6px 8px !important;
+      white-space: nowrap !important;
+      line-height: 1.15 !important;
+      padding: 6px 10px !important;
+      min-height: 32px !important;
     }
-    .pk-item-actions .btn-glass.sm.pk-icon-only {
-      flex: 0 0 32px !important;
-      width: 32px !important;
-      padding: 6px !important;
+    .pk-item-actions .pk-enter-btn {
+      flex: 1 1 auto !important;
+    }
+    .pk-kebab-wrap {
+      position: relative !important;
+      flex: 0 0 auto !important;
+    }
+    .pk-kebab-btn {
+      width: 34px !important;
+      min-width: 34px !important;
+      height: 32px !important;
+      padding: 0 !important;
+      font-size: 18px !important;
+      line-height: 1 !important;
+      font-weight: 700 !important;
+      justify-content: center !important;
+      align-items: center !important;
+    }
+    .pk-kebab-menu {
+      position: absolute !important;
+      right: 0 !important;
+      bottom: calc(100% + 6px) !important;
+      min-width: 174px !important;
+      z-index: 130 !important;
+      padding: 5px !important;
+      border-radius: 12px !important;
+      background: var(--surface-2) !important;
+      border: 1px solid var(--glass-active-border) !important;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.78), inset 0 1px 0 var(--glass-specular) !important;
+      backdrop-filter: blur(20px) !important;
+      -webkit-backdrop-filter: blur(20px) !important;
+      display: none;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .pk-kebab-menu.open-down {
+      bottom: auto !important;
+      top: calc(100% + 6px) !important;
+    }
+    .pk-kebab-menu.is-open {
+      display: flex !important;
+    }
+    .pk-kebab-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 550;
+      text-align: left;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .pk-kebab-item:hover,
+    .pk-kebab-item:active {
+      background: var(--surface-3);
+      border-color: var(--glass-border);
+    }
+    .pk-kebab-item.is-danger {
+      color: var(--accent-rose, #fb7185);
     }
     .pk-24h-note {
-      font-size: 11.5px;
+      font-size: 11px;
       line-height: 1.25;
       padding: 6px 9px;
       border-radius: 10px;
@@ -7855,7 +8180,7 @@
       word-break: break-word;
     }
     .pk-check-toolbar {
-      margin: 2px 0 !important;
+      margin: 0 !important;
     }
     .pk-check-btn {
       width: 100% !important;
@@ -7863,24 +8188,20 @@
       line-height: 1.2 !important;
     }
 
-    /* Убираем громоздкие стационарные строки поиска — заменяем на плавающую лупу */
+    /* Полностью убираем громоздкие стационарные строки поиска и пустую полосу в Чатах */
     .acc-list-search-row,
     .pk-search-wrap,
-    .search-box .search-wrap {
-      display: none !important;
-    }
     .search-box {
-      padding: 4px 8px !important;
-      gap: 6px !important;
-      justify-content: flex-end !important;
-      min-height: 36px !important;
+      display: none !important;
+      height: 0 !important;
+      min-height: 0 !important;
+      padding: 0 !important;
+      margin: 0 !important;
     }
 
-    /* Запас снизу в прокручиваемых зонах, чтобы плавающая лупа не перекрывала контент */
-    .tab-page,
-    .acc-list-view,
-    .dialog-list {
-      padding-bottom: calc(var(--dock-h, 88px) + 56px) !important;
+    /* Полностью скрываем двойные плавающие кнопки ^ и v */
+    .float-scroll-stack {
+      display: none !important;
     }
 
     /* Компактная адаптивность для узких экранов 360px - 430px */
@@ -7893,29 +8214,30 @@
         font-size: 11.5px !important;
         padding: 5px 8px !important;
       }
-      .dock-item {
-        font-size: 11px !important;
-        padding: 5px 4px !important;
-      }
-      .home-filter-strip,
-      .filter-strip {
-        gap: 4px !important;
-      }
-      .pk-item-card,
       .acc-list-card,
       .panel-card {
-        padding: 9px 9px !important;
+        padding: 9px 10px !important;
+      }
+      .pk-item-card {
+        padding: 10px 12px !important;
+      }
+      .dock-lbl {
+        font-size: 9.5px !important;
+      }
+      .menu-drawer-item {
+        padding: 8px 9px !important;
       }
     }
 
-    /* Плавающая круглая кнопка-лупа и компактная панель поиска (только var(...) текущей темы) */
+    /* Плавающая кнопка поиска (ЛУПА) — строго СЛЕВА над нижней панелью */
     .floating-search-fab {
       position: fixed;
-      right: 16px;
-      bottom: 20px;
+      left: 14px;
+      right: auto;
+      bottom: calc(var(--bottom-nav-height, 84px) + env(safe-area-inset-bottom) + 12px);
       z-index: 140;
-      width: 46px;
-      height: 46px;
+      width: 42px;
+      height: 42px;
       border-radius: 999px;
       display: inline-flex;
       align-items: center;
@@ -7923,20 +8245,26 @@
       background: var(--glass-card-active);
       border: 1px solid var(--glass-active-border);
       color: var(--text);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), inset 0 1px 0 var(--glass-specular);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58), inset 0 1px 0 var(--glass-specular);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
-      transition: transform 0.18s ease, opacity 0.18s ease;
+      transition: transform 0.16s ease, opacity 0.16s ease;
+    }
+    .floating-search-fab.is-hidden {
+      display: none !important;
+    }
+    #app.chat-open .floating-search-fab {
+      display: none !important;
     }
     .floating-search-fab:active {
       transform: scale(0.93);
     }
     .floating-search-fab .fab-dot {
       position: absolute;
-      top: 7px;
-      right: 7px;
-      width: 8px;
-      height: 8px;
+      top: 6px;
+      right: 6px;
+      width: 7px;
+      height: 7px;
       border-radius: 999px;
       background: var(--accent);
       display: none;
@@ -7948,8 +8276,8 @@
       position: fixed;
       left: 14px;
       right: 14px;
-      bottom: 74px;
-      z-index: 141;
+      bottom: calc(var(--bottom-nav-height, 84px) + env(safe-area-inset-bottom) + 62px);
+      z-index: 142;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -7957,13 +8285,13 @@
       border-radius: 14px;
       background: var(--surface-2);
       border: 1px solid var(--glass-active-border);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65), inset 0 1px 0 var(--glass-specular);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.68), inset 0 1px 0 var(--glass-specular);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
       opacity: 0;
-      transform: translateY(10px) scale(0.97);
+      transform: translateY(8px) scale(0.97);
       pointer-events: none;
-      transition: opacity 0.18s ease, transform 0.18s ease;
+      transition: opacity 0.16s ease, transform 0.16s ease;
       box-sizing: border-box;
       max-width: calc(100vw - 28px);
     }
@@ -8008,6 +8336,55 @@
     }
     .fs-filtered-hidden {
       display: none !important;
+    }
+
+    /* Одиночная компактная стрелка «↑» (Наверх) — строго СПРАВА над нижней панелью */
+    .single-scroll-top-btn {
+      position: fixed;
+      right: 14px;
+      left: auto;
+      bottom: calc(var(--bottom-nav-height, 84px) + env(safe-area-inset-bottom) + 12px);
+      z-index: 139;
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: var(--glass-card-active);
+      border: 1px solid var(--glass-active-border);
+      color: var(--text);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58), inset 0 1px 0 var(--glass-specular);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      cursor: pointer;
+      transition: transform 0.16s ease, opacity 0.16s ease;
+    }
+    .single-scroll-top-btn.is-visible {
+      display: inline-flex;
+      animation: floatScrollPop 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .single-scroll-top-btn:active {
+      transform: scale(0.92);
+    }
+    #app.chat-open .single-scroll-top-btn {
+      display: none !important;
+    }
+    @media (min-width: 768px) {
+      .floating-search-fab {
+        left: calc(var(--sidebar-w) + 32px);
+        bottom: 20px;
+      }
+      .floating-search-panel {
+        left: calc(var(--sidebar-w) + 32px);
+        right: auto;
+        width: min(440px, calc(100vw - var(--sidebar-w) - 64px));
+        bottom: 70px;
+      }
+      .single-scroll-top-btn {
+        right: 24px;
+        bottom: 20px;
+      }
     }
   </style>
 <script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
@@ -8090,13 +8467,12 @@
       <section class="tab-page chats-page" id="tabChats">
         <div class="chats-split">
           <div class="sidebar-pane">
-            <div class="search-box">
+            <div class="search-box" aria-hidden="true">
               <div class="search-wrap">
                 <span id="searchLoupe" style="color:var(--text-sec);display:inline-flex"></span>
                 <input id="searchInput" type="search" placeholder="Поиск чатов, @username, t.me/+" autocomplete="off" />
                 <button type="button" class="search-clear" id="searchClearBtn"><svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
               </div>
-              <button type="button" class="glass-icon-btn" id="refreshDialogsBtn" title="Обновить чаты"></button>
             </div>
             <div class="filter-strip" id="filterTabs">
               <button type="button" class="seg-btn active" data-filter="all">Все</button>
@@ -8105,6 +8481,7 @@
               <button type="button" class="seg-btn" data-filter="channels">Каналы</button>
               <button type="button" class="seg-btn" data-filter="unread">Непрочит.</button>
               <button type="button" class="seg-btn" data-filter="archive" id="archiveTabBtn" style="display:none">Архив</button>
+              <button type="button" class="glass-icon-btn filter-refresh-btn" id="refreshDialogsBtn" title="Обновить чаты" aria-label="Обновить чаты"></button>
             </div>
             <div class="dialog-list" id="dialogList"></div>
             <div class="float-scroll-stack" id="dialogScrollNav" aria-label="Навигация по списку чатов">
@@ -8220,10 +8597,16 @@
         </div>
       </section>
 
-      <!-- TAB 2: ACCOUNT CONTROL HUB -->
+      <!-- TAB 2: ADD ACCOUNT & AUTOSETUP -->
+      <section class="tab-page" id="tabAdd"></section>
+
+      <!-- TAB 3: ACCOUNT CONTROL HUB -->
       <section class="tab-page" id="tabAccount"></section>
 
-      <!-- TAB 3: OWNER ADMIN PANEL (strictly unlocked only for OWNER_ID) -->
+      <!-- TAB 4: PASSKEYS MANAGER -->
+      <section class="tab-page" id="tabPasskeys"></section>
+
+      <!-- TAB 5: OWNER ADMIN PANEL (strictly unlocked only for OWNER_ID) -->
       <section class="tab-page" id="tabAdmin"></section>
     </main>
 
@@ -8963,8 +9346,9 @@
         license: null,
         accounts: [],
         activeAccountId: null,
-        mainTab: "home", // home | chats | account | admin
+        mainTab: "home", // home | chats | add | account | passkeys | admin
         homeSub: "main", // main | add | autosetup
+        addHubSub: "add", // add | autosetup
         homeViewMode: "list",
         homeSearchQuery: "",
         homeFilter: "all", // all | sb_yes | sb_no | invalid | premium | fragment | proxy_err
@@ -10755,12 +11139,33 @@
         return data;
       }
 
-      async function copyText(val, label) {
+      async function copyText(val, label, exactToast) {
+        const text = String(val ?? "");
+        let ok = false;
         try {
-          await navigator.clipboard.writeText(String(val));
-          showToast((label || "Скопировано") + ": " + String(val).slice(0, 40));
-        } catch (_) {
-          showToast("Не удалось скопировать");
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(text);
+            ok = true;
+          }
+        } catch (_) {}
+        if (!ok) {
+          try {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "");
+            ta.style.position = "fixed";
+            ta.style.left = "-9999px";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            ok = document.execCommand("copy");
+            ta.remove();
+          } catch (_) {}
+        }
+        if (ok) {
+          showToast(exactToast || ((label || "Скопировано") + ": " + text.slice(0, 40)), "success");
+        } else {
+          showToast("Не удалось скопировать", "error");
         }
       }
 
@@ -11504,7 +11909,13 @@
             caption.appendChild(sepEl);
             caption.appendChild(idEl);
           }
+          const copyIco = document.createElement("span");
+          copyIco.className = "dock-copy-ico";
+          copyIco.setAttribute("aria-hidden", "true");
+          copyIco.appendChild(ICONS.copy());
+          caption.appendChild(copyIco);
         }
+        syncBottomNavHeightVar();
       }
 
       function renderHeaderAndCapsules() {
@@ -11693,18 +12104,28 @@
         pill.classList.add("is-ready");
       }
 
+      function syncBottomNavHeightVar() {
+        const dock = el("bottomDock");
+        if (!dock || window.innerWidth >= 768) return;
+        const rect = dock.getBoundingClientRect();
+        if (rect && rect.height > 40) {
+          const h = Math.round(rect.height);
+          document.documentElement.style.setProperty("--bottom-nav-height", h + "px");
+          document.documentElement.style.setProperty("--dock-h", h + "px");
+        }
+      }
+
       function renderBottomDock() {
         const dock = el("bottomDock");
         if (!dock) return;
+        // Строго 5 компактных кнопок в нижней панели; Админ-панель перенесена в «Управление» (только is_owner === true)
         const tabs = [
           { id: "home", label: "Главная", icon: ICONS.home },
           { id: "chats", label: "Чаты", icon: ICONS.chats },
+          { id: "add", label: "Добавить", icon: ICONS.plus, isAccent: true },
           { id: "account", label: "Управление", icon: ICONS.account },
+          { id: "passkeys", label: "Passkey", icon: ICONS.fingerprint },
         ];
-        // Админ-панель видна ИСКЛЮЧИТЕЛЬНО для OWNER_ID
-        if (state.isOwner === true) {
-          tabs.push({ id: "admin", label: "Админ", icon: ICONS.shield });
-        }
         const sig = tabs.map((t) => t.id).join("|");
         const rebuilt = sig !== _dockTabsSignature || !el("bottomDockCapsule");
 
@@ -11732,7 +12153,7 @@
           for (const t of tabs) {
             const btn = document.createElement("button");
             btn.type = "button";
-            btn.className = "dock-item" + (state.mainTab === t.id ? " active" : "");
+            btn.className = "dock-item" + (t.isAccent ? " is-add-accent" : "") + (state.mainTab === t.id ? " active" : "");
             btn.dataset.tab = t.id;
 
             const icoWrap = document.createElement("span");
@@ -11774,15 +12195,23 @@
                 }
                 const dl = el("dialogList");
                 if (dl) dl.scrollTop = 0;
+              } else if (t.id === "add") {
+                stopQrPolling();
+                stopSupportPolling();
+                if (!state.addHubSub) state.addHubSub = "add";
+                const aEl = el("tabAdd");
+                if (aEl) aEl.scrollTop = 0;
               } else if (t.id === "account") {
                 stopQrPolling();
                 stopSupportPolling();
                 state.accountSub = "hub";
                 const r = el("tabAccount");
                 if (r) r.scrollTop = 0;
-              } else if (t.id === "admin") {
-                state.adminSub = "overview";
-                state.adminSelectedTicketId = null;
+              } else if (t.id === "passkeys") {
+                stopQrPolling();
+                stopSupportPolling();
+                const pEl = el("tabPasskeys");
+                if (pEl) pEl.scrollTop = 0;
               }
               switchMainTab(t.id, { fromTap: true });
             });
@@ -11792,10 +12221,25 @@
           const caption = document.createElement("div");
           caption.className = "dock-account-caption";
           caption.id = "dockAccountCaption";
-          caption.title = "Открыть детали активного аккаунта";
-          caption.addEventListener("click", () => {
-            if (state.activeAccountId) {
-              openAccountDetailsModal(state.activeAccountId);
+          caption.title = "Нажмите, чтобы скопировать номер";
+          caption.setAttribute("role", "button");
+          caption.setAttribute("tabindex", "0");
+          const handleCopyCaption = () => {
+            const acc = state.accounts.find((a) => a.account_id === state.activeAccountId);
+            const rawPhone = acc && acc.phone ? String(acc.phone).trim() : "";
+            const fallback = acc
+              ? (acc.username ? "@" + acc.username : String(acc.user_id || acc.account_id || ""))
+              : (state.user && state.user.username ? "@" + state.user.username : String((state.user && state.user.user_id) || ""));
+            const toCopy = rawPhone || fallback;
+            if (!toCopy) return;
+            fireDockHaptic();
+            copyText(toCopy, "Номер", "Номер скопирован");
+          };
+          caption.addEventListener("click", handleCopyCaption);
+          caption.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              handleCopyCaption();
             }
           });
           capsule.appendChild(navRow);
@@ -11804,21 +12248,28 @@
 
           if (!_dockResizeBound) {
             _dockResizeBound = true;
-            window.addEventListener("resize", () => syncDockSlidingPill());
+            window.addEventListener("resize", () => {
+              syncDockSlidingPill();
+              syncBottomNavHeightVar();
+            });
           }
         }
 
         const capsule = el("bottomDockCapsule");
         if (capsule) {
+          const highlightTab = state.mainTab === "admin" ? "account" : (state.mainTab === "account" && state.accountSub === "passkeys" ? "passkeys" : state.mainTab);
           capsule.querySelectorAll(".dock-item").forEach((btn) => {
-            const isAct = btn.dataset.tab === state.mainTab;
+            const isAct = btn.dataset.tab === highlightTab;
             btn.classList.toggle("active", isAct);
             btn.setAttribute("aria-current", isAct ? "page" : "false");
           });
         }
 
         syncDockBadgesAndCaption();
-        requestAnimationFrame(() => syncDockSlidingPill());
+        requestAnimationFrame(() => {
+          syncDockSlidingPill();
+          syncBottomNavHeightVar();
+        });
       }
 
       function stopQrPolling() {
@@ -12617,20 +13068,69 @@
 
             const editBtn = document.createElement("button");
             editBtn.type = "button";
-            editBtn.className = "btn-glass sm";
-            setBtnIconLabel(editBtn, ICONS.pencil, "");
-            editBtn.title = "Переименовать ключ";
-            editBtn.addEventListener("click", () => {
+            editBtn.className = "pk-kebab-item";
+            editBtn.textContent = "✏️ Переименовать";
+
+            const recreateBtn = document.createElement("button");
+            recreateBtn.type = "button";
+            recreateBtn.className = "pk-kebab-item";
+            recreateBtn.textContent = "🔄 Пересоздать";
+            recreateBtn.title = "Выпустить новую независимую сессию Passkey (и нативный ключ, если сессия >= 24ч)";
+
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "pk-kebab-item is-danger";
+            delBtn.textContent = "🗑 Удалить";
+
+            const kebabWrap = document.createElement("div");
+            kebabWrap.className = "pk-kebab-wrap";
+            const kebabBtn = document.createElement("button");
+            kebabBtn.type = "button";
+            kebabBtn.className = "btn-glass sm pk-kebab-btn";
+            kebabBtn.textContent = "⋮";
+            kebabBtn.title = "Действия с ключом";
+            kebabBtn.setAttribute("aria-label", "Действия с ключом");
+            kebabBtn.setAttribute("aria-expanded", "false");
+
+            const kebabMenu = document.createElement("div");
+            kebabMenu.className = "pk-kebab-menu";
+            kebabMenu.setAttribute("role", "menu");
+            kebabMenu.appendChild(recreateBtn);
+            kebabMenu.appendChild(editBtn);
+            kebabMenu.appendChild(delBtn);
+
+            const closeMenu = () => {
+              kebabMenu.classList.remove("is-open", "open-down");
+              kebabBtn.setAttribute("aria-expanded", "false");
+            };
+
+            kebabBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              const wasOpen = kebabMenu.classList.contains("is-open");
+              document.querySelectorAll(".pk-kebab-menu.is-open").forEach((m) => {
+                m.classList.remove("is-open", "open-down");
+              });
+              if (wasOpen) {
+                kebabBtn.setAttribute("aria-expanded", "false");
+                return;
+              }
+              const rect = kebabBtn.getBoundingClientRect();
+              kebabMenu.classList.toggle("open-down", rect.top < 170);
+              kebabMenu.classList.add("is-open");
+              kebabBtn.setAttribute("aria-expanded", "true");
+            });
+
+            editBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              closeMenu();
               const shown = renameRow.style.display === "flex";
               renameRow.style.display = shown ? "none" : "flex";
               if (!shown) renameInp.focus();
             });
 
-            const delBtn = document.createElement("button");
-            delBtn.type = "button";
-            delBtn.className = "btn-glass danger sm";
-            setBtnIconLabel(delBtn, ICONS.trash, "Удалить");
-            delBtn.addEventListener("click", () => {
+            delBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              closeMenu();
               openConfirm("Удалить Ключ доступа «" + (pk.label || "Ключ") + "»?", "Удалить", async () => {
                 const dRes = await apiFetch("/api/passkeys/" + encodeURIComponent(pk.passkey_id), { method: "DELETE" });
                 renderKeysPayload(dRes);
@@ -12645,12 +13145,12 @@
               }
             });
             enterBtn.addEventListener("click", async () => {
+              closeMenu();
               cardNote.style.display = "none";
               enterBtn.disabled = true;
               enterBtn.textContent = "Проверяю...";
               cancelEnterBtn.style.display = "inline-flex";
-              editBtn.style.display = "none";
-              delBtn.style.display = "none";
+              kebabWrap.style.display = "none";
               pkLoginAbort = new AbortController();
               try {
                 const res = await loginWithSavedPasskey(pk, pkLoginAbort.signal);
@@ -12670,22 +13170,18 @@
                 enterBtn.disabled = false;
                 setBtnIconLabel(enterBtn, ICONS.logIn, "Зайти по ключу");
                 cancelEnterBtn.style.display = "none";
-                editBtn.style.display = "";
-                delBtn.style.display = "";
+                kebabWrap.style.display = "";
               }
             });
 
-            const recreateBtn = document.createElement("button");
-            recreateBtn.type = "button";
-            recreateBtn.className = "btn-glass sm";
-            recreateBtn.textContent = "🔄 Пересоздать";
-            recreateBtn.title = "Выпустить новую независимую сессию Passkey (и нативный ключ, если сессия >= 24ч)";
-            recreateBtn.addEventListener("click", async () => {
+            recreateBtn.addEventListener("click", async (ev) => {
+              ev.stopPropagation();
+              closeMenu();
               cardNote.style.display = "none";
               recreateBtn.disabled = true;
               enterBtn.disabled = true;
-              const prevTxt = recreateBtn.textContent;
-              recreateBtn.textContent = "Пересоздаю...";
+              kebabBtn.disabled = true;
+              enterBtn.textContent = "Пересоздаю...";
               try {
                 const rRes = await apiFetch("/api/passkeys/" + encodeURIComponent(pk.passkey_id) + "/recreate", {
                   method: "POST",
@@ -12702,17 +13198,18 @@
               } finally {
                 recreateBtn.disabled = false;
                 enterBtn.disabled = false;
-                recreateBtn.textContent = prevTxt;
+                kebabBtn.disabled = false;
+                setBtnIconLabel(enterBtn, ICONS.logIn, "Зайти по ключу");
               }
             });
 
-            editBtn.classList.add("pk-icon-only");
+            kebabWrap.appendChild(kebabBtn);
+            kebabWrap.appendChild(kebabMenu);
 
+            enterBtn.classList.add("pk-enter-btn");
             actRow.appendChild(enterBtn);
-            actRow.appendChild(recreateBtn);
             actRow.appendChild(cancelEnterBtn);
-            actRow.appendChild(editBtn);
-            actRow.appendChild(delBtn);
+            actRow.appendChild(kebabWrap);
 
             card.appendChild(top);
             card.appendChild(ownerPill);
@@ -12773,21 +13270,102 @@
           });
       }
 
+      function renderAddTab() {
+        const root = el("tabAdd");
+        if (!root) return;
+        stopQrPolling();
+        root.textContent = "";
+        const subTabs = document.createElement("div");
+        subTabs.className = "add-hub-tabs";
+        const cur = state.addHubSub === "autosetup" ? "autosetup" : "add";
+        [
+          { id: "add", label: "Добавить аккаунт" },
+          { id: "autosetup", label: "⚡ Автонастройка" },
+        ].forEach((st) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "seg-btn" + (cur === st.id ? " active" : "");
+          btn.textContent = st.label;
+          btn.addEventListener("click", () => {
+            if (state.addHubSub === st.id) return;
+            state.addHubSub = st.id;
+            renderAddTab();
+            root.scrollTop = 0;
+          });
+          subTabs.appendChild(btn);
+        });
+        root.appendChild(subTabs);
+
+        const panel = document.createElement("div");
+        panel.className = "lg-panel";
+        panel.style.display = "flex";
+        panel.style.flexDirection = "column";
+        panel.style.gap = "10px";
+        root.appendChild(panel);
+
+        if (cur === "add") {
+          renderAddAccountPanel(panel, {
+            rerender: () => renderAddTab(),
+            onAdded: () => {
+              state.homeSub = "main";
+              switchMainTab("home");
+            },
+          });
+        } else {
+          const accId = state.activeAccountId;
+          const acc = state.accounts.find((a) => a.account_id === accId);
+          const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
+          renderAutoSetupPanel(panel, {
+            accId,
+            acc,
+            accSignal,
+            isAlive: () => state.mainTab === "add" && state.addHubSub === "autosetup",
+          });
+        }
+      }
+
+      function renderPasskeysTab() {
+        const root = el("tabPasskeys");
+        if (!root) return;
+        root.textContent = "";
+        const accId = state.activeAccountId;
+        const acc = state.accounts.find((a) => a.account_id === accId) || null;
+        const panel = document.createElement("div");
+        panel.className = "lg-panel";
+        panel.style.display = "flex";
+        panel.style.flexDirection = "column";
+        panel.style.gap = "8px";
+        root.appendChild(panel);
+        buildPasskeysWorkspace(panel, {
+          account: acc,
+          accountId: accId || null,
+          onEntered: () => {
+            switchMainTab("chats");
+          },
+        });
+      }
+
       function openAccountAction(sub) {
         closeAllModals();
         stopQrPolling();
         stopSupportPolling();
         if (sub === "add" || sub === "autosetup") {
-          if (sub === "add" && state.homeSub !== "add") {
+          if (sub === "add" && state.addHubSub !== "add") {
             state.addPostEmail = {
               login: !!(state.autoSetup && state.autoSetup.bind_login_email),
               recovery: !!(state.autoSetup && state.autoSetup.bind_recovery_email),
             };
           }
-          state.homeSub = sub;
-          switchMainTab("home");
-          const h = el("tabHome");
-          if (h) h.scrollTop = 0;
+          state.addHubSub = sub;
+          switchMainTab("add");
+          const aEl = el("tabAdd");
+          if (aEl) aEl.scrollTop = 0;
+          return;
+        }
+        if (sub === "passkeys") {
+          switchMainTab("passkeys");
+          const pEl = el("tabPasskeys");
+          if (pEl) pEl.scrollTop = 0;
           return;
         }
         state.accountSub = sub;
@@ -12804,7 +13382,7 @@
 
       function switchMainTab(tabId) {
         if (tabId === "admin" && state.isOwner !== true) return;
-        if (tabId !== "home") {
+        if (tabId !== "home" && tabId !== "add") {
           stopQrPolling();
         }
         if (tabId !== "account") {
@@ -12814,7 +13392,9 @@
         const pageMap = {
           home: el("tabHome"),
           chats: el("tabChats"),
+          add: el("tabAdd"),
           account: el("tabAccount"),
+          passkeys: el("tabPasskeys"),
           admin: el("tabAdmin"),
         };
         for (const k in pageMap) {
@@ -12827,7 +13407,9 @@
         updateTopModeBtn();
         updateBackButton();
         if (tabId === "home") renderHomeTab();
+        else if (tabId === "add") renderAddTab();
         else if (tabId === "account") renderAccountTab();
+        else if (tabId === "passkeys") renderPasskeysTab();
         else if (tabId === "admin" && state.isOwner === true) renderAdminTab();
         if (tabId === "chats") {
           if (state.activeAccountId && !state.proxyErrors.has(state.activeAccountId)) {
@@ -12841,6 +13423,9 @@
           }
         } else {
           stopChatLiveSync();
+        }
+        if (window.__tgAppBridge && typeof window.__tgAppBridge.onContextChange === "function") {
+          window.__tgAppBridge.onContextChange();
         }
         requestAnimationFrame(() => {
           updateHomeScrollNav();
@@ -14715,7 +15300,7 @@
           return;
         }
 
-        // Верхняя панель: заголовок «Все аккаунты» и ровная сетка быстрых действий
+        // Верхняя компактная панель Главной: только заголовок с количеством, «Балансы» и «Метка+TData»
         const toolbar = document.createElement("div");
         toolbar.className = "home-toolbar";
 
@@ -14724,32 +15309,22 @@
         const tbTitle = document.createElement("div");
         tbTitle.className = "home-toolbar-title";
         const tbTxt = document.createElement("span");
-        tbTxt.textContent = "Все аккаунты";
+        tbTxt.textContent = "Аккаунты";
         const tbCnt = document.createElement("span");
         tbCnt.className = "home-toolbar-cnt";
         tbCnt.textContent = String(state.accounts.length);
         tbTitle.appendChild(tbTxt);
         tbTitle.appendChild(tbCnt);
         tbHead.appendChild(tbTitle);
-        toolbar.appendChild(tbHead);
 
         const acts = document.createElement("div");
-        acts.className = "home-toolbar-actions";
+        acts.className = "home-toolbar-compact-actions";
 
-        const makeHomeActBtn = (label, title, cls, onClick, iconFn, wrapIconBox) => {
+        const makeHomeActBtn = (label, title, cls, onClick, iconFn) => {
           const b = document.createElement("button");
           b.type = "button";
           b.className = "home-act-btn" + (cls ? (" " + cls) : "");
-          if (iconFn) {
-            if (wrapIconBox) {
-              const box = document.createElement("span");
-              box.className = "pk-icon-box";
-              box.appendChild(iconFn());
-              b.appendChild(box);
-            } else {
-              b.appendChild(iconFn());
-            }
-          }
+          if (iconFn) b.appendChild(iconFn());
           const lbl = document.createElement("span");
           lbl.textContent = label;
           b.appendChild(lbl);
@@ -14758,13 +15333,11 @@
           return b;
         };
 
-        acts.appendChild(makeHomeActBtn("Балансы", "Обновить балансы и спамблок", "", refreshAllVisibleMetrics, ICONS.refresh, false));
-        acts.appendChild(makeHomeActBtn("Passkey", "Список Ключей доступа и вход по Passkey", "passkey-btn", () => openAccountAction("passkeys"), ICONS.fingerprintBtn, true));
-        acts.appendChild(makeHomeActBtn("Метка+TData", "Массовая установка метки, выгрузка TData и .session + .json в чат с ботом", "", () => openBatchTagTdataModal(), ICONS.tag, false));
-        acts.appendChild(makeHomeActBtn("Автонастройка", "Автонастройка при входе", "wide", () => openAccountAction("autosetup"), ICONS.zap, false));
-        acts.appendChild(makeHomeActBtn("Добавить", "Добавить аккаунт", "wide primary", () => openAccountAction("add"), ICONS.plus, false));
+        acts.appendChild(makeHomeActBtn("Балансы", "Обновить балансы и спамблок", "", refreshAllVisibleMetrics, ICONS.refresh));
+        acts.appendChild(makeHomeActBtn("Метка+TData", "Массовая установка метки, выгрузка TData и .session + .json в чат с ботом", "", () => openBatchTagTdataModal(), ICONS.tag));
 
-        toolbar.appendChild(acts);
+        tbHead.appendChild(acts);
+        toolbar.appendChild(tbHead);
         root.appendChild(toolbar);
 
         if (!state.accounts.length) {
@@ -22536,12 +23109,12 @@
             loadAccountMetrics(accId, false);
           }
 
-          // 3. Три быстрые кнопки под карточкой: Код входа | Прокси страны | Сессии
+          // 3. Три быстрые кнопки под карточкой: Код входа | Прокси | Сессии
           const quickRow = document.createElement("div");
           quickRow.className = "mgmt-quick-row";
           [
             { ico: ICONS.key, title: "Код входа", action: () => openLoginCodeModal(accId) },
-            { ico: ICONS.wifi, title: "Прокси страны", action: () => goSub("proxy") },
+            { ico: ICONS.wifi, title: "Прокси", action: () => goSub("proxy") },
             { ico: ICONS.devices, title: "Сессии", action: () => goSub("sessions") },
           ].forEach((qb) => {
             const b = document.createElement("button");
@@ -22583,7 +23156,7 @@
             items.forEach((t) => {
               const btn = document.createElement("button");
               btn.type = "button";
-              btn.className = "menu-drawer-item" + (t.featured ? " featured" : "") + (t.danger ? " danger" : "");
+              btn.className = "menu-drawer-item" + (t.featured ? " featured" : "") + (t.danger ? " danger" : "") + (t.extraCls ? " " + t.extraCls : "");
               const ico = document.createElement("div");
               ico.className = "menu-drawer-ico";
               ico.appendChild(t.ico());
@@ -22593,7 +23166,7 @@
               tt.className = "menu-drawer-title";
               tt.textContent = t.title;
               const ts = document.createElement("div");
-              ts.className = "menu-drawer-sub";
+              ts.className = "menu-drawer-sub" + (t.subEl ? " has-chip" : "");
               if (t.subEl) {
                 ts.appendChild(t.subEl);
               } else {
@@ -22650,6 +23223,24 @@
             { sub: "clear", ico: ICONS.trash, title: "Очистка", subTxt: "Удалить чаты и контакты", danger: true },
             { sub: "support", ico: ICONS.support, title: "Поддержка", subTxt: "Чат с администратором" },
           ]);
+
+          // Админ-панель строго только для is_owner === true / OWNER_ID
+          if (state.isOwner === true) {
+            appendDrawerGroup("Владелец", [
+              {
+                action: () => {
+                  state.adminSub = "overview";
+                  state.adminSelectedTicketId = null;
+                  switchMainTab("admin");
+                },
+                ico: ICONS.shield,
+                title: "🛠 Админ-панель",
+                subTxt: "Лицензии, объявления, тикеты, прокси и БД",
+                featured: true,
+                extraCls: "admin-owner-tile",
+              },
+            ]);
+          }
 
           root.appendChild(sheet);
           return;
@@ -25720,6 +26311,12 @@
         if (state.isOwner !== true) return;
         const root = el("tabAdmin");
         root.textContent = "";
+        root.appendChild(
+          makeSubHeader("🛠 Админ-панель", () => {
+            state.accountSub = "hub";
+            switchMainTab("account");
+          })
+        );
 
         const nav = document.createElement("div");
         nav.className = "sub-pill-row";
@@ -28067,8 +28664,12 @@
       window.__tgAppBridge = {
         getContextKey: () => {
           const main = state.mainTab || "home";
-          const sub = main === "account" ? (state.accountSub || "hub") : (state.homeSub || "main");
-          return main + ":" + sub;
+          if (main === "home") return "home:" + (state.homeSub || "main");
+          if (main === "account") return "account:" + (state.accountSub || "hub");
+          if (main === "add") return "add:" + (state.addHubSub || "add");
+          if (main === "passkeys") return "passkeys:main";
+          if (main === "chats") return "chats:main";
+          return main + ":main";
         },
         setHomeQuery: (val) => {
           state.homeSearchQuery = val;
@@ -28078,12 +28679,13 @@
           }
         },
         getHomeQuery: () => String(state.homeSearchQuery || ""),
+        onContextChange: null,
       };
 
       bootstrap();
     })();
   </script>
-  <!-- Плавающая кнопка-лупа и компактная панель поиска (цвета строго из темы) -->
+  <!-- Плавающая кнопка поиска (ЛУПА) — строго СЛЕВА над нижней панелью -->
   <button type="button" class="floating-search-fab" id="floatingSearchFab" title="Поиск" aria-label="Поиск">
     <svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <circle cx="11" cy="11" r="7"></circle>
@@ -28106,13 +28708,23 @@
       </svg>
     </button>
   </div>
+
+  <!-- Одиночная компактная кнопка «↑» (Наверх) — строго СПРАВА над нижней панелью -->
+  <button type="button" class="single-scroll-top-btn" id="singleScrollTopBtn" title="Наверх" aria-label="Наверх">
+    <svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 19V5"></path>
+      <path d="m5 12 7-7 7 7"></path>
+    </svg>
+  </button>
+
   <script>
-    (function initFloatingSearch() {
+    (function initFloatingUiControls() {
       const fab = document.getElementById("floatingSearchFab");
       const panel = document.getElementById("floatingSearchPanel");
       const inp = document.getElementById("floatingSearchInput");
       const clr = document.getElementById("floatingSearchClear");
       const cls = document.getElementById("floatingSearchClose");
+      const scrollTopBtn = document.getElementById("singleScrollTopBtn");
       if (!fab || !panel || !inp || !clr || !cls) return;
 
       const tabQueries = Object.create(null);
@@ -28124,36 +28736,16 @@
         return "home:main";
       };
 
+      // Лупа показывается СТРОГО только на вкладках «Главная», «Чаты» и «Passkey»
+      const isSearchAllowed = (key) => {
+        return key === "home:main" || key.startsWith("chats:") || key === "passkeys:main" || key === "account:passkeys";
+      };
+
       const getPlaceholderForContext = (key) => {
-        if (key.startsWith("home:")) return "Поиск аккаунтов: имя, @user, номер, ID...";
-        if (key.startsWith("chats:")) return "Поиск чатов, @username, t.me/+...";
-        if (key === "account:passkeys") return "Поиск Passkey: имя, @user, телефон...";
-        if (key === "account:hub") return "Фильтр разделов управления...";
-        if (key.startsWith("admin:")) return "Поиск лицензий, тикетов, прокси...";
-        return "Поиск по текущему разделу...";
-      };
-
-      const applyDomFallbackFilter = (rawQ) => {
-        const q = String(rawQ || "").trim().toLowerCase();
-        const activePage = document.querySelector(".tab-page.active");
-        if (!activePage) return;
-        const candidates = activePage.querySelectorAll(
-          ".pk-item-card, .mgmt-tile, .info-row, .tpl-item, .adm-lic-card, .adm-tkt-card, .acc-list-card"
-        );
-        candidates.forEach((node) => {
-          if (!q) {
-            node.classList.remove("fs-filtered-hidden");
-            return;
-          }
-          const txt = (node.textContent || "").toLowerCase();
-          node.classList.toggle("fs-filtered-hidden", !txt.includes(q));
-        });
-      };
-
-      const clearDomFallbackFilter = () => {
-        document.querySelectorAll(".fs-filtered-hidden").forEach((node) => {
-          node.classList.remove("fs-filtered-hidden");
-        });
+        if (key === "home:main") return "Поиск аккаунтов: имя, @user, номер, ID...";
+        if (key.startsWith("chats:")) return "Поиск чатов, @username, сообщений...";
+        if (key === "passkeys:main" || key === "account:passkeys") return "Passkey: название, Name, @user, номер, ID...";
+        return "Поиск...";
       };
 
       const dispatchFilter = (val) => {
@@ -28163,13 +28755,11 @@
         clr.classList.toggle("hidden", !hasQ);
         fab.classList.toggle("has-query", hasQ);
 
-        if (key.startsWith("home:") && window.__tgAppBridge && typeof window.__tgAppBridge.setHomeQuery === "function") {
-          clearDomFallbackFilter();
+        if (key === "home:main" && window.__tgAppBridge && typeof window.__tgAppBridge.setHomeQuery === "function") {
           window.__tgAppBridge.setHomeQuery(val);
           return;
         }
         if (key.startsWith("chats:")) {
-          clearDomFallbackFilter();
           const nativeInp = document.getElementById("searchInput");
           if (nativeInp) {
             nativeInp.value = val;
@@ -28177,19 +28767,22 @@
           }
           return;
         }
-        if (key === "account:passkeys" && typeof window.__tgPasskeysFilter === "function") {
-          clearDomFallbackFilter();
+        if ((key === "passkeys:main" || key === "account:passkeys") && typeof window.__tgPasskeysFilter === "function") {
           window.__tgPasskeysFilter(val);
-          return;
         }
-        applyDomFallbackFilter(val);
       };
 
       const syncPanelContext = () => {
         const key = getContextKey();
+        const allowed = isSearchAllowed(key);
+        fab.classList.toggle("is-hidden", !allowed);
+        if (!allowed) {
+          panel.classList.remove("is-open");
+          return;
+        }
         inp.placeholder = getPlaceholderForContext(key);
         let saved = tabQueries[key] || "";
-        if (!saved && key.startsWith("home:") && window.__tgAppBridge && typeof window.__tgAppBridge.getHomeQuery === "function") {
+        if (!saved && key === "home:main" && window.__tgAppBridge && typeof window.__tgAppBridge.getHomeQuery === "function") {
           saved = window.__tgAppBridge.getHomeQuery();
         }
         inp.value = saved;
@@ -28199,6 +28792,7 @@
       };
 
       const openSearch = () => {
+        if (!isSearchAllowed(getContextKey())) return;
         syncPanelContext();
         panel.classList.add("is-open");
         setTimeout(() => { try { inp.focus(); } catch (_) {} }, 30);
@@ -28231,20 +28825,72 @@
       });
 
       document.addEventListener("keydown", (ev) => {
-        if (ev.key === "Escape" && panel.classList.contains("is-open")) {
-          closeSearch();
+        if (ev.key === "Escape") {
+          if (panel.classList.contains("is-open")) closeSearch();
+          document.querySelectorAll(".pk-kebab-menu.is-open").forEach((m) => m.classList.remove("is-open", "open-down"));
         }
       });
 
+      // Закрываем открытое меню «⋮» при клике вне него
+      document.addEventListener("click", (ev) => {
+        const insideKebab = ev.target && ev.target.closest ? ev.target.closest(".pk-kebab-wrap") : null;
+        if (!insideKebab) {
+          document.querySelectorAll(".pk-kebab-menu.is-open").forEach((m) => m.classList.remove("is-open", "open-down"));
+        }
+      });
+
+      // Одиночная кнопка «↑» (появляется строго при scrollTop > 300px)
+      const getActiveScroller = () => {
+        const accModal = document.getElementById("accModal");
+        if (accModal && accModal.classList.contains("visible")) {
+          return document.getElementById("accModalList");
+        }
+        const key = getContextKey();
+        if (key.startsWith("chats:")) return document.getElementById("dialogList");
+        return document.querySelector(".tab-page.active");
+      };
+
+      const updateSingleScrollTop = () => {
+        if (!scrollTopBtn) return;
+        const scroller = getActiveScroller();
+        const show = !!(scroller && scroller.scrollTop > 300);
+        scrollTopBtn.classList.toggle("is-visible", show);
+      };
+
+      if (scrollTopBtn) {
+        scrollTopBtn.addEventListener("click", () => {
+          const scroller = getActiveScroller();
+          if (scroller) scroller.scrollTo({ top: 0, behavior: "smooth" });
+        });
+      }
+
+      document.addEventListener("scroll", () => {
+        updateSingleScrollTop();
+      }, { capture: true, passive: true });
+
+      window.addEventListener("resize", () => {
+        updateSingleScrollTop();
+      }, { passive: true });
+
+      if (window.__tgAppBridge) {
+        window.__tgAppBridge.onContextChange = () => {
+          syncPanelContext();
+          updateSingleScrollTop();
+        };
+      }
+
       // Отслеживаем переключение вкладок и подразделов делегированно
       document.addEventListener("click", (ev) => {
-        const btn = ev.target && ev.target.closest ? ev.target.closest(".dock-item, .mgmt-tile, .btn-glass") : null;
+        const btn = ev.target && ev.target.closest ? ev.target.closest(".dock-item, .mgmt-tile, .menu-drawer-item, .btn-glass, .seg-btn") : null;
         if (!btn) return;
         setTimeout(() => {
-          clearDomFallbackFilter();
           syncPanelContext();
-        }, 120);
+          updateSingleScrollTop();
+        }, 80);
       });
+
+      syncPanelContext();
+      updateSingleScrollTop();
     })();
   </script>
 </body>
