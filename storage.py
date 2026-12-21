@@ -674,7 +674,10 @@ class LocalStorage:
             meta.setdefault("added_at", int(session_file.stat().st_mtime))
             accounts.append(meta)
 
-        accounts.sort(key=lambda x: (int(x.get("added_at", 0)), str(x.get("account_id", ""))))
+        accounts.sort(
+            key=lambda x: (int(x.get("added_at", 0)), str(x.get("account_id", ""))),
+            reverse=True,
+        )
         return accounts
 
     def get_account(self, user_id: int, account_id: str) -> Optional[dict[str, Any]]:

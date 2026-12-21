@@ -142,21 +142,46 @@ except ImportError:
     SendVerifyEmailCodeRequest = None  # type: ignore
     VerifyEmailRequest = None  # type: ignore
 try:
-    from telethon.tl.functions.photos import DeletePhotosRequest  # type: ignore
+    from telethon.tl.functions.photos import (  # type: ignore
+        DeletePhotosRequest,
+        GetUserPhotosRequest,
+        UpdateProfilePhotoRequest,
+    )
 except ImportError:
-    DeletePhotosRequest = None  # type: ignore
+    try:
+        from telethon.tl.functions.photos import DeletePhotosRequest  # type: ignore
+    except ImportError:
+        DeletePhotosRequest = None  # type: ignore
+    GetUserPhotosRequest = None  # type: ignore
+    UpdateProfilePhotoRequest = None  # type: ignore
+try:
+    from telethon.tl.functions.stories import (  # type: ignore
+        DeleteStoriesRequest,
+        GetAllStoriesRequest,
+        GetPeerStoriesRequest,
+        GetPinnedStoriesRequest,
+        GetStoriesArchiveRequest,
+    )
+except ImportError:
+    DeleteStoriesRequest = None  # type: ignore
+    GetAllStoriesRequest = None  # type: ignore
+    GetPeerStoriesRequest = None  # type: ignore
+    GetPinnedStoriesRequest = None  # type: ignore
+    GetStoriesArchiveRequest = None  # type: ignore
 try:
     from telethon.tl.types import (  # type: ignore
         EmailVerificationCode,
         EmailVerifyPurposeLoginSetup,
         InputPeerSelf,
         InputPhoto,
+        InputPhotoEmpty,
     )
 except ImportError:
     EmailVerificationCode = None  # type: ignore
     EmailVerifyPurposeLoginSetup = None  # type: ignore
     InputPeerSelf = None  # type: ignore
     InputPhoto = None  # type: ignore
+    InputPhotoEmpty = None  # type: ignore
 try:
     from telethon.tl.types import (  # type: ignore
         InputPrivacyKeyAbout,
@@ -5304,7 +5329,7 @@ class TgManager:
         progress_cb: Optional[Callable[[int, int, str, str], Awaitable[None]]] = None,
     ) -> dict[str, Any]:
         """Полная очистка и подготовка аккаунта под чистый «Авторег» через назначенный прокси."""
-        total_steps = 6
+        total_steps = 7
         warnings: list[str] = []
 
         async def _emit(step_idx: int, title: str, detail: str = "") -> None:
@@ -5327,8 +5352,107 @@ class TgManager:
                 if me is None:
                     raise ValueError("Не удалось получить данные текущего аккаунта.")
 
-                # Шаг 2: Удаление всех диалогов, групп, каналов, ботов, архива и «Избранного»
-                await _emit(2, "Очистка чатов и «Избранного»", "Удаляю диалоги, группы, каналы, ботов, архив и Избранное...")
+                # Шаг 2: Удаление всех Историй (Stories) — активных, закреплённых и архивных
+                await _emit(2, "Удаление историй (Stories)", "Получаю активные, закреплённые и архивные истории...")
+                stories_deleted = 0
+                if DeleteStoriesRequest is not None and InputPeerSelf is not None:
+                    story_ids: set[int] = set()
+                    me_id = int(getattr(me, "id", 0) or 0)
+
+                    def _collect_stories_from_obj(container: Any) -> None:
+                        if container is None:
+                            return
+                        stories_list = getattr(container, "stories", None)
+                        if isinstance(stories_list, (list, tuple)):
+                            for st in stories_list:
+                                sid = getattr(st, "id", None)
+                                if isinstance(sid, int) and sid > 0:
+                                    story_ids.add(sid)
+                        elif stories_list is not None:
+                            inner = getattr(stories_list, "stories", None)
+                            if isinstance(inner, (list, tuple)):
+                                for st in inner:
+                                    sid = getattr(st, "id", None)
+                                    if isinstance(sid, int) and sid > 0:
+                                        story_ids.add(sid)
+
+                    if GetAllStoriesRequest is not None:
+                        for hidden_flag in (False, True):
+                            try:
+                                all_res = await self._retry_on_short_flood(
+                                    lambda hf=hidden_flag: client(
+                                        GetAllStoriesRequest(next=False, hidden=hf, state=None)
+                                    )
+                                )
+                                for ps in list(getattr(all_res, "peer_stories", []) or []):
+                                    p_obj = getattr(ps, "peer", None)
+                                    p_uid = getattr(p_obj, "user_id", None)
+                                    if p_uid is not None and int(p_uid) == me_id:
+                                        _collect_stories_from_obj(ps)
+                            except Exception:
+                                pass
+
+                    if GetPeerStoriesRequest is not None:
+                        try:
+                            peer_res = await self._retry_on_short_flood(
+                                lambda: client(GetPeerStoriesRequest(peer=InputPeerSelf()))
+                            )
+                            _collect_stories_from_obj(peer_res)
+                        except Exception:
+                            pass
+
+                    for req_cls in (GetPinnedStoriesRequest, GetStoriesArchiveRequest):
+                        if req_cls is None:
+                            continue
+                        offset_id = 0
+                        for _ in range(10):
+                            try:
+                                s_res = await self._retry_on_short_flood(
+                                    lambda rc=req_cls, oid=offset_id: client(
+                                        rc(peer=InputPeerSelf(), offset_id=oid, limit=100)
+                                    )
+                                )
+                            except Exception:
+                                break
+                            batch_items = list(getattr(s_res, "stories", []) or [])
+                            if not batch_items:
+                                break
+                            min_id = None
+                            for st in batch_items:
+                                sid = getattr(st, "id", None)
+                                if isinstance(sid, int) and sid > 0:
+                                    story_ids.add(sid)
+                                    min_id = sid if min_id is None else min(min_id, sid)
+                            if len(batch_items) < 100 or not min_id or min_id == offset_id:
+                                break
+                            offset_id = int(min_id)
+
+                    sorted_sids = sorted(story_ids)
+                    if sorted_sids:
+                        await _emit(
+                            2,
+                            "Удаление историй (Stories)",
+                            f"Найдено историй: {len(sorted_sids)}. Удаляю...",
+                        )
+                        for start in range(0, len(sorted_sids), 50):
+                            batch = sorted_sids[start : start + 50]
+                            try:
+                                del_res = await self._retry_on_short_flood(
+                                    lambda b=batch: client(
+                                        DeleteStoriesRequest(peer=InputPeerSelf(), id=b)
+                                    )
+                                )
+                                if isinstance(del_res, (list, tuple)):
+                                    stories_deleted += len(del_res)
+                                else:
+                                    stories_deleted += len(batch)
+                            except Exception as exc:
+                                warnings.append(f"часть историй не удалена: {type(exc).__name__}")
+                else:
+                    warnings.append("модуль историй недоступен в текущей версии Telethon")
+
+                # Шаг 3: Удаление всех диалогов, групп, каналов, ботов, архива и «Избранного»
+                await _emit(3, "Очистка чатов и «Избранного»", "Удаляю диалоги, группы, каналы, ботов, архив и Избранное...")
                 chats_deleted = 0
                 chats_failed = 0
                 try:
@@ -5363,8 +5487,8 @@ class TgManager:
                     except Exception as exc:
                         warnings.append(f"история «Избранного»: {type(exc).__name__}")
 
-                # Шаг 3: Удаление всех контактов
-                await _emit(3, "Удаление контактов", "Удаляю все контакты и сбрасываю сохранённых пользователей...")
+                # Шаг 4: Удаление всех контактов
+                await _emit(4, "Удаление контактов", "Удаляю все контакты и сбрасываю сохранённых пользователей...")
                 contacts_deleted = 0
                 contacts_failed = 0
                 try:
@@ -5419,8 +5543,8 @@ class TgManager:
                 except Exception as exc:
                     warnings.append(f"контакты: {type(exc).__name__}")
 
-                # Шаг 4: Сброс настроек приватности на стандартные закрытые
-                await _emit(4, "Сброс приватности", "Устанавливаю строгие закрытые правила приватности...")
+                # Шаг 5: Сброс настроек приватности на стандартные закрытые
+                await _emit(5, "Сброс приватности", "Устанавливаю строгие закрытые правила приватности...")
                 privacy_updated = 0
                 nobody_rules = [InputPrivacyValueDisallowAll()]
                 privacy_keys: list[Any] = [
@@ -5452,15 +5576,52 @@ class TgManager:
                     except Exception:
                         pass
 
-                # Шаг 5: Очистка аватарок, имени/юзернейма/описания профиля
-                await _emit(5, "Очистка профиля", "Удаляю аватарки, юзернейм, описание и устанавливаю нейтральное имя...")
+                # Шаг 6: Гарантированное удаление главной аватарки, всех фото, @username и описания профиля
+                await _emit(6, "Удаление главной аватарки и очистка профиля", "Снимаю главную фотографию, удаляю все фото, @username и био...")
                 photos_deleted = 0
+                main_photo_cleared = False
+                seen_photo_ids: set[int] = set()
                 try:
-                    photos = await self._retry_on_short_flood(
-                        lambda: client.get_profile_photos("me", limit=100)
-                    )
-                    photo_list = list(photos or [])
-                    if photo_list:
+                    for _pass in range(5):
+                        photo_list: list[Any] = []
+                        if GetUserPhotosRequest is not None and InputUserSelf is not None:
+                            try:
+                                gp_res = await self._retry_on_short_flood(
+                                    lambda: client(
+                                        GetUserPhotosRequest(
+                                            user_id=InputUserSelf(),
+                                            offset=0,
+                                            max_id=0,
+                                            limit=100,
+                                        )
+                                    )
+                                )
+                                photo_list = list(getattr(gp_res, "photos", []) or [])
+                            except Exception:
+                                photo_list = []
+                        if not photo_list:
+                            try:
+                                photos = await self._retry_on_short_flood(
+                                    lambda: client.get_profile_photos("me", limit=100)
+                                )
+                                photo_list = list(photos or [])
+                            except Exception:
+                                photo_list = []
+
+                        if not photo_list:
+                            break
+
+                        new_photos = [
+                            p
+                            for p in photo_list
+                            if getattr(p, "id", None) is not None and int(p.id) not in seen_photo_ids
+                        ]
+                        if not new_photos:
+                            break
+
+                        for p in new_photos:
+                            seen_photo_ids.add(int(p.id))
+
                         if DeletePhotosRequest is not None and InputPhoto is not None:
                             inp_photos = [
                                 InputPhoto(
@@ -5468,19 +5629,85 @@ class TgManager:
                                     access_hash=int(p.access_hash),
                                     file_reference=bytes(getattr(p, "file_reference", b"") or b""),
                                 )
-                                for p in photo_list
-                                if getattr(p, "id", None) is not None
+                                for p in new_photos
                             ]
-                            if inp_photos:
-                                await self._retry_on_short_flood(
-                                    lambda: client(DeletePhotosRequest(id=inp_photos))
-                                )
-                                photos_deleted = len(inp_photos)
+                            await self._retry_on_short_flood(
+                                lambda ip=inp_photos: client(DeletePhotosRequest(id=ip))
+                            )
+                            photos_deleted += len(inp_photos)
                         else:
-                            await client.delete_profile_photos(photo_list)
-                            photos_deleted = len(photo_list)
+                            await client.delete_profile_photos(new_photos)
+                            photos_deleted += len(new_photos)
+                        await asyncio.sleep(0.15)
                 except Exception as exc:
                     warnings.append(f"удаление фото: {type(exc).__name__}")
+
+                # Обязательный сброс текущей главной аватарки через UpdateProfilePhotoRequest(InputPhotoEmpty())
+                if UpdateProfilePhotoRequest is not None and InputPhotoEmpty is not None:
+                    try:
+                        await self._retry_on_short_flood(
+                            lambda: client(UpdateProfilePhotoRequest(id=InputPhotoEmpty()))
+                        )
+                        main_photo_cleared = True
+                    except Exception as exc:
+                        warnings.append(f"сброс главной аватарки: {type(exc).__name__}")
+
+                # Повторная проверка оставшихся фотографий профиля
+                try:
+                    rem_photos: list[Any] = []
+                    if GetUserPhotosRequest is not None and InputUserSelf is not None:
+                        try:
+                            gp_check = await self._retry_on_short_flood(
+                                lambda: client(
+                                    GetUserPhotosRequest(
+                                        user_id=InputUserSelf(),
+                                        offset=0,
+                                        max_id=0,
+                                        limit=100,
+                                    )
+                                )
+                            )
+                            rem_photos = list(getattr(gp_check, "photos", []) or [])
+                        except Exception:
+                            rem_photos = []
+                    if not rem_photos:
+                        rem_photos = list(
+                            await self._retry_on_short_flood(
+                                lambda: client.get_profile_photos("me", limit=100)
+                            )
+                            or []
+                        )
+                    if rem_photos:
+                        if DeletePhotosRequest is not None and InputPhoto is not None:
+                            rem_inp = [
+                                InputPhoto(
+                                    id=int(p.id),
+                                    access_hash=int(p.access_hash),
+                                    file_reference=bytes(getattr(p, "file_reference", b"") or b""),
+                                )
+                                for p in rem_photos
+                                if getattr(p, "id", None) is not None
+                            ]
+                            if rem_inp:
+                                await self._retry_on_short_flood(
+                                    lambda ri=rem_inp: client(DeletePhotosRequest(id=ri))
+                                )
+                                photos_deleted += len(rem_inp)
+                        else:
+                            await client.delete_profile_photos(rem_photos)
+                            photos_deleted += len(rem_photos)
+                        if UpdateProfilePhotoRequest is not None and InputPhotoEmpty is not None:
+                            try:
+                                await self._retry_on_short_flood(
+                                    lambda: client(UpdateProfilePhotoRequest(id=InputPhotoEmpty()))
+                                )
+                                main_photo_cleared = True
+                            except Exception:
+                                pass
+                    else:
+                        main_photo_cleared = True
+                except Exception:
+                    pass
 
                 username_cleared = False
                 try:
@@ -5509,8 +5736,8 @@ class TgManager:
                 except Exception as exc:
                     warnings.append(f"сброс имени/bio: {type(exc).__name__}")
 
-                # Шаг 6: Завершение других активных сессий и обновление метаданных
-                await _emit(6, "Сброс сессий и сохранение", "Завершаю остальные активные сессии и обновляю базу...")
+                # Шаг 7: Завершение других активных сессий и обновление метаданных
+                await _emit(7, "Сброс сессий и сохранение", "Завершаю остальные активные сессии и обновляю базу...")
                 sessions_reset = False
                 sessions_reset_note = "Другие активные сессии завершены"
                 try:
@@ -5572,6 +5799,7 @@ class TgManager:
                     updates["last_sessions_count"] = int(sessions_count)
 
                 report = {
+                    "stories_deleted": stories_deleted,
                     "chats_deleted": chats_deleted,
                     "chats_failed": chats_failed,
                     "saved_cleared": saved_cleared,
@@ -5579,6 +5807,7 @@ class TgManager:
                     "contacts_failed": contacts_failed,
                     "privacy_updated": privacy_updated,
                     "photos_deleted": photos_deleted,
+                    "main_photo_cleared": main_photo_cleared,
                     "username_cleared": username_cleared,
                     "profile_reset": profile_reset,
                     "neutral_first_name": neutral_first_name,

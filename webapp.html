@@ -3848,6 +3848,15 @@
     .export-progress-card .clear-progress-fill {
       background: linear-gradient(90deg, #ef233c, #fb7185);
     }
+    .clear-progress-step-label {
+      width: 100%;
+      font-size: 14px;
+      font-weight: 700;
+      color: #F8FAFC;
+      line-height: 1.3;
+      word-break: break-word;
+      text-align: left;
+    }
     .clear-progress-sub {
       width: 100%;
       font-size: 12.5px;
@@ -8989,6 +8998,7 @@
       <div class="clear-progress-track">
         <div class="clear-progress-fill" id="clearProgressFill"></div>
       </div>
+      <div class="clear-progress-step-label" id="clearProgressStepLabel" style="display:none"></div>
       <div class="clear-progress-sub" id="clearProgressSub">Подготовка к очистке...</div>
       <div class="progress-actions-row">
         <button type="button" class="btn-glass danger sm" id="clearProgressCancelBtn" style="min-width:110px">Отменить</button>
@@ -12149,6 +12159,7 @@
           } else {
             closeWs();
             state.activeAccountId = null;
+            try { localStorage.removeItem("tgmgr_active_account_id"); } catch (_) {}
             state.dialogs = [];
             state.allDialogsCache = [];
             renderHeaderAndCapsules();
@@ -15069,24 +15080,21 @@
         const rerender = ctx && typeof ctx.rerender === "function" ? ctx.rerender : (() => renderHomeTab());
         const onAdded = ctx && typeof ctx.onAdded === "function" ? ctx.onAdded : (() => { state.homeSub = "main"; renderHomeTab(); });
 
-        if (!state.addPostEmail) {
-          state.addPostEmail = {
-            login: !!(state.autoSetup && state.autoSetup.bind_login_email),
-            recovery: !!(state.autoSetup && state.autoSetup.bind_recovery_email),
-          };
-        }
         const getWantsPostEmail = () => {
-          const pe = state.addPostEmail || {};
-          return !!(pe.login || pe.recovery);
+          const autoCfg = state.autoSetup || {};
+          return !!(autoCfg.bind_login_email || autoCfg.bind_recovery_email);
         };
         const launchPostAddContinuation = (newAccObj, autoSetupRes) => {
-          const pe = state.addPostEmail || {};
           if (!newAccObj || !newAccObj.account_id) return false;
-          return runOrderedPostAuthContinuation(newAccObj.account_id, autoSetupRes, {
-            bindLogin: !!pe.login,
-            bindRecovery: !!pe.recovery,
-            autoSetup: state.autoSetup,
-            account: newAccObj,
+          const accFresh = state.accounts.find((a) => a.account_id === newAccObj.account_id) || newAccObj;
+          const autoCfg = state.autoSetup || {};
+          const wantLogin = !!autoCfg.bind_login_email && !String(accFresh.login_email || "").trim();
+          const wantRecovery = !!autoCfg.bind_recovery_email && !String(accFresh.recovery_email || "").trim();
+          return runOrderedPostAuthContinuation(accFresh.account_id, autoSetupRes, {
+            bindLogin: wantLogin,
+            bindRecovery: wantRecovery,
+            autoSetup: autoCfg,
+            account: accFresh,
             emailTitle: "📧 Пошаговая привязка почты после входа",
             preStatusText: "Аккаунт добавлен!",
           });
@@ -15126,23 +15134,6 @@
           });
           return;
         }
-
-        const postAddBox = document.createElement("div");
-        postAddBox.className = "post-auth-box";
-        const postAddTitle = document.createElement("div");
-        postAddTitle.className = "post-auth-box-title";
-        postAddTitle.textContent = "Действия после входа и переавторизации (одна почта пошагово):";
-        postAddBox.appendChild(postAddTitle);
-        const mkAddPostOpt = (lblTxt, key, iconKey) => {
-          const optRow = makeToggleRow(lblTxt, !!state.addPostEmail[key], (val) => {
-            state.addPostEmail[key] = !!val;
-          }, "", iconKey);
-          optRow.classList.add("post-auth-opt");
-          postAddBox.appendChild(optRow);
-        };
-        mkAddPostOpt("Привязка почты для входа", "login", "mailLogin");
-        mkAddPostOpt("Привязка почты для восстановления пароля", "recovery", "mailShield");
-        panel.appendChild(postAddBox);
 
         if (state.addMethod === "phone") {
           const pf = state.addPhoneFlow;
@@ -15586,7 +15577,8 @@
 
             stopQrPolling();
             state.qrPollTimer = setInterval(async () => {
-              if (!state.qrFlow || state.mainTab !== "home" || state.homeSub !== "add" || state.addMethod !== "qr") {
+              const inAddUi = (state.mainTab === "add" && state.addHubSub === "add") || (state.mainTab === "home" && state.homeSub === "add");
+              if (!state.qrFlow || !inAddUi || state.addMethod !== "qr") {
                 stopQrPolling();
                 return;
               }
@@ -16863,6 +16855,7 @@
                 else {
                   closeWs();
                   state.activeAccountId = null;
+                  try { localStorage.removeItem("tgmgr_active_account_id"); } catch (_) {}
                   state.dialogs = [];
                   state.allDialogsCache = [];
                 }
@@ -21273,6 +21266,7 @@
         stopChatLiveSync();
         closeWs();
         state.activeAccountId = accountId;
+        try { localStorage.setItem("tgmgr_active_account_id", String(accountId)); } catch (_) {}
         state.activePeerId = null;
         state.activePeerInfo = null;
         state.commentsThread = null;
@@ -23022,6 +23016,8 @@
         state.pendingPostEmailCb = typeof cfg.onDone === "function" ? cfg.onDone : null;
 
         let sharedEmail = String(cfg.initialEmail || acc.login_email || acc.recovery_email || "").trim();
+        let loginEmailEntered = String(cfg.initialEmail || acc.login_email || "").trim();
+        let recoveryEmailInput = String(cfg.initialEmail || acc.recovery_email || acc.login_email || "").trim();
         let loginCodeRequested = false;
         let loginPattern = "";
         let loginLength = 6;
@@ -23112,6 +23108,8 @@
                 const em = eInp.value.trim();
                 if (!em) return showToast("Введите email-адрес");
                 sharedEmail = em;
+                loginEmailEntered = em;
+                if (!recoveryEmailInput) recoveryEmailInput = em;
                 sendBtn.disabled = true;
                 sendBtn.textContent = "Отправляю код...";
                 try {
@@ -23171,7 +23169,9 @@
                     body: JSON.stringify({ action: "login_confirm", code: c }),
                   });
                   loginBoundOk = true;
-                  acc.login_email = (res && res.login_email) || sharedEmail;
+                  loginEmailEntered = (res && res.login_email) || sharedEmail;
+                  recoveryEmailInput = recoveryEmailInput || loginEmailEntered;
+                  acc.login_email = loginEmailEntered;
                   state.loginEmailPending = null;
                   showToast("Почта для входа привязана!");
                   advanceAfterLogin();
@@ -23318,15 +23318,32 @@
 
             const eLbl = document.createElement("label");
             eLbl.className = "field-lbl";
-            eLbl.textContent = bindLogin ? "Почта для восстановления (подставлена та же)" : "Почта для восстановления пароля (2FA)";
+            eLbl.textContent = bindLogin ? "Почта для восстановления пароля (2FA)" : "Почта для восстановления пароля (2FA)";
             const eInp = document.createElement("input");
             eInp.type = "email";
             eInp.className = "field-inp";
             eInp.placeholder = "recovery@example.com";
-            eInp.value = sharedEmail;
-            eInp.addEventListener("input", () => { sharedEmail = eInp.value.trim(); });
+            eInp.value = recoveryEmailInput || loginEmailEntered || sharedEmail;
+            sharedEmail = eInp.value.trim();
+            eInp.addEventListener("input", () => {
+              recoveryEmailInput = eInp.value.trim();
+              sharedEmail = recoveryEmailInput;
+            });
             body.appendChild(eLbl);
             body.appendChild(eInp);
+            if (loginEmailEntered) {
+              const reuseBtn = document.createElement("button");
+              reuseBtn.type = "button";
+              reuseBtn.className = "btn-glass sm";
+              reuseBtn.style.alignSelf = "flex-start";
+              reuseBtn.textContent = "📋 Подставить почту входа: " + loginEmailEntered;
+              reuseBtn.addEventListener("click", () => {
+                eInp.value = loginEmailEntered;
+                recoveryEmailInput = loginEmailEntered;
+                sharedEmail = loginEmailEntered;
+              });
+              body.appendChild(reuseBtn);
+            }
 
             let savedCb = null;
             let curPwdInp = null;
@@ -23463,8 +23480,8 @@
           okBox.style.borderColor = "rgba(52, 211, 153, 0.50)";
           okBox.style.background = "rgba(52, 211, 153, 0.08)";
           const doneLines = [];
-          if (loginBoundOk) doneLines.push("Почта для входа: " + sharedEmail);
-          if (recoveryBoundOk) doneLines.push("Почта восстановления 2FA: " + sharedEmail);
+          if (loginBoundOk) doneLines.push("Почта для входа: " + (loginEmailEntered || sharedEmail));
+          if (recoveryBoundOk) doneLines.push("Почта восстановления 2FA: " + (recoveryEmailInput || sharedEmail));
           okBox.textContent = doneLines.length ? "✅ " + doneLines.join(" · ") : "✅ Настройка завершена";
           body.appendChild(okBox);
 
@@ -26341,9 +26358,14 @@
             let isCancelled = false;
             let activeJobId = "";
 
+            const stepLabelEl = el("clearProgressStepLabel");
             titleEl.textContent = titleLabel;
             counterEl.textContent = "Поиск...";
             fillEl.style.width = "8%";
+            if (stepLabelEl) {
+              stepLabelEl.textContent = "";
+              stepLabelEl.style.display = "none";
+            }
             subEl.textContent = "Собираю список элементов для очистки...";
             closeBtn.style.display = "none";
             if (cancelBtn) {
@@ -26396,16 +26418,32 @@
                 if (job.status === "scanning") {
                   counterEl.textContent = "Поиск...";
                   fillEl.style.width = "10%";
-                  subEl.textContent = job.current_label || "Сканирую аккаунт...";
+                  if (stepLabelEl) {
+                    stepLabelEl.textContent = job.current_label || "";
+                    stepLabelEl.style.display = job.current_label ? "block" : "none";
+                  }
+                  subEl.textContent = job.current_detail || (job.mode === "autoreg" ? "Инициализация процесса..." : (job.current_label || "Сканирую аккаунт..."));
                 } else {
                   const pct = total > 0 ? Math.min(100, Math.round((proc / total) * 100)) : 100;
-                  counterEl.textContent = proc + " из " + total;
+                  counterEl.textContent = job.mode === "autoreg" ? (pct + "%") : (proc + " из " + total);
                   fillEl.style.width = (total > 0 ? Math.max(5, pct) : 100) + "%";
                   if (job.status === "running") {
-                    const extraDet = job.current_detail ? (" — " + job.current_detail) : "";
-                    subEl.textContent = (job.current_label ? (job.current_label + extraDet + " • ") : "") + pct + "%";
+                    if (stepLabelEl) {
+                      stepLabelEl.textContent = job.current_label || "";
+                      stepLabelEl.style.display = job.current_label ? "block" : "none";
+                    }
+                    if (job.mode === "autoreg") {
+                      subEl.textContent = job.current_detail || ("Шаг " + proc + " из " + total);
+                    } else {
+                      const extraDet = job.current_detail ? (" — " + job.current_detail) : "";
+                      subEl.textContent = (job.current_label ? (job.current_label + extraDet + " • ") : "") + pct + "%";
+                    }
                   } else if (job.status === "refreshing") {
                     fillEl.style.width = "100%";
+                    if (stepLabelEl) {
+                      stepLabelEl.textContent = "Завершение...";
+                      stepLabelEl.style.display = "block";
+                    }
                     subEl.textContent = "Обновляю аккаунт и все чаты...";
                   }
                 }
@@ -26419,6 +26457,10 @@
 
               if (finalJob.status === "error") {
                 if (finalJob.is_proxy_error) markAccountProxyError(accId, finalJob.error);
+                if (stepLabelEl) {
+                  stepLabelEl.textContent = "Ошибка";
+                  stepLabelEl.style.display = "block";
+                }
                 subEl.textContent = finalJob.error || "Ошибка при очистке";
                 if (cancelBtn) cancelBtn.style.display = "none";
                 closeBtn.style.display = "inline-flex";
@@ -26475,11 +26517,12 @@
                   const lines = [
                     "✅ Аккаунт полностью очищен и переведён в статус «Авторег».",
                     "",
+                    "• Удалено историй (Stories): " + Number(rep.stories_deleted || 0),
                     "• Удалено диалогов и каналов: " + Number(rep.chats_deleted || 0) + (rep.chats_failed ? (" (ост.: " + rep.chats_failed + ")") : ""),
                     "• «Избранное»: " + (rep.saved_cleared ? "очищено" : "без изменений"),
                     "• Удалено контактов: " + Number(rep.contacts_deleted || 0),
                     "• Приватность: " + (rep.privacy_updated ? "максимально скрыта (Никто)" : "не изменена"),
-                    "• Удалено аватарок: " + Number(rep.photos_deleted || 0),
+                    "• Удалено фото профиля: " + Number(rep.photos_deleted || 0) + (rep.main_photo_cleared ? " (главная аватарка снята)" : ""),
                     "• @username: " + (rep.username_cleared ? "удалён" : "не изменён"),
                     "• Профиль и био: " + (rep.profile_reset ? ("сброшен (имя «" + (rep.neutral_first_name || "User") + "»)") : "не изменён"),
                     "• Остальные сессии: " + (rep.sessions_reset ? "завершены" : (rep.sessions_reset_note || "не завершены")),
@@ -26592,10 +26635,11 @@
           autoregBtn.addEventListener("click", () => openConfirm(
             "Вы уверены, что хотите превратить этот аккаунт в чистый «Авторег»?\n\n" +
             "Будут выполнены следующие действия:\n" +
+            "• Удалены все истории (Stories) — активные и архивные\n" +
             "• Удалены все диалоги, группы, каналы, боты, архив и «Избранное»\n" +
             "• Удалены все контакты\n" +
             "• Настройки приватности скрыты (Никто)\n" +
-            "• Удалены аватарки, @username, био и сброшено имя на «User»\n" +
+            "• Снята главная аватарка, удалены все фото, @username, био и сброшено имя на «User»\n" +
             "• Завершены все остальные активные сессии\n" +
             "• Проставлен тип «Авторег» в базе",
             "Подтвердить / Запустить",
@@ -29778,8 +29822,11 @@
           renderAnnouncementBanner();
 
           const startTab = qs.get("tab") || "";
+          let savedActiveId = "";
+          try { savedActiveId = localStorage.getItem("tgmgr_active_account_id") || ""; } catch (_) {}
           const fallback =
             state.accounts.find((a) => a.account_id === startAcc) ||
+            (savedActiveId ? state.accounts.find((a) => a.account_id === savedActiveId) : null) ||
             state.accounts.find((a) => a.session_active) ||
             state.accounts[0] || null;
           if (fallback) {

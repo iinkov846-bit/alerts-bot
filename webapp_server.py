@@ -13,7 +13,6 @@ import mimetypes
 import os
 import random
 import re
-import secrets
 import shutil
 import struct
 import tempfile
@@ -9283,7 +9282,7 @@ class WebAppServer:
             "account_id": acc_id,
             "mode": "autoreg",
             "status": "scanning",
-            "total": 6,
+            "total": 7,
             "processed": 0,
             "deleted": 0,
             "failed": 0,
@@ -9303,7 +9302,7 @@ class WebAppServer:
 
                 async def _on_progress(step_idx: int, total_steps: int, title: str, detail: str) -> None:
                     job["status"] = "running"
-                    job["total"] = int(total_steps or 6)
+                    job["total"] = int(total_steps or 7)
                     job["processed"] = int(step_idx)
                     job["current_label"] = f"Шаг {step_idx}/{total_steps}: {title}"
                     job["current_detail"] = str(detail or "")
@@ -9323,14 +9322,15 @@ class WebAppServer:
                     uid,
                     acc_id,
                     "Сделан Авторег",
-                    f"чатов: {report.get('chats_deleted', 0)}, контактов: {report.get('contacts_deleted', 0)}",
+                    f"сторис: {report.get('stories_deleted', 0)}, чатов: {report.get('chats_deleted', 0)}, контактов: {report.get('contacts_deleted', 0)}",
                 )
                 self._invalidate_own_avatar_cache(uid, acc_id)
                 job["report"] = report
                 job["dialogs_deleted"] = int(report.get("chats_deleted") or 0)
                 job["contacts_deleted"] = int(report.get("contacts_deleted") or 0)
-                job["processed"] = 6
-                job["total"] = 6
+                job["stories_deleted"] = int(report.get("stories_deleted") or 0)
+                job["processed"] = 7
+                job["total"] = 7
                 job["status"] = "done"
                 job["current_label"] = "Аккаунт подготовлен как Авторег!"
                 job["current_detail"] = ""
@@ -12236,6 +12236,12 @@ class WebAppServer:
             return self._rpc_error_response(exc, uid, acc_id)
 
         saved_pwd = self._extract_saved_2fa(acc_meta)
+        if not saved_pwd:
+            try:
+                _u_cfg = self.storage.get_user_settings(uid) or {}
+                saved_pwd = str((_u_cfg.get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+            except Exception:
+                saved_pwd = ""
         saved_rec = str(acc_meta.get("recovery_email") or acc_meta.get("email") or "")
         saved_login = str(acc_meta.get("login_email") or "")
         pending_login = self._get_active_login_email_flow(uid, str(acc_id))
@@ -12728,8 +12734,14 @@ class WebAppServer:
                     new_email = validate_email_syntax(raw_email)
                     use_saved = bool(body.get("use_saved", False))
                     cur_pwd = str(body.get("current_password") or "")
-                    if use_saved and not cur_pwd:
+                    if (use_saved or not cur_pwd) and not cur_pwd:
                         cur_pwd = self._extract_saved_2fa(acc_meta)
+                        if not cur_pwd:
+                            try:
+                                _u_cfg = self.storage.get_user_settings(uid) or {}
+                                cur_pwd = str((_u_cfg.get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+                            except Exception:
+                                cur_pwd = ""
 
                     pwd = await _with_short_flood_retry(
                         lambda: asyncio.wait_for(entry.client(GetPasswordRequest()), timeout=38)
