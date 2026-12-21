@@ -7657,6 +7657,358 @@
       opacity: 0.9;
       line-height: 1.3;
     }
+    /* =====================================================================
+       OPT-GEOMETRY: Компактная геометрия, плотные сетки, защита от overflow
+       и плавающий поиск. Цветовая гамма оставлена строго без изменений.
+       ===================================================================== */
+    .btn-glass,
+    .btn-glass.sm,
+    .btn-glass.lg,
+    .btn-glass.home-act,
+    .seg-btn,
+    .home-filter-btn,
+    .mgmt-tile,
+    .pk-status-badge,
+    .acc-passkey-badge,
+    .tag-chip,
+    .pill-btn,
+    .dock-item {
+      box-sizing: border-box !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+    }
+
+    .btn-glass {
+      font-size: 12.5px !important;
+      padding: 7px 11px !important;
+      min-height: 32px !important;
+      line-height: 1.2 !important;
+      gap: 5px !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+      white-space: nowrap !important;
+    }
+    .btn-glass.sm {
+      font-size: 12px !important;
+      padding: 6px 9px !important;
+      min-height: 29px !important;
+      gap: 4px !important;
+    }
+    .btn-glass.lg {
+      font-size: 13px !important;
+      padding: 8px 12px !important;
+      min-height: 36px !important;
+    }
+    .btn-glass > span,
+    .seg-btn > span,
+    .home-filter-btn > span,
+    .pk-status-badge > span,
+    .mgmt-tile-title,
+    .mgmt-tile-sub {
+      min-width: 0 !important;
+      max-width: 100% !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+    }
+    .btn-glass.home-act {
+      padding: 6px 8px !important;
+      font-size: 11.5px !important;
+      min-height: 30px !important;
+    }
+
+    .seg-btn,
+    .home-filter-btn {
+      font-size: 12px !important;
+      padding: 6px 9px !important;
+      min-height: 28px !important;
+      line-height: 1.2 !important;
+      white-space: nowrap !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+    }
+
+    .glass-icon-btn {
+      width: 32px !important;
+      height: 32px !important;
+      min-width: 32px !important;
+      min-height: 32px !important;
+    }
+
+    /* Более компактные карточки, шапки, панели и плотные сетки */
+    .home-page,
+    .account-page,
+    .admin-page,
+    .tab-scroll,
+    .panel-card,
+    .pk-item-card,
+    .acc-list-card,
+    .info-row {
+      box-sizing: border-box !important;
+      max-width: 100% !important;
+    }
+    .panel-card,
+    .pk-item-card,
+    .acc-list-card {
+      padding: 10px 11px !important;
+      gap: 7px !important;
+      border-radius: 14px !important;
+    }
+    .info-row {
+      padding: 7px 10px !important;
+      font-size: 12.5px !important;
+      line-height: 1.25 !important;
+    }
+    .dialog-item {
+      padding: 7px 10px !important;
+      gap: 9px !important;
+    }
+    .filter-strip,
+    .home-filter-strip {
+      gap: 5px !important;
+      padding: 5px 8px !important;
+    }
+    .home-actions-grid,
+    .home-quick-actions {
+      gap: 6px !important;
+    }
+    .mgmt-grid,
+    .acc-sub-grid,
+    .actions-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 6px !important;
+    }
+    .mgmt-tile {
+      padding: 9px 10px !important;
+      gap: 6px !important;
+      border-radius: 13px !important;
+      overflow: hidden !important;
+    }
+    .mgmt-tile-title {
+      font-size: 12.5px !important;
+      line-height: 1.2 !important;
+      white-space: normal !important;
+      word-break: break-word !important;
+      overflow-wrap: anywhere !important;
+    }
+    .mgmt-tile-sub {
+      font-size: 11px !important;
+      line-height: 1.2 !important;
+      white-space: normal !important;
+      word-break: break-word !important;
+    }
+    .pk-item-top {
+      gap: 6px !important;
+      align-items: flex-start !important;
+      flex-wrap: nowrap !important;
+    }
+    .pk-item-top > div:first-child {
+      min-width: 0 !important;
+      flex: 1 1 auto !important;
+    }
+    .pk-item-title,
+    .pk-owner-title {
+      font-size: 12.5px !important;
+      line-height: 1.2 !important;
+      min-width: 0 !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+      white-space: nowrap !important;
+    }
+    .pk-owner-pill {
+      padding: 6px 8px !important;
+      gap: 7px !important;
+    }
+    .pk-status-badge {
+      font-size: 11px !important;
+      padding: 3px 7px !important;
+      flex-shrink: 0 !important;
+      white-space: nowrap !important;
+    }
+    .pk-item-actions {
+      display: flex !important;
+      flex-wrap: wrap !important;
+      gap: 5px !important;
+    }
+    .pk-item-actions .btn-glass.sm {
+      flex: 1 1 auto !important;
+      min-width: 0 !important;
+      justify-content: center !important;
+      white-space: normal !important;
+      line-height: 1.18 !important;
+      word-break: break-word !important;
+      text-align: center !important;
+      padding: 6px 8px !important;
+    }
+    .pk-item-actions .btn-glass.sm.pk-icon-only {
+      flex: 0 0 32px !important;
+      width: 32px !important;
+      padding: 6px !important;
+    }
+    .pk-24h-note {
+      font-size: 11.5px;
+      line-height: 1.25;
+      padding: 6px 9px;
+      border-radius: 10px;
+      background: var(--surface-3);
+      border: 1px solid var(--glass-border);
+      color: var(--text-sec);
+      word-break: break-word;
+    }
+    .pk-check-toolbar {
+      margin: 2px 0 !important;
+    }
+    .pk-check-btn {
+      width: 100% !important;
+      white-space: normal !important;
+      line-height: 1.2 !important;
+    }
+
+    /* Убираем громоздкие стационарные строки поиска — заменяем на плавающую лупу */
+    .acc-list-search-row,
+    .pk-search-wrap,
+    .search-box .search-wrap {
+      display: none !important;
+    }
+    .search-box {
+      padding: 4px 8px !important;
+      gap: 6px !important;
+      justify-content: flex-end !important;
+      min-height: 36px !important;
+    }
+
+    /* Запас снизу в прокручиваемых зонах, чтобы плавающая лупа не перекрывала контент */
+    .tab-page,
+    .acc-list-view,
+    .dialog-list {
+      padding-bottom: calc(var(--dock-h, 88px) + 56px) !important;
+    }
+
+    /* Компактная адаптивность для узких экранов 360px - 430px */
+    @media (max-width: 440px) {
+      .btn-glass {
+        font-size: 12px !important;
+        padding: 6px 9px !important;
+      }
+      .btn-glass.sm {
+        font-size: 11.5px !important;
+        padding: 5px 8px !important;
+      }
+      .dock-item {
+        font-size: 11px !important;
+        padding: 5px 4px !important;
+      }
+      .home-filter-strip,
+      .filter-strip {
+        gap: 4px !important;
+      }
+      .pk-item-card,
+      .acc-list-card,
+      .panel-card {
+        padding: 9px 9px !important;
+      }
+    }
+
+    /* Плавающая круглая кнопка-лупа и компактная панель поиска (только var(...) текущей темы) */
+    .floating-search-fab {
+      position: fixed;
+      right: 16px;
+      bottom: 20px;
+      z-index: 140;
+      width: 46px;
+      height: 46px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--glass-card-active);
+      border: 1px solid var(--glass-active-border);
+      color: var(--text);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), inset 0 1px 0 var(--glass-specular);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      transition: transform 0.18s ease, opacity 0.18s ease;
+    }
+    .floating-search-fab:active {
+      transform: scale(0.93);
+    }
+    .floating-search-fab .fab-dot {
+      position: absolute;
+      top: 7px;
+      right: 7px;
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--accent);
+      display: none;
+    }
+    .floating-search-fab.has-query .fab-dot {
+      display: block;
+    }
+    .floating-search-panel {
+      position: fixed;
+      left: 14px;
+      right: 14px;
+      bottom: 74px;
+      z-index: 141;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 10px;
+      border-radius: 14px;
+      background: var(--surface-2);
+      border: 1px solid var(--glass-active-border);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65), inset 0 1px 0 var(--glass-specular);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      opacity: 0;
+      transform: translateY(10px) scale(0.97);
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      box-sizing: border-box;
+      max-width: calc(100vw - 28px);
+    }
+    .floating-search-panel.is-open {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+    .floating-search-panel .fs-ico {
+      display: inline-flex;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .floating-search-panel input {
+      flex: 1 1 auto;
+      min-width: 0;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      font-size: 13px;
+      padding: 4px 2px;
+      line-height: 1.25;
+    }
+    .floating-search-panel input::placeholder {
+      color: var(--text-sec);
+    }
+    .floating-search-panel .fs-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-sec);
+      background: var(--surface-3);
+      border: 1px solid var(--glass-border);
+      flex-shrink: 0;
+      font-size: 12px;
+    }
+    .floating-search-panel .fs-btn.hidden {
+      display: none;
+    }
+    .fs-filtered-hidden {
+      display: none !important;
+    }
   </style>
 <script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
 <body>
@@ -11927,37 +12279,12 @@
         listBox.appendChild(initLoad);
         panel.appendChild(listBox);
 
-        const renderKeysPayload = (data) => {
-          const items = Array.isArray(data.passkeys) ? data.passkeys : [];
-          const q = data.quota || {};
-          state.passkeys = items;
-          state.passkeysQuota = q;
-          _lastKeysItems = items;
-          if (Array.isArray(data.accounts)) {
-            state.accounts = data.accounts;
-          } else if (selectedAccId) {
-            const target = state.accounts.find((a) => a.account_id === selectedAccId);
-            if (target) {
-              target.has_passkey = !!(data.account_has_passkey || items.some((x) => x.account_id === selectedAccId));
-            }
-          }
-          renderHeaderAndCapsules();
-          if (state.mainTab === "home") refreshHomeCardsInPlace(selectedAccId);
+        const pk24hBanner = document.createElement("div");
+        pk24hBanner.className = "pk-24h-note";
+        pk24hBanner.style.display = "none";
+        panel.insertBefore(pk24hBanner, listBox);
 
-          const usedCnt = Number(q.used || 0);
-          const limVal = q.limit;
-          quotaRight.textContent = (limVal === null || limVal === undefined
-            ? (usedCnt + " / ∞ (Безлимит)")
-            : (usedCnt + " из " + limVal)) + " · макс. 1 на аккаунт";
-
-          const accHasKey = !!(
-            data.account_has_passkey ||
-            (selectedAccId && items.some((x) =>
-              x.account_id === selectedAccId ||
-              (selectedAcc && selectedAcc.user_id && x.account_user_id && String(x.account_user_id) === String(selectedAcc.user_id))
-            ))
-          );
-          pkSearchInp.addEventListener("input", () => {
+        pkSearchInp.addEventListener("input", () => {
           _lastKeysQuery = pkSearchInp.value || "";
           renderFilteredPasskeys();
         });
@@ -11967,6 +12294,12 @@
           renderFilteredPasskeys();
           pkSearchInp.focus();
         });
+        window.__tgPasskeysFilter = (q) => {
+          const val = String(q || "");
+          pkSearchInp.value = val;
+          _lastKeysQuery = val;
+          renderFilteredPasskeys();
+        };
 
         pkCheckAllBtn.addEventListener("click", async () => {
           pkCheckAllBtn.disabled = true;
@@ -12004,7 +12337,52 @@
           }
         });
 
-        if (allowCreate && createHolder._createBtn) {
+        const renderKeysPayload = (data) => {
+          const items = Array.isArray(data.passkeys) ? data.passkeys : [];
+          const q = data.quota || {};
+          state.passkeys = items;
+          state.passkeysQuota = q;
+          _lastKeysItems = items;
+          if (Array.isArray(data.accounts)) {
+            state.accounts = data.accounts;
+          } else if (selectedAccId) {
+            const target = state.accounts.find((a) => a.account_id === selectedAccId);
+            if (target) {
+              target.has_passkey = !!(data.account_has_passkey || items.some((x) => x.account_id === selectedAccId));
+            }
+          }
+          renderHeaderAndCapsules();
+          if (state.mainTab === "home") refreshHomeCardsInPlace(selectedAccId);
+
+          if (data.native_passkey_ready === false && data.native_passkey_unlock_in) {
+            pk24hBanner.textContent =
+              "⏳ Нативный Telegram Passkey будет доступен после отлёжки сессии 24ч (осталось: " +
+              data.native_passkey_unlock_in +
+              "). Резервный ключ с независимой сессией работает уже сейчас.";
+            pk24hBanner.style.display = "block";
+          } else if (data.native_passkey_ready === true) {
+            pk24hBanner.textContent =
+              "✅ Сессия старше 24ч — нативный Telegram Passkey и пересоздание доступны.";
+            pk24hBanner.style.display = "block";
+          } else {
+            pk24hBanner.style.display = "none";
+          }
+
+          const usedCnt = Number(q.used || 0);
+          const limVal = q.limit;
+          quotaRight.textContent = (limVal === null || limVal === undefined
+            ? (usedCnt + " / ∞ (Безлимит)")
+            : (usedCnt + " из " + limVal)) + " · макс. 1 на аккаунт";
+
+          const accHasKey = !!(
+            data.account_has_passkey ||
+            (selectedAccId && items.some((x) =>
+              x.account_id === selectedAccId ||
+              (selectedAcc && selectedAcc.user_id && x.account_user_id && String(x.account_user_id) === String(selectedAcc.user_id))
+            ))
+          );
+
+          if (allowCreate && createHolder._createBtn) {
             const quotaOk = q.can_add !== false;
             const canAdd = quotaOk && !accHasKey;
             createHolder._createBtn.disabled = !canAdd;
@@ -12014,7 +12392,7 @@
             if (accHasKey) {
               setBtnIconLabel(createHolder._createBtn, ICONS.checkCircle, "Ключ доступа уже установлен (1/1)");
               createHolder._limitWarn.textContent =
-                "Для этого аккаунта уже создан Ключ доступа (на 1 аккаунт допускается только 1 Passkey). Чтобы создать новый, сначала удалите текущий ключ в списке ниже.";
+                "Для этого аккаунта уже создан Ключ доступа (на 1 аккаунт допускается только 1 Passkey). Чтобы создать новый, сначала удалите текущий ключ в списке ниже или нажмите «🔄 Пересоздать».";
             } else if (!quotaOk) {
               setBtnIconLabel(createHolder._createBtn, ICONS.fingerprintBtn, "Создать Ключ доступа");
               createHolder._limitWarn.textContent =
@@ -12174,7 +12552,9 @@
             dates.style.color = "var(--text-sec)";
             dates.textContent =
               "Создан: " + formatPkDateRu(pk.created_at) +
-              (pk.last_used_at ? (" · Последний вход: " + formatPkDateRu(pk.last_used_at)) : "");
+              (pk.last_recreated_at ? (" · Пересоздан: " + formatPkDateRu(pk.last_recreated_at)) : "") +
+              (pk.last_used_at ? (" · Вход: " + formatPkDateRu(pk.last_used_at)) : "") +
+              (pk.snapshot_independent ? " · Независимый ключ" : " · Старый снимок (рекомендуется пересоздать)");
 
             const cardNote = document.createElement("div");
             cardNote.className = "status-note";
@@ -12295,7 +12675,41 @@
               }
             });
 
+            const recreateBtn = document.createElement("button");
+            recreateBtn.type = "button";
+            recreateBtn.className = "btn-glass sm";
+            recreateBtn.textContent = "🔄 Пересоздать";
+            recreateBtn.title = "Выпустить новую независимую сессию Passkey (и нативный ключ, если сессия >= 24ч)";
+            recreateBtn.addEventListener("click", async () => {
+              cardNote.style.display = "none";
+              recreateBtn.disabled = true;
+              enterBtn.disabled = true;
+              const prevTxt = recreateBtn.textContent;
+              recreateBtn.textContent = "Пересоздаю...";
+              try {
+                const rRes = await apiFetch("/api/passkeys/" + encodeURIComponent(pk.passkey_id) + "/recreate", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({}),
+                });
+                renderKeysPayload(rRes);
+                showToast((rRes && rRes.message) || "Passkey пересоздан со свежей независимой сессией!");
+              } catch (err) {
+                const msg = (err && err.message) || "Не удалось пересоздать Passkey";
+                cardNote.textContent = msg;
+                cardNote.style.display = "block";
+                showToast(msg);
+              } finally {
+                recreateBtn.disabled = false;
+                enterBtn.disabled = false;
+                recreateBtn.textContent = prevTxt;
+              }
+            });
+
+            editBtn.classList.add("pk-icon-only");
+
             actRow.appendChild(enterBtn);
+            actRow.appendChild(recreateBtn);
             actRow.appendChild(cancelEnterBtn);
             actRow.appendChild(editBtn);
             actRow.appendChild(delBtn);
@@ -27650,7 +28064,187 @@
       });
       window.addEventListener("focus", handleResumeSync);
 
+      window.__tgAppBridge = {
+        getContextKey: () => {
+          const main = state.mainTab || "home";
+          const sub = main === "account" ? (state.accountSub || "hub") : (state.homeSub || "main");
+          return main + ":" + sub;
+        },
+        setHomeQuery: (val) => {
+          state.homeSearchQuery = val;
+          const homeRoot = document.getElementById("tabHome");
+          if (homeRoot && homeRoot._homeMeta && typeof homeRoot._homeMeta.refreshInPlace === "function") {
+            homeRoot._homeMeta.refreshInPlace();
+          }
+        },
+        getHomeQuery: () => String(state.homeSearchQuery || ""),
+      };
+
       bootstrap();
+    })();
+  </script>
+  <!-- Плавающая кнопка-лупа и компактная панель поиска (цвета строго из темы) -->
+  <button type="button" class="floating-search-fab" id="floatingSearchFab" title="Поиск" aria-label="Поиск">
+    <svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="7"></circle>
+      <path d="m20 20-3.5-3.5"></path>
+    </svg>
+    <span class="fab-dot" aria-hidden="true"></span>
+  </button>
+  <div class="floating-search-panel" id="floatingSearchPanel" role="search" aria-label="Быстрый поиск по разделу">
+    <span class="fs-ico" aria-hidden="true">
+      <svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="m20 20-3.5-3.5"></path>
+      </svg>
+    </span>
+    <input type="search" id="floatingSearchInput" placeholder="Поиск по текущему разделу..." autocomplete="off" />
+    <button type="button" class="fs-btn hidden" id="floatingSearchClear" title="Очистить" aria-label="Очистить">✕</button>
+    <button type="button" class="fs-btn" id="floatingSearchClose" title="Закрыть" aria-label="Закрыть">
+      <svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px">
+        <path d="M18 6 6 18"></path><path d="m6 6 12 12"></path>
+      </svg>
+    </button>
+  </div>
+  <script>
+    (function initFloatingSearch() {
+      const fab = document.getElementById("floatingSearchFab");
+      const panel = document.getElementById("floatingSearchPanel");
+      const inp = document.getElementById("floatingSearchInput");
+      const clr = document.getElementById("floatingSearchClear");
+      const cls = document.getElementById("floatingSearchClose");
+      if (!fab || !panel || !inp || !clr || !cls) return;
+
+      const tabQueries = Object.create(null);
+
+      const getContextKey = () => {
+        if (window.__tgAppBridge && typeof window.__tgAppBridge.getContextKey === "function") {
+          return window.__tgAppBridge.getContextKey();
+        }
+        return "home:main";
+      };
+
+      const getPlaceholderForContext = (key) => {
+        if (key.startsWith("home:")) return "Поиск аккаунтов: имя, @user, номер, ID...";
+        if (key.startsWith("chats:")) return "Поиск чатов, @username, t.me/+...";
+        if (key === "account:passkeys") return "Поиск Passkey: имя, @user, телефон...";
+        if (key === "account:hub") return "Фильтр разделов управления...";
+        if (key.startsWith("admin:")) return "Поиск лицензий, тикетов, прокси...";
+        return "Поиск по текущему разделу...";
+      };
+
+      const applyDomFallbackFilter = (rawQ) => {
+        const q = String(rawQ || "").trim().toLowerCase();
+        const activePage = document.querySelector(".tab-page.active");
+        if (!activePage) return;
+        const candidates = activePage.querySelectorAll(
+          ".pk-item-card, .mgmt-tile, .info-row, .tpl-item, .adm-lic-card, .adm-tkt-card, .acc-list-card"
+        );
+        candidates.forEach((node) => {
+          if (!q) {
+            node.classList.remove("fs-filtered-hidden");
+            return;
+          }
+          const txt = (node.textContent || "").toLowerCase();
+          node.classList.toggle("fs-filtered-hidden", !txt.includes(q));
+        });
+      };
+
+      const clearDomFallbackFilter = () => {
+        document.querySelectorAll(".fs-filtered-hidden").forEach((node) => {
+          node.classList.remove("fs-filtered-hidden");
+        });
+      };
+
+      const dispatchFilter = (val) => {
+        const key = getContextKey();
+        tabQueries[key] = val;
+        const hasQ = String(val || "").trim().length > 0;
+        clr.classList.toggle("hidden", !hasQ);
+        fab.classList.toggle("has-query", hasQ);
+
+        if (key.startsWith("home:") && window.__tgAppBridge && typeof window.__tgAppBridge.setHomeQuery === "function") {
+          clearDomFallbackFilter();
+          window.__tgAppBridge.setHomeQuery(val);
+          return;
+        }
+        if (key.startsWith("chats:")) {
+          clearDomFallbackFilter();
+          const nativeInp = document.getElementById("searchInput");
+          if (nativeInp) {
+            nativeInp.value = val;
+            nativeInp.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          return;
+        }
+        if (key === "account:passkeys" && typeof window.__tgPasskeysFilter === "function") {
+          clearDomFallbackFilter();
+          window.__tgPasskeysFilter(val);
+          return;
+        }
+        applyDomFallbackFilter(val);
+      };
+
+      const syncPanelContext = () => {
+        const key = getContextKey();
+        inp.placeholder = getPlaceholderForContext(key);
+        let saved = tabQueries[key] || "";
+        if (!saved && key.startsWith("home:") && window.__tgAppBridge && typeof window.__tgAppBridge.getHomeQuery === "function") {
+          saved = window.__tgAppBridge.getHomeQuery();
+        }
+        inp.value = saved;
+        const hasQ = saved.trim().length > 0;
+        clr.classList.toggle("hidden", !hasQ);
+        fab.classList.toggle("has-query", hasQ);
+      };
+
+      const openSearch = () => {
+        syncPanelContext();
+        panel.classList.add("is-open");
+        setTimeout(() => { try { inp.focus(); } catch (_) {} }, 30);
+      };
+
+      const closeSearch = () => {
+        panel.classList.remove("is-open");
+      };
+
+      fab.addEventListener("click", () => {
+        if (panel.classList.contains("is-open")) {
+          closeSearch();
+        } else {
+          openSearch();
+        }
+      });
+
+      inp.addEventListener("input", () => {
+        dispatchFilter(inp.value);
+      });
+
+      clr.addEventListener("click", () => {
+        inp.value = "";
+        dispatchFilter("");
+        inp.focus();
+      });
+
+      cls.addEventListener("click", () => {
+        closeSearch();
+      });
+
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && panel.classList.contains("is-open")) {
+          closeSearch();
+        }
+      });
+
+      // Отслеживаем переключение вкладок и подразделов делегированно
+      document.addEventListener("click", (ev) => {
+        const btn = ev.target && ev.target.closest ? ev.target.closest(".dock-item, .mgmt-tile, .btn-glass") : null;
+        if (!btn) return;
+        setTimeout(() => {
+          clearDomFallbackFilter();
+          syncPanelContext();
+        }, 120);
+      });
     })();
   </script>
 </body>

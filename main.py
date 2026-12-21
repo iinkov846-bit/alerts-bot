@@ -6,6 +6,7 @@ import html
 import io
 import logging
 import math
+import os
 import re
 import shutil
 import struct
@@ -33,6 +34,7 @@ from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
     FSInputFile,
+    InlineKeyboardButton,
     InlineKeyboardMarkup,
     InputMediaPhoto,
     MenuButtonWebApp,
@@ -133,6 +135,7 @@ from storage import LocalStorage
 from tg_manager import (
     AccountLockManager,
     TgManager,
+    build_client,
     check_proxy_connectivity,
     classify_spamblock,
     country_code_to_flag,
@@ -10907,6 +10910,51 @@ def _unseal_passkey_secret(uid: int, token: str) -> str:
     return plain.decode("utf-8")
 
 
+def _seal_passkey_secret(uid: int, plaintext: str) -> str:
+    key = hashlib.sha256(f"{cfg.bot_token}:passkey:{int(uid)}".encode("utf-8")).digest()
+    nonce = os.urandom(16)
+    raw = str(plaintext or "").encode("utf-8")
+    stream = bytearray()
+    counter = 0
+    while len(stream) < len(raw):
+        block = hmac.new(
+            key,
+            nonce + struct.pack("<I", counter),
+            hashlib.sha256,
+        ).digest()
+        stream.extend(block)
+        counter += 1
+    cipher = bytes(a ^ b for a, b in zip(raw, stream[: len(raw)]))
+    mac = hmac.new(key, b"pk1:" + nonce + cipher, hashlib.sha256).digest()[:16]
+    return base64.urlsafe_b64encode(nonce + mac + cipher).decode("ascii").rstrip("=")
+
+
+async def _mint_independent_passkey_snapshot_bot(
+    uid: int, acc_id: str, meta: dict[str, Any]
+) -> tuple[str, Optional[int]]:
+    """Выпускает независимую StringSession (отдельный auth_key) и возвращает (sealed, session_age_sec)."""
+    session_path, _ = storage.get_account_paths(uid, acc_id)
+    two_fa = str(meta.get("twoFA") or meta.get("password_2fa") or "").strip() or None
+    client = build_client(session_path, meta)
+    try:
+        await asyncio.wait_for(client.connect(), timeout=15.0)
+        if not await client.is_user_authorized():
+            raise ValueError("Сессия аккаунта не авторизована.")
+        age_sec = await tg_manager.get_current_session_age_seconds(client)
+        ss_str = await tg_manager.create_independent_backup_session(
+            client,
+            api_meta=meta,
+            proxy_uri=meta.get("proxy"),
+            two_fa_password=two_fa,
+        )
+        return _seal_passkey_secret(uid, ss_str), age_sec
+    finally:
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+
+
 def _find_live_account_for_passkey_bot(
     uid: int, pk: dict[str, Any]
 ) -> Optional[dict[str, Any]]:
@@ -11173,9 +11221,27 @@ async def cb_pk_login(callback: CallbackQuery) -> None:
                 uid, acc_id, "Вход по Ключу доступа", str(rec.get("label") or "")
             )
 
-        await storage.update_user_passkey(
-            uid, pk_id, {"last_used_at": int(time.time()), "account_id": acc_id}
-        )
+        now_ts = int(time.time())
+        pk_updates: dict[str, Any] = {
+            "last_used_at": now_ts,
+            "account_id": acc_id,
+            "last_check_status": "valid",
+            "last_checked_at": now_ts,
+            "invalid_reason": "",
+        }
+        if restored:
+            if webapp_pool is not None:
+                await webapp_pool.evict(uid, acc_id)
+            try:
+                cur_meta = storage.get_account(uid, acc_id) or dict(rec.get("account_meta") or {})
+                rotated_sealed, _ = await _mint_independent_passkey_snapshot_bot(uid, acc_id, cur_meta)
+                pk_updates["encrypted_session"] = rotated_sealed
+                pk_updates["snapshot_independent"] = True
+                pk_updates["snapshot_rotated_at"] = now_ts
+            except Exception as rot_exc:
+                logger.warning("Bot passkey snapshot rotation failed (%s/%s): %s", uid, acc_id, rot_exc)
+
+        await storage.update_user_passkey(uid, pk_id, pk_updates)
         if restored and webapp_pool is not None:
             await webapp_pool.evict(uid, acc_id)
     except Exception as exc:
@@ -11297,6 +11363,170 @@ async def cb_pk_del(callback: CallbackQuery) -> None:
         account_id=acc_id,
         page=page,
         notice="🗑 Ключ доступа удалён из локальной базы.",
+    )
+
+
+@router.callback_query(F.data.startswith("pk:recreate:"))
+async def cb_pk_recreate(callback: CallbackQuery) -> None:
+    await _ack_cb(callback)
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    parts = callback.data.split(":")
+    if len(parts) < 5:
+        await safe_edit_or_send(callback, "⚠️ Некорректные данные.", reply_markup=back_to_menu_kb())
+        return
+    pk_id = parts[2]
+    acc_filter_id = parts[3] or None
+    page = int(parts[4]) if parts[4].isdigit() else 0
+    uid = callback.from_user.id
+
+    old_rec = storage.get_user_passkey(uid, pk_id)
+    if not old_rec:
+        await _render_passkeys_cb(
+            callback,
+            lic,
+            account_id=acc_filter_id,
+            page=page,
+            notice="❌ <b>Ключ доступа не найден.</b>",
+        )
+        return
+
+    live_acc = _find_live_account_for_passkey_bot(uid, old_rec)
+    if live_acc is None:
+        del_kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text="🗑 Удалить нерабочий ключ",
+                        callback_data=f"pk:del:{pk_id}:{acc_filter_id or ''}:{page}",
+                    )
+                ],
+                [
+                    InlineKeyboardButton(
+                        text="🔙 К ключам доступа",
+                        callback_data=f"acc:passkeys:{acc_filter_id}:{page}" if acc_filter_id else "menu:passkeys",
+                    )
+                ],
+            ]
+        )
+        await safe_edit_or_send(
+            callback,
+            "⚠️ <b>Невозможно пересоздать Passkey</b>\n\n"
+            "Связанный аккаунт отсутствует или удалён из бота. Вы можете удалить этот нерабочий ключ.",
+            reply_markup=del_kb,
+        )
+        return
+
+    target_acc_id = str(live_acc.get("account_id") or old_rec.get("account_id") or "")
+    try:
+        new_sealed, session_age_sec = await _mint_independent_passkey_snapshot_bot(
+            uid, target_acc_id, live_acc
+        )
+    except Exception as exc:
+        del_kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text="🗑 Удалить нерабочий ключ",
+                        callback_data=f"pk:del:{pk_id}:{acc_filter_id or ''}:{page}",
+                    )
+                ],
+                [
+                    InlineKeyboardButton(
+                        text="🔙 К ключам доступа",
+                        callback_data=f"acc:passkeys:{acc_filter_id}:{page}" if acc_filter_id else "menu:passkeys",
+                    )
+                ],
+            ]
+        )
+        await safe_edit_or_send(
+            callback,
+            f"⚠️ <b>Не удалось пересоздать Passkey:</b>\n{html.escape(str(exc))}\n\n"
+            "Если аккаунт невалиден или удалён, вы можете удалить этот нерабочий ключ.",
+            reply_markup=del_kb,
+        )
+        return
+
+    native_ready = bool(
+        session_age_sec is not None
+        and session_age_sec >= tg_manager.PASSKEY_MIN_SESSION_AGE_SECONDS
+    )
+    old_tg_pk_id = str(old_rec.get("telegram_passkey_id") or "").strip()
+    if old_tg_pk_id and native_ready:
+        try:
+            sess_path, _ = storage.get_account_paths(uid, target_acc_id)
+            await tg_manager.delete_telegram_passkey(sess_path, live_acc, old_tg_pk_id)
+            old_tg_pk_id = ""
+        except Exception:
+            pass
+
+    await storage.delete_user_passkey(uid, pk_id)
+    now_ts = int(time.time())
+    fn = str(live_acc.get("first_name") or "").strip()
+    ln = str(live_acc.get("last_name") or "").strip()
+    acc_name = f"{fn} {ln}".strip() or str(old_rec.get("account_name") or f"ID {target_acc_id}")
+    new_pk_id = uuid.uuid4().hex[:16]
+    new_cred_id = "pk_" + uuid.uuid4().hex
+    new_rec = {
+        "passkey_id": new_pk_id,
+        "owner_user_id": uid,
+        "account_id": target_acc_id,
+        "account_user_id": live_acc.get("user_id") or target_acc_id,
+        "account_name": acc_name,
+        "account_username": live_acc.get("username"),
+        "account_phone": live_acc.get("phone") or "",
+        "account_meta": {
+            "app_id": live_acc.get("app_id"),
+            "app_hash": live_acc.get("app_hash"),
+            "device": live_acc.get("device"),
+            "sdk": live_acc.get("sdk"),
+            "app_version": live_acc.get("app_version"),
+            "lang_code": live_acc.get("lang_code"),
+            "system_lang_code": live_acc.get("system_lang_code"),
+            "proxy": live_acc.get("proxy"),
+            "proxy_geo": live_acc.get("proxy_geo"),
+            "twoFA": live_acc.get("twoFA") or live_acc.get("password_2fa"),
+        },
+        "label": str(old_rec.get("label") or f"Passkey · {fn or target_acc_id}")[:64],
+        "mode": str(old_rec.get("mode") or "device"),
+        "credential_id": new_cred_id,
+        "raw_id": new_cred_id,
+        "public_key_spki": str(old_rec.get("public_key_spki") or ""),
+        "rp_id": str(old_rec.get("rp_id") or "miniapp"),
+        "transports": list(old_rec.get("transports") or []),
+        "telegram_passkey_id": old_tg_pk_id or None,
+        "encrypted_session": new_sealed,
+        "snapshot_independent": True,
+        "snapshot_rotated_at": now_ts,
+        "last_recreated_at": now_ts,
+        "last_check_status": "valid",
+        "last_checked_at": now_ts,
+        "invalid_reason": "",
+        "created_at": now_ts,
+        "last_used_at": None,
+    }
+    await storage.add_user_passkey(uid, new_rec)
+    storage.append_account_event(
+        uid, target_acc_id, "Ключ доступа пересоздан", f"{new_rec['label']} (новый auth_key)"
+    )
+
+    if native_ready:
+        age_note = "\nСессия старше 24ч — нативный Telegram Passkey доступен в MiniApp."
+    else:
+        rem_txt = tg_manager.format_remaining_24h(session_age_sec)
+        age_note = f"\n⏳ Нативный Telegram Passkey пока недоступен (осталось: {rem_txt})."
+
+    await _render_passkeys_cb(
+        callback,
+        lic,
+        account_id=acc_filter_id,
+        page=page,
+        notice=(
+            "🔄 <b>Passkey успешно пересоздан!</b> "
+            "Выпущена новая независимая резервная сессия (отдельный auth_key)."
+            f"{age_note}"
+        ),
     )
 
 

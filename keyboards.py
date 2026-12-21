@@ -1462,6 +1462,12 @@ def passkeys_menu_kb(
                 text=btn_label,
                 callback_data=f"pk:login:{pk_id}",
             ),
+        )
+        builder.row(
+            InlineKeyboardButton(
+                text="🔄 Пересоздать",
+                callback_data=f"pk:recreate:{pk_id}:{account_id or ''}:{page}",
+            ),
             InlineKeyboardButton(
                 text="✏️",
                 callback_data=f"pk:rename:{pk_id}:{account_id or ''}:{page}",

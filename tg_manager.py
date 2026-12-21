@@ -114,6 +114,26 @@ try:
 except ImportError:
     FreshResetAuthorisationForbiddenError = None  # type: ignore
 try:
+    from telethon.tl.functions.auth import (  # type: ignore
+        AcceptLoginTokenRequest,
+        ExportLoginTokenRequest,
+        ImportLoginTokenRequest,
+    )
+except ImportError:
+    AcceptLoginTokenRequest = None  # type: ignore
+    ExportLoginTokenRequest = None  # type: ignore
+    ImportLoginTokenRequest = None  # type: ignore
+try:
+    from telethon.tl.types.auth import (  # type: ignore
+        LoginToken,
+        LoginTokenMigrateTo,
+        LoginTokenSuccess,
+    )
+except ImportError:
+    LoginToken = None  # type: ignore
+    LoginTokenMigrateTo = None  # type: ignore
+    LoginTokenSuccess = None  # type: ignore
+try:
     from telethon.tl.functions.account import (  # type: ignore
         SendVerifyEmailCodeRequest,
         VerifyEmailRequest,
@@ -6399,8 +6419,207 @@ class TgManager:
             raise last_exc
         return await asyncio.wait_for(client(req), timeout=timeout)
 
+    PASSKEY_MIN_SESSION_AGE_SECONDS = 86400
+
+    @staticmethod
+    def format_remaining_24h(age_seconds: Optional[int]) -> str:
+        if age_seconds is None:
+            return "неизвестно (возраст сессии не определён)"
+        rem = max(0, TgManager.PASSKEY_MIN_SESSION_AGE_SECONDS - int(age_seconds))
+        hours, rest = divmod(rem, 3600)
+        minutes = rest // 60
+        if hours > 0 and minutes > 0:
+            return f"{hours} ч. {minutes} мин."
+        if hours > 0:
+            return f"{hours} ч."
+        return f"{max(1, minutes)} мин."
+
+    async def get_current_session_age_seconds(
+        self, client: TelegramClient
+    ) -> Optional[int]:
+        """Возвращает возраст текущей авторизованной сессии в секундах по GetAuthorizationsRequest."""
+        try:
+            auths = await asyncio.wait_for(
+                client(GetAuthorizationsRequest()), timeout=8.0
+            )
+            now_utc = datetime.now(timezone.utc)
+            for item in getattr(auths, "authorizations", None) or []:
+                if not getattr(item, "current", False):
+                    continue
+                dt = getattr(item, "date_created", None)
+                if dt is None:
+                    continue
+                if isinstance(dt, (int, float)):
+                    dt = datetime.fromtimestamp(float(dt), tz=timezone.utc)
+                elif dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                else:
+                    dt = dt.astimezone(timezone.utc)
+                return max(0, int((now_utc - dt).total_seconds()))
+        except Exception:
+            return None
+        return None
+
+    async def get_session_age_seconds_for_account(
+        self, session_path: Path, meta: dict[str, Any]
+    ) -> Optional[int]:
+        client = build_client(session_path, meta)
+        try:
+            await client.connect()
+            if not await client.is_user_authorized():
+                raise AuthKeyUnregisteredError(request=None)
+            return await self.get_current_session_age_seconds(client)
+        finally:
+            await self._safe_disconnect(client)
+
+    async def create_independent_backup_session(
+        self,
+        client: TelegramClient,
+        api_meta: Optional[dict[str, Any]] = None,
+        proxy_uri: Optional[str] = None,
+        two_fa_password: Optional[str] = None,
+    ) -> str:
+        """Создаёт ОТДЕЛЬНУЮ независимую StringSession с собственным auth_key через Export/AcceptLoginTokenRequest."""
+        if ExportLoginTokenRequest is None or AcceptLoginTokenRequest is None:
+            raise RuntimeError(
+                "Текущая версия Telethon не поддерживает ExportLoginTokenRequest / AcceptLoginTokenRequest."
+            )
+
+        meta = dict(api_meta or {})
+        params = extract_api_params(meta)
+        app_id = int(params["app_id"])
+        app_hash = str(params["app_hash"])
+        eff_proxy = proxy_uri if proxy_uri is not None else meta.get("proxy")
+        proxy_arg = resolve_telethon_proxy(eff_proxy)
+
+        base_device = str(params.get("device") or "Desktop").strip()
+        backup_device = (
+            base_device if "passkey" in base_device.lower() else f"{base_device} (Passkey)"
+        )[:64]
+
+        kwargs: dict[str, Any] = {
+            "device_model": backup_device,
+            "system_version": str(params["sdk"]),
+            "app_version": str(params["app_version"]),
+            "lang_code": str(params["lang_code"]),
+            "system_lang_code": str(params["system_lang_code"]),
+            "connection_retries": 2,
+            "request_retries": 2,
+            "timeout": 12,
+            "flood_sleep_threshold": 5,
+        }
+        if proxy_arg is not None:
+            kwargs["proxy"] = proxy_arg
+
+        main_auth_key: Optional[bytes] = None
+        try:
+            if client.session and getattr(client.session, "auth_key", None):
+                main_auth_key = bytes(client.session.auth_key.key)
+        except Exception:
+            main_auth_key = None
+
+        backup_client = TelegramClient(StringSession(), app_id, app_hash, **kwargs)
+        try:
+            await asyncio.wait_for(backup_client.connect(), timeout=15.0)
+
+            res = await asyncio.wait_for(
+                backup_client(
+                    ExportLoginTokenRequest(
+                        api_id=app_id,
+                        api_hash=app_hash,
+                        except_ids=[],
+                    )
+                ),
+                timeout=12.0,
+            )
+
+            token_bytes = getattr(res, "token", None)
+            if not token_bytes:
+                raise RuntimeError("Не удалось получить login-token от Telegram для резервной сессии.")
+
+            try:
+                await asyncio.wait_for(
+                    client(AcceptLoginTokenRequest(token=token_bytes)),
+                    timeout=12.0,
+                )
+            except FloodWaitError:
+                raise
+            except Exception as accept_exc:
+                raise RuntimeError(
+                    f"Основная сессия не смогла подтвердить резервный токен входа: {accept_exc}"
+                ) from accept_exc
+
+            final_res: Any = None
+            last_err: Optional[Exception] = None
+            for _attempt in range(3):
+                await asyncio.sleep(0.35)
+                try:
+                    final_res = await asyncio.wait_for(
+                        backup_client(
+                            ExportLoginTokenRequest(
+                                api_id=app_id,
+                                api_hash=app_hash,
+                                except_ids=[],
+                            )
+                        ),
+                        timeout=12.0,
+                    )
+                    if LoginTokenMigrateTo is not None and isinstance(final_res, LoginTokenMigrateTo):
+                        await asyncio.wait_for(
+                            backup_client._switch_dc(int(final_res.dc_id)), timeout=12.0
+                        )
+                        if ImportLoginTokenRequest is None:
+                            raise RuntimeError(
+                                "Требуется ImportLoginTokenRequest для завершения переноса резервной сессии на другой DC."
+                            )
+                        final_res = await asyncio.wait_for(
+                            backup_client(ImportLoginTokenRequest(token=final_res.token)),
+                            timeout=12.0,
+                        )
+                    if LoginTokenSuccess is not None and isinstance(final_res, LoginTokenSuccess):
+                        break
+                    if await backup_client.is_user_authorized():
+                        break
+                except SessionPasswordNeededError:
+                    pwd = str(
+                        two_fa_password
+                        or meta.get("twoFA")
+                        or meta.get("password_2fa")
+                        or ""
+                    ).strip()
+                    if not pwd:
+                        raise ValueError(
+                            "Для создания независимой резервной сессии Passkey требуется сохранённый пароль 2FA."
+                        )
+                    await asyncio.wait_for(backup_client.sign_in(password=pwd), timeout=12.0)
+                    break
+                except Exception as poll_exc:
+                    last_err = poll_exc
+
+            if not await backup_client.is_user_authorized():
+                detail = f": {last_err}" if last_err else ""
+                raise RuntimeError(
+                    f"Не удалось авторизовать независимую резервную сессию через login-token{detail}"
+                )
+
+            me = await self._retry_on_short_flood(lambda: self._get_me_strict(backup_client))
+            if me is None:
+                raise RuntimeError("Независимая резервная сессия создана, но профиль не получен.")
+
+            backup_auth_key = getattr(backup_client.session, "auth_key", None)
+            if not backup_auth_key:
+                raise RuntimeError("У независимой резервной сессии отсутствует auth_key.")
+            if main_auth_key is not None and bytes(backup_auth_key.key) == main_auth_key:
+                raise RuntimeError(
+                    "Не удалось выпустить отдельный auth_key (совпал с основной сессией)."
+                )
+
+            return str(backup_client.session.save())
+        finally:
+            await self._safe_disconnect(backup_client)
+
     def export_session_string(self, session_path: Path) -> str:
-        """Экспортирует SQLite .session в компактную StringSession для резервного входа по ключу доступа."""
+        """Экспортирует SQLite .session в компактную StringSession (внимание: тот же auth_key!)."""
         if not session_path.exists():
             raise FileNotFoundError(f"Файл сессии не найден: {session_path}")
         sql = SQLiteSession(str(session_path))
@@ -6556,6 +6775,12 @@ class TgManager:
             await client.connect()
             if not await client.is_user_authorized():
                 raise AuthKeyUnregisteredError(request=None)
+            age_sec = await self.get_current_session_age_seconds(client)
+            if age_sec is None or age_sec < self.PASSKEY_MIN_SESSION_AGE_SECONDS:
+                raise ValueError(
+                    "Нативный Telegram Passkey доступен только для сессий старше 24ч. "
+                    f"Осталось ждать: {self.format_remaining_24h(age_sec)}."
+                )
             return await self._invoke_passkey_layer(
                 client, meta, self._RawInitPasskeyRegReq()
             )
@@ -6576,6 +6801,12 @@ class TgManager:
             await client.connect()
             if not await client.is_user_authorized():
                 raise AuthKeyUnregisteredError(request=None)
+            age_sec = await self.get_current_session_age_seconds(client)
+            if age_sec is None or age_sec < self.PASSKEY_MIN_SESSION_AGE_SECONDS:
+                raise ValueError(
+                    "Нативный Telegram Passkey доступен только для сессий старше 24ч. "
+                    f"Осталось ждать: {self.format_remaining_24h(age_sec)}."
+                )
             req = self._RawRegisterPasskeyReq(
                 cred_id=cred_id,
                 raw_id=raw_id,
@@ -6594,6 +6825,12 @@ class TgManager:
             await client.connect()
             if not await client.is_user_authorized():
                 raise AuthKeyUnregisteredError(request=None)
+            age_sec = await self.get_current_session_age_seconds(client)
+            if age_sec is not None and age_sec < self.PASSKEY_MIN_SESSION_AGE_SECONDS:
+                raise ValueError(
+                    "Отзыв нативного Telegram Passkey доступен после 24ч отлёжки сессии. "
+                    f"Осталось: {self.format_remaining_24h(age_sec)}."
+                )
             return bool(
                 await self._invoke_passkey_layer(
                     client, meta, self._RawDeletePasskeyReq(passkey_id)

@@ -2990,6 +2990,7 @@ class WebAppServer:
         app.router.add_post("/api/passkeys/{passkey_id}/login", self.handle_passkey_login)
         app.router.add_patch("/api/passkeys/{passkey_id}", self.handle_passkey_rename)
         app.router.add_post("/api/passkeys/{passkey_id}/rename", self.handle_passkey_rename)
+        app.router.add_post("/api/passkeys/{passkey_id}/recreate", self.handle_passkey_recreate)
         app.router.add_delete("/api/passkeys/{passkey_id}", self.handle_passkey_delete)
         app.router.add_post("/api/passkeys/{passkey_id}/delete", self.handle_passkey_delete)
         app.router.add_get("/api/accounts/{account_id}/passkeys", self.handle_account_passkeys_get)
@@ -7026,6 +7027,8 @@ class WebAppServer:
             "login_email",
             "recovery_email",
             "email",
+            "telegram_passkey_id",
+            "own_passkey_id",
         ):
             if existing_meta.get(keep_key) not in (None, "", []):
                 merged.setdefault(keep_key, existing_meta.get(keep_key))
@@ -7189,21 +7192,38 @@ class WebAppServer:
             "message": msg,
         }
 
+    async def _mint_independent_passkey_snapshot(
+        self,
+        uid: int,
+        acc_id: str,
+        acc_meta: Optional[dict[str, Any]] = None,
+    ) -> str:
+        """Создаёт запечатанную независимую резервную StringSession (с собственным auth_key)."""
+        meta = dict(acc_meta or self.storage.get_account(uid, acc_id) or {})
+        entry = await asyncio.wait_for(
+            self.pool.get_entry(uid, acc_id, force_probe=False), timeout=15.0
+        )
+        two_fa = self._extract_saved_2fa(meta) or meta.get("twoFA") or meta.get("password_2fa")
+        async with entry.op_lock:
+            ss_str = await self.tg_manager.create_independent_backup_session(
+                entry.client,
+                api_meta=meta,
+                proxy_uri=meta.get("proxy"),
+                two_fa_password=str(two_fa or "").strip() or None,
+            )
+        return self._passkey_seal_secret(uid, ss_str)
+
     async def _refresh_account_passkey_snapshot(
         self, uid: int, acc_id: str, saved_meta: Optional[dict[str, Any]] = None
-    ) -> None:
+    ) -> bool:
         acc_meta = saved_meta or self.storage.get_account(uid, acc_id)
         if not acc_meta:
-            return
+            return False
         pk = self.storage.get_account_passkey(uid, acc_id, acc_meta.get("user_id"))
         if not pk:
-            return
-        sess_path, _ = self.storage.get_account_paths(uid, acc_id)
-        if not sess_path.exists():
-            return
+            return False
         try:
-            ss_str = self.tg_manager.export_session_string(sess_path)
-            sealed = self._passkey_seal_secret(uid, ss_str)
+            sealed = await self._mint_independent_passkey_snapshot(uid, acc_id, acc_meta)
             meta_copy = {
                 "app_id": acc_meta.get("app_id"),
                 "app_hash": acc_meta.get("app_hash"),
@@ -7216,17 +7236,31 @@ class WebAppServer:
                 "proxy_geo": acc_meta.get("proxy_geo"),
                 "twoFA": acc_meta.get("twoFA") or acc_meta.get("password_2fa"),
             }
+            tg_pk_keep = (
+                pk.get("telegram_passkey_id")
+                or acc_meta.get("telegram_passkey_id")
+                or None
+            )
+            now_ts = int(time.time())
             await self.storage.update_user_passkey(
                 uid,
                 str(pk.get("passkey_id") or ""),
                 {
                     "account_id": str(acc_id),
                     "encrypted_session": sealed,
+                    "snapshot_independent": True,
+                    "snapshot_rotated_at": now_ts,
+                    "last_check_status": "valid",
+                    "last_checked_at": now_ts,
+                    "invalid_reason": "",
+                    "telegram_passkey_id": tg_pk_keep,
                     "account_meta": meta_copy,
                 },
             )
+            return True
         except Exception as exc:
-            logger.debug("Passkey snapshot refresh skipped for %s/%s: %s", uid, acc_id, exc)
+            logger.warning("Independent passkey snapshot refresh failed for %s/%s: %s", uid, acc_id, exc)
+            return False
 
     async def _start_and_try_headless_reauthorize(
         self,
@@ -12945,29 +12979,66 @@ class WebAppServer:
         return await self.handle_settings_get(request)
 
     async def _create_auto_passkey_for_account(
-        self, uid: int, uname: Optional[str], acc_id: str
+        self,
+        uid: int,
+        uname: Optional[str],
+        acc_id: str,
+        check_native_24h: bool = True,
     ) -> dict[str, Any]:
         acc = self.storage.get_account(uid, acc_id)
         if not acc:
             return {"created": False, "warning": "Passkey: аккаунт не найден"}
         existing_pk = self.storage.get_account_passkey(uid, acc_id, acc.get("user_id"))
         if existing_pk is not None:
-            await self._refresh_account_passkey_snapshot(uid, acc_id, acc)
-            return {"created": False, "already_exists": True, "passkey": existing_pk}
+            refreshed = await self._refresh_account_passkey_snapshot(uid, acc_id, acc)
+            return {
+                "created": False,
+                "already_exists": True,
+                "snapshot_refreshed": refreshed,
+                "passkey": existing_pk,
+            }
         can_add, used, limit = await self.storage.can_add_passkey(uid, uname)
         if not can_add:
             return {
                 "created": False,
                 "warning": f"Passkey не создан: лимит ({used}/{limit})",
             }
-        sess_path, _ = self.storage.get_account_paths(uid, acc_id)
-        encrypted_session = ""
-        if sess_path.exists():
+
+        session_age_sec: Optional[int] = None
+        native_ready = False
+        native_warning = ""
+        telegram_passkey_id: Optional[str] = acc.get("telegram_passkey_id") or None
+        if check_native_24h:
             try:
-                ss_str = self.tg_manager.export_session_string(sess_path)
-                encrypted_session = self._passkey_seal_secret(uid, ss_str)
-            except Exception as exc:
-                logger.warning("Auto passkey session export failed (%s/%s): %s", uid, acc_id, exc)
+                entry = await asyncio.wait_for(
+                    self.pool.get_entry(uid, acc_id, force_probe=False), timeout=12.0
+                )
+                async with entry.op_lock:
+                    session_age_sec = await self.tg_manager.get_current_session_age_seconds(entry.client)
+                native_ready = bool(
+                    session_age_sec is not None
+                    and session_age_sec >= self.tg_manager.PASSKEY_MIN_SESSION_AGE_SECONDS
+                )
+                if not native_ready:
+                    rem_txt = self.tg_manager.format_remaining_24h(session_age_sec)
+                    native_warning = (
+                        f"нативный Telegram Passkey недоступен (сессия младше 24ч, осталось: {rem_txt})"
+                    )
+            except Exception as age_exc:
+                native_warning = f"не удалось проверить возраст сессии для нативного Passkey ({age_exc})"
+
+        try:
+            encrypted_session = await self._mint_independent_passkey_snapshot(uid, acc_id, acc)
+        except Exception as exc:
+            logger.warning("Auto passkey independent snapshot failed (%s/%s): %s", uid, acc_id, exc)
+            return {
+                "created": False,
+                "warning": f"Passkey: не удалось выпустить независимую резервную сессию ({exc})",
+                "session_age_seconds": session_age_sec,
+                "native_passkey_ready": native_ready,
+            }
+
+        now_ts = int(time.time())
         fn = str(acc.get("first_name") or "").strip()
         ln = str(acc.get("last_name") or "").strip()
         acc_name = f"{fn} {ln}".strip() or f"ID {acc_id}"
@@ -13001,16 +13072,24 @@ class WebAppServer:
             "public_key_spki": "",
             "rp_id": "miniapp",
             "transports": [],
-            "telegram_passkey_id": None,
+            "telegram_passkey_id": telegram_passkey_id,
             "encrypted_session": encrypted_session,
-            "created_at": int(time.time()),
+            "snapshot_independent": True,
+            "snapshot_rotated_at": now_ts,
+            "created_at": now_ts,
             "last_used_at": None,
         }
         saved = await self.storage.add_user_passkey(uid, record)
         self.storage.append_account_event(
             uid, acc_id, "Ключ доступа создан (Автонастройка)", label
         )
-        return {"created": True, "passkey": saved}
+        return {
+            "created": True,
+            "passkey": saved,
+            "warning": native_warning or None,
+            "session_age_seconds": session_age_sec,
+            "native_passkey_ready": native_ready,
+        }
 
     def _collect_own_passkey_ids(
         self, uid: int, acc_id: str, acc_meta: Optional[dict[str, Any]] = None
@@ -13135,17 +13214,25 @@ class WebAppServer:
             except Exception as exc:
                 warnings.append(f"предварительная настройка: {humanize_telegram_error(exc)}")
 
-        # 3. Создание Passkey (до переавторизации, далее снимок обновится автоматически после переавторизации)
-        if bool(auto_cfg.get("auto_passkey")):
-            await _emit("auto_passkey", "running", "Создаю ключ доступа (Passkey)...")
+        # 3. Создание Passkey на исходной (отлёжанной +24ч) сессии ДО переавторизации
+        wants_auto_pk = bool(auto_cfg.get("auto_passkey"))
+        wants_reauth = bool(auto_cfg.get("reauthorize"))
+        if wants_auto_pk:
+            await _emit("auto_passkey", "running", "Проверяю возраст сессии (24ч) и создаю Passkey...")
             try:
-                pk_res = await self._create_auto_passkey_for_account(uid, uname, acc_id)
+                pk_res = await self._create_auto_passkey_for_account(
+                    uid, uname, acc_id, check_native_24h=True
+                )
                 if pk_res.get("created"):
-                    actions.append("создан Passkey")
-                    await _emit("auto_passkey", "done", "Ключ доступа создан")
+                    actions.append("создан Passkey (независимый снимок)")
+                    if pk_res.get("warning"):
+                        warnings.append(str(pk_res["warning"]))
+                        await _emit("auto_passkey", "warn", f"Создан резервный Passkey; {pk_res['warning']}")
+                    else:
+                        await _emit("auto_passkey", "done", "Passkey создан (сессия >= 24ч, снимок независимый)")
                 elif pk_res.get("already_exists"):
                     actions.append("Passkey уже установлен")
-                    await _emit("auto_passkey", "done", "Ключ доступа уже установлен")
+                    await _emit("auto_passkey", "done", "Passkey уже установлен (снимок обновлён)")
                 elif pk_res.get("warning"):
                     warnings.append(str(pk_res["warning"]))
                     await _emit("auto_passkey", "warn", str(pk_res["warning"]))
@@ -13156,9 +13243,10 @@ class WebAppServer:
                 warnings.append(msg)
                 await _emit("auto_passkey", "error", msg)
 
-        # 4. Переавторизация (если включена)
-        if bool(auto_cfg.get("reauthorize")):
-            await _emit("reauth", "running", "Выполняю переавторизацию сессии...")
+        # 4. Переавторизация (создаёт новую сессию и вызывает LogOutRequest на старой TData-сессии)
+        # 5. Внутри _finalize_reauthorize автоматически выпускается новый независимый снимок Passkey с сохранением telegram_passkey_id
+        if wants_reauth:
+            await _emit("reauth", "running", "Выполняю переавторизацию сессии (выход со старой TData)...")
             settings = self.storage.get_user_settings(uid)
             reauth_prefs = dict(settings.get("reauth_prefs") or {})
             plat = str(reauth_prefs.get("platform") or acc_meta.get("platform") or "ios")
@@ -13169,10 +13257,14 @@ class WebAppServer:
                 )
                 st = re_res.get("status")
                 if st == "ok":
-                    actions.append("выполнена переавторизация")
+                    actions.append("выполнена переавторизация (старая сессия завершена)")
                     acc_meta = self.storage.get_account(uid, acc_id) or acc_meta
                     session_path, _ = self.storage.get_account_paths(uid, acc_id)
-                    await _emit("reauth", "done", "Переавторизация выполнена")
+                    if wants_auto_pk or self.storage.has_account_passkey(uid, acc_id, acc_meta.get("user_id")):
+                        refreshed = await self._refresh_account_passkey_snapshot(uid, acc_id, acc_meta)
+                        if refreshed:
+                            actions.append("выпущен независимый снимок Passkey от новой сессии")
+                    await _emit("reauth", "done", "Переавторизация выполнена, снимок Passkey обновлён")
                 elif st in ("code_required", "2fa_required"):
                     reauth_flow = re_res
                     pending_post_reauth = True
@@ -18431,6 +18523,9 @@ class WebAppServer:
             "account_status": account_status,
             "can_login": account_status in ("missing", "invalid"),
             "has_snapshot": bool(rec.get("encrypted_session")),
+            "snapshot_independent": bool(rec.get("snapshot_independent")),
+            "snapshot_rotated_at": int(rec.get("snapshot_rotated_at") or 0) or None,
+            "last_recreated_at": int(rec.get("last_recreated_at") or 0) or None,
             "label": str(rec.get("label") or "Ключ доступа"),
             "mode": mode,
             "mode_label": mode_labels.get(mode, "Ключ доступа"),
@@ -18513,6 +18608,20 @@ class WebAppServer:
         payload = await self._build_passkeys_payload(uid, uname, account_id=acc_id)
         tg_passkeys: list[dict[str, Any]] = []
         tg_sync_error: Optional[str] = None
+        session_age_seconds: Optional[int] = None
+        native_passkey_ready: Optional[bool] = None
+        native_passkey_unlock_in: str = ""
+        try:
+            entry_age = await asyncio.wait_for(self.pool.get_entry(uid, acc_id), timeout=6.0)
+            async with entry_age.op_lock:
+                session_age_seconds = await self.tg_manager.get_current_session_age_seconds(entry_age.client)
+            if session_age_seconds is not None:
+                native_passkey_ready = session_age_seconds >= self.tg_manager.PASSKEY_MIN_SESSION_AGE_SECONDS
+                if not native_passkey_ready:
+                    native_passkey_unlock_in = self.tg_manager.format_remaining_24h(session_age_seconds)
+        except Exception:
+            pass
+
         if request.query.get("sync") == "1":
             try:
                 async def _sync_tg_list() -> list[dict[str, Any]]:
@@ -18535,6 +18644,9 @@ class WebAppServer:
                 "account_id": acc_id,
                 "tg_passkeys": tg_passkeys,
                 "tg_sync_error": tg_sync_error,
+                "session_age_seconds": session_age_seconds,
+                "native_passkey_ready": native_passkey_ready,
+                "native_passkey_unlock_in": native_passkey_unlock_in,
                 **payload,
             }
         )
@@ -18594,18 +18706,31 @@ class WebAppServer:
         ]
 
         tg_options = None
+        tg_native_locked = False
+        tg_native_message = ""
+        session_age_seconds: Optional[int] = None
         try:
-            async def _fetch_tg_init() -> Any:
+            async def _fetch_tg_init() -> tuple[Optional[int], Any]:
                 entry = await self.pool.get_entry(uid, acc_id)
-                return await self._invoke_raw_with_layer(
+                age_sec = await self.tg_manager.get_current_session_age_seconds(entry.client)
+                if age_sec is None or age_sec < self.tg_manager.PASSKEY_MIN_SESSION_AGE_SECONDS:
+                    return age_sec, None
+                init_res = await self._invoke_raw_with_layer(
                     entry,
                     self.tg_manager._RawInitPasskeyRegReq(),
                     layers=(225, 224, 219, 236, 230),
                     timeout=2.5,
                 )
+                return age_sec, init_res
 
-            tg_res = await asyncio.wait_for(_fetch_tg_init(), timeout=4.5)
-            if isinstance(tg_res, dict):
+            session_age_seconds, tg_res = await asyncio.wait_for(_fetch_tg_init(), timeout=6.0)
+            if session_age_seconds is None or session_age_seconds < self.tg_manager.PASSKEY_MIN_SESSION_AGE_SECONDS:
+                tg_native_locked = True
+                rem_txt = self.tg_manager.format_remaining_24h(session_age_seconds)
+                tg_native_message = (
+                    f"Нативный Telegram Passkey недоступен для сессии младше 24ч. Осталось: {rem_txt}."
+                )
+            elif isinstance(tg_res, dict):
                 tg_options = tg_res.get("options")
         except Exception:
             tg_options = None
@@ -18623,6 +18748,10 @@ class WebAppServer:
             {
                 "ok": True,
                 "challenge_id": ch_id,
+                "session_age_seconds": session_age_seconds,
+                "native_passkey_ready": not tg_native_locked,
+                "tg_native_locked": tg_native_locked,
+                "tg_native_message": tg_native_message,
                 "publicKey": {
                     "challenge": challenge_b64,
                     "rp": {"id": rp_id, "name": rp_name},
@@ -18723,16 +18852,21 @@ class WebAppServer:
             cred_id = "pk_" + uuid.uuid4().hex
             raw_id = cred_id
 
-        # Пробуем также синхронизировать с Telegram Passkey API (best-effort)
+        # Пробуем также синхронизировать с Telegram Passkey API (только если сессия старше 24ч)
         telegram_passkey_id: Optional[str] = None
+        tg_native_warning: str = ""
+        session_age_seconds: Optional[int] = None
         if bool(body.get("sync_telegram")) and client_data_b64 and attestation_b64:
             try:
                 cd_json = self._b64u_decode(client_data_b64).decode("utf-8", errors="ignore")
                 att_bytes = self._b64u_decode(attestation_b64)
 
-                async def _sync_tg_register() -> Any:
+                async def _sync_tg_register() -> tuple[Optional[int], Any]:
                     entry = await self.pool.get_entry(uid, acc_id)
-                    return await self._invoke_raw_with_layer(
+                    age_sec = await self.tg_manager.get_current_session_age_seconds(entry.client)
+                    if age_sec is None or age_sec < self.tg_manager.PASSKEY_MIN_SESSION_AGE_SECONDS:
+                        return age_sec, None
+                    reg_res = await self._invoke_raw_with_layer(
                         entry,
                         self.tg_manager._RawRegisterPasskeyReq(
                             cred_id=cred_id,
@@ -18743,24 +18877,35 @@ class WebAppServer:
                         layers=(225, 224, 219, 236, 230),
                         timeout=3.5,
                     )
+                    return age_sec, reg_res
 
-                tg_pk = await asyncio.wait_for(_sync_tg_register(), timeout=6.0)
-                if isinstance(tg_pk, dict) and tg_pk.get("id"):
+                session_age_seconds, tg_pk = await asyncio.wait_for(_sync_tg_register(), timeout=7.5)
+                if session_age_seconds is None or session_age_seconds < self.tg_manager.PASSKEY_MIN_SESSION_AGE_SECONDS:
+                    rem_txt = self.tg_manager.format_remaining_24h(session_age_seconds)
+                    tg_native_warning = (
+                        f"Нативный Telegram Passkey не создан: требуется отлёжка сессии 24ч (осталось: {rem_txt})."
+                    )
+                elif isinstance(tg_pk, dict) and tg_pk.get("id"):
                     telegram_passkey_id = str(tg_pk["id"])
                     mode = "telegram"
             except Exception as exc:
                 logger.debug("Best-effort Telegram registerPasskey skipped for %s/%s: %s", uid, acc_id, exc)
+                tg_native_warning = f"Нативный Telegram Passkey пропущен: {humanize_telegram_error(exc)}"
 
-        # Запечатываем снимок сессии, чтобы вход по ключу доступа работал мгновенно и надёжно
-        session_path, _ = self.storage.get_account_paths(uid, acc_id)
-        encrypted_session = ""
-        if session_path.exists():
-            try:
-                ss_str = self.tg_manager.export_session_string(session_path)
-                encrypted_session = self._passkey_seal_secret(uid, ss_str)
-            except Exception as exc:
-                logger.warning("Failed to export session snapshot for passkey %s/%s: %s", uid, acc_id, exc)
+        # Выпускаем ОТДЕЛЬНУЮ независимую резервную StringSession (с собственным auth_key)
+        try:
+            encrypted_session = await self._mint_independent_passkey_snapshot(uid, acc_id, acc)
+        except Exception as exc:
+            logger.warning("Failed to mint independent backup session for passkey %s/%s: %s", uid, acc_id, exc)
+            return web.json_response(
+                {
+                    "ok": False,
+                    "error": f"Не удалось создать независимую резервную сессию для Passkey: {exc}",
+                },
+                status=400,
+            )
 
+        now_ts = int(time.time())
         rp_id, _ = self._resolve_webauthn_rp(request)
         fn = str(acc.get("first_name") or "").strip()
         ln = str(acc.get("last_name") or "").strip()
@@ -18785,7 +18930,7 @@ class WebAppServer:
                 "system_lang_code": acc.get("system_lang_code"),
                 "proxy": acc.get("proxy"),
                 "proxy_geo": acc.get("proxy_geo"),
-                "twoFA": acc.get("twoFA"),
+                "twoFA": acc.get("twoFA") or acc.get("password_2fa"),
             },
             "label": label,
             "mode": mode,
@@ -18796,7 +18941,9 @@ class WebAppServer:
             "transports": transports,
             "telegram_passkey_id": telegram_passkey_id,
             "encrypted_session": encrypted_session,
-            "created_at": int(time.time()),
+            "snapshot_independent": True,
+            "snapshot_rotated_at": now_ts,
+            "created_at": now_ts,
             "last_used_at": None,
         }
         try:
@@ -18806,8 +18953,12 @@ class WebAppServer:
                 {"ok": False, "code": "account_passkey_exists", "error": str(exc)},
                 status=409,
             )
+        if telegram_passkey_id:
+            self.storage.update_account_metadata(
+                uid, acc_id, {"telegram_passkey_id": telegram_passkey_id}
+            )
         self.storage.append_account_event(
-            uid, acc_id, "Ключ доступа создан", f"{label} ({mode})"
+            uid, acc_id, "Ключ доступа создан", f"{label} ({mode}, независимый снимок)"
         )
         payload = await self._build_passkeys_payload(uid, uname, account_id=acc_id)
         return web.json_response(
@@ -18815,6 +18966,8 @@ class WebAppServer:
                 "ok": True,
                 "passkey": self._serialize_passkey_public(uid, saved),
                 "accounts": self._serialize_user_accounts(uid),
+                "tg_native_warning": tg_native_warning or None,
+                "session_age_seconds": session_age_seconds,
                 **payload,
             }
         )
@@ -18933,10 +19086,28 @@ class WebAppServer:
             acc_id = target_acc_id
             restored = True
 
+        # Ротация независимого резервного снимка сразу после успешного входа по Passkey
+        now_ts = int(time.time())
+        pk_updates: dict[str, Any] = {
+            "last_used_at": now_ts,
+            "account_id": acc_id,
+            "last_check_status": "valid",
+            "last_checked_at": now_ts,
+            "invalid_reason": "",
+        }
+        if restored:
+            try:
+                rotated_sealed = await self._mint_independent_passkey_snapshot(uid, acc_id, live_acc)
+                pk_updates["encrypted_session"] = rotated_sealed
+                pk_updates["snapshot_independent"] = True
+                pk_updates["snapshot_rotated_at"] = now_ts
+            except Exception as rot_exc:
+                logger.warning("Passkey snapshot rotation after login failed (%s/%s): %s", uid, acc_id, rot_exc)
+
         await self.storage.update_user_passkey(
             uid,
             str(rec.get("passkey_id") or ""),
-            {"last_used_at": int(time.time()), "account_id": acc_id},
+            pk_updates,
         )
         serialized = next(
             (a for a in self._serialize_user_accounts(uid) if a["account_id"] == acc_id),
@@ -19143,6 +19314,229 @@ class WebAppServer:
             {
                 "ok": True,
                 "removed": pk_id,
+                "accounts": self._serialize_user_accounts(uid),
+                **payload,
+            }
+        )
+
+    async def handle_passkey_recreate(self, request: web.Request) -> web.Response:
+        """Пересоздаёт Passkey с выпуском новой независимой StringSession (и нативного ключа при отлёжке >= 24ч)."""
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        uname = u.get("username")
+        pk_id = request.match_info["passkey_id"]
+        old_rec = self.storage.get_user_passkey(uid, pk_id)
+        if not old_rec:
+            return web.json_response({"ok": False, "error": "Ключ доступа не найден."}, status=404)
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        live_acc = self._find_live_account_for_passkey(uid, old_rec)
+        if live_acc is None:
+            return web.json_response(
+                {
+                    "ok": False,
+                    "account_invalid": True,
+                    "can_delete": True,
+                    "error": "Связанный аккаунт удалён или отсутствует в боте. Удалите этот нерабочий Passkey.",
+                },
+                status=400,
+            )
+
+        acc_id = str(live_acc.get("account_id") or old_rec.get("account_id") or "")
+        # Проверяем, что сессия аккаунта действительно валидна
+        try:
+            entry = await asyncio.wait_for(
+                self.pool.get_entry(uid, acc_id, force_probe=True), timeout=14.0
+            )
+            async with entry.op_lock:
+                me = await asyncio.wait_for(entry.client.get_me(), timeout=8.0)
+                if me is None:
+                    raise ValueError("Сессия не авторизована.")
+                session_age_sec = await self.tg_manager.get_current_session_age_seconds(entry.client)
+        except Exception as exc:
+            self.storage.update_account_metadata(
+                uid, acc_id, {"session_active": False, "invalid_reason": humanize_telegram_error(exc)}
+            )
+            return web.json_response(
+                {
+                    "ok": False,
+                    "account_invalid": True,
+                    "can_delete": True,
+                    "error": (
+                        f"Аккаунт невалиден или сессия отозвана ({humanize_telegram_error(exc)}). "
+                        "Пересоздать Passkey невозможно — вы можете удалить этот нерабочий ключ."
+                    ),
+                },
+                status=400,
+            )
+
+        native_ready = bool(
+            session_age_sec is not None
+            and session_age_sec >= self.tg_manager.PASSKEY_MIN_SESSION_AGE_SECONDS
+        )
+        native_message = ""
+        if not native_ready:
+            rem_txt = self.tg_manager.format_remaining_24h(session_age_sec)
+            native_message = (
+                f"Нативный Telegram Passkey пропущен: сессия младше 24ч (осталось: {rem_txt})."
+            )
+
+        # 1) Сначала выпускаем новую независимую StringSession, чтобы не потерять рабочий ключ при сбое сети
+        try:
+            new_sealed = await self._mint_independent_passkey_snapshot(uid, acc_id, live_acc)
+        except Exception as exc:
+            return web.json_response(
+                {
+                    "ok": False,
+                    "error": f"Не удалось выпустить новую независимую резервную сессию: {exc}",
+                },
+                status=400,
+            )
+
+        # 2) Отзываем старый нативный ключ в Telegram, если он есть и сессии >= 24ч
+        old_tg_pk_id = str(old_rec.get("telegram_passkey_id") or "").strip()
+        revoked_old_tg = False
+        if old_tg_pk_id and native_ready:
+            try:
+                async def _revoke_old() -> None:
+                    await self._invoke_raw_with_layer(
+                        entry,
+                        self.tg_manager._RawDeletePasskeyReq(old_tg_pk_id),
+                        layers=(225, 224, 219, 236, 230),
+                        timeout=3.5,
+                    )
+
+                await asyncio.wait_for(_revoke_old(), timeout=6.0)
+                revoked_old_tg = True
+            except Exception as exc:
+                logger.warning("Failed to revoke old native passkey %s: %s", old_tg_pk_id, exc)
+
+        # 3) Регистрируем новый нативный Passkey, если переданы данные WebAuthn и сессии >= 24ч
+        new_tg_pk_id: Optional[str] = (
+            old_tg_pk_id if (old_tg_pk_id and not native_ready) else None
+        )
+        mode = str(old_rec.get("mode") or "device").lower()
+        cred = body.get("credential") if isinstance(body.get("credential"), dict) else {}
+        client_data_b64 = str(cred.get("clientDataJSON") or "").strip()
+        attestation_b64 = str(cred.get("attestationObject") or "").strip()
+        cred_id = str(cred.get("id") or "").strip() or ("pk_" + uuid.uuid4().hex)
+        raw_id = str(cred.get("rawId") or cred_id).strip()
+        pub_spki = str(cred.get("publicKeySpki") or old_rec.get("public_key_spki") or "").strip()
+        transports = [
+            str(t)[:24]
+            for t in (cred.get("transports") or old_rec.get("transports") or [])
+            if str(t).strip()
+        ]
+        if native_ready and client_data_b64 and attestation_b64:
+            try:
+                cd_json = self._b64u_decode(client_data_b64).decode("utf-8", errors="ignore")
+                att_bytes = self._b64u_decode(attestation_b64)
+                tg_pk = await asyncio.wait_for(
+                    self._invoke_raw_with_layer(
+                        entry,
+                        self.tg_manager._RawRegisterPasskeyReq(
+                            cred_id=cred_id,
+                            raw_id=raw_id,
+                            client_data_json=cd_json,
+                            attestation_bytes=att_bytes,
+                        ),
+                        layers=(225, 224, 219, 236, 230),
+                        timeout=3.5,
+                    ),
+                    timeout=6.0,
+                )
+                if isinstance(tg_pk, dict) and tg_pk.get("id"):
+                    new_tg_pk_id = str(tg_pk["id"])
+                    mode = "telegram"
+                    native_message = "Новый нативный Telegram Passkey зарегистрирован."
+            except Exception as exc:
+                native_message = f"Нативный Telegram Passkey не обновлён: {humanize_telegram_error(exc)}"
+        elif native_ready and not client_data_b64:
+            if not old_tg_pk_id:
+                native_message = "Создан свежий независимый снимок сессии (нативный ключ доступен после 24ч через WebAuthn)."
+
+        # 4) Удаляем старую запись и создаём свежую запись Passkey
+        await self.storage.delete_user_passkey(uid, pk_id)
+        now_ts = int(time.time())
+        rp_id, _ = self._resolve_webauthn_rp(request)
+        fn = str(live_acc.get("first_name") or "").strip()
+        ln = str(live_acc.get("last_name") or "").strip()
+        acc_name = f"{fn} {ln}".strip() or str(old_rec.get("account_name") or f"ID {acc_id}")
+        new_pk_id = uuid.uuid4().hex[:16]
+        new_rec = {
+            "passkey_id": new_pk_id,
+            "owner_user_id": uid,
+            "account_id": acc_id,
+            "account_user_id": live_acc.get("user_id") or acc_id,
+            "account_name": acc_name,
+            "account_username": live_acc.get("username"),
+            "account_phone": live_acc.get("phone") or "",
+            "account_meta": {
+                "app_id": live_acc.get("app_id"),
+                "app_hash": live_acc.get("app_hash"),
+                "device": live_acc.get("device"),
+                "sdk": live_acc.get("sdk"),
+                "app_version": live_acc.get("app_version"),
+                "lang_code": live_acc.get("lang_code"),
+                "system_lang_code": live_acc.get("system_lang_code"),
+                "proxy": live_acc.get("proxy"),
+                "proxy_geo": live_acc.get("proxy_geo"),
+                "twoFA": live_acc.get("twoFA") or live_acc.get("password_2fa"),
+            },
+            "label": str(old_rec.get("label") or f"Passkey · {fn or acc_id}")[:64],
+            "mode": mode if mode in ("webauthn", "device", "telegram") else "device",
+            "credential_id": cred_id,
+            "raw_id": raw_id,
+            "public_key_spki": pub_spki,
+            "rp_id": rp_id,
+            "transports": transports,
+            "telegram_passkey_id": new_tg_pk_id,
+            "encrypted_session": new_sealed,
+            "snapshot_independent": True,
+            "snapshot_rotated_at": now_ts,
+            "last_recreated_at": now_ts,
+            "last_check_status": "valid",
+            "last_checked_at": now_ts,
+            "invalid_reason": "",
+            "created_at": now_ts,
+            "last_used_at": None,
+        }
+        saved = await self.storage.add_user_passkey(uid, new_rec)
+        if new_tg_pk_id:
+            self.storage.update_account_metadata(
+                uid, acc_id, {"telegram_passkey_id": new_tg_pk_id}
+            )
+        elif revoked_old_tg:
+            self.storage.update_account_metadata(
+                uid, acc_id, {"telegram_passkey_id": None}
+            )
+        self.storage.append_account_event(
+            uid, acc_id, "Ключ доступа пересоздан", f"{saved.get('label') or ''} (новый auth_key)"
+        )
+
+        msg = "Passkey пересоздан со свежей независимой резервной сессией."
+        if native_message:
+            msg = f"{msg} {native_message}"
+
+        payload = await self._build_passkeys_payload(uid, uname, account_id=acc_id)
+        return web.json_response(
+            {
+                "ok": True,
+                "message": msg,
+                "old_passkey_id": pk_id,
+                "passkey": self._serialize_passkey_public(uid, saved),
+                "native_passkey_ready": native_ready,
+                "native_message": native_message or None,
+                "session_age_seconds": session_age_sec,
                 "accounts": self._serialize_user_accounts(uid),
                 **payload,
             }
