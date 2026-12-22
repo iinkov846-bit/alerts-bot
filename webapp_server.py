@@ -2464,7 +2464,22 @@ class WebAppClientPool:
         if not callable(setter):
             return
         try:
-            setter(should_receive)
+            res = setter(should_receive)
+            if inspect.isawaitable(res):
+                task = asyncio.create_task(res)
+                task.add_done_callback(
+                    lambda t: (
+                        logger.debug(
+                            "set_receive_updates(%s) failed (%s/%s): %s",
+                            should_receive,
+                            entry.user_id,
+                            entry.account_id,
+                            t.exception(),
+                        )
+                        if not t.cancelled() and t.exception() is not None
+                        else None
+                    )
+                )
             if not should_receive:
                 entry.updates_primed = False
         except Exception as exc:
@@ -7060,12 +7075,14 @@ class WebAppServer:
             merged["has_2fa"] = True
             merged["password_2fa"] = password_used
             merged["twoFA"] = password_used
-        merged["platform"] = str(flow.get("platform") or existing_meta.get("platform") or "ios")
-        merged["session_active"] = True
-        merged["reauthorized_at"] = int(time.time())
-
         temp_session: Path = flow["temp_session"]
         api_meta: dict[str, Any] = dict(flow["api_meta"])
+        merged["platform"] = str(api_meta.get("platform") or flow.get("platform") or "ios")
+        for api_key in ("app_id", "app_hash", "device", "sdk", "app_version", "lang_code", "system_lang_code", "lang_pack"):
+            if api_meta.get(api_key) is not None:
+                merged[api_key] = api_meta[api_key]
+        merged["session_active"] = True
+        merged["reauthorized_at"] = int(time.time())
         kill_script = bool(flow.get("kill_script"))
         pre_other_hashes: list[int] = list(flow.get("pre_other_hashes") or [])
         terminated_other = 0
@@ -7198,6 +7215,8 @@ class WebAppServer:
                 remaining_other = 0
         except Exception as exc:
             logger.warning("Reauth post-connect check failed (%s): %s", acc_id, exc)
+            if kill_script and not old_logged_out and old_entry is not None and old_entry.client.is_connected():
+                await self._set_777000_blocked(old_entry.client, False, acc_id)
 
         # Обновляем снимок сессии в Ключе доступа (Passkey) этого аккаунта, чтобы вход по ключу продолжал работать
         await self._refresh_account_passkey_snapshot(uid, acc_id, saved)
@@ -7313,7 +7332,9 @@ class WebAppServer:
         acc_meta = self.storage.get_account(uid, acc_id)
         if acc_meta is None:
             raise ValueError("Аккаунт не найден.")
-        plat = "desktop" if str(platform).strip().lower() == "desktop" else "ios"
+        # Вход по коду (SendCodeRequest) с Desktop api_id=2040 вызывает отложенный фрод-сброс через 45-60с.
+        # Поэтому при переавторизации по коду ВСЕГДА принудительно используем iOS API (api_id=10840).
+        plat = "ios"
         kill_script = bool(kill_script)
         old_entry = await asyncio.wait_for(
             self.pool.get_entry(uid, acc_id, force_probe=False), timeout=12.0
@@ -7359,11 +7380,7 @@ class WebAppServer:
                 except Exception:
                     pre_other_hashes = []
 
-        api_meta = (
-            self._generate_ios_api_dict()
-            if plat == "ios"
-            else {**generate_desktop_api_dict(), "platform": "desktop"}
-        )
+        api_meta = self._generate_ios_api_dict()
         proxy_uri = str(acc_meta.get("proxy") or "").strip() or None
         if proxy_uri:
             api_meta["proxy"] = proxy_uri
@@ -7446,6 +7463,7 @@ class WebAppServer:
                 "account_id": str(acc_id),
                 "phone": phone,
                 "kill_script": kill_script,
+                "platform": plat,
                 "device_label": f"{api_meta['device']} ({api_meta['sdk']})",
                 **sent_info,
             }
@@ -7519,6 +7537,8 @@ class WebAppServer:
                 old_entry=old_entry,
             )
         except Exception:
+            if kill_script and blocked_777 and old_entry.client.is_connected():
+                await self._set_777000_blocked(old_entry.client, False, acc_id)
             self._discard_flow(flow_id)
             raise
 
@@ -7545,8 +7565,9 @@ class WebAppServer:
         except Exception:
             body = {}
 
-        req_platform = str(body.get("platform") or acc_meta.get("platform") or "ios").strip().lower()
-        platform = "desktop" if req_platform == "desktop" else "ios"
+        # Переавторизация идёт через SendCodeRequest: всегда принудительно используем iOS API (10840),
+        # чтобы избежать отложенного фрод-сброса Telegram через 45-60с при входе по коду с Desktop (2040).
+        platform = "ios"
         explicit_pwd = str(body.get("password") or "").strip()
         if "kill_script" in body:
             kill_script = bool(body.get("kill_script"))
@@ -7612,11 +7633,7 @@ class WebAppServer:
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
-        api_meta = (
-            self._generate_ios_api_dict()
-            if platform == "ios"
-            else {**generate_desktop_api_dict(), "platform": "desktop"}
-        )
+        api_meta = self._generate_ios_api_dict()
         proxy_uri = str(acc_meta.get("proxy") or "").strip() or None
         if proxy_uri:
             api_meta["proxy"] = proxy_uri
@@ -7708,6 +7725,7 @@ class WebAppServer:
                     "flow_id": flow_id,
                     "phone": phone,
                     "kill_script": kill_script,
+                    "platform": platform,
                     "device_label": f"{api_meta['device']} ({api_meta['sdk']})",
                     **sent_info,
                 }
@@ -7789,6 +7807,8 @@ class WebAppServer:
                 old_entry=old_entry,
             )
         except Exception as exc:
+            if kill_script and blocked_777 and old_entry.client.is_connected():
+                await self._set_777000_blocked(old_entry.client, False, acc_id)
             self._discard_flow(flow_id)
             return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
@@ -13358,9 +13378,8 @@ class WebAppServer:
             if kill_script:
                 await _emit("kill_script", "running", "Блокировка 777000 и ускоренный перехват кода (0.25с)...")
             await _emit("reauth", "running", "Выполняю переавторизацию сессии (выход со старой TData)...")
-            settings = self.storage.get_user_settings(uid)
-            reauth_prefs = dict(settings.get("reauth_prefs") or {})
-            plat = str(reauth_prefs.get("platform") or acc_meta.get("platform") or "ios")
+            # Переавторизация по коду всегда использует iOS API (10840), независимо от платформы аккаунта
+            plat = "ios"
             pwd_hint = str(auto_cfg.get("set_2fa_password") or "").strip()
             try:
                 re_res = await self._start_and_try_headless_reauthorize(
@@ -17988,6 +18007,7 @@ class WebAppServer:
         custom_proxy = ""
         save_proxy = True
         defer_post_email = False
+        platform = "ios"
         uploaded: list[tuple[str, bytes]] = []
         total_bytes = 0
         max_total_bytes = 80 * 1024 * 1024
@@ -17998,7 +18018,7 @@ class WebAppServer:
             if part is None:
                 break
             pname = part.name or ""
-            if pname in ("proxy_mode", "proxy_ref", "custom_proxy", "save_proxy", "defer_post_email"):
+            if pname in ("proxy_mode", "proxy_ref", "custom_proxy", "save_proxy", "defer_post_email", "platform"):
                 val = (await part.text()).strip()
                 if pname == "proxy_mode":
                     proxy_mode = val or "none"
@@ -18010,6 +18030,9 @@ class WebAppServer:
                     save_proxy = val.lower() not in ("0", "false", "no")
                 elif pname == "defer_post_email":
                     defer_post_email = val.lower() in ("1", "true", "yes")
+                elif pname == "platform":
+                    raw_plat = val.lower()
+                    platform = "desktop" if raw_plat == "desktop" else "ios"
                 continue
 
             if pname in ("files", "file"):
@@ -18035,6 +18058,7 @@ class WebAppServer:
             "custom_proxy": custom_proxy,
             "save_proxy": save_proxy,
             "defer_post_email": defer_post_email,
+            "platform": platform,
             "uploaded": uploaded,
         }
 
@@ -18050,7 +18074,17 @@ class WebAppServer:
         custom_proxy = parsed["custom_proxy"]
         save_proxy = parsed["save_proxy"]
         defer_post_email = parsed["defer_post_email"]
+        platform = "desktop" if str(parsed.get("platform") or "ios").strip().lower() == "desktop" else "ios"
         uploaded: list[tuple[str, bytes]] = parsed["uploaded"]
+
+        def _apply_import_platform(profile: dict[str, Any]) -> None:
+            # Сохраняем auth_key/dc_id в .session-файле; в профиле задаём выбранную платформу и API-параметры.
+            profile["platform"] = platform
+            if platform == "ios":
+                ios_api = self._generate_ios_api_dict()
+                for stale_key in ("api_id", "api_hash", "device_model", "system_version"):
+                    profile.pop(stale_key, None)
+                profile.update(ios_api)
 
         def _update_step(step_key: str, status: str, detail: str = "", label: Optional[str] = None) -> None:
             if job is None:
@@ -18199,7 +18233,10 @@ class WebAppServer:
                     synth_json = osf.with_suffix(".auto.json")
                     await asyncio.to_thread(
                         synth_json.write_text,
-                        json.dumps(generate_desktop_api_dict(), ensure_ascii=False),
+                        json.dumps(
+                            self._generate_ios_api_dict() if platform == "ios" else generate_desktop_api_dict(),
+                            ensure_ascii=False,
+                        ),
                         encoding="utf-8",
                     )
                     pairs.append({"session_path": osf, "json_path": synth_json, "label": osf.name})
@@ -18215,6 +18252,7 @@ class WebAppServer:
                         profile = await self.tg_manager.validate_session_and_json(
                             p_item["session_path"], p_item["json_path"], proxy_uri=probe_px
                         )
+                        _apply_import_platform(profile)
                         await _assign_account_proxy(profile)
                         _update_step("auth", "done", f"Авторизован: {profile.get('phone') or p_item['label']}")
                         _update_step("save", "running", "Сохраняю аккаунт...", label="Сохранение аккаунта...")
@@ -18254,7 +18292,10 @@ class WebAppServer:
                             synth_json = osf.with_suffix(".auto.json")
                             await asyncio.to_thread(
                                 synth_json.write_text,
-                                json.dumps(generate_desktop_api_dict(), ensure_ascii=False),
+                                json.dumps(
+                                    self._generate_ios_api_dict() if platform == "ios" else generate_desktop_api_dict(),
+                                    ensure_ascii=False,
+                                ),
                                 encoding="utf-8",
                             )
                             pairs.append({"session_path": osf, "json_path": synth_json, "label": osf.name})
@@ -18269,6 +18310,7 @@ class WebAppServer:
                                 profile = await self.tg_manager.validate_session_and_json(
                                     p_item["session_path"], p_item["json_path"], proxy_uri=probe_px
                                 )
+                                _apply_import_platform(profile)
                                 await _assign_account_proxy(profile)
                                 _update_step("auth", "done", f"Авторизован: {profile.get('phone') or p_item['label']}")
                                 _update_step("save", "running", "Сохраняю аккаунт...", label="Сохранение аккаунта...")
@@ -18326,6 +18368,7 @@ class WebAppServer:
                                 errors.append("Лимит лицензии исчерпан.")
                                 break
                             profile = dict(item["profile"])
+                            _apply_import_platform(profile)
                             await _assign_account_proxy(profile)
                             _update_step("save", "running", "Сохраняю аккаунт из TData...", label="Сохранение аккаунта...")
                             a_out = {}

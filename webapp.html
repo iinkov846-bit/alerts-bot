@@ -15667,6 +15667,29 @@
             filesSummary.textContent = "Выбрано файлов: " + selectedFiles.length + " (" + selectedFiles.map((f) => f.name).slice(0, 4).join(", ") + (selectedFiles.length > 4 ? "..." : "") + ")";
           });
 
+          let filesPlatform = "ios";
+          const fPlatLbl = document.createElement("label");
+          fPlatLbl.className = "field-lbl";
+          fPlatLbl.textContent = "Платформа сессии";
+          const fPlatRow = document.createElement("div");
+          fPlatRow.className = "rule-pills";
+          const fIos = document.createElement("button");
+          fIos.type = "button";
+          fIos.className = "seg-btn active";
+          fIos.textContent = "📱 iOS (Рекомендуется)";
+          const fDesk = document.createElement("button");
+          fDesk.type = "button";
+          fDesk.className = "seg-btn";
+          fDesk.textContent = "🖥 Desktop";
+          const syncFilesPlat = () => {
+            fIos.classList.toggle("active", filesPlatform === "ios");
+            fDesk.classList.toggle("active", filesPlatform === "desktop");
+          };
+          fIos.addEventListener("click", () => { filesPlatform = "ios"; syncFilesPlat(); });
+          fDesk.addEventListener("click", () => { filesPlatform = "desktop"; syncFilesPlat(); });
+          fPlatRow.appendChild(fIos);
+          fPlatRow.appendChild(fDesk);
+
           const proxyPicker = buildFlowProxyPicker({
             allowAutoCountry: true,
             allowAutoRr: true,
@@ -15737,6 +15760,7 @@
             if (pCfg.custom_proxy) fd.append("custom_proxy", pCfg.custom_proxy);
             fd.append("save_proxy", pCfg.save_proxy ? "true" : "false");
             fd.append("defer_post_email", getWantsPostEmail() ? "true" : "false");
+            fd.append("platform", filesPlatform === "desktop" ? "desktop" : "ios");
             for (const f of selectedFiles) fd.append("files", f, f.name);
 
             const impModal = el("filesImportProgressModal");
@@ -15883,6 +15907,8 @@
           panel.appendChild(fileInp);
           panel.appendChild(dropBtn);
           panel.appendChild(filesSummary);
+          panel.appendChild(fPlatLbl);
+          panel.appendChild(fPlatRow);
           panel.appendChild(proxyPicker.element);
           panel.appendChild(filesActRow);
         }
@@ -23546,7 +23572,7 @@
           footer.style.display = "flex";
         };
         const savedReauthPrefs = getEffectiveReauthPrefs();
-        let platform = savedReauthPrefs.platform === "desktop" ? "desktop" : "ios";
+        let platform = "ios";
         let passwordHint = "";
         let killSellerScript = typeof savedReauthPrefs.kill_script === "boolean"
           ? savedReauthPrefs.kill_script
@@ -23649,7 +23675,7 @@
             const btnIos = document.createElement("button");
             btnIos.type = "button";
             btnIos.className = "seg-btn sm" + (platform === "ios" ? " active" : "");
-            btnIos.textContent = "📱 iPhone (iOS)";
+            btnIos.textContent = "📱 iOS (Рекомендуется)";
             const btnDesk = document.createElement("button");
             btnDesk.type = "button";
             btnDesk.className = "seg-btn sm" + (platform === "desktop" ? " active" : "");
