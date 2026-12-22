@@ -1856,6 +1856,7 @@ def auto_setup_kb(auto_cfg: dict[str, Any]) -> InlineKeyboardMarkup:
     hide_p = bool(auto_cfg.get("hide_privacy"))
     auto_pk = bool(auto_cfg.get("auto_passkey"))
     reauth = bool(auto_cfg.get("reauthorize"))
+    kill_script = bool(auto_cfg.get("kill_seller_script"))
     pwd_set = bool(str(auto_cfg.get("set_2fa_password") or "").strip())
     chat_mode = str(auto_cfg.get("clear_chats_mode") or "none")
 
@@ -1905,6 +1906,12 @@ def auto_setup_kb(auto_cfg: dict[str, Any]) -> InlineKeyboardMarkup:
         InlineKeyboardButton(
             text=f"{'✅' if reauth else '▫️'} 4. Переавторизация при входе",
             callback_data="set:auto:toggle_reauth",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text=f"{'✅' if kill_script else '❌'} Убить скрипт продавца",
+            callback_data="set:auto:toggle_kill_script",
         )
     )
     builder.row(

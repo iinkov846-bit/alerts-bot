@@ -6999,6 +6999,23 @@ class WebAppServer:
             return self._rpc_error_response(exc, uid, acc_id)
         return web.json_response({"ok": True})
 
+    async def _set_777000_blocked(self, client: Any, blocked: bool, acc_id: str) -> bool:
+        req_cls = BlockRequest if blocked else UnblockRequest
+        if req_cls is None or client is None:
+            return False
+        act_name = "BlockRequest" if blocked else "UnblockRequest"
+        try:
+            await asyncio.wait_for(client(req_cls(id=777000)), timeout=5.0)
+            return True
+        except Exception as first_exc:
+            try:
+                peer_777 = await asyncio.wait_for(client.get_input_entity(777000), timeout=4.0)
+                await asyncio.wait_for(client(req_cls(id=peer_777)), timeout=5.0)
+                return True
+            except Exception as exc:
+                logger.warning("Reauth %s(777000) failed for %s: %s (first: %s)", act_name, acc_id, exc, first_exc)
+                return False
+
     async def _finalize_reauthorize(
         self,
         uid: int,
@@ -7006,6 +7023,7 @@ class WebAppServer:
         flow: dict[str, Any],
         profile: dict[str, Any],
         password_used: Optional[str] = None,
+        old_entry: Optional[_ManagedClient] = None,
     ) -> dict[str, Any]:
         new_uid = str(profile.get("user_id") or "")
         if str(acc_id).isdigit() and new_uid and new_uid != str(acc_id):
@@ -7048,52 +7066,65 @@ class WebAppServer:
 
         temp_session: Path = flow["temp_session"]
         api_meta: dict[str, Any] = dict(flow["api_meta"])
+        kill_script = bool(flow.get("kill_script"))
         pre_other_hashes: list[int] = list(flow.get("pre_other_hashes") or [])
         terminated_other = 0
         old_logged_out = False
 
-        # 1) Завершаем старые сторонние сессии (созданные ДО переавторизации) и разлогиниваем старую сессию с таймаутами
-        old_entry: Optional[_ManagedClient] = None
-        try:
-            old_entry = await asyncio.wait_for(
-                self.pool.get_entry(uid, acc_id, force_probe=False), timeout=8.0
-            )
-        except Exception:
-            old_entry = None
+        if old_entry is None:
+            old_entry = flow.get("old_entry")
+        if old_entry is None:
+            try:
+                old_entry = await asyncio.wait_for(
+                    self.pool.get_entry(uid, acc_id, force_probe=False), timeout=8.0
+                )
+            except Exception:
+                old_entry = None
 
         if old_entry is not None and old_entry.client.is_connected():
-            if ResetAuthorizationRequest is not None and pre_other_hashes:
-                async def _reset_pre_hashes() -> None:
-                    nonlocal terminated_other
-                    for h in pre_other_hashes:
-                        try:
-                            await asyncio.wait_for(
-                                old_entry.client(ResetAuthorizationRequest(hash=int(h))),
-                                timeout=3.5,
-                            )
-                            terminated_other += 1
-                        except FloodWaitError as f_exc:
-                            logger.warning("Reauth ResetAuthorizationRequest FloodWait (%ss): %s", getattr(f_exc, "seconds", "?"), acc_id)
-                            break
-                        except asyncio.TimeoutError:
-                            logger.warning("Reauth ResetAuthorizationRequest timeout: %s", acc_id)
-                            break
-                        except Exception as exc:
-                            logger.warning("Reauth ResetAuthorizationRequest failed (hash=%s): %s", h, exc)
-                            if "FRESH_RESET_AUTHOR" in str(exc).upper() or "TOO NEW" in str(exc).upper():
+            if kill_script:
+                # Анти-скрипт: САМЫМ ПЕРВЫМ действием мгновенно убиваем старый общий auth_key на серверах Telegram
+                if LogOutRequest is not None:
+                    try:
+                        await asyncio.wait_for(old_entry.client(LogOutRequest()), timeout=5.0)
+                        old_logged_out = True
+                    except Exception as exc:
+                        logger.warning("Reauth anti-script instant LogOutRequest failed (%s): %s", acc_id, exc)
+                        old_logged_out = False
+            else:
+                # 1) Завершаем старые сторонние сессии (созданные ДО переавторизации) и разлогиниваем старую сессию с таймаутами
+                if ResetAuthorizationRequest is not None and pre_other_hashes:
+                    async def _reset_pre_hashes() -> None:
+                        nonlocal terminated_other
+                        for h in pre_other_hashes:
+                            try:
+                                await asyncio.wait_for(
+                                    old_entry.client(ResetAuthorizationRequest(hash=int(h))),
+                                    timeout=3.5,
+                                )
+                                terminated_other += 1
+                            except FloodWaitError as f_exc:
+                                logger.warning("Reauth ResetAuthorizationRequest FloodWait (%ss): %s", getattr(f_exc, "seconds", "?"), acc_id)
                                 break
-                try:
-                    await asyncio.wait_for(_reset_pre_hashes(), timeout=7.0)
-                except asyncio.TimeoutError:
-                    logger.warning("Reauth pre_other_hashes cleanup timed out: %s", acc_id)
-            # 2) Разлогиниваем старую серверную сессию бота на серверах Telegram
-            if LogOutRequest is not None:
-                try:
-                    await asyncio.wait_for(old_entry.client(LogOutRequest()), timeout=6.0)
-                    old_logged_out = True
-                except Exception as exc:
-                    logger.warning("Reauth old LogOutRequest failed (%s): %s", acc_id, exc)
-                    old_logged_out = False
+                            except asyncio.TimeoutError:
+                                logger.warning("Reauth ResetAuthorizationRequest timeout: %s", acc_id)
+                                break
+                            except Exception as exc:
+                                logger.warning("Reauth ResetAuthorizationRequest failed (hash=%s): %s", h, exc)
+                                if "FRESH_RESET_AUTHOR" in str(exc).upper() or "TOO NEW" in str(exc).upper():
+                                    break
+                    try:
+                        await asyncio.wait_for(_reset_pre_hashes(), timeout=7.0)
+                    except asyncio.TimeoutError:
+                        logger.warning("Reauth pre_other_hashes cleanup timed out: %s", acc_id)
+                # 2) Разлогиниваем старую серверную сессию бота на серверах Telegram
+                if LogOutRequest is not None:
+                    try:
+                        await asyncio.wait_for(old_entry.client(LogOutRequest()), timeout=6.0)
+                        old_logged_out = True
+                    except Exception as exc:
+                        logger.warning("Reauth old LogOutRequest failed (%s): %s", acc_id, exc)
+                        old_logged_out = False
 
         # Выгружаем старый клиент и очищаем кэш пула
         await self.pool.evict(uid, acc_id)
@@ -7140,6 +7171,8 @@ class WebAppServer:
             new_entry = await asyncio.wait_for(
                 self.pool.get_entry(uid, acc_id, force_probe=False), timeout=10.0
             )
+            if kill_script:
+                await self._set_777000_blocked(new_entry.client, False, acc_id)
             if not old_logged_out or terminated_other < len(pre_other_hashes):
                 try:
                     await asyncio.wait_for(
@@ -7274,18 +7307,21 @@ class WebAppServer:
         acc_id: str,
         platform: str = "ios",
         explicit_pwd: str = "",
+        kill_script: bool = False,
     ) -> dict[str, Any]:
         """Запускает переавторизацию и пробует завершить её автоматически (код 777000 + 2FA)."""
         acc_meta = self.storage.get_account(uid, acc_id)
         if acc_meta is None:
             raise ValueError("Аккаунт не найден.")
         plat = "desktop" if str(platform).strip().lower() == "desktop" else "ios"
+        kill_script = bool(kill_script)
         old_entry = await asyncio.wait_for(
             self.pool.get_entry(uid, acc_id, force_probe=False), timeout=12.0
         )
 
         baseline_max_id = 0
         pre_other_hashes: list[int] = []
+        blocked_777 = False
         async with old_entry.op_lock:
             old_entry.last_used = time.monotonic()
             me = old_entry.entities.get(old_entry.me_id) if old_entry.me_id else None
@@ -7308,15 +7344,20 @@ class WebAppServer:
                         baseline_max_id = mid
             except Exception:
                 baseline_max_id = 0
-            try:
-                auths = await asyncio.wait_for(
-                    old_entry.client(GetAuthorizationsRequest()), timeout=5.0
-                )
-                for a in getattr(auths, "authorizations", None) or []:
-                    if not getattr(a, "current", False) and getattr(a, "hash", None) is not None:
-                        pre_other_hashes.append(int(a.hash))
-            except Exception:
+            if kill_script:
+                # Ослепляем скрипты продавца, слушающие NewMessage от 777000; пропускаем GetAuthorizationsRequest для скорости
+                blocked_777 = await self._set_777000_blocked(old_entry.client, True, acc_id)
                 pre_other_hashes = []
+            else:
+                try:
+                    auths = await asyncio.wait_for(
+                        old_entry.client(GetAuthorizationsRequest()), timeout=5.0
+                    )
+                    for a in getattr(auths, "authorizations", None) or []:
+                        if not getattr(a, "current", False) and getattr(a, "hash", None) is not None:
+                            pre_other_hashes.append(int(a.hash))
+                except Exception:
+                    pre_other_hashes = []
 
         api_meta = (
             self._generate_ios_api_dict()
@@ -7344,6 +7385,8 @@ class WebAppServer:
             except Exception:
                 pass
         except Exception:
+            if kill_script and blocked_777 and old_entry.client.is_connected():
+                await self._set_777000_blocked(old_entry.client, False, acc_id)
             await self.tg_manager._safe_disconnect(client)
             shutil.rmtree(temp_dir, ignore_errors=True)
             raise
@@ -7363,6 +7406,8 @@ class WebAppServer:
             "temp_dir": temp_dir,
             "temp_session": temp_session,
             "pre_other_hashes": pre_other_hashes,
+            "kill_script": kill_script,
+            "old_entry": old_entry,
             "needs_code": True,
             "needs_2fa": False,
             "created_at": int(time.time()),
@@ -7371,12 +7416,14 @@ class WebAppServer:
 
         captured_code: Optional[str] = None
         if sent_info.get("is_app_code"):
+            poll_interval = 0.25 if kill_script else 0.7
+            poll_limit = 5 if kill_script else 8
             deadline = time.monotonic() + 14.0
             while time.monotonic() < deadline:
-                await asyncio.sleep(0.7)
+                await asyncio.sleep(poll_interval)
                 try:
                     msgs = await asyncio.wait_for(
-                        old_entry.client.get_messages(777000, limit=8), timeout=5.0
+                        old_entry.client.get_messages(777000, limit=poll_limit), timeout=5.0
                     )
                     for m in msgs or []:
                         mid = int(getattr(m, "id", 0) or 0)
@@ -7398,6 +7445,7 @@ class WebAppServer:
                 "flow_id": flow_id,
                 "account_id": str(acc_id),
                 "phone": phone,
+                "kill_script": kill_script,
                 "device_label": f"{api_meta['device']} ({api_meta['sdk']})",
                 **sent_info,
             }
@@ -7463,7 +7511,12 @@ class WebAppServer:
 
         try:
             result = await self._finalize_reauthorize(
-                uid, acc_id, flow, dict(res["profile"]), password_used=password_used
+                uid,
+                acc_id,
+                flow,
+                dict(res["profile"]),
+                password_used=password_used,
+                old_entry=old_entry,
             )
         except Exception:
             self._discard_flow(flow_id)
@@ -7495,6 +7548,11 @@ class WebAppServer:
         req_platform = str(body.get("platform") or acc_meta.get("platform") or "ios").strip().lower()
         platform = "desktop" if req_platform == "desktop" else "ios"
         explicit_pwd = str(body.get("password") or "").strip()
+        if "kill_script" in body:
+            kill_script = bool(body.get("kill_script"))
+        else:
+            _u_settings = self.storage.get_user_settings(uid) or {}
+            kill_script = bool((_u_settings.get("auto_setup") or {}).get("kill_seller_script"))
 
         try:
             old_entry = await asyncio.wait_for(
@@ -7505,6 +7563,7 @@ class WebAppServer:
 
         baseline_max_id = 0
         pre_other_hashes: list[int] = []
+        blocked_777 = False
         phone = ""
         try:
             async with old_entry.op_lock:
@@ -7535,15 +7594,19 @@ class WebAppServer:
                             baseline_max_id = mid
                 except Exception:
                     baseline_max_id = 0
-                try:
-                    auths = await asyncio.wait_for(
-                        old_entry.client(GetAuthorizationsRequest()), timeout=8.0
-                    )
-                    for a in getattr(auths, "authorizations", None) or []:
-                        if not getattr(a, "current", False) and getattr(a, "hash", None) is not None:
-                            pre_other_hashes.append(int(a.hash))
-                except Exception:
+                if kill_script:
+                    blocked_777 = await self._set_777000_blocked(old_entry.client, True, acc_id)
                     pre_other_hashes = []
+                else:
+                    try:
+                        auths = await asyncio.wait_for(
+                            old_entry.client(GetAuthorizationsRequest()), timeout=8.0
+                        )
+                        for a in getattr(auths, "authorizations", None) or []:
+                            if not getattr(a, "current", False) and getattr(a, "hash", None) is not None:
+                                pre_other_hashes.append(int(a.hash))
+                    except Exception:
+                        pre_other_hashes = []
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:
@@ -7577,6 +7640,8 @@ class WebAppServer:
             except Exception as exc:
                 logger.warning("Reauth temp session save warning: %s", exc)
         except Exception as exc:
+            if kill_script and blocked_777 and old_entry.client.is_connected():
+                await self._set_777000_blocked(old_entry.client, False, acc_id)
             await self.tg_manager._safe_disconnect(client)
             shutil.rmtree(temp_dir, ignore_errors=True)
             if isinstance(exc, FloodWaitError):
@@ -7601,6 +7666,8 @@ class WebAppServer:
             "temp_dir": temp_dir,
             "temp_session": temp_session,
             "pre_other_hashes": pre_other_hashes,
+            "kill_script": kill_script,
+            "old_entry": old_entry,
             "needs_code": True,
             "needs_2fa": False,
             "created_at": int(time.time()),
@@ -7610,12 +7677,14 @@ class WebAppServer:
         # Если код отправлен в активное приложение Telegram (777000) — пробуем перехватить автоматически
         captured_code: Optional[str] = None
         if sent_info.get("is_app_code"):
+            poll_interval = 0.25 if kill_script else 0.9
+            poll_limit = 5 if kill_script else 8
             deadline = time.monotonic() + 16.0
             while time.monotonic() < deadline:
-                await asyncio.sleep(0.9)
+                await asyncio.sleep(poll_interval)
                 try:
                     msgs = await asyncio.wait_for(
-                        old_entry.client.get_messages(777000, limit=8), timeout=6.0
+                        old_entry.client.get_messages(777000, limit=poll_limit), timeout=6.0
                     )
                     for m in msgs or []:
                         mid = int(getattr(m, "id", 0) or 0)
@@ -7638,6 +7707,7 @@ class WebAppServer:
                     "status": "code_required",
                     "flow_id": flow_id,
                     "phone": phone,
+                    "kill_script": kill_script,
                     "device_label": f"{api_meta['device']} ({api_meta['sdk']})",
                     **sent_info,
                 }
@@ -7711,7 +7781,12 @@ class WebAppServer:
 
         try:
             result = await self._finalize_reauthorize(
-                uid, acc_id, flow, dict(res["profile"]), password_used=password_used
+                uid,
+                acc_id,
+                flow,
+                dict(res["profile"]),
+                password_used=password_used,
+                old_entry=old_entry,
             )
         except Exception as exc:
             self._discard_flow(flow_id)
@@ -7831,7 +7906,12 @@ class WebAppServer:
 
         try:
             result = await self._finalize_reauthorize(
-                uid, acc_id, flow, dict(res["profile"]), password_used=password_used
+                uid,
+                acc_id,
+                flow,
+                dict(res["profile"]),
+                password_used=password_used,
+                old_entry=flow.get("old_entry"),
             )
         except Exception as exc:
             self._discard_flow(flow_id)
@@ -7856,6 +7936,10 @@ class WebAppServer:
         if fid:
             flow = self._auth_flows.get(fid)
             if flow and int(flow.get("user_id") or 0) == uid:
+                if flow.get("kill_script"):
+                    oe = flow.get("old_entry")
+                    if oe is not None and getattr(oe, "client", None) is not None and oe.client.is_connected():
+                        await self._set_777000_blocked(oe.client, False, str(flow.get("account_id") or ""))
                 self._discard_flow(fid)
         return web.json_response({"ok": True})
 
@@ -12902,6 +12986,11 @@ class WebAppServer:
                 auto_upd["auto_passkey"] = bool(raw_auto["auto_passkey"])
             if "reauthorize" in raw_auto:
                 auto_upd["reauthorize"] = bool(raw_auto["reauthorize"])
+            if "kill_seller_script" in raw_auto:
+                kill_val = bool(raw_auto["kill_seller_script"])
+                auto_upd["kill_seller_script"] = kill_val
+                if kill_val:
+                    auto_upd["reauthorize"] = True
             if "bind_login_email" in raw_auto:
                 auto_upd["bind_login_email"] = bool(raw_auto["bind_login_email"])
             if "bind_recovery_email" in raw_auto:
@@ -13265,6 +13354,9 @@ class WebAppServer:
         # 4. Переавторизация (создаёт новую сессию и вызывает LogOutRequest на старой TData-сессии)
         # 5. Внутри _finalize_reauthorize автоматически выпускается новый независимый снимок Passkey с сохранением telegram_passkey_id
         if wants_reauth:
+            kill_script = bool(auto_cfg.get("kill_seller_script"))
+            if kill_script:
+                await _emit("kill_script", "running", "Блокировка 777000 и ускоренный перехват кода (0.25с)...")
             await _emit("reauth", "running", "Выполняю переавторизацию сессии (выход со старой TData)...")
             settings = self.storage.get_user_settings(uid)
             reauth_prefs = dict(settings.get("reauth_prefs") or {})
@@ -13272,10 +13364,13 @@ class WebAppServer:
             pwd_hint = str(auto_cfg.get("set_2fa_password") or "").strip()
             try:
                 re_res = await self._start_and_try_headless_reauthorize(
-                    uid, acc_id, platform=plat, explicit_pwd=pwd_hint
+                    uid, acc_id, platform=plat, explicit_pwd=pwd_hint, kill_script=kill_script
                 )
                 st = re_res.get("status")
                 if st == "ok":
+                    if kill_script:
+                        actions.append("анти-скрипт (блок 777000, мгновенный LogOut)")
+                        await _emit("kill_script", "done", "Старый auth_key убит, 777000 разблокирован на новой сессии")
                     actions.append("выполнена переавторизация (старая сессия завершена)")
                     acc_meta = self.storage.get_account(uid, acc_id) or acc_meta
                     session_path, _ = self.storage.get_account_paths(uid, acc_id)
@@ -13285,6 +13380,8 @@ class WebAppServer:
                             actions.append("выпущен независимый снимок Passkey от новой сессии")
                     await _emit("reauth", "done", "Переавторизация выполнена, снимок Passkey обновлён")
                 elif st in ("code_required", "2fa_required"):
+                    if kill_script:
+                        await _emit("kill_script", "warn", "777000 заблокирован — ожидается ручное подтверждение")
                     reauth_flow = re_res
                     pending_post_reauth = True
                     warnings.append("переавторизация ожидает подтверждения")
@@ -13292,6 +13389,8 @@ class WebAppServer:
             except Exception as exc:
                 msg = f"переавторизация: {humanize_telegram_error(exc)}"
                 warnings.append(msg)
+                if kill_script:
+                    await _emit("kill_script", "error", msg)
                 await _emit("reauth", "error", msg)
 
         # 5-6. Очистка чатов/контактов > Приватность (после переавторизации и после пошаговой почты)
@@ -17871,6 +17970,8 @@ class WebAppServer:
             steps.append({"key": "set_2fa", "title": "Установка облачного пароля (2FA)", "status": "pending", "detail": ""})
         if bool(auto_cfg.get("auto_passkey")):
             steps.append({"key": "auto_passkey", "title": "Создание ключа доступа (Passkey)", "status": "pending", "detail": ""})
+        if bool(auto_cfg.get("kill_seller_script")):
+            steps.append({"key": "kill_script", "title": "Убить скрипт продавца (блок 777000)", "status": "pending", "detail": ""})
         if bool(auto_cfg.get("reauthorize")):
             steps.append({"key": "reauth", "title": "Переавторизация сессии", "status": "pending", "detail": ""})
         if str(auto_cfg.get("clear_chats_mode") or "none") in ("all", "groups", "bots", "users"):

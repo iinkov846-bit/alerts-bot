@@ -9211,6 +9211,7 @@ async def cb_settings_open(callback: CallbackQuery, state: FSMContext) -> None:
             bool(auto.get("clean_bots_web", auto.get("reset_sessions"))),
             bool(auto.get("auto_passkey")),
             bool(auto.get("reauthorize")),
+            bool(auto.get("kill_seller_script")),
             str(auto.get("clear_chats_mode") or "none") != "none",
             bool(auto.get("clear_contacts")),
             bool(auto.get("hide_privacy")),
@@ -9957,7 +9958,7 @@ async def _render_auto_setup(
     ) + (
         "⚡ <b>Автонастройка при добавлении аккаунта</b>\n\n"
         "Действия выполняются строго по порядку:\n"
-        "<i>Вход → 1. Сброс сессий и старых Passkey → 1б. Веб-сессии, Business-боты и боты в чатах → 2. Пароль 2FA → 3. Свой Passkey → 4. Переавторизация → 5. Смена почты (в MiniApp) и Очистка → 6. Приватность</i>\n\n"
+        "<i>Вход → 1. Сброс сессий и старых Passkey → 1б. Веб-сессии, Business-боты и боты в чатах → 2. Пароль 2FA → 3. Свой Passkey → 4. Переавторизация (+ 4б. Убить скрипт продавца: блок 777000, поллинг 0.25с, мгновенный LogOut) → 5. Смена почты (в MiniApp) и Очистка → 6. Приватность</i>\n\n"
         f"🔐 <b>Авто-2FA пароль:</b> {'<code>установлен</code>' if pwd else '<i>не задан</i>'}"
     )
     kb = auto_setup_kb(auto_cfg)
@@ -10032,6 +10033,27 @@ async def cb_set_auto_toggle_reauth(callback: CallbackQuery) -> None:
         uid, {"auto_setup": {"reauthorize": not bool(auto.get("reauthorize"))}}
     )
     await _render_auto_setup(callback, uid)
+
+
+@router.callback_query(F.data == "set:auto:toggle_kill_script")
+async def cb_set_auto_toggle_kill_script(callback: CallbackQuery) -> None:
+    await _ack_cb(callback)
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    uid = callback.from_user.id
+    auto = storage.get_user_settings(uid).get("auto_setup") or {}
+    new_val = not bool(auto.get("kill_seller_script"))
+    upd: dict[str, Any] = {"kill_seller_script": new_val}
+    if new_val:
+        upd["reauthorize"] = True
+    storage.update_user_settings(uid, {"auto_setup": upd})
+    notice = (
+        "🛡 Режим «Убить скрипт продавца» включён (переавторизация активирована автоматически)."
+        if new_val
+        else ""
+    )
+    await _render_auto_setup(callback, uid, notice=notice)
 
 
 @router.callback_query(F.data == "set:auto:cycle_chats")
