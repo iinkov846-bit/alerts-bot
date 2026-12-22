@@ -7369,8 +7369,8 @@ class WebAppServer:
                 baseline_max_id = 0
             if kill_script:
                 # Не вызываем BlockRequest(777000), чтобы не блокировать доставку SentCodeTypeApp в историю.
-                # Пропускаем GetAuthorizationsRequest для скорости; защита строится на быстром перехвате кода (0.7с)
-                # и мгновенном LogOutRequest() на old_entry первым действием в _finalize_reauthorize.
+                # Пропускаем GetAuthorizationsRequest для скорости; защита строится на мгновенном push-перехвате кода
+                # через events.NewMessage + asyncio.Future и LogOutRequest() на old_entry первым действием в _finalize_reauthorize.
                 pre_other_hashes = []
             else:
                 try:
@@ -7393,89 +7393,148 @@ class WebAppServer:
         temp_dir.mkdir(parents=True, exist_ok=True)
         temp_session = temp_dir / "reauth.session"
 
-        client = build_client(temp_session, api_meta)
-        try:
-            await asyncio.wait_for(client.connect(), timeout=12.0)
-            sent = await self.tg_manager._send_phone_code_req(client, phone, api_meta)
-            sent_info = self.tg_manager._describe_phone_sent_code(
-                sent, api_meta=api_meta, proxy_uri=proxy_uri
-            )
-            try:
-                client.session.save()
-            except Exception:
-                pass
-        except Exception:
-            await self.tg_manager._safe_disconnect(client)
-            shutil.rmtree(temp_dir, ignore_errors=True)
-            raise
-        finally:
-            await self.tg_manager._safe_disconnect(client)
+        # 1. ДО _send_phone_code_req включаем приём push-обновлений и вешаем временный NewMessage-хэндлер
+        loop = asyncio.get_running_loop()
+        code_future: asyncio.Future[str] = loop.create_future()
 
-        flow: dict[str, Any] = {
-            "flow_id": flow_id,
-            "kind": "reauth",
-            "user_id": uid,
-            "account_id": str(acc_id),
-            "phone": phone,
-            "platform": plat,
-            "phone_code_hash": str(sent.phone_code_hash),
-            "api_meta": api_meta,
-            "proxy_uri": proxy_uri,
-            "temp_dir": temp_dir,
-            "temp_session": temp_session,
-            "pre_other_hashes": pre_other_hashes,
-            "kill_script": kill_script,
-            "old_entry": old_entry,
-            "needs_code": True,
-            "needs_2fa": False,
-            "created_at": int(time.time()),
-        }
-        self._auth_flows[flow_id] = flow
+        async def _on_777000_code(event: Any) -> None:
+            if code_future.done():
+                return
+            cid = int(getattr(event, "chat_id", 0) or 0)
+            sid = int(getattr(event, "sender_id", 0) or 0)
+            if cid != 777000 and sid != 777000:
+                return
+            msg_obj = getattr(event, "message", None)
+            mid = int(getattr(msg_obj, "id", 0) or getattr(event, "id", 0) or 0)
+            if baseline_max_id and mid and mid <= baseline_max_id:
+                return
+            txt = (
+                getattr(event, "raw_text", None)
+                or getattr(msg_obj, "message", None)
+                or ""
+            )
+            code_hit = _extract_code_from_text(txt, strict=True) or _extract_code_from_text(txt, strict=False)
+            if code_hit and not code_future.done():
+                code_future.set_result(code_hit)
 
         captured_code: Optional[str] = None
-        if sent_info.get("is_app_code"):
-            if peer_777000 == 777000:
+        handler_registered = False
+        try:
+            setter = getattr(old_entry.client, "set_receive_updates", None)
+            if callable(setter):
                 try:
-                    peer_777000 = await asyncio.wait_for(
-                        old_entry.client.get_input_entity(777000), timeout=5.0
-                    )
-                except Exception:
-                    peer_777000 = 777000
-            first_delay = 0.5 if kill_script else 0.7
-            poll_interval = 0.7
-            poll_limit = 5 if kill_script else 8
-            deadline = time.monotonic() + 22.0
-            first_poll = True
-            while time.monotonic() < deadline:
-                wait_sec = first_delay if first_poll else poll_interval
-                first_poll = False
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                await asyncio.sleep(min(wait_sec, remaining))
+                    ru_res = setter(True)
+                    if inspect.isawaitable(ru_res):
+                        await ru_res
+                except Exception as exc:
+                    logger.debug("Reauth set_receive_updates(True) warning (%s): %s", acc_id, exc)
+            old_entry.client.add_event_handler(_on_777000_code, events.NewMessage())
+            handler_registered = True
+
+            # 2. Отправляем запрос кода (iOS api_id=10840)
+            client = build_client(temp_session, api_meta)
+            try:
+                await asyncio.wait_for(client.connect(), timeout=12.0)
+                sent = await self.tg_manager._send_phone_code_req(client, phone, api_meta)
+                sent_info = self.tg_manager._describe_phone_sent_code(
+                    sent, api_meta=api_meta, proxy_uri=proxy_uri
+                )
                 try:
-                    msgs = await asyncio.wait_for(
-                        old_entry.client.get_messages(peer_777000, limit=poll_limit), timeout=5.0
-                    )
-                    for m in msgs or []:
-                        mid = int(getattr(m, "id", 0) or 0)
-                        if mid <= baseline_max_id:
-                            continue
-                        txt = getattr(m, "message", None) or ""
-                        code_hit = _extract_code_from_text(txt, strict=True) or _extract_code_from_text(txt, strict=False)
-                        if code_hit:
-                            captured_code = code_hit
-                            break
-                    if captured_code:
-                        break
-                except FloodWaitError as fw:
-                    wait_fw = float(getattr(fw, "seconds", 0) or 0)
-                    if wait_fw <= 0 or (time.monotonic() + wait_fw + 1.0) >= deadline:
-                        logger.warning("Reauth 777000 FloodWait %ss exceeds deadline for %s", wait_fw, acc_id)
-                        break
-                    await asyncio.sleep(wait_fw + 0.5)
+                    client.session.save()
                 except Exception:
-                    break
+                    pass
+            except Exception:
+                await self.tg_manager._safe_disconnect(client)
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                raise
+            finally:
+                await self.tg_manager._safe_disconnect(client)
+
+            flow: dict[str, Any] = {
+                "flow_id": flow_id,
+                "kind": "reauth",
+                "user_id": uid,
+                "account_id": str(acc_id),
+                "phone": phone,
+                "platform": plat,
+                "phone_code_hash": str(sent.phone_code_hash),
+                "api_meta": api_meta,
+                "proxy_uri": proxy_uri,
+                "temp_dir": temp_dir,
+                "temp_session": temp_session,
+                "pre_other_hashes": pre_other_hashes,
+                "kill_script": kill_script,
+                "old_entry": old_entry,
+                "needs_code": True,
+                "needs_2fa": False,
+                "created_at": int(time.time()),
+            }
+            self._auth_flows[flow_id] = flow
+
+            # 3. Мгновенно ждём code_future (push 10–30мс) с параллельным страховочным поллингом раз в 1.2с
+            if sent_info.get("is_app_code"):
+                if code_future.done():
+                    captured_code = code_future.result()
+                else:
+                    async def _fallback_poll_777000() -> None:
+                        nonlocal peer_777000
+                        if peer_777000 == 777000:
+                            try:
+                                peer_777000 = await asyncio.wait_for(
+                                    old_entry.client.get_input_entity(777000), timeout=5.0
+                                )
+                            except Exception:
+                                peer_777000 = 777000
+                        while not code_future.done():
+                            await asyncio.sleep(1.2)
+                            if code_future.done():
+                                return
+                            try:
+                                msgs = await asyncio.wait_for(
+                                    old_entry.client.get_messages(peer_777000, limit=3), timeout=5.0
+                                )
+                                for m in msgs or []:
+                                    mid = int(getattr(m, "id", 0) or 0)
+                                    if mid <= baseline_max_id:
+                                        continue
+                                    txt = getattr(m, "message", None) or ""
+                                    code_hit = _extract_code_from_text(txt, strict=True) or _extract_code_from_text(txt, strict=False)
+                                    if code_hit and not code_future.done():
+                                        code_future.set_result(code_hit)
+                                        return
+                            except asyncio.CancelledError:
+                                return
+                            except FloodWaitError as fw:
+                                wait_fw = float(getattr(fw, "seconds", 0) or 0)
+                                if wait_fw <= 0 or wait_fw > 15.0:
+                                    logger.warning("Reauth fallback 777000 FloodWait %ss for %s", wait_fw, acc_id)
+                                    return
+                                await asyncio.sleep(wait_fw + 0.5)
+                            except Exception:
+                                return
+
+                    poll_task = asyncio.create_task(_fallback_poll_777000())
+                    try:
+                        captured_code = await asyncio.wait_for(code_future, timeout=18.0)
+                    except asyncio.TimeoutError:
+                        captured_code = None
+                    finally:
+                        poll_task.cancel()
+                        try:
+                            await poll_task
+                        except (asyncio.CancelledError, Exception):
+                            pass
+        finally:
+            # 4. Обязательно снимаем временный обработчик и возвращаем состояние receive_updates
+            if handler_registered:
+                try:
+                    old_entry.client.remove_event_handler(_on_777000_code)
+                except Exception:
+                    pass
+            try:
+                self.pool.sync_receive_updates(old_entry)
+            except Exception:
+                pass
 
         if not captured_code:
             return {
@@ -13426,7 +13485,7 @@ class WebAppServer:
         if wants_reauth:
             kill_script = wants_kill_script
             if kill_script:
-                await _emit("kill_script", "running", "Быстрый перехват кода 777000 (0.5с / 0.7с)...")
+                await _emit("kill_script", "running", "Push-перехват кода 777000 (NewMessage + резерв 1.2с)...")
             await _emit("reauth", "running", "Выполняю переавторизацию сессии (выход со старой TData)...")
             # Переавторизация по коду всегда использует iOS API (10840), независимо от платформы аккаунта
             plat = "ios"
@@ -13438,7 +13497,7 @@ class WebAppServer:
                 st = re_res.get("status")
                 if st == "ok":
                     if kill_script:
-                        actions.append("анти-скрипт (перехват 0.7с, мгновенный LogOut)")
+                        actions.append("анти-скрипт (push-перехват 777000, мгновенный LogOut)")
                         await _emit("kill_script", "done", "Старый auth_key убит мгновенным LogOutRequest")
                     actions.append("выполнена переавторизация (старая сессия завершена)")
                     acc_meta = self.storage.get_account(uid, acc_id) or acc_meta
@@ -18053,7 +18112,7 @@ class WebAppServer:
         if bool(auto_cfg.get("auto_passkey")) and not defer_pk_in_steps:
             steps.append({"key": "auto_passkey", "title": "Создание ключа доступа (Passkey)", "status": "pending", "detail": ""})
         if bool(auto_cfg.get("kill_seller_script")):
-            steps.append({"key": "kill_script", "title": "Убить скрипт продавца (0.7с + LogOut)", "status": "pending", "detail": ""})
+            steps.append({"key": "kill_script", "title": "Убить скрипт продавца (push 777000 + LogOut)", "status": "pending", "detail": ""})
         if bool(auto_cfg.get("reauthorize")):
             steps.append({"key": "reauth", "title": "Переавторизация сессии", "status": "pending", "detail": ""})
         if defer_pk_in_steps:
