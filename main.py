@@ -51,6 +51,7 @@ from keyboards import (
     account_tools_kb,
     accounts_list_kb,
     add_method_kb,
+    platform_select_kb,
     admin_cancel_kb,
     admin_license_card_kb,
     admin_license_clear_confirm_kb,
@@ -142,6 +143,7 @@ from tg_manager import (
     extract_country_code_from_geo,
     format_proxy_display,
     generate_desktop_api_dict,
+    generate_ios_api_dict,
     generate_qr_png_bytes,
     infer_phone_country,
     normalize_phone,
@@ -5425,6 +5427,7 @@ async def _send_phone_code_step(
     notice: str = "",
 ) -> None:
     data = await state.get_data()
+    platform = "desktop" if str(data.get("platform") or "ios").strip().lower() == "desktop" else "ios"
     work_dir = Path(data["work_dir"])
     work_dir.mkdir(parents=True, exist_ok=True)
     temp_session = work_dir / f"login_{uuid.uuid4().hex[:8]}.session"
@@ -5445,6 +5448,7 @@ async def _send_phone_code_step(
             temp_session,
             phone,
             proxy_uri=proxy_uri,
+            platform=platform,
         )
     except ValueError as exc:
         await target_msg.edit_text(
@@ -5553,14 +5557,43 @@ async def cb_add_phone(callback: CallbackQuery, state: FSMContext) -> None:
 
     cancel_qr_task(callback.from_user.id)
     await cleanup_fsm_work_dir(state)
+    await state.clear()
+    await safe_edit_or_send(
+        callback,
+        "📱 <b>Вход по номеру телефона</b>\n\n"
+        "Выберите платформу для новой сессии:",
+        reply_markup=platform_select_kb("phone"),
+    )
+
+
+@router.callback_query(F.data.startswith("add:phone:plat:"))
+async def cb_add_phone_platform(callback: CallbackQuery, state: FSMContext) -> None:
+    await _ack_cb(callback)
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    allowed, _, _ = await storage.can_add_account(
+        callback.from_user.id, callback.from_user.username
+    )
+    if not allowed:
+        await show_add_method_menu(callback)
+        return
+
+    raw_plat = (callback.data or "").rsplit(":", 1)[-1].strip().lower()
+    platform = "desktop" if raw_plat == "desktop" else "ios"
+    plat_label = "🖥 Telegram Desktop" if platform == "desktop" else "📱 Apple iOS"
+
+    cancel_qr_task(callback.from_user.id)
+    await cleanup_fsm_work_dir(state)
     work_dir = cfg.tmp_dir / f"phone_{callback.from_user.id}_{uuid.uuid4().hex}"
     work_dir.mkdir(parents=True, exist_ok=True)
 
     await state.set_state(AddAccountPhoneState.waiting_phone)
-    await state.update_data(work_dir=str(work_dir))
+    await state.update_data(work_dir=str(work_dir), platform=platform)
     await safe_edit_or_send(
         callback,
-        "📱 <b>Вход по номеру телефона</b>\n\n"
+        f"📱 <b>Вход по номеру телефона</b>\n"
+        f"Платформа: <b>{plat_label}</b>\n\n"
         "Введите номер телефона в любом формате (например: <code>+79991234567</code> или <code>7 999 123-45-67</code>):",
         reply_markup=cancel_kb("add"),
     )
@@ -6401,8 +6434,35 @@ async def cb_add_qr(callback: CallbackQuery, state: FSMContext, bot: Bot) -> Non
         await show_add_method_menu(callback)
         return
 
+    cancel_qr_task(user_id)
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    await safe_edit_or_send(
+        callback,
+        "📷 <b>Вход по QR-коду</b>\n\n"
+        "Выберите платформу для новой сессии:",
+        reply_markup=platform_select_kb("qr"),
+    )
+
+
+@router.callback_query(F.data.startswith("add:qr:plat:"))
+async def cb_add_qr_platform(callback: CallbackQuery, state: FSMContext, bot: Bot) -> None:
+    await _ack_cb(callback)
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    username = callback.from_user.username
+    allowed, _, _ = await storage.can_add_account(user_id, username)
+    if not allowed:
+        await show_add_method_menu(callback)
+        return
+
     if callback.message is None:
         return
+
+    raw_plat = (callback.data or "").rsplit(":", 1)[-1].strip().lower()
+    platform = "desktop" if raw_plat == "desktop" else "ios"
 
     cancel_qr_task(user_id)
     await cleanup_fsm_work_dir(state)
@@ -6410,7 +6470,12 @@ async def cb_add_qr(callback: CallbackQuery, state: FSMContext, bot: Bot) -> Non
     work_dir = cfg.tmp_dir / f"qr_{user_id}_{uuid.uuid4().hex}"
     work_dir.mkdir(parents=True, exist_ok=True)
     temp_session = work_dir / "login.session"
-    api_meta = generate_desktop_api_dict()
+    api_meta = (
+        generate_ios_api_dict()
+        if platform == "ios"
+        else generate_desktop_api_dict()
+    )
+    api_meta["platform"] = platform
     qr_token = uuid.uuid4().hex
     chat_id = callback.message.chat.id
 
@@ -6419,6 +6484,7 @@ async def cb_add_qr(callback: CallbackQuery, state: FSMContext, bot: Bot) -> Non
         work_dir=str(work_dir),
         temp_session=str(temp_session),
         api_meta=api_meta,
+        platform=platform,
         qr_token=qr_token,
     )
 
@@ -7437,7 +7503,9 @@ async def _download_and_discover_tdata_item(
     user_id: int,
     doc_info: dict[str, Any],
     job_dir: Path,
+    platform: str = "ios",
 ) -> list[dict[str, Any]]:
+    norm_platform = "desktop" if str(platform or "ios").strip().lower() == "desktop" else "ios"
     if doc_info.get("kind") == "raw_dir":
         raw_tdata_dir = job_dir / "tdata"
         raw_tdata_dir.mkdir(parents=True, exist_ok=True)
@@ -7474,7 +7542,10 @@ async def _download_and_discover_tdata_item(
                 logger.warning("Skipping optional raw tdata file %s: %s", clean_name, exc)
         return await asyncio.wait_for(
             tg_manager.discover_tdata_dir_accounts(
-                raw_tdata_dir, job_dir / "sessions", prefix="raw"
+                raw_tdata_dir,
+                job_dir / "sessions",
+                prefix="raw",
+                platform=norm_platform,
             ),
             timeout=50,
         )
@@ -7508,7 +7579,9 @@ async def _download_and_discover_tdata_item(
         tg_sz = expected_size if expected_size is not None else dl_size
         raise ValueError(f"Архив {fname} пуст ({tg_sz} байт, 0 файлов внутри).")
     return await asyncio.wait_for(
-        tg_manager.discover_tdata_archive_accounts(arc_path, job_dir, prefix="arc"),
+        tg_manager.discover_tdata_archive_accounts(
+            arc_path, job_dir, prefix="arc", platform=norm_platform
+        ),
         timeout=55,
     )
 
@@ -7570,7 +7643,9 @@ async def _process_tdata_batch(
     status_msg: Optional[Message],
     docs_to_process: list[dict[str, Any]],
     token: str,
+    platform: str = "ios",
 ) -> None:
+    norm_platform = "desktop" if str(platform or "ios").strip().lower() == "desktop" else "ios"
     total = len(docs_to_process)
     if total == 0:
         await _cleanup_tdata_session_dirs(user_id, token)
@@ -7597,11 +7672,13 @@ async def _process_tdata_batch(
                 user_id=user_id,
                 doc_info=doc_info,
                 job_dir=job_dir,
+                platform=norm_platform,
             )
             if len(accounts) == 1:
                 acc = accounts[0]
                 sess_path: Path = acc["session_path"]
                 profile: dict[str, Any] = acc["profile"]
+                profile["platform"] = norm_platform
                 await tg_manager.check_session_spamblock_best_effort(
                     sess_path, profile
                 )
@@ -7699,10 +7776,12 @@ async def _process_tdata_batch(
                     user_id=user_id,
                     doc_info=doc_info,
                     job_dir=job_dir,
+                    platform=norm_platform,
                 )
                 for acc in accounts:
                     found_total += 1
                     profile = acc["profile"]
+                    profile["platform"] = norm_platform
                     sess_path = acc["session_path"]
                     account_id = str(profile["user_id"])
                     already_exists = storage.get_account(user_id, account_id) is not None
@@ -7806,6 +7885,7 @@ async def _flush_tdata_batch(
     only_wrong_session = False
     only_ignored = False
 
+    tdata_platform = "ios"
     async with get_upload_lock(user_id):
         sess = active_tdata_sessions.get(user_id)
         if (
@@ -7817,6 +7897,7 @@ async def _flush_tdata_batch(
         ):
             return
 
+        tdata_platform = "desktop" if str(sess.get("platform") or "ios").strip().lower() == "desktop" else "ios"
         batch_archives = list(sess.get("docs") or [])
         raw_files = list(sess.get("raw_files") or [])
         status_msg = sess.get("status_msg")
@@ -7970,11 +8051,37 @@ async def _flush_tdata_batch(
         status_msg=status_msg,
         docs_to_process=docs_to_process,
         token=token,
+        platform=tdata_platform,
     )
 
 
 @router.callback_query(F.data == "add:tdata")
 async def cb_add_tdata(callback: CallbackQuery, state: FSMContext) -> None:
+    await _ack_cb(callback)
+    lic = await check_user_access_cb(callback)
+    if lic is None:
+        return
+    user_id = callback.from_user.id
+    allowed, _, _ = await storage.can_add_account(
+        user_id, callback.from_user.username
+    )
+    if not allowed:
+        await show_add_method_menu(callback)
+        return
+
+    cancel_qr_task(user_id)
+    await cleanup_fsm_work_dir(state)
+    await state.clear()
+    await safe_edit_or_send(
+        callback,
+        "📁 <b>Загрузка tdata</b>\n\n"
+        "Выберите платформу для создаваемой сессии:",
+        reply_markup=platform_select_kb("tdata"),
+    )
+
+
+@router.callback_query(F.data.startswith("add:tdata:plat:"))
+async def cb_add_tdata_platform(callback: CallbackQuery, state: FSMContext) -> None:
     await _ack_cb(callback)
     lic = await check_user_access_cb(callback)
     if lic is None:
@@ -7987,11 +8094,16 @@ async def cb_add_tdata(callback: CallbackQuery, state: FSMContext) -> None:
         await show_add_method_menu(callback)
         return
 
+    raw_plat = (callback.data or "").rsplit(":", 1)[-1].strip().lower()
+    platform = "desktop" if raw_plat == "desktop" else "ios"
+    plat_label = "🖥 Telegram Desktop" if platform == "desktop" else "📱 Apple iOS"
+
     cancel_qr_task(user_id)
     await cleanup_fsm_work_dir(state)
     token = uuid.uuid4().hex
     active_tdata_sessions[user_id] = {
         "token": token,
+        "platform": platform,
         "docs": [],
         "raw_files": [],
         "pending_docs": [],
@@ -8010,7 +8122,7 @@ async def cb_add_tdata(callback: CallbackQuery, state: FSMContext) -> None:
     }
 
     await state.set_state(AddAccountTdataState.waiting_zip)
-    await state.update_data(tdata_token=token)
+    await state.update_data(tdata_token=token, platform=platform)
     if user_id == cfg.owner_id:
         limit_hint = "👑 Можно отправлять сразу несколько архивов или все файлы из папки <code>tdata</code>."
     else:
@@ -8021,7 +8133,8 @@ async def cb_add_tdata(callback: CallbackQuery, state: FSMContext) -> None:
         )
         limit_hint = f"📦 Доступно до <b>{USER_TDATA_MAX_BATCH} архивов</b> за раз{slots_note}."
     prompt_text = (
-        "📁 <b>Загрузка tdata</b>\n\n"
+        f"📁 <b>Загрузка tdata</b>\n"
+        f"Платформа: <b>{plat_label}</b>\n\n"
         "Отправьте архив (<code>.zip</code>, <code>.rar</code>, <code>.7z</code>, <code>.tar.gz</code>) "
         "<b>или</b> перетащите файлы из папки <code>tdata</code> напрямую (бот сам отберёт нужные файлы и пропустит кэш).\n\n"
         "Если внутри окажется несколько аккаунтов — предложим выбрать нужный.\n\n"
@@ -8128,6 +8241,10 @@ async def cb_tdata_pick_one(
         return
 
     profile: dict[str, Any] = chosen["profile"]
+    async with get_upload_lock(user_id):
+        sess_cur = active_tdata_sessions.get(user_id)
+        if sess_cur and sess_cur.get("platform"):
+            profile["platform"] = str(sess_cur["platform"])
     sess_path: Path = chosen["session_path"]
     account_id = str(profile["user_id"])
     already_exists = storage.get_account(user_id, account_id) is not None
@@ -8202,6 +8319,7 @@ async def cb_tdata_pick_all(
     username = callback.from_user.username
     token = callback.data.split(":", 2)[2]
 
+    tdata_platform = "ios"
     remaining_accs: list[dict[str, Any]] = []
     async with get_upload_lock(user_id):
         sess = active_tdata_sessions.get(user_id)
@@ -8210,6 +8328,7 @@ async def cb_tdata_pick_all(
         else:
             stale = False
             sess["processing"] = True
+            tdata_platform = "desktop" if str(sess.get("platform") or "ios").strip().lower() == "desktop" else "ios"
             remaining_accs = [a for a in sess["accounts"] if not a.get("imported")]
 
     if stale or not remaining_accs:
@@ -8233,6 +8352,7 @@ async def cb_tdata_pick_all(
     try:
         for idx, acc in enumerate(remaining_accs, start=1):
             profile = acc["profile"]
+            profile["platform"] = tdata_platform
             sess_path = acc["session_path"]
             account_id = str(profile["user_id"])
             first_name = html.escape(str(profile.get("first_name") or "Без имени"))
@@ -8311,12 +8431,14 @@ async def cb_tdata_limit_ok(
     status_msg: Optional[Message] = callback.message
     no_slots_text: Optional[str] = None
     stale = False
+    tdata_platform = "ios"
 
     async with get_upload_lock(user_id):
         sess = active_tdata_sessions.get(user_id)
         if not sess or sess.get("token") != token or not sess.get("awaiting_confirm"):
             stale = True
         else:
+            tdata_platform = "desktop" if str(sess.get("platform") or "ios").strip().lower() == "desktop" else "ios"
             pending = list(sess.get("pending_docs") or [])
             allowed, current, limit = await storage.can_add_account(user_id, username)
             if user_id != cfg.owner_id and limit is not None:
@@ -8361,6 +8483,7 @@ async def cb_tdata_limit_ok(
         status_msg=status_msg,
         docs_to_process=docs_to_process,
         token=token,
+        platform=tdata_platform,
     )
 
 

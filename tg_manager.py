@@ -363,7 +363,64 @@ def generate_desktop_api_dict() -> dict[str, Any]:
         "lang_code": str(api.lang_code),
         "system_lang_code": str(api.system_lang_code),
         "lang_pack": str(getattr(api, "lang_pack", "tdesktop")),
+        "platform": "desktop",
     }
+
+
+def generate_ios_api_dict() -> dict[str, Any]:
+    """Генерирует отпечаток СТРОГО для Apple iOS (Telegram iOS)."""
+    ios_devices = (
+        ("iPhone 16 Pro", "18.1", "11.3"),
+        ("iPhone 15 Pro", "17.6.1", "11.1"),
+        ("iPhone 15", "17.5.1", "10.15.1"),
+        ("iPhone 14 Pro Max", "17.4.1", "10.14.2"),
+        ("iPhone 14", "17.2.1", "10.12.1"),
+        ("iPhone 13 Pro", "16.7.8", "10.11.0"),
+    )
+    fallback_dev, fallback_sdk, fallback_app = random.choice(ios_devices)
+    if API is not None and hasattr(API, "TelegramIOS"):
+        try:
+            api = API.TelegramIOS.Generate()
+            app_id = int(getattr(api, "api_id", 10840) or 10840)
+            app_hash = str(
+                getattr(api, "api_hash", "33c45224029d59cb3ad0c16134215aeb")
+                or "33c45224029d59cb3ad0c16134215aeb"
+            )
+            if app_id == 2040:
+                app_id = 10840
+                app_hash = "33c45224029d59cb3ad0c16134215aeb"
+            device = str(getattr(api, "device_model", "") or fallback_dev)
+            sdk = str(getattr(api, "system_version", "") or fallback_sdk)
+            app_ver = str(getattr(api, "app_version", "") or fallback_app)
+            lang_code = str(getattr(api, "lang_code", "en") or "en")
+            sys_lang = str(getattr(api, "system_lang_code", "en-US") or "en-US")
+            return {
+                "app_id": app_id,
+                "app_hash": app_hash,
+                "device": device,
+                "sdk": sdk,
+                "app_version": app_ver,
+                "lang_code": lang_code,
+                "system_lang_code": sys_lang,
+                "lang_pack": "ios",
+                "platform": "ios",
+            }
+        except Exception as exc:
+            logger.debug("OpenTele TelegramIOS.Generate fallback to preset: %s", exc)
+    return {
+        "app_id": 10840,
+        "app_hash": "33c45224029d59cb3ad0c16134215aeb",
+        "device": fallback_dev,
+        "sdk": fallback_sdk,
+        "app_version": fallback_app,
+        "lang_code": "en",
+        "system_lang_code": "en-US",
+        "lang_pack": "ios",
+        "platform": "ios",
+    }
+
+
+_generate_ios_api_dict = generate_ios_api_dict
 
 
 def extract_api_params(meta: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -1027,6 +1084,9 @@ def build_profile_metadata(
             "session_active": True,
         }
     )
+    plat_raw = str(api_params.get("platform") or meta.get("platform") or "").strip().lower()
+    if plat_raw in ("ios", "desktop"):
+        meta["platform"] = plat_raw
     if resolved_proxy:
         meta["proxy"] = resolved_proxy
     return meta
@@ -1203,8 +1263,15 @@ class TgManager:
         temp_session_path: Path,
         phone: str,
         proxy_uri: Optional[str] = None,
+        platform: str = "ios",
     ) -> dict[str, Any]:
-        api_meta = generate_desktop_api_dict()
+        norm_platform = "desktop" if str(platform or "").strip().lower() == "desktop" else "ios"
+        api_meta = (
+            generate_ios_api_dict()
+            if norm_platform == "ios"
+            else generate_desktop_api_dict()
+        )
+        api_meta["platform"] = norm_platform
         if proxy_uri:
             api_meta["proxy"] = proxy_uri
         client = build_client(temp_session_path, api_meta)
@@ -2857,7 +2924,9 @@ class TgManager:
         sessions_dir: Path,
         prefix: str = "acc",
         proxy_uri: Optional[str] = None,
+        platform: str = "desktop",
     ) -> list[dict[str, Any]]:
+        norm_platform = "ios" if str(platform or "").strip().lower() == "ios" else "desktop"
         if not tdata_dirs:
             raise ValueError("Папка tdata не найдена.")
         sessions_dir.mkdir(parents=True, exist_ok=True)
@@ -2911,7 +2980,12 @@ class TgManager:
             async with sem:
                 sess_path = sessions_dir / f"{prefix}_{idx}.session"
                 self._unlink_session_files(sess_path)
-                api_params = generate_desktop_api_dict()
+                api_params = (
+                    generate_ios_api_dict()
+                    if norm_platform == "ios"
+                    else generate_desktop_api_dict()
+                )
+                api_params["platform"] = norm_platform
                 ip, port = _PRODUCTION_DC_HOSTS.get(main_dc_id, _PRODUCTION_DC_HOSTS[2])
                 session = SQLiteSession(str(sess_path))
                 session.set_dc(main_dc_id, ip, port)
@@ -2936,6 +3010,7 @@ class TgManager:
                         profile = build_profile_metadata(
                             me, api_params, two_fa=None, spamblock_status=None
                         )
+                        profile["platform"] = norm_platform
                         return {
                             "index": idx,
                             "session_path": sess_path,
@@ -3017,9 +3092,10 @@ class TgManager:
         sessions_dir: Path,
         prefix: str = "acc",
         proxy_uri: Optional[str] = None,
+        platform: str = "desktop",
     ) -> list[dict[str, Any]]:
         return await self.discover_tdata_dirs_accounts(
-            [tdata_dir], sessions_dir, prefix=prefix, proxy_uri=proxy_uri
+            [tdata_dir], sessions_dir, prefix=prefix, proxy_uri=proxy_uri, platform=platform
         )
 
     async def discover_tdata_archive_accounts(
@@ -3028,6 +3104,7 @@ class TgManager:
         work_dir: Path,
         prefix: str = "acc",
         proxy_uri: Optional[str] = None,
+        platform: str = "desktop",
     ) -> list[dict[str, Any]]:
         extract_dir = work_dir / "extracted"
         if extract_dir.exists():
@@ -3060,7 +3137,7 @@ class TgManager:
 
         sessions_dir = work_dir / "sessions"
         return await self.discover_tdata_dirs_accounts(
-            tdata_dirs, sessions_dir, prefix=prefix, proxy_uri=proxy_uri
+            tdata_dirs, sessions_dir, prefix=prefix, proxy_uri=proxy_uri, platform=platform
         )
 
     async def check_session_spamblock_best_effort(
@@ -3085,9 +3162,15 @@ class TgManager:
             await self._safe_disconnect(client)
 
     async def convert_tdata_zip_to_session(
-        self, zip_path: Path, work_dir: Path, out_session_path: Path
+        self,
+        zip_path: Path,
+        work_dir: Path,
+        out_session_path: Path,
+        platform: str = "desktop",
     ) -> dict[str, Any]:
-        accounts = await self.discover_tdata_archive_accounts(zip_path, work_dir, prefix="single")
+        accounts = await self.discover_tdata_archive_accounts(
+            zip_path, work_dir, prefix="single", platform=platform
+        )
         chosen = accounts[0]
         self._unlink_session_files(out_session_path)
         shutil.copy2(chosen["session_path"], out_session_path)
@@ -3095,17 +3178,26 @@ class TgManager:
         return chosen["profile"]
 
     async def convert_tdata_archive_to_session(
-        self, archive_path: Path, work_dir: Path, out_session_path: Path
+        self,
+        archive_path: Path,
+        work_dir: Path,
+        out_session_path: Path,
+        platform: str = "desktop",
     ) -> dict[str, Any]:
         return await self.convert_tdata_zip_to_session(
-            archive_path, work_dir, out_session_path
+            archive_path, work_dir, out_session_path, platform=platform
         )
 
     async def convert_tdata_dir_to_session(
-        self, tdata_dir: Path, out_session_path: Path
+        self,
+        tdata_dir: Path,
+        out_session_path: Path,
+        platform: str = "desktop",
     ) -> dict[str, Any]:
         sessions_dir = out_session_path.parent / "_tdata_probe"
-        accounts = await self.discover_tdata_dir_accounts(tdata_dir, sessions_dir, prefix="single")
+        accounts = await self.discover_tdata_dir_accounts(
+            tdata_dir, sessions_dir, prefix="single", platform=platform
+        )
         chosen = accounts[0]
         self._unlink_session_files(out_session_path)
         shutil.copy2(chosen["session_path"], out_session_path)
@@ -5011,6 +5103,8 @@ class TgManager:
 
                 # Шаг 1б (pre_reauth): Сброс веб-сессий, отключение Business-ботов, быстрое удаление ботов из диалогов (limit=100, без BlockRequest, таймаут 10с)
                 if clean_bots_web:
+                    if reset_sessions:
+                        await asyncio.sleep(random.uniform(1.0, 1.5))
                     await _emit("clean_bots_web", "running", "Сбрасываю веб-сессии (сайты и Mini Apps)...")
                     try:
                         if ResetWebAuthorizationsRequest is not None:
@@ -5210,6 +5304,8 @@ class TgManager:
 
                 # Шаг 2 (pre_reauth): Установка пароля 2FA
                 if new_2fa:
+                    if reset_sessions or clean_bots_web:
+                        await asyncio.sleep(random.uniform(1.0, 1.5))
                     await _emit("set_2fa", "running", "Устанавливаю облачный пароль 2FA...")
                     try:
                         pwd = await client(GetPasswordRequest())
@@ -5248,6 +5344,7 @@ class TgManager:
                 # Шаг 3 (post_reauth): Очистка чатов
                 if run_post and run_pre:
                     client.flood_sleep_threshold = 15
+                    await asyncio.sleep(random.uniform(1.0, 1.5))
                 if clear_mode in ("all", "groups", "bots", "users"):
                     await _emit("clear_chats", "running", f"Очищаю чаты ({clear_mode})...")
                     try:
@@ -5301,15 +5398,22 @@ class TgManager:
 
                 # Шаг 5 (post_reauth): Скрытие приватности
                 if hide_privacy:
+                    if clear_mode in ("all", "groups", "bots", "users") or clear_contacts:
+                        await asyncio.sleep(random.uniform(1.0, 1.5))
                     await _emit("hide_privacy", "running", "Скрываю номер, звонки и инвайты...")
                     try:
                         nobody = [InputPrivacyValueDisallowAll()]
-                        for key_obj in (
+                        privacy_keys_list = (
                             InputPrivacyKeyPhoneNumber(),
                             InputPrivacyKeyChatInvite(),
                             InputPrivacyKeyPhoneCall(),
-                        ):
-                            await client(SetPrivacyRequest(key=key_obj, rules=nobody))
+                        )
+                        for p_idx, key_obj in enumerate(privacy_keys_list):
+                            if p_idx > 0:
+                                await asyncio.sleep(random.uniform(0.7, 1.4))
+                            await self._retry_on_short_flood(
+                                lambda ko=key_obj: client(SetPrivacyRequest(key=ko, rules=nobody))
+                            )
                         actions.append("скрыт номер/инвайты/звонки")
                         await _emit("hide_privacy", "done", "Приватность настроена")
                     except Exception as exc:
@@ -5567,7 +5671,9 @@ class TgManager:
                             privacy_keys.append(opt_cls())
                         except Exception:
                             pass
-                for key_obj in privacy_keys:
+                for p_idx, key_obj in enumerate(privacy_keys):
+                    if p_idx > 0:
+                        await asyncio.sleep(random.uniform(0.7, 1.4))
                     try:
                         await self._retry_on_short_flood(
                             lambda ko=key_obj: client(SetPrivacyRequest(key=ko, rules=nobody_rules))

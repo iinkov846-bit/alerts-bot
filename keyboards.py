@@ -106,6 +106,20 @@ def add_method_kb() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
+def platform_select_kb(action: str) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="📱 Apple iOS", callback_data=f"add:{action}:plat:ios"
+        ),
+        InlineKeyboardButton(
+            text="🖥 Desktop", callback_data=f"add:{action}:plat:desktop"
+        ),
+    )
+    builder.row(InlineKeyboardButton(text="🔙 Назад", callback_data="menu:add"))
+    return builder.as_markup()
+
+
 def cancel_kb(target: str = "main") -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(

@@ -13,6 +13,7 @@ import mimetypes
 import os
 import random
 import re
+import secrets
 import shutil
 import struct
 import tempfile
@@ -235,6 +236,7 @@ from tg_manager import (
     format_phone_country_badge,
     format_proxy_display,
     generate_desktop_api_dict,
+    generate_ios_api_dict,
     generate_qr_png_bytes,
     infer_phone_country,
     normalize_phone,
@@ -7047,33 +7049,81 @@ class WebAppServer:
         merged["reauthorized_at"] = int(time.time())
 
         temp_session: Path = flow["temp_session"]
+        if not temp_session.exists() or temp_session.stat().st_size == 0:
+            raise ValueError("Файл новой сессии не найден или пуст. Переавторизация отменена.")
         api_meta: dict[str, Any] = dict(flow["api_meta"])
         pre_other_hashes: list[int] = list(flow.get("pre_other_hashes") or [])
+        pre_other_set: set[int] = {int(h) for h in pre_other_hashes}
         terminated_other = 0
         old_logged_out = False
 
-        # 1) Завершаем старые сторонние сессии (созданные ДО переавторизации) и разлогиниваем старую сессию с таймаутами
+        def _auth_created_ts(auth_obj: Any) -> float:
+            raw_dt = getattr(auth_obj, "date_created", None)
+            if raw_dt is None:
+                return 0.0
+            if isinstance(raw_dt, (int, float)):
+                return float(raw_dt)
+            if isinstance(raw_dt, datetime):
+                if raw_dt.tzinfo is None:
+                    return raw_dt.replace(tzinfo=timezone.utc).timestamp()
+                return raw_dt.timestamp()
+            return 0.0
+
+        # 1) На старой TData-сессии (24+ ч): перечитываем GetAuthorizationsRequest,
+        #    исключаем current == True и самую свежую сессию по date_created, остальные завершаем с паузой 0.4с,
+        #    затем выжидаем 1.5–2.0с и вызываем LogOutRequest() на старой сессии.
         old_entry: Optional[_ManagedClient] = None
         try:
             old_entry = await asyncio.wait_for(
-                self.pool.get_entry(uid, acc_id, force_probe=False), timeout=8.0
+                self.pool.get_entry(uid, acc_id, force_probe=False), timeout=10.0
             )
         except Exception:
             old_entry = None
 
         if old_entry is not None and old_entry.client.is_connected():
-            if ResetAuthorizationRequest is not None and pre_other_hashes:
-                async def _reset_pre_hashes() -> None:
+            hashes_to_reset: list[int] = []
+            try:
+                cur_auths = await asyncio.wait_for(
+                    old_entry.client(GetAuthorizationsRequest()), timeout=8.0
+                )
+                non_current = [
+                    a
+                    for a in (getattr(cur_auths, "authorizations", None) or [])
+                    if not getattr(a, "current", False) and getattr(a, "hash", None) is not None
+                ]
+                if non_current:
+                    newest_auth = max(non_current, key=_auth_created_ts)
+                    newest_hash = int(newest_auth.hash)
+                    for a in non_current:
+                        h_int = int(a.hash)
+                        if h_int == newest_hash:
+                            continue
+                        if pre_other_set and h_int not in pre_other_set:
+                            continue
+                        hashes_to_reset.append(h_int)
+            except Exception as exc:
+                logger.warning("Reauth GetAuthorizationsRequest on old session failed (%s): %s", acc_id, exc)
+                hashes_to_reset = list(pre_other_hashes)
+
+            if ResetAuthorizationRequest is not None and hashes_to_reset:
+                reset_timeout = max(12.0, len(hashes_to_reset) * 4.5)
+                async def _reset_old_hashes() -> None:
                     nonlocal terminated_other
-                    for h in pre_other_hashes:
+                    for r_idx, h in enumerate(hashes_to_reset):
+                        if r_idx > 0:
+                            await asyncio.sleep(0.4)
                         try:
                             await asyncio.wait_for(
                                 old_entry.client(ResetAuthorizationRequest(hash=int(h))),
-                                timeout=3.5,
+                                timeout=4.0,
                             )
                             terminated_other += 1
                         except FloodWaitError as f_exc:
-                            logger.warning("Reauth ResetAuthorizationRequest FloodWait (%ss): %s", getattr(f_exc, "seconds", "?"), acc_id)
+                            logger.warning(
+                                "Reauth ResetAuthorizationRequest FloodWait (%ss): %s",
+                                getattr(f_exc, "seconds", "?"),
+                                acc_id,
+                            )
                             break
                         except asyncio.TimeoutError:
                             logger.warning("Reauth ResetAuthorizationRequest timeout: %s", acc_id)
@@ -7083,13 +7133,17 @@ class WebAppServer:
                             if "FRESH_RESET_AUTHOR" in str(exc).upper() or "TOO NEW" in str(exc).upper():
                                 break
                 try:
-                    await asyncio.wait_for(_reset_pre_hashes(), timeout=7.0)
+                    await asyncio.wait_for(_reset_old_hashes(), timeout=reset_timeout)
                 except asyncio.TimeoutError:
-                    logger.warning("Reauth pre_other_hashes cleanup timed out: %s", acc_id)
-            # 2) Разлогиниваем старую серверную сессию бота на серверах Telegram
+                    logger.warning("Reauth old hashes cleanup timed out: %s", acc_id)
+
+            # Пауза перед завершением исходной TData-сессии (снижает риск антифрода Telegram)
+            await asyncio.sleep(random.uniform(1.5, 2.0))
+
+            # 2) Гарантированно завершаем старую TData-сессию на серверах Telegram
             if LogOutRequest is not None:
                 try:
-                    await asyncio.wait_for(old_entry.client(LogOutRequest()), timeout=6.0)
+                    await asyncio.wait_for(old_entry.client(LogOutRequest()), timeout=10.0)
                     old_logged_out = True
                 except Exception as exc:
                     logger.warning("Reauth old LogOutRequest failed (%s): %s", acc_id, exc)
@@ -7098,7 +7152,7 @@ class WebAppServer:
         # Выгружаем старый клиент и очищаем кэш пула
         await self.pool.evict(uid, acc_id)
 
-        # 3) Атомарно заменяем .session на новую свежую сессию
+        # 3) Атомарно заменяем .session на новую свежую сессию (НЕ вызываем ResetAuthorizationsRequest на новой!)
         disk_lock = self.tg_manager.lock_manager.get_lock(f"{uid}:{acc_id}")
         async with disk_lock:
             old_sess_path, _ = self.storage.get_account_paths(uid, acc_id)
@@ -7118,42 +7172,38 @@ class WebAppServer:
                 uid,
                 acc_id,
                 "Переавторизация",
-                f"Создана новая сессия ({merged['platform']}), старые удалены",
+                f"Создана новая сессия ({merged['platform']}), старая TData завершена={old_logged_out}",
             )
             reauth_name = (
                 f"{saved.get('first_name') or ''} {saved.get('last_name') or ''}".strip()
                 or (f"@{saved.get('username')}" if saved.get("username") else "")
                 or "Без имени"
             )
-            reauth_phone = str(saved.get("phone") or "").strip() or "-"
+            reauth_phone = str(saved.get('phone') or '').strip() or "-"
             logger.info(
-                "Авторизован аккаунт (переавторизация): id=%s phone=%s name=%s",
+                "Авторизован аккаунт (переавторизация): id=%s phone=%s name=%s old_logged_out=%s terminated_other=%s",
                 acc_id,
                 reauth_phone,
                 reauth_name,
+                old_logged_out,
+                terminated_other,
             )
 
-        # 4) Пробуем подключить новую сессию и при необходимости добить оставшиеся старые сессии
+        # 4) Реальная проверка подключения новой сессии (force_probe=True + get_me()),
+        #    БЕЗ ResetAuthorizationsRequest на новой сессии (во избежание FRESH_RESET_AUTHOR_FORBIDDEN и антифрода).
         remaining_other = 0
         new_entry: Optional[_ManagedClient] = None
+        new_me = None
         try:
             new_entry = await asyncio.wait_for(
-                self.pool.get_entry(uid, acc_id, force_probe=False), timeout=10.0
+                self.pool.get_entry(uid, acc_id, force_probe=True), timeout=15.0
             )
-            if not old_logged_out or terminated_other < len(pre_other_hashes):
-                try:
-                    await asyncio.wait_for(
-                        new_entry.client(ResetAuthorizationsRequest()), timeout=5.0
-                    )
-                    old_logged_out = True
-                    terminated_other = len(pre_other_hashes)
-                except (FloodWaitError, asyncio.TimeoutError) as exc:
-                    logger.warning("Reauth ResetAuthorizationsRequest skipped fast (%s): %s", acc_id, type(exc).__name__)
-                except Exception as exc:
-                    logger.warning("Reauth ResetAuthorizationsRequest skipped (%s): %s", acc_id, exc)
+            new_me = await asyncio.wait_for(new_entry.client.get_me(), timeout=10.0)
+            if new_me is None:
+                raise RuntimeError("Новая сессия не прошла проверку авторизации (get_me вернул пустой ответ).")
             try:
                 auths = await asyncio.wait_for(
-                    new_entry.client(GetAuthorizationsRequest()), timeout=5.0
+                    new_entry.client(GetAuthorizationsRequest()), timeout=6.0
                 )
                 remaining_other = sum(
                     1
@@ -7164,10 +7214,11 @@ class WebAppServer:
                 logger.warning("Reauth GetAuthorizationsRequest failed (%s): %s", acc_id, exc)
                 remaining_other = 0
         except Exception as exc:
-            logger.warning("Reauth post-connect check failed (%s): %s", acc_id, exc)
+            logger.warning("Reauth post-connect probe failed (%s): %s", acc_id, exc)
+            raise ValueError(f"Новая сессия создана, но проверка подключения не прошла: {humanize_telegram_error(exc)}") from exc
 
         # Обновляем снимок сессии в Ключе доступа (Passkey) этого аккаунта, чтобы вход по ключу продолжал работать
-        await self._refresh_account_passkey_snapshot(uid, acc_id, saved)
+        passkey_refreshed = await self._refresh_account_passkey_snapshot(uid, acc_id, saved)
 
         accs = self._serialize_user_accounts(uid)
         acc_item = next((a for a in accs if a["account_id"] == str(acc_id)), None)
@@ -7191,6 +7242,7 @@ class WebAppServer:
             "old_logged_out": old_logged_out,
             "terminated_other": terminated_other,
             "remaining_other": remaining_other,
+            "passkey_refreshed": passkey_refreshed,
             "has_2fa": bool(saved.get("has_2fa")) or bool(self._extract_saved_2fa(saved)),
             "has_saved_password": bool(self._extract_saved_2fa(saved)),
             "login_email": str(saved.get("login_email") or ""),
@@ -13205,7 +13257,7 @@ class WebAppServer:
         if wants_pre_clean:
             await self.pool.evict(uid, acc_id)
             try:
-                # Жёсткий лимит времени (25с) на предварительную очистку, чтобы она никогда не тормозила Passkey и переавторизацию
+                # Увеличенный лимит времени (60с) на предварительную очистку, чтобы короткий FloodWait не обрывал процесс
                 res_pre = await asyncio.wait_for(
                     self.tg_manager.run_auto_setup(
                         session_path,
@@ -13216,7 +13268,7 @@ class WebAppServer:
                         progress_cb=progress_cb,
                         own_passkey_ids=own_pk_ids,
                     ),
-                    timeout=25.0,
+                    timeout=60.0,
                 )
                 if res_pre.get("updates"):
                     updated = self.storage.update_account_metadata(uid, acc_id, res_pre["updates"])
@@ -13227,7 +13279,7 @@ class WebAppServer:
                 if isinstance(res_pre.get("report"), dict):
                     report.update(res_pre["report"])
             except asyncio.TimeoutError:
-                warnings.append("предварительная очистка ограничена по таймауту (25с)")
+                warnings.append("предварительная очистка ограничена по таймауту (60с)")
                 if bool(auto_cfg.get("clean_bots_web", auto_cfg.get("reset_sessions"))):
                     await _emit("clean_bots_web", "warn", "Ограничено по таймауту (переход к следующему шагу)")
             except Exception as exc:
@@ -13237,6 +13289,8 @@ class WebAppServer:
         wants_auto_pk = bool(auto_cfg.get("auto_passkey"))
         wants_reauth = bool(auto_cfg.get("reauthorize"))
         if wants_auto_pk:
+            if wants_pre_clean:
+                await asyncio.sleep(random.uniform(1.0, 1.5))
             await _emit("auto_passkey", "running", "Проверяю возраст сессии (24ч) и создаю Passkey...")
             try:
                 pk_res = await self._create_auto_passkey_for_account(
@@ -13265,6 +13319,8 @@ class WebAppServer:
         # 4. Переавторизация (создаёт новую сессию и вызывает LogOutRequest на старой TData-сессии)
         # 5. Внутри _finalize_reauthorize автоматически выпускается новый независимый снимок Passkey с сохранением telegram_passkey_id
         if wants_reauth:
+            if wants_pre_clean or wants_auto_pk:
+                await asyncio.sleep(random.uniform(1.0, 1.5))
             await _emit("reauth", "running", "Выполняю переавторизацию сессии (выход со старой TData)...")
             settings = self.storage.get_user_settings(uid)
             reauth_prefs = dict(settings.get("reauth_prefs") or {})
@@ -13279,7 +13335,9 @@ class WebAppServer:
                     actions.append("выполнена переавторизация (старая сессия завершена)")
                     acc_meta = self.storage.get_account(uid, acc_id) or acc_meta
                     session_path, _ = self.storage.get_account_paths(uid, acc_id)
-                    if wants_auto_pk or self.storage.has_account_passkey(uid, acc_id, acc_meta.get("user_id")):
+                    if re_res.get("passkey_refreshed"):
+                        actions.append("выпущен независимый снимок Passkey от новой сессии")
+                    elif wants_auto_pk or self.storage.has_account_passkey(uid, acc_id, acc_meta.get("user_id")):
                         refreshed = await self._refresh_account_passkey_snapshot(uid, acc_id, acc_meta)
                         if refreshed:
                             actions.append("выпущен независимый снимок Passkey от новой сессии")
@@ -13302,6 +13360,8 @@ class WebAppServer:
         )
         post_deferred = bool(defer_post_email and has_post_ops and not pending_post_reauth)
         if not pending_post_reauth and not defer_post_email and has_post_ops:
+            if wants_pre_clean or wants_auto_pk or wants_reauth:
+                await asyncio.sleep(random.uniform(1.0, 1.5))
             await self.pool.evict(uid, acc_id)
             try:
                 res_post = await self.tg_manager.run_auto_setup(
@@ -16784,57 +16844,8 @@ class WebAppServer:
 
     @staticmethod
     def _generate_ios_api_dict() -> dict[str, Any]:
-        """Генерирует отпечаток СТРОГО для Apple iOS (Telegram iOS)."""
-        ios_devices = (
-            ("iPhone 16 Pro", "18.1", "11.3"),
-            ("iPhone 15 Pro", "17.6.1", "11.1"),
-            ("iPhone 15", "17.5.1", "10.15.1"),
-            ("iPhone 14 Pro Max", "17.4.1", "10.14.2"),
-            ("iPhone 14", "17.2.1", "10.12.1"),
-            ("iPhone 13 Pro", "16.7.8", "10.11.0"),
-        )
-        fallback_dev, fallback_sdk, fallback_app = random.choice(ios_devices)
-        if OpenTeleAPI is not None and hasattr(OpenTeleAPI, "TelegramIOS"):
-            try:
-                api = OpenTeleAPI.TelegramIOS.Generate()
-                app_id = int(getattr(api, "api_id", 10840) or 10840)
-                app_hash = str(
-                    getattr(api, "api_hash", "33c45224029d59cb3ad0c16134215aeb")
-                    or "33c45224029d59cb3ad0c16134215aeb"
-                )
-                # Гарантируем iOS-идентификаторы, если библиотека вернула дефолт
-                if app_id == 2040:
-                    app_id = 10840
-                    app_hash = "33c45224029d59cb3ad0c16134215aeb"
-                device = str(getattr(api, "device_model", "") or fallback_dev)
-                sdk = str(getattr(api, "system_version", "") or fallback_sdk)
-                app_ver = str(getattr(api, "app_version", "") or fallback_app)
-                lang_code = str(getattr(api, "lang_code", "en") or "en")
-                sys_lang = str(getattr(api, "system_lang_code", "en-US") or "en-US")
-                return {
-                    "app_id": app_id,
-                    "app_hash": app_hash,
-                    "device": device,
-                    "sdk": sdk,
-                    "app_version": app_ver,
-                    "lang_code": lang_code,
-                    "system_lang_code": sys_lang,
-                    "lang_pack": "ios",
-                    "platform": "ios",
-                }
-            except Exception as exc:
-                logger.debug("OpenTele TelegramIOS.Generate fallback to preset: %s", exc)
-        return {
-            "app_id": 10840,
-            "app_hash": "33c45224029d59cb3ad0c16134215aeb",
-            "device": fallback_dev,
-            "sdk": fallback_sdk,
-            "app_version": fallback_app,
-            "lang_code": "en",
-            "system_lang_code": "en-US",
-            "lang_pack": "ios",
-            "platform": "ios",
-        }
+        """Генерирует отпечаток СТРОГО для Apple iOS (делегирует общей функции в tg_manager)."""
+        return generate_ios_api_dict()
 
     @staticmethod
     def _proxy_ref_id(uri: str) -> str:
@@ -17887,6 +17898,7 @@ class WebAppServer:
         custom_proxy = ""
         save_proxy = True
         defer_post_email = False
+        platform = "ios"
         uploaded: list[tuple[str, bytes]] = []
         total_bytes = 0
         max_total_bytes = 80 * 1024 * 1024
@@ -17897,7 +17909,7 @@ class WebAppServer:
             if part is None:
                 break
             pname = part.name or ""
-            if pname in ("proxy_mode", "proxy_ref", "custom_proxy", "save_proxy", "defer_post_email"):
+            if pname in ("proxy_mode", "proxy_ref", "custom_proxy", "save_proxy", "defer_post_email", "platform"):
                 val = (await part.text()).strip()
                 if pname == "proxy_mode":
                     proxy_mode = val or "none"
@@ -17909,6 +17921,8 @@ class WebAppServer:
                     save_proxy = val.lower() not in ("0", "false", "no")
                 elif pname == "defer_post_email":
                     defer_post_email = val.lower() in ("1", "true", "yes")
+                elif pname == "platform":
+                    platform = "desktop" if val.lower() == "desktop" else "ios"
                 continue
 
             if pname in ("files", "file"):
@@ -17934,6 +17948,7 @@ class WebAppServer:
             "custom_proxy": custom_proxy,
             "save_proxy": save_proxy,
             "defer_post_email": defer_post_email,
+            "platform": platform,
             "uploaded": uploaded,
         }
 
@@ -17949,7 +17964,17 @@ class WebAppServer:
         custom_proxy = parsed["custom_proxy"]
         save_proxy = parsed["save_proxy"]
         defer_post_email = parsed["defer_post_email"]
+        platform = "desktop" if str(parsed.get("platform") or "ios").strip().lower() == "desktop" else "ios"
         uploaded: list[tuple[str, bytes]] = parsed["uploaded"]
+
+        def _make_platform_api_meta() -> dict[str, Any]:
+            meta = (
+                generate_ios_api_dict()
+                if platform == "ios"
+                else generate_desktop_api_dict()
+            )
+            meta["platform"] = platform
+            return meta
 
         def _update_step(step_key: str, status: str, detail: str = "", label: Optional[str] = None) -> None:
             if job is None:
@@ -18098,10 +18123,10 @@ class WebAppServer:
                     synth_json = osf.with_suffix(".auto.json")
                     await asyncio.to_thread(
                         synth_json.write_text,
-                        json.dumps(generate_desktop_api_dict(), ensure_ascii=False),
+                        json.dumps(_make_platform_api_meta(), ensure_ascii=False),
                         encoding="utf-8",
                     )
-                    pairs.append({"session_path": osf, "json_path": synth_json, "label": osf.name})
+                    pairs.append({"session_path": osf, "json_path": synth_json, "label": osf.name, "is_orphan": True})
 
                 for p_item in pairs:
                     rem = await _remaining_slots()
@@ -18114,6 +18139,8 @@ class WebAppServer:
                         profile = await self.tg_manager.validate_session_and_json(
                             p_item["session_path"], p_item["json_path"], proxy_uri=probe_px
                         )
+                        if p_item.get("is_orphan"):
+                            profile["platform"] = platform
                         await _assign_account_proxy(profile)
                         _update_step("auth", "done", f"Авторизован: {profile.get('phone') or p_item['label']}")
                         _update_step("save", "running", "Сохраняю аккаунт...", label="Сохранение аккаунта...")
@@ -18153,10 +18180,10 @@ class WebAppServer:
                             synth_json = osf.with_suffix(".auto.json")
                             await asyncio.to_thread(
                                 synth_json.write_text,
-                                json.dumps(generate_desktop_api_dict(), ensure_ascii=False),
+                                json.dumps(_make_platform_api_meta(), ensure_ascii=False),
                                 encoding="utf-8",
                             )
-                            pairs.append({"session_path": osf, "json_path": synth_json, "label": osf.name})
+                            pairs.append({"session_path": osf, "json_path": synth_json, "label": osf.name, "is_orphan": True})
                         for p_item in pairs:
                             rem = await _remaining_slots()
                             if rem is not None and rem <= 0:
@@ -18168,6 +18195,8 @@ class WebAppServer:
                                 profile = await self.tg_manager.validate_session_and_json(
                                     p_item["session_path"], p_item["json_path"], proxy_uri=probe_px
                                 )
+                                if p_item.get("is_orphan"):
+                                    profile["platform"] = platform
                                 await _assign_account_proxy(profile)
                                 _update_step("auth", "done", f"Авторизован: {profile.get('phone') or p_item['label']}")
                                 _update_step("save", "running", "Сохраняю аккаунт...", label="Сохранение аккаунта...")
@@ -18199,7 +18228,11 @@ class WebAppServer:
                         _update_step("auth", "running", f"Распаковка TData {arc.name}...", label="Проверка TData в Telegram...")
                         try:
                             found = await self.tg_manager.discover_tdata_archive_accounts(
-                                arc, tdata_work, prefix=f"td_{idx}", proxy_uri=assign_proxy
+                                arc,
+                                tdata_work,
+                                prefix=f"td_{idx}",
+                                proxy_uri=assign_proxy,
+                                platform=platform,
                             )
                         except Exception as td_exc:
                             if (
@@ -18214,7 +18247,11 @@ class WebAppServer:
                                 if not fb_px:
                                     raise
                                 found = await self.tg_manager.discover_tdata_archive_accounts(
-                                    arc, tdata_work, prefix=f"td_{idx}_fb", proxy_uri=fb_px
+                                    arc,
+                                    tdata_work,
+                                    prefix=f"td_{idx}_fb",
+                                    proxy_uri=fb_px,
+                                    platform=platform,
                                 )
                             else:
                                 raise
@@ -18225,6 +18262,7 @@ class WebAppServer:
                                 errors.append("Лимит лицензии исчерпан.")
                                 break
                             profile = dict(item["profile"])
+                            profile["platform"] = platform
                             await _assign_account_proxy(profile)
                             _update_step("save", "running", "Сохраняю аккаунт из TData...", label="Сохранение аккаунта...")
                             a_out = {}
@@ -20229,11 +20267,14 @@ class WebAppServer:
                                 entry = await asyncio.wait_for(self.pool.get_entry(uid, aid), timeout=18.0)
                                 async with entry.op_lock:
                                     entry.last_used = time.monotonic()
+                                    p_sent = 0
                                     for p_key, key_cls in _PRIVACY_KEYS.items():
                                         if job.get("cancelled"):
                                             raise asyncio.CancelledError()
                                         if key_cls is None:
                                             continue
+                                        if p_sent > 0:
+                                            await asyncio.sleep(random.uniform(0.7, 1.4))
                                         p_mode = "contacts" if p_key == "added_by_phone" else "nobody"
                                         tl_rules = self._mode_to_privacy_rules(p_mode)
                                         try:
@@ -20243,6 +20284,7 @@ class WebAppServer:
                                                     timeout=20,
                                                 )
                                             )
+                                            p_sent += 1
                                         except RPCError:
                                             continue
                                 job["succeeded"] += 1

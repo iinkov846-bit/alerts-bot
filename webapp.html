@@ -14973,7 +14973,7 @@
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ auto_setup: draft, defer_post_email: wantsEmail }),
-                timeoutMs: 65000,
+                timeoutMs: 120000,
               });
               if (r && Array.isArray(r.accounts)) state.accounts = r.accounts;
               renderHeaderAndCapsules();
@@ -15617,6 +15617,20 @@
         }
 
         if (state.addMethod === "files") {
+          let filesPlatform = "ios";
+          const fPlatLbl = document.createElement("label"); fPlatLbl.className = "field-lbl";
+          fPlatLbl.textContent = "Платформа сессии";
+          const fPlatRow = document.createElement("div"); fPlatRow.className = "rule-pills";
+          const fpIos = document.createElement("button"); fpIos.type = "button"; fpIos.className = "seg-btn active"; fpIos.textContent = "📱 Apple iOS";
+          const fpDesk = document.createElement("button"); fpDesk.type = "button"; fpDesk.className = "seg-btn"; fpDesk.textContent = "🖥 Telegram Desktop";
+          const syncFilesPlat = () => {
+            fpIos.classList.toggle("active", filesPlatform === "ios");
+            fpDesk.classList.toggle("active", filesPlatform === "desktop");
+          };
+          fpIos.addEventListener("click", () => { filesPlatform = "ios"; syncFilesPlat(); });
+          fpDesk.addEventListener("click", () => { filesPlatform = "desktop"; syncFilesPlat(); });
+          fPlatRow.appendChild(fpIos); fPlatRow.appendChild(fpDesk);
+
           let selectedFiles = [];
           const fileInp = document.createElement("input");
           fileInp.type = "file";
@@ -15721,6 +15735,7 @@
             if (pCfg.custom_proxy) fd.append("custom_proxy", pCfg.custom_proxy);
             fd.append("save_proxy", pCfg.save_proxy ? "true" : "false");
             fd.append("defer_post_email", getWantsPostEmail() ? "true" : "false");
+            fd.append("platform", filesPlatform);
             for (const f of selectedFiles) fd.append("files", f, f.name);
 
             const impModal = el("filesImportProgressModal");
@@ -15864,6 +15879,8 @@
 
           filesActRow.appendChild(upBtn);
           filesActRow.appendChild(cancelFilesBtn);
+          panel.appendChild(fPlatLbl);
+          panel.appendChild(fPlatRow);
           panel.appendChild(fileInp);
           panel.appendChild(dropBtn);
           panel.appendChild(filesSummary);
