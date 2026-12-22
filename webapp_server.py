@@ -7107,9 +7107,11 @@ class WebAppServer:
                     except Exception:
                         pass
                 if old_entry.client.is_connected() and LogOutRequest is not None:
+                    logger.info("Reauth [%s]: calling instant LogOutRequest on old_entry (kill_script=True)", acc_id)
                     try:
                         await asyncio.wait_for(old_entry.client(LogOutRequest()), timeout=5.0)
                         old_logged_out = True
+                        logger.info("Reauth [%s]: old_entry LogOutRequest succeeded", acc_id)
                     except Exception as exc:
                         logger.warning("Reauth anti-script instant LogOutRequest failed (%s): %s", acc_id, exc)
                         old_logged_out = False
@@ -7141,9 +7143,11 @@ class WebAppServer:
                         logger.warning("Reauth pre_other_hashes cleanup timed out: %s", acc_id)
                 # 2) Разлогиниваем старую серверную сессию бота на серверах Telegram
                 if LogOutRequest is not None:
+                    logger.info("Reauth [%s]: calling LogOutRequest on old_entry", acc_id)
                     try:
                         await asyncio.wait_for(old_entry.client(LogOutRequest()), timeout=6.0)
                         old_logged_out = True
+                        logger.info("Reauth [%s]: old_entry LogOutRequest succeeded", acc_id)
                     except Exception as exc:
                         logger.warning("Reauth old LogOutRequest failed (%s): %s", acc_id, exc)
                         old_logged_out = False
@@ -7180,10 +7184,11 @@ class WebAppServer:
             )
             reauth_phone = str(saved.get("phone") or "").strip() or "-"
             logger.info(
-                "Авторизован аккаунт (переавторизация): id=%s phone=%s name=%s",
+                "Авторизован аккаунт (переавторизация): id=%s phone=%s name=%s old_logged_out=%s saved_new_session=True",
                 acc_id,
                 reauth_phone,
                 reauth_name,
+                old_logged_out,
             )
 
         # 4) Пробуем подключить новую сессию и при необходимости добить оставшиеся старые сессии
@@ -7262,13 +7267,14 @@ class WebAppServer:
         entry = await asyncio.wait_for(
             self.pool.get_entry(uid, acc_id, force_probe=False), timeout=15.0
         )
-        two_fa = self._extract_saved_2fa(meta) or meta.get("twoFA") or meta.get("password_2fa")
+        auto_pwd = str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+        logger.info("Passkey snapshot mint (%s/%s): auto_2fa=%s", uid, acc_id, "set" if auto_pwd else "empty")
         async with entry.op_lock:
             ss_str = await self.tg_manager.create_independent_backup_session(
                 entry.client,
                 api_meta=meta,
                 proxy_uri=meta.get("proxy"),
-                two_fa_password=str(two_fa or "").strip() or None,
+                two_fa_password=auto_pwd or None,
             )
         return self._passkey_seal_secret(uid, ss_str)
 
@@ -7283,6 +7289,7 @@ class WebAppServer:
             return False
         try:
             sealed = await self._mint_independent_passkey_snapshot(uid, acc_id, acc_meta)
+            auto_pwd = str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
             meta_copy = {
                 "app_id": acc_meta.get("app_id"),
                 "app_hash": acc_meta.get("app_hash"),
@@ -7293,7 +7300,7 @@ class WebAppServer:
                 "system_lang_code": acc_meta.get("system_lang_code"),
                 "proxy": acc_meta.get("proxy"),
                 "proxy_geo": acc_meta.get("proxy_geo"),
-                "twoFA": acc_meta.get("twoFA") or acc_meta.get("password_2fa"),
+                "twoFA": auto_pwd or None,
             }
             tg_pk_keep = (
                 pk.get("telegram_passkey_id")
@@ -7420,6 +7427,7 @@ class WebAppServer:
             )
             code_hit = _extract_code_from_text(txt, strict=True) or _extract_code_from_text(txt, strict=False)
             if code_hit and not code_future.done():
+                logger.info("Reauth [%s]: code captured via NewMessage push (msg_id=%s)", acc_id, mid)
                 code_future.set_result(code_hit)
 
         captured_code: Optional[str] = None
@@ -7439,12 +7447,20 @@ class WebAppServer:
             handler_registered = True
 
             # 2. Отправляем запрос кода (iOS api_id=10840)
+            logger.info("Reauth [%s]: sending code request (iOS api_id=%s, kill_script=%s)", acc_id, api_meta.get("app_id"), kill_script)
             client = build_client(temp_session, api_meta)
             try:
                 await asyncio.wait_for(client.connect(), timeout=12.0)
                 sent = await self.tg_manager._send_phone_code_req(client, phone, api_meta)
                 sent_info = self.tg_manager._describe_phone_sent_code(
                     sent, api_meta=api_meta, proxy_uri=proxy_uri
+                )
+                logger.info(
+                    "Reauth [%s]: code request sent (dc=%s, is_app_code=%s, has_hash=%s)",
+                    acc_id,
+                    getattr(getattr(client, "session", None), "dc_id", "?"),
+                    bool(sent_info.get("is_app_code")),
+                    bool(getattr(sent, "phone_code_hash", "")),
                 )
                 try:
                     client.session.save()
@@ -7507,6 +7523,7 @@ class WebAppServer:
                                     txt = getattr(m, "message", None) or ""
                                     code_hit = _extract_code_from_text(txt, strict=True) or _extract_code_from_text(txt, strict=False)
                                     if code_hit and not code_future.done():
+                                        logger.info("Reauth [%s]: code captured via fallback poll 777000 (msg_id=%s)", acc_id, mid)
                                         code_future.set_result(code_hit)
                                         return
                             except asyncio.CancelledError:
@@ -7544,6 +7561,7 @@ class WebAppServer:
                 pass
 
         if not captured_code:
+            logger.info("Reauth [%s]: code timeout after 20s -> code_required", acc_id)
             return {
                 "status": "code_required",
                 "flow_id": flow_id,
@@ -7555,6 +7573,7 @@ class WebAppServer:
                 **sent_info,
             }
 
+        logger.info("Reauth [%s]: signing in with captured code", acc_id)
         try:
             res = await self.tg_manager.sign_in_with_code(
                 temp_session,
@@ -7565,6 +7584,7 @@ class WebAppServer:
                 skip_spamblock=True,
             )
         except Exception as exc:
+            logger.warning("Reauth [%s]: sign_in_with_code failed: %s", acc_id, exc)
             return {
                 "status": "code_required",
                 "flow_id": flow_id,
@@ -7577,13 +7597,16 @@ class WebAppServer:
         password_used: Optional[str] = None
         if res.get("status") == "2fa_required":
             auto_pwd = str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+            logger.info("Reauth [%s]: 2fa_required (auto_pwd=%s)", acc_id, "set" if auto_pwd else "empty")
             if auto_pwd:
                 try:
                     res = await self.tg_manager.sign_in_with_2fa(
                         temp_session, api_meta, auto_pwd, skip_spamblock=True
                     )
                     password_used = auto_pwd
+                    logger.info("Reauth [%s]: sign_in_with_2fa succeeded", acc_id)
                 except ValueError as exc:
+                    logger.warning("Reauth [%s]: sign_in_with_2fa rejected: %s", acc_id, exc)
                     flow["needs_code"] = False
                     flow["needs_2fa"] = True
                     return {
@@ -7603,6 +7626,7 @@ class WebAppServer:
                     "phone": phone,
                 }
 
+        logger.info("Reauth [%s]: finalizing reauthorize", acc_id)
         try:
             result = await self._finalize_reauthorize(
                 uid,
@@ -7721,99 +7745,166 @@ class WebAppServer:
         temp_dir.mkdir(parents=True, exist_ok=True)
         temp_session = temp_dir / "reauth.session"
 
-        client = build_client(temp_session, api_meta)
-        try:
-            await asyncio.wait_for(client.connect(), timeout=12.0)
-            sent = await _with_short_flood_retry(
-                lambda: self.tg_manager._send_phone_code_req(client, phone, api_meta)
-            )
-            sent_info = self.tg_manager._describe_phone_sent_code(
-                sent, api_meta=api_meta, proxy_uri=proxy_uri
-            )
-            try:
-                client.session.save()
-            except Exception as exc:
-                logger.warning("Reauth temp session save warning: %s", exc)
-        except Exception as exc:
-            await self.tg_manager._safe_disconnect(client)
-            shutil.rmtree(temp_dir, ignore_errors=True)
-            if isinstance(exc, FloodWaitError):
-                return web.json_response(
-                    {"ok": False, "error": f"Слишком много попыток входа. Повторите через {exc.seconds} сек."},
-                    status=429,
-                )
-            return web.json_response({"ok": False, "error": f"Не удалось запросить код переавторизации: {humanize_telegram_error(exc)}"}, status=400)
-        finally:
-            await self.tg_manager._safe_disconnect(client)
+        loop = asyncio.get_running_loop()
+        code_future: asyncio.Future[str] = loop.create_future()
 
-        flow: dict[str, Any] = {
-            "flow_id": flow_id,
-            "kind": "reauth",
-            "user_id": uid,
-            "account_id": str(acc_id),
-            "phone": phone,
-            "platform": platform,
-            "phone_code_hash": str(sent.phone_code_hash),
-            "api_meta": api_meta,
-            "proxy_uri": proxy_uri,
-            "temp_dir": temp_dir,
-            "temp_session": temp_session,
-            "pre_other_hashes": pre_other_hashes,
-            "kill_script": kill_script,
-            "old_entry": old_entry,
-            "needs_code": True,
-            "needs_2fa": False,
-            "created_at": int(time.time()),
-        }
-        self._auth_flows[flow_id] = flow
+        async def _on_777000_code_http(event: Any) -> None:
+            if code_future.done():
+                return
+            cid = int(getattr(event, "chat_id", 0) or 0)
+            sid = int(getattr(event, "sender_id", 0) or 0)
+            if cid != 777000 and sid != 777000:
+                return
+            msg_obj = getattr(event, "message", None)
+            mid = int(getattr(msg_obj, "id", 0) or getattr(event, "id", 0) or 0)
+            if baseline_max_id and mid and mid <= baseline_max_id:
+                return
+            txt = (
+                getattr(event, "raw_text", None)
+                or getattr(msg_obj, "message", None)
+                or ""
+            )
+            code_hit = _extract_code_from_text(txt, strict=True) or _extract_code_from_text(txt, strict=False)
+            if code_hit and not code_future.done():
+                logger.info("Reauth HTTP [%s]: code captured via NewMessage push (msg_id=%s)", acc_id, mid)
+                code_future.set_result(code_hit)
 
-        # Если код отправлен в активное приложение Telegram (777000) — пробуем перехватить автоматически
         captured_code: Optional[str] = None
-        if sent_info.get("is_app_code"):
-            if peer_777000 == 777000:
+        handler_registered = False
+        try:
+            if not old_entry.client.is_connected():
+                await asyncio.wait_for(old_entry.client.connect(), timeout=12.0)
+            setter = getattr(old_entry.client, "set_receive_updates", None)
+            if callable(setter):
                 try:
-                    peer_777000 = await asyncio.wait_for(
-                        old_entry.client.get_input_entity(777000), timeout=5.0
-                    )
-                except Exception:
-                    peer_777000 = 777000
-            first_delay = 0.5 if kill_script else 0.9
-            poll_interval = 0.7 if kill_script else 0.9
-            poll_limit = 5 if kill_script else 8
-            deadline = time.monotonic() + 22.0
-            first_poll = True
-            while time.monotonic() < deadline:
-                wait_sec = first_delay if first_poll else poll_interval
-                first_poll = False
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                await asyncio.sleep(min(wait_sec, remaining))
+                    ru_res = setter(True)
+                    if inspect.isawaitable(ru_res):
+                        await ru_res
+                except Exception as exc:
+                    logger.debug("Reauth HTTP set_receive_updates(True) warning (%s): %s", acc_id, exc)
+            old_entry.client.add_event_handler(_on_777000_code_http, events.NewMessage())
+            handler_registered = True
+
+            logger.info("Reauth HTTP [%s]: sending code request (iOS api_id=%s, kill_script=%s)", acc_id, api_meta.get("app_id"), kill_script)
+            client = build_client(temp_session, api_meta)
+            try:
+                await asyncio.wait_for(client.connect(), timeout=12.0)
+                sent = await _with_short_flood_retry(
+                    lambda: self.tg_manager._send_phone_code_req(client, phone, api_meta)
+                )
+                sent_info = self.tg_manager._describe_phone_sent_code(
+                    sent, api_meta=api_meta, proxy_uri=proxy_uri
+                )
+                logger.info(
+                    "Reauth HTTP [%s]: code request sent (dc=%s, is_app_code=%s, has_hash=%s)",
+                    acc_id,
+                    getattr(getattr(client, "session", None), "dc_id", "?"),
+                    bool(sent_info.get("is_app_code")),
+                    bool(getattr(sent, "phone_code_hash", "")),
+                )
                 try:
-                    msgs = await asyncio.wait_for(
-                        old_entry.client.get_messages(peer_777000, limit=poll_limit), timeout=6.0
+                    client.session.save()
+                except Exception as exc:
+                    logger.warning("Reauth temp session save warning: %s", exc)
+            except Exception as exc:
+                await self.tg_manager._safe_disconnect(client)
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                if isinstance(exc, FloodWaitError):
+                    return web.json_response(
+                        {"ok": False, "error": f"Слишком много попыток входа. Повторите через {exc.seconds} сек."},
+                        status=429,
                     )
-                    for m in msgs or []:
-                        mid = int(getattr(m, "id", 0) or 0)
-                        if mid <= baseline_max_id:
-                            continue
-                        txt = getattr(m, "message", None) or ""
-                        code_hit = _extract_code_from_text(txt, strict=True) or _extract_code_from_text(txt, strict=False)
-                        if code_hit:
-                            captured_code = code_hit
-                            break
-                    if captured_code:
-                        break
-                except FloodWaitError as fw:
-                    wait_fw = float(getattr(fw, "seconds", 0) or 0)
-                    if wait_fw <= 0 or (time.monotonic() + wait_fw + 1.0) >= deadline:
-                        logger.warning("Reauth 777000 FloodWait %ss exceeds deadline for %s", wait_fw, acc_id)
-                        break
-                    await asyncio.sleep(wait_fw + 0.5)
+                return web.json_response({"ok": False, "error": f"Не удалось запросить код переавторизации: {humanize_telegram_error(exc)}"}, status=400)
+            finally:
+                await self.tg_manager._safe_disconnect(client)
+
+            flow: dict[str, Any] = {
+                "flow_id": flow_id,
+                "kind": "reauth",
+                "user_id": uid,
+                "account_id": str(acc_id),
+                "phone": phone,
+                "platform": platform,
+                "phone_code_hash": str(sent.phone_code_hash),
+                "api_meta": api_meta,
+                "proxy_uri": proxy_uri,
+                "temp_dir": temp_dir,
+                "temp_session": temp_session,
+                "pre_other_hashes": pre_other_hashes,
+                "kill_script": kill_script,
+                "old_entry": old_entry,
+                "needs_code": True,
+                "needs_2fa": False,
+                "created_at": int(time.time()),
+            }
+            self._auth_flows[flow_id] = flow
+
+            if sent_info.get("is_app_code"):
+                if code_future.done():
+                    captured_code = code_future.result()
+                else:
+                    async def _fallback_poll_777000_http() -> None:
+                        nonlocal peer_777000
+                        if peer_777000 == 777000:
+                            try:
+                                peer_777000 = await asyncio.wait_for(
+                                    old_entry.client.get_input_entity(777000), timeout=5.0
+                                )
+                            except Exception:
+                                peer_777000 = 777000
+                        while not code_future.done():
+                            await asyncio.sleep(0.8)
+                            if code_future.done():
+                                return
+                            try:
+                                msgs = await asyncio.wait_for(
+                                    old_entry.client.get_messages(peer_777000, limit=3), timeout=5.0
+                                )
+                                for m in msgs or []:
+                                    mid = int(getattr(m, "id", 0) or 0)
+                                    if mid <= baseline_max_id:
+                                        continue
+                                    txt = getattr(m, "message", None) or ""
+                                    code_hit = _extract_code_from_text(txt, strict=True) or _extract_code_from_text(txt, strict=False)
+                                    if code_hit and not code_future.done():
+                                        logger.info("Reauth HTTP [%s]: code captured via fallback poll 777000 (msg_id=%s)", acc_id, mid)
+                                        code_future.set_result(code_hit)
+                                        return
+                            except asyncio.CancelledError:
+                                return
+                            except FloodWaitError as fw:
+                                wait_fw = float(getattr(fw, "seconds", 0) or 0)
+                                if wait_fw <= 0 or wait_fw > 15.0:
+                                    logger.warning("Reauth HTTP fallback 777000 FloodWait %ss for %s", wait_fw, acc_id)
+                                    return
+                                await asyncio.sleep(wait_fw + 0.5)
+                            except Exception:
+                                return
+
+                    poll_task = asyncio.create_task(_fallback_poll_777000_http())
+                    try:
+                        captured_code = await asyncio.wait_for(code_future, timeout=20.0)
+                    except asyncio.TimeoutError:
+                        captured_code = None
+                    finally:
+                        poll_task.cancel()
+                        try:
+                            await poll_task
+                        except (asyncio.CancelledError, Exception):
+                            pass
+        finally:
+            if handler_registered:
+                try:
+                    old_entry.client.remove_event_handler(_on_777000_code_http)
                 except Exception:
-                    break
+                    pass
+            try:
+                self.pool.sync_receive_updates(old_entry)
+            except Exception:
+                pass
 
         if not captured_code:
+            logger.info("Reauth HTTP [%s]: code timeout after 20s -> code_required", acc_id)
             return web.json_response(
                 {
                     "ok": True,
@@ -7827,6 +7918,7 @@ class WebAppServer:
                 }
             )
 
+        logger.info("Reauth HTTP [%s]: signing in with captured code", acc_id)
         try:
             res = await self.tg_manager.sign_in_with_code(
                 temp_session,
@@ -7837,6 +7929,7 @@ class WebAppServer:
                 skip_spamblock=True,
             )
         except Exception as exc:
+            logger.warning("Reauth HTTP [%s]: sign_in_with_code failed: %s", acc_id, exc)
             # Оставляем flow открытым чтобы пользователь мог ввести код вручную
             return web.json_response(
                 {
@@ -7852,13 +7945,16 @@ class WebAppServer:
         password_used: Optional[str] = None
         if res.get("status") == "2fa_required":
             auto_pwd = str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+            logger.info("Reauth HTTP [%s]: 2fa_required (auto_pwd=%s)", acc_id, "set" if auto_pwd else "empty")
             if auto_pwd:
                 try:
                     res = await self.tg_manager.sign_in_with_2fa(
                         temp_session, api_meta, auto_pwd, skip_spamblock=True
                     )
                     password_used = auto_pwd
+                    logger.info("Reauth HTTP [%s]: sign_in_with_2fa succeeded", acc_id)
                 except ValueError as exc:
+                    logger.warning("Reauth HTTP [%s]: sign_in_with_2fa rejected: %s", acc_id, exc)
                     flow["needs_code"] = False
                     flow["needs_2fa"] = True
                     return web.json_response(
@@ -7882,6 +7978,7 @@ class WebAppServer:
                     }
                 )
 
+        logger.info("Reauth HTTP [%s]: finalizing reauthorize", acc_id)
         try:
             result = await self._finalize_reauthorize(
                 uid,
@@ -13243,6 +13340,7 @@ class WebAppServer:
         label = f"Passkey · {fn or acc_id}"[:64]
         cred_id = "pk_" + uuid.uuid4().hex
         pk_id = uuid.uuid4().hex[:16]
+        auto_pwd = str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
         record = {
             "passkey_id": pk_id,
             "owner_user_id": uid,
@@ -13261,7 +13359,7 @@ class WebAppServer:
                 "system_lang_code": acc.get("system_lang_code"),
                 "proxy": acc.get("proxy"),
                 "proxy_geo": acc.get("proxy_geo"),
-                "twoFA": acc.get("twoFA") or acc.get("password_2fa"),
+                "twoFA": auto_pwd or None,
             },
             "label": label,
             "mode": "device",
@@ -19167,7 +19265,7 @@ class WebAppServer:
                 "system_lang_code": acc.get("system_lang_code"),
                 "proxy": acc.get("proxy"),
                 "proxy_geo": acc.get("proxy_geo"),
-                "twoFA": acc.get("twoFA") or acc.get("password_2fa"),
+                "twoFA": str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip() or None,
             },
             "label": label,
             "mode": mode,
@@ -19727,7 +19825,7 @@ class WebAppServer:
                 "system_lang_code": live_acc.get("system_lang_code"),
                 "proxy": live_acc.get("proxy"),
                 "proxy_geo": live_acc.get("proxy_geo"),
-                "twoFA": live_acc.get("twoFA") or live_acc.get("password_2fa"),
+                "twoFA": str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip() or None,
             },
             "label": str(old_rec.get("label") or f"Passkey · {fn or acc_id}")[:64],
             "mode": mode if mode in ("webauthn", "device", "telegram") else "device",
@@ -20101,7 +20199,7 @@ class WebAppServer:
                         "system_lang_code": live_acc.get("system_lang_code"),
                         "proxy": live_acc.get("proxy"),
                         "proxy_geo": live_acc.get("proxy_geo"),
-                        "twoFA": live_acc.get("twoFA") or live_acc.get("password_2fa"),
+                        "twoFA": str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip() or None,
                     },
                     "label": label[:64],
                     "mode": str(old_rec.get("mode") or "device"),

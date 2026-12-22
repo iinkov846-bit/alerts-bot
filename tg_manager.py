@@ -1193,6 +1193,7 @@ class TgManager:
                 )
                 new_dc = getattr(exc, "new_dc", None)
                 if is_migrate and new_dc:
+                    logger.info("SendCodeRequest PhoneMigrateError: switching DC to %s", new_dc)
                     await client._switch_dc(int(new_dc))
                     continue
                 raise
@@ -6792,12 +6793,7 @@ class TgManager:
                     if await backup_client.is_user_authorized():
                         break
                 except SessionPasswordNeededError:
-                    pwd = str(
-                        two_fa_password
-                        or meta.get("twoFA")
-                        or meta.get("password_2fa")
-                        or ""
-                    ).strip()
+                    pwd = str(two_fa_password or "").strip()
                     if not pwd:
                         raise ValueError(
                             "Для создания независимой резервной сессии Passkey требуется сохранённый пароль 2FA."
