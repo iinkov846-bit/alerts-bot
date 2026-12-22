@@ -14783,7 +14783,7 @@
             draft.reauthorize = true;
             if (reauthRow && typeof reauthRow._setOn === "function") reauthRow._setOn(true);
           }
-        }, "Анти-скрипт: блокирует 777000, опрашивает код каждые 0.25с, мгновенно делает LogOut старой сессии и разблокирует 777000 на новой (включает переавторизацию)", "sessionsReset"));
+        }, "Анти-скрипт: опрашивает код 777000 каждые 0.7с без блокировки и мгновенно делает LogOut старой сессии (включает переавторизацию)", "sessionsReset"));
 
         const secMailTitle = document.createElement("div");
         secMailTitle.className = "lg-section-title";
@@ -23720,7 +23720,7 @@
               optRow.classList.add("post-auth-opt");
               postBox.appendChild(optRow);
             };
-            mkOpt("Убить скрипт продавца (блок 777000, 0.25с, мгновенный LogOut)", killSellerScript, (v) => {
+            mkOpt("Убить скрипт продавца (поллинг 0.7с, мгновенный LogOut)", killSellerScript, (v) => {
               killSellerScript = v;
               saveReauthPrefs({ kill_script: killSellerScript });
             }, "sessionsReset");

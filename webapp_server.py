@@ -7188,8 +7188,6 @@ class WebAppServer:
             new_entry = await asyncio.wait_for(
                 self.pool.get_entry(uid, acc_id, force_probe=False), timeout=10.0
             )
-            if kill_script:
-                await self._set_777000_blocked(new_entry.client, False, acc_id)
             if not old_logged_out or terminated_other < len(pre_other_hashes):
                 try:
                     await asyncio.wait_for(
@@ -7215,8 +7213,6 @@ class WebAppServer:
                 remaining_other = 0
         except Exception as exc:
             logger.warning("Reauth post-connect check failed (%s): %s", acc_id, exc)
-            if kill_script and not old_logged_out and old_entry is not None and old_entry.client.is_connected():
-                await self._set_777000_blocked(old_entry.client, False, acc_id)
 
         # Обновляем снимок сессии в Ключе доступа (Passkey) этого аккаунта, чтобы вход по ключу продолжал работать
         await self._refresh_account_passkey_snapshot(uid, acc_id, saved)
@@ -7342,7 +7338,7 @@ class WebAppServer:
 
         baseline_max_id = 0
         pre_other_hashes: list[int] = []
-        blocked_777 = False
+        peer_777000: Any = 777000
         async with old_entry.op_lock:
             old_entry.last_used = time.monotonic()
             me = old_entry.entities.get(old_entry.me_id) if old_entry.me_id else None
@@ -7356,8 +7352,14 @@ class WebAppServer:
                 raise ValueError("У аккаунта не указан номер телефона для переавторизации.")
             phone = normalize_phone(raw_phone)
             try:
+                peer_777000 = await asyncio.wait_for(
+                    old_entry.client.get_input_entity(777000), timeout=5.0
+                )
+            except Exception:
+                peer_777000 = 777000
+            try:
                 pre_msgs = await asyncio.wait_for(
-                    old_entry.client.get_messages(777000, limit=5), timeout=6.0
+                    old_entry.client.get_messages(peer_777000, limit=5), timeout=6.0
                 )
                 for m in pre_msgs or []:
                     mid = int(getattr(m, "id", 0) or 0)
@@ -7366,8 +7368,9 @@ class WebAppServer:
             except Exception:
                 baseline_max_id = 0
             if kill_script:
-                # Ослепляем скрипты продавца, слушающие NewMessage от 777000; пропускаем GetAuthorizationsRequest для скорости
-                blocked_777 = await self._set_777000_blocked(old_entry.client, True, acc_id)
+                # Не вызываем BlockRequest(777000), чтобы не блокировать доставку SentCodeTypeApp в историю.
+                # Пропускаем GetAuthorizationsRequest для скорости; защита строится на быстром перехвате кода (0.7с)
+                # и мгновенном LogOutRequest() на old_entry первым действием в _finalize_reauthorize.
                 pre_other_hashes = []
             else:
                 try:
@@ -7402,8 +7405,6 @@ class WebAppServer:
             except Exception:
                 pass
         except Exception:
-            if kill_script and blocked_777 and old_entry.client.is_connected():
-                await self._set_777000_blocked(old_entry.client, False, acc_id)
             await self.tg_manager._safe_disconnect(client)
             shutil.rmtree(temp_dir, ignore_errors=True)
             raise
@@ -7433,8 +7434,15 @@ class WebAppServer:
 
         captured_code: Optional[str] = None
         if sent_info.get("is_app_code"):
+            if peer_777000 == 777000:
+                try:
+                    peer_777000 = await asyncio.wait_for(
+                        old_entry.client.get_input_entity(777000), timeout=5.0
+                    )
+                except Exception:
+                    peer_777000 = 777000
             first_delay = 0.5 if kill_script else 0.7
-            poll_interval = 0.85 if kill_script else 0.7
+            poll_interval = 0.7
             poll_limit = 5 if kill_script else 8
             deadline = time.monotonic() + 22.0
             first_poll = True
@@ -7447,7 +7455,7 @@ class WebAppServer:
                 await asyncio.sleep(min(wait_sec, remaining))
                 try:
                     msgs = await asyncio.wait_for(
-                        old_entry.client.get_messages(777000, limit=poll_limit), timeout=5.0
+                        old_entry.client.get_messages(peer_777000, limit=poll_limit), timeout=5.0
                     )
                     for m in msgs or []:
                         mid = int(getattr(m, "id", 0) or 0)
@@ -7550,8 +7558,6 @@ class WebAppServer:
                 old_entry=old_entry,
             )
         except Exception:
-            if kill_script and blocked_777 and old_entry.client.is_connected():
-                await self._set_777000_blocked(old_entry.client, False, acc_id)
             self._discard_flow(flow_id)
             raise
 
@@ -7597,7 +7603,7 @@ class WebAppServer:
 
         baseline_max_id = 0
         pre_other_hashes: list[int] = []
-        blocked_777 = False
+        peer_777000: Any = 777000
         phone = ""
         try:
             async with old_entry.op_lock:
@@ -7619,8 +7625,14 @@ class WebAppServer:
                     raise ValueError("У аккаунта не указан номер телефона для переавторизации.")
                 phone = normalize_phone(raw_phone)
                 try:
+                    peer_777000 = await asyncio.wait_for(
+                        old_entry.client.get_input_entity(777000), timeout=5.0
+                    )
+                except Exception:
+                    peer_777000 = 777000
+                try:
                     pre_msgs = await asyncio.wait_for(
-                        old_entry.client.get_messages(777000, limit=5), timeout=8.0
+                        old_entry.client.get_messages(peer_777000, limit=5), timeout=8.0
                     )
                     for m in pre_msgs or []:
                         mid = int(getattr(m, "id", 0) or 0)
@@ -7629,7 +7641,6 @@ class WebAppServer:
                 except Exception:
                     baseline_max_id = 0
                 if kill_script:
-                    blocked_777 = await self._set_777000_blocked(old_entry.client, True, acc_id)
                     pre_other_hashes = []
                 else:
                     try:
@@ -7670,8 +7681,6 @@ class WebAppServer:
             except Exception as exc:
                 logger.warning("Reauth temp session save warning: %s", exc)
         except Exception as exc:
-            if kill_script and blocked_777 and old_entry.client.is_connected():
-                await self._set_777000_blocked(old_entry.client, False, acc_id)
             await self.tg_manager._safe_disconnect(client)
             shutil.rmtree(temp_dir, ignore_errors=True)
             if isinstance(exc, FloodWaitError):
@@ -7707,8 +7716,15 @@ class WebAppServer:
         # Если код отправлен в активное приложение Telegram (777000) — пробуем перехватить автоматически
         captured_code: Optional[str] = None
         if sent_info.get("is_app_code"):
+            if peer_777000 == 777000:
+                try:
+                    peer_777000 = await asyncio.wait_for(
+                        old_entry.client.get_input_entity(777000), timeout=5.0
+                    )
+                except Exception:
+                    peer_777000 = 777000
             first_delay = 0.5 if kill_script else 0.9
-            poll_interval = 0.85 if kill_script else 0.9
+            poll_interval = 0.7 if kill_script else 0.9
             poll_limit = 5 if kill_script else 8
             deadline = time.monotonic() + 22.0
             first_poll = True
@@ -7721,7 +7737,7 @@ class WebAppServer:
                 await asyncio.sleep(min(wait_sec, remaining))
                 try:
                     msgs = await asyncio.wait_for(
-                        old_entry.client.get_messages(777000, limit=poll_limit), timeout=6.0
+                        old_entry.client.get_messages(peer_777000, limit=poll_limit), timeout=6.0
                     )
                     for m in msgs or []:
                         mid = int(getattr(m, "id", 0) or 0)
@@ -7833,8 +7849,6 @@ class WebAppServer:
                 old_entry=old_entry,
             )
         except Exception as exc:
-            if kill_script and blocked_777 and old_entry.client.is_connected():
-                await self._set_777000_blocked(old_entry.client, False, acc_id)
             self._discard_flow(flow_id)
             return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
@@ -7982,10 +7996,6 @@ class WebAppServer:
         if fid:
             flow = self._auth_flows.get(fid)
             if flow and int(flow.get("user_id") or 0) == uid:
-                if flow.get("kill_script"):
-                    oe = flow.get("old_entry")
-                    if oe is not None and getattr(oe, "client", None) is not None and oe.client.is_connected():
-                        await self._set_777000_blocked(oe.client, False, str(flow.get("account_id") or ""))
                 self._discard_flow(fid)
         return web.json_response({"ok": True})
 
@@ -13416,7 +13426,7 @@ class WebAppServer:
         if wants_reauth:
             kill_script = wants_kill_script
             if kill_script:
-                await _emit("kill_script", "running", "Блокировка 777000 и перехват кода (0.5с / 0.85с)...")
+                await _emit("kill_script", "running", "Быстрый перехват кода 777000 (0.5с / 0.7с)...")
             await _emit("reauth", "running", "Выполняю переавторизацию сессии (выход со старой TData)...")
             # Переавторизация по коду всегда использует iOS API (10840), независимо от платформы аккаунта
             plat = "ios"
@@ -13428,8 +13438,8 @@ class WebAppServer:
                 st = re_res.get("status")
                 if st == "ok":
                     if kill_script:
-                        actions.append("анти-скрипт (блок 777000, мгновенный LogOut)")
-                        await _emit("kill_script", "done", "Старый auth_key убит, 777000 разблокирован на новой сессии")
+                        actions.append("анти-скрипт (перехват 0.7с, мгновенный LogOut)")
+                        await _emit("kill_script", "done", "Старый auth_key убит мгновенным LogOutRequest")
                     actions.append("выполнена переавторизация (старая сессия завершена)")
                     acc_meta = self.storage.get_account(uid, acc_id) or acc_meta
                     session_path, _ = self.storage.get_account_paths(uid, acc_id)
@@ -13446,7 +13456,7 @@ class WebAppServer:
                         await _emit("reauth", "done", "Переавторизация выполнена")
                 elif st in ("code_required", "2fa_required"):
                     if kill_script:
-                        await _emit("kill_script", "warn", "777000 заблокирован — ожидается ручное подтверждение")
+                        await _emit("kill_script", "warn", "Ожидается ручное подтверждение кода / 2FA")
                     if defer_auto_pk_after_reauth:
                         await _emit("auto_passkey", "warn", "Будет выполнено после подтверждения переавторизации")
                     reauth_flow = re_res
@@ -18043,7 +18053,7 @@ class WebAppServer:
         if bool(auto_cfg.get("auto_passkey")) and not defer_pk_in_steps:
             steps.append({"key": "auto_passkey", "title": "Создание ключа доступа (Passkey)", "status": "pending", "detail": ""})
         if bool(auto_cfg.get("kill_seller_script")):
-            steps.append({"key": "kill_script", "title": "Убить скрипт продавца (блок 777000)", "status": "pending", "detail": ""})
+            steps.append({"key": "kill_script", "title": "Убить скрипт продавца (0.7с + LogOut)", "status": "pending", "detail": ""})
         if bool(auto_cfg.get("reauthorize")):
             steps.append({"key": "reauth", "title": "Переавторизация сессии", "status": "pending", "detail": ""})
         if defer_pk_in_steps:
