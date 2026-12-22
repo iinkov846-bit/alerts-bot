@@ -7570,16 +7570,8 @@ class WebAppServer:
         password_used: Optional[str] = None
         if res.get("status") == "2fa_required":
             saved_2fa = (
-                explicit_pwd
-                or str(
-                    acc_meta.get("password_2fa")
-                    or acc_meta.get("twoFA")
-                    or acc_meta.get("twofa")
-                    or acc_meta.get("two_fa")
-                    or acc_meta.get("2fa")
-                    or acc_meta.get("password")
-                    or ""
-                ).strip()
+                str(explicit_pwd or "").strip()
+                or str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
             )
             if saved_2fa:
                 try:
@@ -7857,16 +7849,8 @@ class WebAppServer:
         password_used: Optional[str] = None
         if res.get("status") == "2fa_required":
             saved_2fa = (
-                explicit_pwd
-                or str(
-                    acc_meta.get("password_2fa")
-                    or acc_meta.get("twoFA")
-                    or acc_meta.get("twofa")
-                    or acc_meta.get("two_fa")
-                    or acc_meta.get("2fa")
-                    or acc_meta.get("password")
-                    or ""
-                ).strip()
+                str(explicit_pwd or "").strip()
+                or str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
             )
             if saved_2fa:
                 try:
@@ -7986,16 +7970,10 @@ class WebAppServer:
                 return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
             if res.get("status") == "2fa_required":
-                saved_2fa = str(
-                    body.get("password")
-                    or acc_meta.get("password_2fa")
-                    or acc_meta.get("twoFA")
-                    or acc_meta.get("twofa")
-                    or acc_meta.get("two_fa")
-                    or acc_meta.get("2fa")
-                    or acc_meta.get("password")
-                    or ""
-                ).strip()
+                saved_2fa = (
+                    str(body.get("password") or "").strip()
+                    or str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+                )
                 if saved_2fa:
                     try:
                         res = await self.tg_manager.sign_in_with_2fa(
