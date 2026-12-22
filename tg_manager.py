@@ -5208,31 +5208,13 @@ class TgManager:
                     )
                     await _emit("clean_bots_web", emit_st, emit_detail)
 
-                # Шаг 2 (pre_reauth): Установка пароля 2FA
+                # Шаг 2: Установка пароля 2FA (если пароль уже установлен — полностью пропускаем без ошибок и предупреждений)
                 if new_2fa:
-                    await _emit("set_2fa", "running", "Устанавливаю облачный пароль 2FA...")
+                    await _emit("set_2fa", "running", "Проверяю наличие облачного пароля 2FA...")
                     try:
                         pwd = await client(GetPasswordRequest())
                         if getattr(pwd, "has_password", False):
-                            existing_pwd = str(
-                                meta.get("twoFA")
-                                or meta.get("password_2fa")
-                                or meta.get("password")
-                                or ""
-                            ).strip()
-                            if existing_pwd and existing_pwd != new_2fa:
-                                await client.edit_2fa(
-                                    current_password=existing_pwd,
-                                    new_password=new_2fa,
-                                )
-                                updates["twoFA"] = new_2fa
-                                updates["password_2fa"] = new_2fa
-                                updates["has_2fa"] = True
-                                actions.append("обновлён пароль 2FA")
-                                await _emit("set_2fa", "done", "Пароль 2FA обновлён")
-                            else:
-                                warnings.append("2FA уже установлен")
-                                await _emit("set_2fa", "warn", "Пароль 2FA уже установлен")
+                            await _emit("set_2fa", "done", "2FA уже установлен — пропущено")
                         else:
                             await client.edit_2fa(new_password=new_2fa)
                             updates["twoFA"] = new_2fa

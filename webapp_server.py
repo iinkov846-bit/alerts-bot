@@ -7486,7 +7486,7 @@ class WebAppServer:
                             except Exception:
                                 peer_777000 = 777000
                         while not code_future.done():
-                            await asyncio.sleep(1.2)
+                            await asyncio.sleep(0.8)
                             if code_future.done():
                                 return
                             try:
@@ -7569,16 +7569,13 @@ class WebAppServer:
 
         password_used: Optional[str] = None
         if res.get("status") == "2fa_required":
-            saved_2fa = (
-                str(explicit_pwd or "").strip()
-                or str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
-            )
-            if saved_2fa:
+            auto_pwd = str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+            if auto_pwd:
                 try:
                     res = await self.tg_manager.sign_in_with_2fa(
-                        temp_session, api_meta, saved_2fa, skip_spamblock=True
+                        temp_session, api_meta, auto_pwd, skip_spamblock=True
                     )
-                    password_used = saved_2fa
+                    password_used = auto_pwd
                 except ValueError as exc:
                     flow["needs_code"] = False
                     flow["needs_2fa"] = True
@@ -7638,7 +7635,6 @@ class WebAppServer:
         # Переавторизация идёт через SendCodeRequest: всегда принудительно используем iOS API (10840),
         # чтобы избежать отложенного фрод-сброса Telegram через 45-60с при входе по коду с Desktop (2040).
         platform = "ios"
-        explicit_pwd = str(body.get("password") or "").strip()
         if "kill_script" in body:
             kill_script = bool(body.get("kill_script"))
         else:
@@ -7848,16 +7844,13 @@ class WebAppServer:
 
         password_used: Optional[str] = None
         if res.get("status") == "2fa_required":
-            saved_2fa = (
-                str(explicit_pwd or "").strip()
-                or str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
-            )
-            if saved_2fa:
+            auto_pwd = str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+            if auto_pwd:
                 try:
                     res = await self.tg_manager.sign_in_with_2fa(
-                        temp_session, api_meta, saved_2fa, skip_spamblock=True
+                        temp_session, api_meta, auto_pwd, skip_spamblock=True
                     )
-                    password_used = saved_2fa
+                    password_used = auto_pwd
                 except ValueError as exc:
                     flow["needs_code"] = False
                     flow["needs_2fa"] = True
@@ -7970,19 +7963,16 @@ class WebAppServer:
                 return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
             if res.get("status") == "2fa_required":
-                saved_2fa = (
-                    str(body.get("password") or "").strip()
-                    or str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
-                )
-                if saved_2fa:
+                auto_pwd = str(((self.storage.get_user_settings(uid) or {}).get("auto_setup") or {}).get("set_2fa_password") or "").strip()
+                if auto_pwd:
                     try:
                         res = await self.tg_manager.sign_in_with_2fa(
                             flow["temp_session"],
                             flow["api_meta"],
-                            saved_2fa,
+                            auto_pwd,
                             skip_spamblock=True,
                         )
-                        password_used = saved_2fa
+                        password_used = auto_pwd
                     except ValueError as exc:
                         flow["needs_code"] = False
                         flow["needs_2fa"] = True
@@ -13383,7 +13373,58 @@ class WebAppServer:
                 warnings.append(msg)
                 await _emit("auto_passkey", "error", msg)
 
+        wants_pre_clean = (
+            bool(auto_cfg.get("reset_sessions"))
+            or bool(auto_cfg.get("clean_bots_web", auto_cfg.get("reset_sessions")))
+            or bool(str(auto_cfg.get("set_2fa_password") or "").strip())
+        )
+        run_reauth_first = wants_kill_script and wants_reauth
+
+        async def _run_pre_clean_step() -> None:
+            nonlocal acc_meta, own_pk_ids
+            if not wants_pre_clean:
+                return
+            await self.pool.evict(uid, acc_id)
+            try:
+                # Жёсткий лимит времени (25с) на очистку/2FA, чтобы этот шаг никогда не тормозил остальные
+                res_pre = await asyncio.wait_for(
+                    self.tg_manager.run_auto_setup(
+                        session_path,
+                        acc_meta,
+                        f"{uid}:{acc_id}",
+                        auto_cfg,
+                        phase="pre_reauth",
+                        progress_cb=progress_cb,
+                        own_passkey_ids=own_pk_ids,
+                    ),
+                    timeout=25.0,
+                )
+                if res_pre.get("updates"):
+                    updated = self.storage.update_account_metadata(uid, acc_id, res_pre["updates"])
+                    if updated:
+                        acc_meta = updated
+                        own_pk_ids = self._collect_own_passkey_ids(uid, acc_id, acc_meta)
+                actions.extend(res_pre.get("actions") or [])
+                warnings.extend(res_pre.get("warnings") or [])
+                if isinstance(res_pre.get("report"), dict):
+                    report.update(res_pre["report"])
+            except asyncio.TimeoutError:
+                warnings.append("предварительная очистка ограничена по таймауту (25с)")
+                if bool(auto_cfg.get("clean_bots_web", auto_cfg.get("reset_sessions"))):
+                    await _emit("clean_bots_web", "warn", "Ограничено по таймауту (переход к следующему шагу)")
+            except Exception as exc:
+                warnings.append(f"предварительная настройка: {humanize_telegram_error(exc)}")
+
         if phase in ("post_reauth", "post_email"):
+            if (
+                run_reauth_first
+                and wants_pre_clean
+                and not (phase == "post_email" and bool(acc_meta.get("reauth_pre_clean_done")))
+            ):
+                await _run_pre_clean_step()
+                updated = self.storage.update_account_metadata(uid, acc_id, {"reauth_pre_clean_done": True})
+                if updated:
+                    acc_meta = updated
             if defer_auto_pk_after_reauth and not self.storage.has_account_passkey(uid, acc_id, acc_meta.get("user_id")):
                 await _run_auto_passkey_step()
                 acc_meta = self.storage.get_account(uid, acc_id) or acc_meta
@@ -13413,77 +13454,52 @@ class WebAppServer:
                 "post_reauth_deferred": False,
             }
 
-        # 1-2. Сброс остальных сессий + старых Passkeys -> Веб-сессии и боты -> Установка пароля 2FA (строго до Passkey и переавторизации)
-        wants_pre_clean = (
-            bool(auto_cfg.get("reset_sessions"))
-            or bool(auto_cfg.get("clean_bots_web", auto_cfg.get("reset_sessions")))
-            or bool(str(auto_cfg.get("set_2fa_password") or "").strip())
-        )
-        if wants_pre_clean:
-            await self.pool.evict(uid, acc_id)
-            try:
-                # Жёсткий лимит времени (25с) на предварительную очистку, чтобы она никогда не тормозила Passkey и переавторизацию
-                res_pre = await asyncio.wait_for(
-                    self.tg_manager.run_auto_setup(
-                        session_path,
-                        acc_meta,
-                        f"{uid}:{acc_id}",
-                        auto_cfg,
-                        phase="pre_reauth",
-                        progress_cb=progress_cb,
-                        own_passkey_ids=own_pk_ids,
-                    ),
-                    timeout=25.0,
-                )
-                if res_pre.get("updates"):
-                    updated = self.storage.update_account_metadata(uid, acc_id, res_pre["updates"])
-                    if updated:
-                        acc_meta = updated
-                actions.extend(res_pre.get("actions") or [])
-                warnings.extend(res_pre.get("warnings") or [])
-                if isinstance(res_pre.get("report"), dict):
-                    report.update(res_pre["report"])
-            except asyncio.TimeoutError:
-                warnings.append("предварительная очистка ограничена по таймауту (25с)")
-                if bool(auto_cfg.get("clean_bots_web", auto_cfg.get("reset_sessions"))):
-                    await _emit("clean_bots_web", "warn", "Ограничено по таймауту (переход к следующему шагу)")
-            except Exception as exc:
-                warnings.append(f"предварительная настройка: {humanize_telegram_error(exc)}")
-
-        # 3. Создание Passkey на исходной (отлёжанной +24ч) сессии ДО переавторизации.
-        # В режиме kill_seller_script + reauthorize переносим создание Passkey на этап ПОСЛЕ переавторизации,
-        # чтобы не тратить время на ExportLoginTokenRequest до перехвата кода и убийства старого auth_key.
-        if wants_auto_pk and not defer_auto_pk_after_reauth:
-            await _run_auto_passkey_step()
-        elif defer_auto_pk_after_reauth:
-            await _emit("auto_passkey", "pending", "Отложен до завершения переавторизации (приоритет анти-скрипт)")
+        # При kill_seller_script=True: сначала мгновенная переавторизация (NewMessage + 0.8с + auto_pwd + LogOutRequest),
+        # и только ПОСЛЕ этого выполняются остальные шаги (сброс сессий, боты/веб, 2FA, Passkey, очистка, приватность).
+        if not run_reauth_first:
+            await _run_pre_clean_step()
+            if wants_auto_pk:
+                await _run_auto_passkey_step()
+        else:
+            defer_msg_pre = "Отложен до завершения переавторизации (приоритет анти-скрипт)"
+            if bool(auto_cfg.get("reset_sessions")):
+                await _emit("reset_sessions", "pending", defer_msg_pre)
+            if bool(auto_cfg.get("clean_bots_web", auto_cfg.get("reset_sessions"))):
+                await _emit("clean_bots_web", "pending", defer_msg_pre)
+            if bool(str(auto_cfg.get("set_2fa_password") or "").strip()):
+                await _emit("set_2fa", "pending", defer_msg_pre)
+            if wants_auto_pk:
+                await _emit("auto_passkey", "pending", defer_msg_pre)
 
         # 4. Переавторизация (создаёт новую сессию и вызывает LogOutRequest на старой TData-сессии)
-        # 5. Внутри _finalize_reauthorize автоматически выпускается новый независимый снимок Passkey с сохранением telegram_passkey_id
         if wants_reauth:
             kill_script = wants_kill_script
             if kill_script:
-                await _emit("kill_script", "running", "Push-перехват кода 777000 (NewMessage + резерв 1.2с)...")
+                await _emit("kill_script", "running", "Push-перехват кода 777000 (NewMessage + резерв 0.8с)...")
             await _emit("reauth", "running", "Выполняю переавторизацию сессии (выход со старой TData)...")
             # Переавторизация по коду всегда использует iOS API (10840), независимо от платформы аккаунта
             plat = "ios"
-            pwd_hint = str(auto_cfg.get("set_2fa_password") or "").strip()
             try:
                 re_res = await self._start_and_try_headless_reauthorize(
-                    uid, acc_id, platform=plat, explicit_pwd=pwd_hint, kill_script=kill_script
+                    uid, acc_id, platform=plat, kill_script=kill_script
                 )
                 st = re_res.get("status")
                 if st == "ok":
                     if kill_script:
-                        actions.append("анти-скрипт (push-перехват 777000, мгновенный LogOut)")
+                        actions.append("анти-скрипт (push-перехват 777000 + 0.8с, мгновенный LogOut)")
                         await _emit("kill_script", "done", "Старый auth_key убит мгновенным LogOutRequest")
                     actions.append("выполнена переавторизация (старая сессия завершена)")
                     acc_meta = self.storage.get_account(uid, acc_id) or acc_meta
                     session_path, _ = self.storage.get_account_paths(uid, acc_id)
-                    if defer_auto_pk_after_reauth:
+                    if run_reauth_first:
                         await _emit("reauth", "done", "Переавторизация выполнена")
-                        await _run_auto_passkey_step()
-                        acc_meta = self.storage.get_account(uid, acc_id) or acc_meta
+                        await _run_pre_clean_step()
+                        updated = self.storage.update_account_metadata(uid, acc_id, {"reauth_pre_clean_done": True})
+                        if updated:
+                            acc_meta = updated
+                        if wants_auto_pk:
+                            await _run_auto_passkey_step()
+                            acc_meta = self.storage.get_account(uid, acc_id) or acc_meta
                     elif wants_auto_pk or self.storage.has_account_passkey(uid, acc_id, acc_meta.get("user_id")):
                         refreshed = await self._refresh_account_passkey_snapshot(uid, acc_id, acc_meta)
                         if refreshed:
@@ -13494,8 +13510,17 @@ class WebAppServer:
                 elif st in ("code_required", "2fa_required"):
                     if kill_script:
                         await _emit("kill_script", "warn", "Ожидается ручное подтверждение кода / 2FA")
-                    if defer_auto_pk_after_reauth:
-                        await _emit("auto_passkey", "warn", "Будет выполнено после подтверждения переавторизации")
+                    if run_reauth_first:
+                        self.storage.update_account_metadata(uid, acc_id, {"reauth_pre_clean_done": False})
+                        after_msg = "Будет выполнено после подтверждения переавторизации"
+                        if bool(auto_cfg.get("reset_sessions")):
+                            await _emit("reset_sessions", "warn", after_msg)
+                        if bool(auto_cfg.get("clean_bots_web", auto_cfg.get("reset_sessions"))):
+                            await _emit("clean_bots_web", "warn", after_msg)
+                        if bool(str(auto_cfg.get("set_2fa_password") or "").strip()):
+                            await _emit("set_2fa", "warn", after_msg)
+                        if wants_auto_pk:
+                            await _emit("auto_passkey", "warn", after_msg)
                     reauth_flow = re_res
                     pending_post_reauth = True
                     warnings.append("переавторизация ожидает подтверждения")
@@ -18076,24 +18101,24 @@ class WebAppServer:
             {"key": "auth", "title": "Проверка сессии и прокси в Telegram", "status": "pending", "detail": ""},
             {"key": "save", "title": "Сохранение аккаунта и сессии", "status": "pending", "detail": ""},
         ]
+        run_reauth_first_steps = bool(auto_cfg.get("kill_seller_script")) and bool(auto_cfg.get("reauthorize"))
+        if run_reauth_first_steps:
+            steps.append({"key": "kill_script", "title": "Убить скрипт продавца (push 777000 + LogOut)", "status": "pending", "detail": ""})
+            steps.append({"key": "reauth", "title": "Переавторизация сессии", "status": "pending", "detail": ""})
         if bool(auto_cfg.get("reset_sessions")):
             steps.append({"key": "reset_sessions", "title": "Сброс сессий и старых Passkey", "status": "pending", "detail": ""})
         if bool(auto_cfg.get("clean_bots_web", auto_cfg.get("reset_sessions"))):
             steps.append({"key": "clean_bots_web", "title": "Веб-сессии, Business-боты и боты в чатах", "status": "pending", "detail": ""})
         if bool(str(auto_cfg.get("set_2fa_password") or "").strip()):
             steps.append({"key": "set_2fa", "title": "Установка облачного пароля (2FA)", "status": "pending", "detail": ""})
-        defer_pk_in_steps = (
-            bool(auto_cfg.get("auto_passkey"))
-            and bool(auto_cfg.get("kill_seller_script"))
-            and bool(auto_cfg.get("reauthorize"))
-        )
-        if bool(auto_cfg.get("auto_passkey")) and not defer_pk_in_steps:
+        if bool(auto_cfg.get("auto_passkey")) and not run_reauth_first_steps:
             steps.append({"key": "auto_passkey", "title": "Создание ключа доступа (Passkey)", "status": "pending", "detail": ""})
-        if bool(auto_cfg.get("kill_seller_script")):
-            steps.append({"key": "kill_script", "title": "Убить скрипт продавца (push 777000 + LogOut)", "status": "pending", "detail": ""})
-        if bool(auto_cfg.get("reauthorize")):
-            steps.append({"key": "reauth", "title": "Переавторизация сессии", "status": "pending", "detail": ""})
-        if defer_pk_in_steps:
+        if not run_reauth_first_steps:
+            if bool(auto_cfg.get("kill_seller_script")):
+                steps.append({"key": "kill_script", "title": "Убить скрипт продавца (push 777000 + LogOut)", "status": "pending", "detail": ""})
+            if bool(auto_cfg.get("reauthorize")):
+                steps.append({"key": "reauth", "title": "Переавторизация сессии", "status": "pending", "detail": ""})
+        if bool(auto_cfg.get("auto_passkey")) and run_reauth_first_steps:
             steps.append({"key": "auto_passkey", "title": "Создание ключа доступа (Passkey)", "status": "pending", "detail": ""})
         if str(auto_cfg.get("clear_chats_mode") or "none") in ("all", "groups", "bots", "users"):
             steps.append({"key": "clear_chats", "title": "Очистка диалогов", "status": "pending", "detail": ""})
