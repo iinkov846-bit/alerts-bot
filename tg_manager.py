@@ -1193,7 +1193,6 @@ class TgManager:
                 )
                 new_dc = getattr(exc, "new_dc", None)
                 if is_migrate and new_dc:
-                    logger.info("SendCodeRequest PhoneMigrateError: switching DC to %s", new_dc)
                     await client._switch_dc(int(new_dc))
                     continue
                 raise
@@ -5209,13 +5208,31 @@ class TgManager:
                     )
                     await _emit("clean_bots_web", emit_st, emit_detail)
 
-                # Шаг 2: Установка пароля 2FA (если пароль уже установлен — полностью пропускаем без ошибок и предупреждений)
+                # Шаг 2 (pre_reauth): Установка пароля 2FA
                 if new_2fa:
-                    await _emit("set_2fa", "running", "Проверяю наличие облачного пароля 2FA...")
+                    await _emit("set_2fa", "running", "Устанавливаю облачный пароль 2FA...")
                     try:
                         pwd = await client(GetPasswordRequest())
                         if getattr(pwd, "has_password", False):
-                            await _emit("set_2fa", "done", "2FA уже установлен — пропущено")
+                            existing_pwd = str(
+                                meta.get("twoFA")
+                                or meta.get("password_2fa")
+                                or meta.get("password")
+                                or ""
+                            ).strip()
+                            if existing_pwd and existing_pwd != new_2fa:
+                                await client.edit_2fa(
+                                    current_password=existing_pwd,
+                                    new_password=new_2fa,
+                                )
+                                updates["twoFA"] = new_2fa
+                                updates["password_2fa"] = new_2fa
+                                updates["has_2fa"] = True
+                                actions.append("обновлён пароль 2FA")
+                                await _emit("set_2fa", "done", "Пароль 2FA обновлён")
+                            else:
+                                warnings.append("2FA уже установлен")
+                                await _emit("set_2fa", "warn", "Пароль 2FA уже установлен")
                         else:
                             await client.edit_2fa(new_password=new_2fa)
                             updates["twoFA"] = new_2fa
@@ -6793,7 +6810,12 @@ class TgManager:
                     if await backup_client.is_user_authorized():
                         break
                 except SessionPasswordNeededError:
-                    pwd = str(two_fa_password or "").strip()
+                    pwd = str(
+                        two_fa_password
+                        or meta.get("twoFA")
+                        or meta.get("password_2fa")
+                        or ""
+                    ).strip()
                     if not pwd:
                         raise ValueError(
                             "Для создания независимой резервной сессии Passkey требуется сохранённый пароль 2FA."

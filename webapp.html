@@ -8501,8 +8501,7 @@
     .floating-search-fab.is-hidden {
       display: none !important;
     }
-    #app.chat-open .floating-search-fab,
-    #app.chat-open .floating-search-panel {
+    #app.chat-open .floating-search-fab {
       display: none !important;
     }
     .floating-search-fab:active {
@@ -9660,7 +9659,6 @@
           set_2fa_password: "",
           auto_passkey: false,
           reauthorize: false,
-          kill_seller_script: false,
           bind_login_email: false,
           bind_recovery_email: false,
         },
@@ -11170,7 +11168,6 @@
           if (!p || typeof p !== "object") return null;
           return {
             platform: p.platform === "desktop" ? "desktop" : "ios",
-            kill_script: typeof p.kill_script === "boolean" ? p.kill_script : undefined,
             bind_login_email: typeof p.bind_login_email === "boolean" ? p.bind_login_email : undefined,
             bind_recovery_email: typeof p.bind_recovery_email === "boolean" ? p.bind_recovery_email : undefined,
           };
@@ -11183,14 +11180,13 @@
         const local = loadLocalReauthPrefs();
         const srv = state.reauthPrefs && typeof state.reauthPrefs === "object" ? state.reauthPrefs : null;
         const auto = state.autoSetup && typeof state.autoSetup === "object" ? state.autoSetup : {};
-        const pickBool = (key, autoKey) => {
+        const pickBool = (key) => {
           if (local && typeof local[key] === "boolean") return local[key];
           if (srv && typeof srv[key] === "boolean") return srv[key];
-          return !!auto[autoKey || key];
+          return !!auto[key];
         };
         return {
           platform: (local && local.platform) || (srv && srv.platform === "desktop" ? "desktop" : "ios") || "ios",
-          kill_script: pickBool("kill_script", "kill_seller_script"),
           bind_login_email: pickBool("bind_login_email"),
           bind_recovery_email: pickBool("bind_recovery_email"),
         };
@@ -11200,7 +11196,6 @@
         const cur = getEffectiveReauthPrefs();
         const merged = {
           platform: nextPrefs && nextPrefs.platform === "desktop" ? "desktop" : (nextPrefs && nextPrefs.platform === "ios" ? "ios" : cur.platform),
-          kill_script: nextPrefs && typeof nextPrefs.kill_script === "boolean" ? nextPrefs.kill_script : cur.kill_script,
           bind_login_email: nextPrefs && typeof nextPrefs.bind_login_email === "boolean" ? nextPrefs.bind_login_email : cur.bind_login_email,
           bind_recovery_email: nextPrefs && typeof nextPrefs.bind_recovery_email === "boolean" ? nextPrefs.bind_recovery_email : cur.bind_recovery_email,
         };
@@ -14709,7 +14704,6 @@
           set_2fa_password: "",
           auto_passkey: false,
           reauthorize: false,
-          kill_seller_script: false,
           bind_login_email: false,
           bind_recovery_email: false,
         }, state.autoSetup);
@@ -14721,7 +14715,7 @@
         desc.className = "autosetup-pipeline-banner";
         desc.innerHTML =
           "<strong>Последовательность работы автонастройки при входе:</strong><br>" +
-          "1. Вход → 2. Сброс сессий и старых Passkey → 2б. Веб-сессии, Business-боты и боты в чатах → 3. Пароль 2FA → 4. Свой Passkey → 5. Переавторизация → 5б. Убить скрипт продавца → 6. Почта → 7. Очистка → 8. Приватность";
+          "1. Вход → 2. Сброс сессий и старых Passkey → 2б. Веб-сессии, Business-боты и боты в чатах → 3. Пароль 2FA → 4. Свой Passkey → 5. Переавторизация → 6. Почта → 7. Очистка → 8. Приватность";
         panel.appendChild(desc);
 
         const secPreTitle = document.createElement("div");
@@ -14771,19 +14765,9 @@
           draft.auto_passkey = v;
         }, "Создаёт до 1 Ключа доступа на аккаунт и сохраняет в БД бота", "keyCheck"));
 
-        let reauthRow = null;
-        reauthRow = makeToggleRow("5. Переавторизация при входе", !!draft.reauthorize, async (v) => {
+        panel.appendChild(makeToggleRow("5. Переавторизация при входе", !!draft.reauthorize, async (v) => {
           draft.reauthorize = v;
-        }, "Создаёт свежую сессию и обновляет Passkey. Почта, очистка и приватность сработают после неё", "reauth");
-        panel.appendChild(reauthRow);
-
-        panel.appendChild(makeToggleRow("5б. Убить скрипт продавца", !!draft.kill_seller_script, async (v) => {
-          draft.kill_seller_script = v;
-          if (v && !draft.reauthorize) {
-            draft.reauthorize = true;
-            if (reauthRow && typeof reauthRow._setOn === "function") reauthRow._setOn(true);
-          }
-        }, "Анти-скрипт: push-перехват кода 777000 (NewMessage + резерв 0.8с) без блокировки и мгновенный LogOut старой сессии (включает переавторизацию)", "sessionsReset"));
+        }, "Создаёт свежую сессию и обновляет Passkey. Почта, очистка и приватность сработают после неё", "reauth"));
 
         const secMailTitle = document.createElement("div");
         secMailTitle.className = "lg-section-title";
@@ -15667,29 +15651,6 @@
             filesSummary.textContent = "Выбрано файлов: " + selectedFiles.length + " (" + selectedFiles.map((f) => f.name).slice(0, 4).join(", ") + (selectedFiles.length > 4 ? "..." : "") + ")";
           });
 
-          let filesPlatform = "ios";
-          const fPlatLbl = document.createElement("label");
-          fPlatLbl.className = "field-lbl";
-          fPlatLbl.textContent = "Платформа сессии";
-          const fPlatRow = document.createElement("div");
-          fPlatRow.className = "rule-pills";
-          const fIos = document.createElement("button");
-          fIos.type = "button";
-          fIos.className = "seg-btn active";
-          fIos.textContent = "📱 iOS (Рекомендуется)";
-          const fDesk = document.createElement("button");
-          fDesk.type = "button";
-          fDesk.className = "seg-btn";
-          fDesk.textContent = "🖥 Desktop";
-          const syncFilesPlat = () => {
-            fIos.classList.toggle("active", filesPlatform === "ios");
-            fDesk.classList.toggle("active", filesPlatform === "desktop");
-          };
-          fIos.addEventListener("click", () => { filesPlatform = "ios"; syncFilesPlat(); });
-          fDesk.addEventListener("click", () => { filesPlatform = "desktop"; syncFilesPlat(); });
-          fPlatRow.appendChild(fIos);
-          fPlatRow.appendChild(fDesk);
-
           const proxyPicker = buildFlowProxyPicker({
             allowAutoCountry: true,
             allowAutoRr: true,
@@ -15760,7 +15721,6 @@
             if (pCfg.custom_proxy) fd.append("custom_proxy", pCfg.custom_proxy);
             fd.append("save_proxy", pCfg.save_proxy ? "true" : "false");
             fd.append("defer_post_email", getWantsPostEmail() ? "true" : "false");
-            fd.append("platform", filesPlatform === "desktop" ? "desktop" : "ios");
             for (const f of selectedFiles) fd.append("files", f, f.name);
 
             const impModal = el("filesImportProgressModal");
@@ -15907,8 +15867,6 @@
           panel.appendChild(fileInp);
           panel.appendChild(dropBtn);
           panel.appendChild(filesSummary);
-          panel.appendChild(fPlatLbl);
-          panel.appendChild(fPlatRow);
           panel.appendChild(proxyPicker.element);
           panel.appendChild(filesActRow);
         }
@@ -23572,11 +23530,8 @@
           footer.style.display = "flex";
         };
         const savedReauthPrefs = getEffectiveReauthPrefs();
-        let platform = "ios";
+        let platform = savedReauthPrefs.platform === "desktop" ? "desktop" : "ios";
         let passwordHint = "";
-        let killSellerScript = typeof savedReauthPrefs.kill_script === "boolean"
-          ? savedReauthPrefs.kill_script
-          : !!(state.autoSetup && state.autoSetup.kill_seller_script);
         let bindLoginEmail = !!savedReauthPrefs.bind_login_email;
         let bindRecoveryEmail = !!savedReauthPrefs.bind_recovery_email;
 
@@ -23675,7 +23630,7 @@
             const btnIos = document.createElement("button");
             btnIos.type = "button";
             btnIos.className = "seg-btn sm" + (platform === "ios" ? " active" : "");
-            btnIos.textContent = "📱 iOS (Рекомендуется)";
+            btnIos.textContent = "📱 iPhone (iOS)";
             const btnDesk = document.createElement("button");
             btnDesk.type = "button";
             btnDesk.className = "seg-btn sm" + (platform === "desktop" ? " active" : "");
@@ -23720,10 +23675,6 @@
               optRow.classList.add("post-auth-opt");
               postBox.appendChild(optRow);
             };
-            mkOpt("Убить скрипт продавца (push 777000 + 0.8с, мгновенный LogOut)", killSellerScript, (v) => {
-              killSellerScript = v;
-              saveReauthPrefs({ kill_script: killSellerScript });
-            }, "sessionsReset");
             mkOpt("Привязка почты для входа", bindLoginEmail, (v) => {
               bindLoginEmail = v;
               saveReauthPrefs({ bind_login_email: bindLoginEmail });
@@ -23757,7 +23708,7 @@
                 const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/reauthorize", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ platform, password: passwordHint.trim(), kill_script: !!killSellerScript }),
+                  body: JSON.stringify({ platform, password: passwordHint.trim() }),
                   timeoutMs: 45000,
                   signal: reauthAbort.signal,
                 });
@@ -28887,9 +28838,6 @@
         const v = el("searchInput").value;
         state.searchQuery = v;
         el("searchClearBtn").classList.toggle("visible", v.length > 0);
-        if (window.__tgAppBridge && typeof window.__tgAppBridge.syncFloatingQuery === "function" && state.mainTab === "chats") {
-          window.__tgAppBridge.syncFloatingQuery(v);
-        }
         renderDialogs();
         clearTimeout(state.searchTimer);
         state.searchTimer = setTimeout(() => runGlobalSearch(v), 350);
@@ -28899,9 +28847,6 @@
         state.searchQuery = "";
         state.searchResults = [];
         el("searchClearBtn").classList.remove("visible");
-        if (window.__tgAppBridge && typeof window.__tgAppBridge.syncFloatingQuery === "function" && state.mainTab === "chats") {
-          window.__tgAppBridge.syncFloatingQuery("");
-        }
         renderDialogs();
       });
 
@@ -29940,23 +29885,6 @@
           }
         },
         getHomeQuery: () => String(state.homeSearchQuery || ""),
-        setChatsQuery: (val) => {
-          const str = String(val || "");
-          const inp = el("searchInput");
-          if (inp && inp.value !== str) inp.value = str;
-          state.searchQuery = str;
-          const clrBtn = el("searchClearBtn");
-          if (clrBtn) clrBtn.classList.toggle("visible", str.length > 0);
-          clearTimeout(state.searchTimer);
-          if (!str.trim()) {
-            state.searchResults = [];
-            renderDialogs();
-            return;
-          }
-          renderDialogs();
-          state.searchTimer = setTimeout(() => runGlobalSearch(str), 350);
-        },
-        getChatsQuery: () => String(state.searchQuery || ""),
         syncFloatingQuery: null,
         onContextChange: null,
       };
@@ -30015,21 +29943,19 @@
         return "home:main";
       };
 
-      // Лупа показывается на вкладках «Главная», «Чаты» (список диалогов) и «Passkey»
+      // Лупа показывается СТРОГО только на вкладках «Главная» и «Passkey» (убрана из «Чатов» полностью)
       const isSearchAllowed = (key) => {
-        return key === "home:main" || key === "chats:main" || key === "passkeys:main" || key === "account:passkeys";
+        return key === "home:main" || key === "passkeys:main" || key === "account:passkeys";
       };
 
       const getPlaceholderForContext = (key) => {
         if (key === "home:main") return "Поиск аккаунтов: имя, @user, номер, ID...";
-        if (key === "chats:main") return "Поиск чатов, @username, t.me/+...";
         if (key === "passkeys:main" || key === "account:passkeys") return "Passkey: название, Name, @user, номер, ID...";
         return "Поиск...";
       };
 
       const getSearchScroller = (key) => {
         if (key === "home:main") return document.getElementById("tabHome");
-        if (key === "chats:main") return document.getElementById("dialogList");
         if (key === "passkeys:main") return document.getElementById("tabPasskeys");
         if (key === "account:passkeys") return document.getElementById("tabAccount");
         return document.querySelector(".tab-page.active");
@@ -30046,7 +29972,7 @@
         }
         fab.classList.remove("is-hidden");
         const scroller = getSearchScroller(key);
-        const scrolled = key === "chats:main" ? true : !!(scroller && scroller.scrollTop > 200);
+        const scrolled = !!(scroller && scroller.scrollTop > 200);
         fab.classList.toggle("is-scrolled", scrolled);
         if (!scrolled) {
           panel.classList.remove("is-open");
@@ -30062,10 +29988,6 @@
 
         if (key === "home:main" && window.__tgAppBridge && typeof window.__tgAppBridge.setHomeQuery === "function") {
           window.__tgAppBridge.setHomeQuery(val);
-          return;
-        }
-        if (key === "chats:main" && window.__tgAppBridge && typeof window.__tgAppBridge.setChatsQuery === "function") {
-          window.__tgAppBridge.setChatsQuery(val);
           return;
         }
         if ((key === "passkeys:main" || key === "account:passkeys") && typeof window.__tgPasskeysFilter === "function") {
@@ -30087,8 +30009,6 @@
         let saved = tabQueries[key] || "";
         if (!saved && key === "home:main" && window.__tgAppBridge && typeof window.__tgAppBridge.getHomeQuery === "function") {
           saved = window.__tgAppBridge.getHomeQuery();
-        } else if (!saved && key === "chats:main" && window.__tgAppBridge && typeof window.__tgAppBridge.getChatsQuery === "function") {
-          saved = window.__tgAppBridge.getChatsQuery();
         }
         inp.value = saved;
         const hasQ = saved.trim().length > 0;

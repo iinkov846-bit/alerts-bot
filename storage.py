@@ -1067,7 +1067,6 @@ class LocalStorage:
                 "set_2fa_password": "",
                 "auto_passkey": False,
                 "reauthorize": False,
-                "kill_seller_script": False,
                 "bind_login_email": False,
                 "bind_recovery_email": False,
             },
