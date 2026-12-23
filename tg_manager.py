@@ -4875,30 +4875,6 @@ class TgManager:
             finally:
                 await self._safe_disconnect(client)
 
-    async def download_profile_photo_bytes(
-        self,
-        session_path: Path,
-        meta: dict[str, Any],
-        lock_key: str,
-        timeout: float = 10.0,
-    ) -> Optional[bytes]:
-        lock = self.lock_manager.get_lock(lock_key)
-        async with lock:
-            client = build_client(session_path, meta)
-            try:
-                await asyncio.wait_for(client.connect(), timeout=10.0)
-                if not await asyncio.wait_for(client.is_user_authorized(), timeout=8.0):
-                    return None
-                data = await asyncio.wait_for(
-                    client.download_profile_photo("me", file=bytes, download_big=False),
-                    timeout=timeout,
-                )
-                return bytes(data) if data else None
-            except Exception:
-                return None
-            finally:
-                await self._safe_disconnect(client)
-
     async def update_privacy_rule(
         self,
         session_path: Path,
