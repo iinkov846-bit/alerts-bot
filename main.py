@@ -722,7 +722,7 @@ async def _get_account_avatar_bytes_cached(
     try:
         session_path, _ = storage.get_account_paths(user_id, account_id)
         data = await tg_manager.download_profile_photo_bytes(
-            session_path, acc, f"{user_id}:{account_id}", timeout=10.0
+            session_path, acc, f"{user_id}:{account_id}", timeout=4.5
         )
     except Exception:
         return None
