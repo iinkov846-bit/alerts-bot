@@ -36,11 +36,20 @@ from aiogram.types import (
     FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InputMediaAnimation,
     InputMediaPhoto,
     MenuButtonWebApp,
     Message,
     WebAppInfo,
 )
+
+try:
+    from card_gif import build_account_card_gif, is_card_gif_available
+except Exception:
+    build_account_card_gif = None  # type: ignore[assignment]
+
+    def is_card_gif_available() -> bool:
+        return False
 
 from config import Config, load_config
 from keyboards import (
@@ -339,7 +348,7 @@ async def safe_edit_or_send(
                 except TelegramBadRequest as exc2:
                     if "message is not modified" in str(exc2).lower():
                         return
-    elif msg.photo:
+    elif msg.photo or msg.animation or msg.video or msg.document:
         try:
             await msg.delete()
         except Exception:
@@ -668,6 +677,110 @@ def _build_cached_status_info(acc: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _get_avatar_cache_files(user_id: int, account_id: str) -> tuple[Path, Path]:
+    av_dir = cfg.data_dir / "avatars"
+    av_dir.mkdir(parents=True, exist_ok=True)
+    safe_acc = re.sub(r"[^a-zA-Z0-9_-]", "_", str(account_id))
+    return av_dir / f"{user_id}_{safe_acc}.jpg", av_dir / f"{user_id}_{safe_acc}.none"
+
+
+def _invalidate_avatar_cache(user_id: int, account_id: str) -> None:
+    jpg_p, none_p = _get_avatar_cache_files(user_id, account_id)
+    for p in (jpg_p, none_p):
+        try:
+            if p.exists():
+                p.unlink()
+        except Exception:
+            pass
+
+
+async def _get_account_avatar_bytes_cached(
+    user_id: int,
+    account_id: str,
+    acc: dict[str, Any],
+    force_refresh: bool = False,
+) -> Optional[bytes]:
+    jpg_p, none_p = _get_avatar_cache_files(user_id, account_id)
+    now = time.time()
+    if not force_refresh:
+        try:
+            if jpg_p.is_file() and (now - jpg_p.stat().st_mtime) < 86400:
+                data = jpg_p.read_bytes()
+                if data:
+                    return data
+        except Exception:
+            pass
+        try:
+            if none_p.is_file() and (now - none_p.stat().st_mtime) < 21600:
+                return None
+        except Exception:
+            pass
+
+    if acc.get("session_active") is False:
+        return None
+
+    try:
+        session_path, _ = storage.get_account_paths(user_id, account_id)
+        data = await tg_manager.download_profile_photo_bytes(
+            session_path, acc, f"{user_id}:{account_id}", timeout=10.0
+        )
+    except Exception:
+        return None
+
+    if data:
+        try:
+            jpg_p.write_bytes(data)
+            if none_p.exists():
+                none_p.unlink()
+        except Exception:
+            pass
+        return data
+    try:
+        none_p.write_text("0", encoding="utf-8")
+    except Exception:
+        pass
+    return None
+
+
+async def _send_or_edit_account_card_gif(
+    callback: CallbackQuery,
+    gif_bytes: bytes,
+    caption: str,
+    reply_markup: InlineKeyboardMarkup,
+    filename: str,
+) -> None:
+    msg = callback.message
+    if msg is None:
+        return
+    media_file = BufferedInputFile(gif_bytes, filename=filename)
+    if msg.animation is not None or msg.photo is not None:
+        try:
+            await msg.edit_media(
+                media=InputMediaAnimation(
+                    media=media_file,
+                    caption=caption,
+                    parse_mode=ParseMode.HTML,
+                ),
+                reply_markup=reply_markup,
+            )
+            return
+        except TelegramBadRequest as exc:
+            if "message is not modified" in str(exc).lower():
+                return
+        except Exception as exc:
+            logger.warning("edit_media for account GIF card failed: %s", exc)
+    try:
+        await msg.delete()
+    except Exception:
+        pass
+    await msg.answer_animation(
+        animation=BufferedInputFile(gif_bytes, filename=filename),
+        caption=caption,
+        reply_markup=reply_markup,
+        parse_mode=ParseMode.HTML,
+    )
+
+
 async def show_account_card_cb(
     callback: CallbackQuery,
     user_id: int,
@@ -696,14 +809,21 @@ async def show_account_card_cb(
     else:
         status_info = _build_cached_status_info(acc)
 
-    first_name = html.escape(str(acc.get("first_name") or "Без имени"))
-    last_name = html.escape(str(acc.get("last_name") or "").strip())
-    full_name = f"{first_name} {last_name}".strip()
-    username = acc.get("username")
-    username_str = f"@{html.escape(str(username))}" if username else "<i>отсутствует</i>"
-    tg_id = acc.get("user_id") or account_id
-    status_text = html.escape(status_info["status_text"])
+    first_name_raw = str(acc.get("first_name") or "Без имени").strip()
+    last_name_raw = str(acc.get("last_name") or "").strip()
+    full_name_raw = f"{first_name_raw} {last_name_raw}".strip() or "Без имени"
+    username_raw = str(acc.get("username") or "").lstrip("@").strip()
+    username_str = f"@{html.escape(username_raw)}" if username_raw else "<i>отсутствует</i>"
 
+    raw_phone = str(acc.get("phone") or "").strip()
+    phone_esc = (
+        f"<code>{html.escape(raw_phone)}</code>"
+        if raw_phone
+        else "<i>не указан</i>"
+    )
+    country_cc = extract_country_code_from_geo(infer_phone_country(raw_phone)) if raw_phone else ""
+
+    tg_id = acc.get("user_id") or account_id
     chats_count = status_info.get("chats_count")
     contacts_count = status_info.get("contacts_count")
     chats_str = str(chats_count) if chats_count is not None else "неизвестно"
@@ -711,91 +831,115 @@ async def show_account_card_cb(
 
     sessions_count = status_info.get("sessions_count")
     sessions_count_str = str(sessions_count) if sessions_count is not None else "неизвестно"
-    session_age_str = html.escape(
-        str(
-            status_info.get("session_age_short")
-            or status_info.get("session_age_text")
-            or "неизвестно"
-        )
+    session_age_short = str(
+        status_info.get("session_age_short")
+        or status_info.get("session_age_text")
+        or "неизвестно"
     )
 
     raw_spb = str(status_info.get("spamblock_status") or "⚪ Не проверялось")
     spb_cls = classify_spamblock(raw_spb)
-    if spb_cls == "clean":
-        spb_display = "❎ (Нету)"
-    elif spb_cls in ("temp", "perm"):
-        spb_display = "✅ (Есть)"
-    else:
-        spb_display = html.escape(raw_spb)
 
     has_password = status_info.get("has_password")
     has_recovery = status_info.get("has_recovery")
     email_pattern = status_info.get("email_unconfirmed_pattern") or ""
 
-    if has_recovery is True:
-        mail_display = "✅"
-    elif email_pattern:
-        mail_display = f"Ожидает кода ({html.escape(email_pattern)})"
-    elif has_recovery is False:
-        mail_display = "❎"
-    else:
-        mail_display = "⚠️"
-
-    if has_password is True:
-        twofa_display = "✅"
-    elif has_password is False:
-        twofa_display = "❎"
-    else:
-        twofa_display = "⚠️"
-
     acc_pk = storage.get_account_passkey(user_id, account_id, acc.get("user_id"))
     has_passkey = acc_pk is not None
-    pk_title_badge = " · 🔑 Passkey" if has_passkey else ""
-    acc_type_raw = str(acc.get("account_type") or "").strip()
-    if not acc_type_raw and acc.get("origin") == "autoreg":
-        acc_type_raw = "Авторег"
-    type_line = (
-        f"▫️ 🏷 <b>Тип:</b> {html.escape(acc_type_raw)}\n"
-        if acc_type_raw
-        else ""
-    )
-    pk_line = (
-        f"▫️ 🔑 <b>Passkey:</b> ✅ Установлен (<code>{html.escape(str(acc_pk.get('label') or 'Ключ доступа'))}</code>)\n"
-        if acc_pk is not None
-        else "▫️ 🔑 <b>Passkey:</b> ❎ Не создан\n"
+    is_active = bool(status_info.get("active", True))
+
+    kb = account_card_kb(
+        account_id,
+        page,
+        has_password=has_password,
+        has_recovery_email=has_recovery,
+        has_proxy=bool(acc.get("proxy")),
+        webapp_url=get_webapp_url(account_id),
+        has_passkey=has_passkey,
     )
 
-    text = (
-        f"👤 <b>Карточка аккаунта{pk_title_badge}</b>\n"
+    # Компактная подпись под GIF-карточкой (дубли убраны на саму карточку)
+    caption = (
+        "👤 <b>Карточка аккаунта</b>\n"
         "\n"
-        f"▫️ 🪪 <b>Имя:</b> {full_name}\n"
-        f"▫️ 🔗 <b>Юзернейм:</b> {username_str}\n"
+        f"▫️ 🔗 <b>Username:</b> {username_str}\n"
+        f"▫️ 📞 <b>Номер:</b> {phone_esc}\n"
         f"▫️ 🆔 <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n"
-        f"{type_line}"
-        f"\n"
-        f"▫️ 📡 <b>Сессия:</b> {status_text}\n"
-        f"▫️ 🕒 <b>Сессия бота активна:</b> {session_age_str}\n"
+        "\n"
         f"▫️ 📱 <b>Активных сессий:</b> {html.escape(sessions_count_str)}\n"
-        f"▫️ 🛡 <b>СпамБлок:</b> {spb_display}\n"
-        f"▫️ 💬 <b>{chats_str}</b> | 📞 <b>{contacts_str}</b>\n"
-        f"▫️ 📧 <b>Mail:</b> {mail_display} | 🔐 <b>2FA:</b> {twofa_display}\n"
-        f"{pk_line}"
-        f"\n"
+        f"▫️ 💬 <b>Сообщения:</b> {chats_str} | 📞 <b>Контактов:</b> {contacts_str}\n"
+        "\n"
         "👇 <i>Выберите действие:</i>"
     )
-    await safe_edit_or_send(
-        callback,
-        text,
-        reply_markup=account_card_kb(
-            account_id,
-            page,
-            has_password=has_password,
-            has_recovery_email=has_recovery,
-            has_proxy=bool(acc.get("proxy")),
-            webapp_url=get_webapp_url(account_id),
-            has_passkey=has_passkey,
-        ),
+
+    if build_account_card_gif is not None and is_card_gif_available():
+        try:
+            avatar_bytes = await _get_account_avatar_bytes_cached(
+                user_id, account_id, acc, force_refresh=force_refresh
+            )
+            gif_bytes = await asyncio.to_thread(
+                build_account_card_gif,
+                name=full_name_raw,
+                username=username_raw,
+                country_code=country_cc or "",
+                is_active=is_active,
+                session_age_short=session_age_short,
+                spamblock_cls=spb_cls,
+                spamblock_label=raw_spb,
+                has_passkey=has_passkey,
+                has_2fa=has_password if isinstance(has_password, bool) else None,
+                has_mail=(
+                    True
+                    if has_recovery is True
+                    else (False if has_recovery is False and not email_pattern else None)
+                ),
+                avatar_bytes=avatar_bytes,
+            )
+            await _send_or_edit_account_card_gif(
+                callback,
+                gif_bytes,
+                caption,
+                kb,
+                filename=f"card_{re.sub(r'[^a-zA-Z0-9_-]', '_', str(tg_id))}.gif",
+            )
+            return
+        except Exception as exc:
+            logger.warning("Failed to send animated GIF card for %s: %s", account_id, exc)
+
+    # Fallback: если Pillow недоступен, отправляем аккуратную текстовую карточку
+    spb_fallback = (
+        "Чистый"
+        if spb_cls == "clean"
+        else ("Врем." if spb_cls == "temp" else ("Вечный" if spb_cls == "perm" else html.escape(raw_spb)))
     )
+    twofa_fb = "✅" if has_password is True else ("❎" if has_password is False else "⚠️")
+    mail_fb = (
+        "✅"
+        if has_recovery is True
+        else (
+            f"Ожидает ({html.escape(email_pattern)})"
+            if email_pattern
+            else ("❎" if has_recovery is False else "⚠️")
+        )
+    )
+    flag_fb = f"{country_code_to_flag(country_cc)} {country_cc} · " if country_cc else ""
+    fallback_text = (
+        f"👤 <b>Карточка аккаунта</b>\n"
+        f"▫️ {flag_fb}<b>{html.escape(full_name_raw)}</b> ({'Активна' if is_active else 'Неактивна'})\n"
+        f"▫️ 🕒 <b>Возраст сессии:</b> {html.escape(session_age_short)} | 🛡 {spb_fallback}\n"
+        f"▫️ 🔐 <b>2FA:</b> {twofa_fb} | 📧 <b>Mail:</b> {mail_fb}"
+        f"{' | 🔑 <b>Passkey</b>' if has_passkey else ''}\n"
+        "\n"
+        f"▫️ 🔗 <b>Username:</b> {username_str}\n"
+        f"▫️ 📞 <b>Номер:</b> {phone_esc}\n"
+        f"▫️ 🆔 <b>ID:</b> <code>{html.escape(str(tg_id))}</code>\n"
+        "\n"
+        f"▫️ 📱 <b>Активных сессий:</b> {html.escape(sessions_count_str)}\n"
+        f"▫️ 💬 <b>Сообщения:</b> {chats_str} | 📞 <b>Контактов:</b> {contacts_str}\n"
+        "\n"
+        "👇 <i>Выберите действие:</i>"
+    )
+    await safe_edit_or_send(callback, fallback_text, reply_markup=kb)
 
 
 # ==============================================================================
@@ -10858,6 +11002,7 @@ async def handle_edit_photo_input(
         await tg_manager.update_profile_photo(
             session_path, acc, f"{user_id}:{account_id}", photo_path
         )
+        _invalidate_avatar_cache(user_id, account_id)
         await state.clear()
         await _render_profile_editor(
             message, user_id, account_id, page, notice="✅ Аватарка успешно установлена!"
