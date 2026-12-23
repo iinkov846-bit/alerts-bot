@@ -1,13 +1,13 @@
 """
-Генератор анимированной GIF-карточки аккаунта для кнопочного Telegram-бота.
+Генератор чёткой крупной анимированной GIF-карточки аккаунта для кнопочного Telegram-бота.
 
-Особенности:
-- Встроенные TrueType-шрифты LiberationSans Bold & Regular (полная кириллица, латиница, цифры).
-  Работает на ЛЮБОМ сервере (Railway, Docker slim, Alpine, Linux, Windows) без установки системных шрифтов!
-- 2× supersampling (1760×1120 -> 880×560 LANCZOS) для идеально гладких углов, теней и текста.
-- Мягкая размытая тень (GaussianBlur), диагональный световой блик и плавное покачивание на шнурке.
-- Адаптивная 256-цветная палитра (FASTOCTREE) для чёткой картинки без пикселизации и лишнего веса.
-- Зависимости: только Pillow (уже установлен вместе с qrcode[pil] из requirements.txt).
+Оптимизировано специально под отображение внутри чат-пузыря Telegram (320–420px):
+- Карточка занимает ~94% ширины кадра (904×504 из 960×580) — максимум читаемости, нет мелких букв.
+- Крупная контрастная строка «Страна, Имя» (например: RU, Алексей Волков / LK, User).
+- Прямой рендер встроенных TTF-шрифтов LiberationSans Bold & Regular без двойного ресайза (никакого мыла!).
+- Лёгкое плавное покачивание ±1.1° и диагональный блик — Telegram не размывает текст при сжатии GIF -> MP4.
+- Нижняя строка: возраст сессии (в дн. и ч.), 2FA (✓ / ✕), Mail (✓ / ✕).
+- Зависимости: только Pillow (уже установлен с qrcode[pil] из requirements.txt).
 """
 
 from __future__ import annotations
@@ -19,13 +19,12 @@ import zlib
 from typing import Optional
 
 try:
-    from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps  # type: ignore[import-untyped]
+    from PIL import Image, ImageDraw, ImageFont, ImageOps  # type: ignore[import-untyped]
 
     _PIL_AVAILABLE = True
 except Exception:
     Image = None  # type: ignore[assignment]
     ImageDraw = None  # type: ignore[assignment]
-    ImageFilter = None  # type: ignore[assignment]
     ImageFont = None  # type: ignore[assignment]
     ImageOps = None  # type: ignore[assignment]
     _PIL_AVAILABLE = False
@@ -2419,6 +2418,16 @@ def _fit_text(draw, text: str, font, max_width: int) -> str:
     return best
 
 
+def _fit_font_and_text(draw, text: str, max_width: int, start_size: int, min_size: int, bold: bool = True):
+    clean = " ".join(str(text or "").split())
+    for sz in range(start_size, min_size - 1, -2):
+        fnt = _load_font(sz, bold=bold)
+        if draw.textlength(clean, font=fnt) <= max_width:
+            return fnt, clean
+    fnt = _load_font(min_size, bold=bold)
+    return fnt, _fit_text(draw, clean, fnt, max_width)
+
+
 def _get_initials(name: str) -> str:
     parts = [p for p in str(name or "").strip().split() if p]
     if not parts:
@@ -2435,7 +2444,6 @@ def _make_linear_gradient(
     c2: tuple[int, int, int],
     c3: tuple[int, int, int],
 ):
-    """Плавный диагональный градиент без banding-артефактов."""
     gw, gh = 160, 100
     base = Image.new("RGBA", (gw, gh))
     px = base.load()
@@ -2458,175 +2466,50 @@ def _make_linear_gradient(
     return base.resize((width, height), Image.Resampling.BICUBIC)
 
 
-def _draw_flag(draw, x: int, y: int, w: int, h: int, country_code: str) -> None:
-    """Чёткий векторный флаг страны (работает без emoji-шрифтов)."""
-    cc = str(country_code or "").upper().strip()
-    stripes_h = {
-        "RU": [(255, 255, 255), (0, 82, 180), (213, 43, 30)],
-        "UA": [(0, 87, 183), (255, 215, 0)],
-        "DE": [(20, 20, 20), (221, 0, 0), (255, 206, 0)],
-        "PL": [(255, 255, 255), (220, 20, 60)],
-        "NL": [(174, 28, 40), (255, 255, 255), (33, 70, 139)],
-        "AM": [(217, 0, 18), (0, 51, 160), (242, 168, 0)],
-        "AZ": [(0, 181, 226), (239, 51, 64), (80, 158, 47)],
-        "LT": [(253, 185, 19), (0, 106, 68), (193, 39, 45)],
-        "EE": [(0, 114, 206), (20, 20, 20), (255, 255, 255)],
-        "LV": [(158, 48, 57), (158, 48, 57), (255, 255, 255), (158, 48, 57), (158, 48, 57)],
-        "BG": [(255, 255, 255), (0, 150, 110), (214, 38, 18)],
-        "AT": [(237, 41, 57), (255, 255, 255), (237, 41, 57)],
-        "ID": [(206, 17, 38), (255, 255, 255)],
-        "ES": [(170, 21, 27), (241, 191, 0), (241, 191, 0), (170, 21, 27)],
-        "UZ": [(0, 153, 181), (255, 255, 255), (30, 181, 58)],
-        "TJ": [(204, 0, 0), (255, 255, 255), (0, 102, 0)],
-        "EG": [(206, 17, 38), (255, 255, 255), (18, 18, 18)],
-        "IN": [(255, 153, 51), (255, 255, 255), (19, 136, 8)],
-        "AR": [(117, 170, 219), (255, 255, 255), (117, 170, 219)],
-        "TH": [(165, 25, 49), (244, 245, 248), (45, 42, 74), (45, 42, 74), (244, 245, 248), (165, 25, 49)],
-        "MY": [(204, 0, 1), (255, 255, 255), (204, 0, 1), (255, 255, 255), (204, 0, 1)],
-    }
-    stripes_v = {
-        "FR": [(0, 85, 164), (255, 255, 255), (239, 65, 53)],
-        "IT": [(0, 146, 70), (255, 255, 255), (206, 43, 55)],
-        "RO": [(0, 43, 127), (252, 209, 22), (206, 17, 38)],
-        "MD": [(0, 70, 174), (255, 210, 0), (204, 9, 47)],
-        "NG": [(0, 135, 81), (255, 255, 255), (0, 135, 81)],
-        "MX": [(0, 104, 71), (255, 255, 255), (206, 17, 38)],
-    }
+def _draw_rounded_rect_aa(size: tuple[int, int], box: list[int], radius: int, fill, outline=None, width: int = 0):
+    """Рисует идеально гладкий скруглённый прямоугольник через 2× маску без мыла на тексте."""
+    w, h = size
+    mask = Image.new("L", (w * 2, h * 2), 0)
+    md = ImageDraw.Draw(mask)
+    x0, y0, x1, y1 = [v * 2 for v in box]
+    md.rounded_rectangle([x0, y0, x1, y1], radius=radius * 2, fill=255)
+    mask_lo = mask.resize((w, h), Image.Resampling.LANCZOS)
 
-    if cc in stripes_h:
-        cols = stripes_h[cc]
-        n = len(cols)
-        for i, c in enumerate(cols):
-            y0 = y + int(h * i / n)
-            y1 = y + int(h * (i + 1) / n)
-            draw.rectangle([x, y0, x + w, y1], fill=c)
-    elif cc in stripes_v:
-        cols = stripes_v[cc]
-        n = len(cols)
-        for i, c in enumerate(cols):
-            x0 = x + int(w * i / n)
-            x1 = x + int(w * (i + 1) / n)
-            draw.rectangle([x0, y, x1, y + h], fill=c)
-    elif cc == "LK":
-        # Шри-Ланка: золотая рамка, бирюзовая и оранжевая полосы, бордовое поле
-        draw.rectangle([x, y, x + w, y + h], fill=(255, 190, 11))
-        m = max(3, h // 9)
-        w_left = int(w * 0.36)
-        draw.rectangle([x + m, y + m, x + m + (w_left - m) // 2, y + h - m], fill=(0, 83, 78))
-        draw.rectangle([x + m + (w_left - m) // 2, y + m, x + w_left, y + h - m], fill=(235, 116, 0))
-        draw.rectangle([x + w_left + m, y + m, x + w - m, y + h - m], fill=(141, 21, 58))
-    elif cc == "TM":
-        draw.rectangle([x, y, x + w, y + h], fill=(40, 150, 70))
-        sw = max(8, w // 4)
-        draw.rectangle([x + 6, y, x + 6 + sw, y + h], fill=(185, 42, 50))
-        draw.ellipse([x + w - 18, y + 6, x + w - 8, y + 16], fill=(255, 255, 255))
-    elif cc == "KZ":
-        draw.rectangle([x, y, x + w, y + h], fill=(0, 175, 202))
-        cx, cy = x + w // 2, y + h // 2
-        r = max(6, h // 4)
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(254, 197, 12))
-    elif cc == "BY":
-        draw.rectangle([x, y, x + w, y + int(h * 0.66)], fill=(206, 23, 40))
-        draw.rectangle([x, y + int(h * 0.66), x + w, y + h], fill=(0, 132, 61))
-        draw.rectangle([x, y, x + max(6, w // 7), y + h], fill=(245, 245, 245))
-    elif cc == "KG":
-        draw.rectangle([x, y, x + w, y + h], fill=(232, 17, 45))
-        cx, cy = x + w // 2, y + h // 2
-        r = max(6, h // 4)
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 239, 0))
-    elif cc == "TR":
-        draw.rectangle([x, y, x + w, y + h], fill=(227, 10, 23))
-        r = max(6, h // 3)
-        cx, cy = x + int(w * 0.42), y + h // 2
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255))
-        draw.ellipse([cx - int(r * 0.55), cy - int(r * 0.8), cx + int(r * 1.15), cy + int(r * 0.8)], fill=(227, 10, 23))
-    elif cc == "VN":
-        draw.rectangle([x, y, x + w, y + h], fill=(218, 37, 29))
-        cx, cy = x + w // 2, y + h // 2
-        r = max(6, h // 4)
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 0))
-    elif cc == "US":
-        for i in range(7):
-            y0 = y + int(h * i / 7)
-            y1 = y + int(h * (i + 1) / 7)
-            draw.rectangle([x, y0, x + w, y1], fill=(178, 34, 52) if i % 2 == 0 else (255, 255, 255))
-        draw.rectangle([x, y, x + int(w * 0.45), y + int(h * 0.56)], fill=(60, 59, 110))
-    elif cc == "GB":
-        draw.rectangle([x, y, x + w, y + h], fill=(1, 33, 105))
-        cw = max(4, h // 5)
-        draw.rectangle([x + w // 2 - cw, y, x + w // 2 + cw, y + h], fill=(255, 255, 255))
-        draw.rectangle([x, y + h // 2 - cw, x + w, y + h // 2 + cw], fill=(255, 255, 255))
-        iw = max(2, cw // 2)
-        draw.rectangle([x + w // 2 - iw, y, x + w // 2 + iw, y + h], fill=(200, 16, 46))
-        draw.rectangle([x, y + h // 2 - iw, x + w, y + h // 2 + iw], fill=(200, 16, 46))
-    elif cc == "GE":
-        draw.rectangle([x, y, x + w, y + h], fill=(255, 255, 255))
-        cw = max(4, h // 6)
-        draw.rectangle([x + w // 2 - cw, y, x + w // 2 + cw, y + h], fill=(255, 0, 0))
-        draw.rectangle([x, y + h // 2 - cw, x + w, y + h // 2 + cw], fill=(255, 0, 0))
-    elif cc == "CL":
-        draw.rectangle([x, y, x + w, y + h // 2], fill=(255, 255, 255))
-        draw.rectangle([x, y + h // 2, x + w, y + h], fill=(213, 43, 30))
-        draw.rectangle([x, y, x + w // 3, y + h // 2], fill=(0, 57, 166))
-    elif cc == "BR":
-        draw.rectangle([x, y, x + w, y + h], fill=(0, 156, 59))
-        draw.polygon(
-            [(x + w // 2, y + 4), (x + w - 6, y + h // 2), (x + w // 2, y + h - 4), (x + 6, y + h // 2)],
-            fill=(255, 223, 0),
-        )
-        r = max(5, h // 4)
-        cx, cy = x + w // 2, y + h // 2
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(0, 39, 118))
-    elif cc == "FI":
-        draw.rectangle([x, y, x + w, y + h], fill=(255, 255, 255))
-        draw.rectangle([x + int(w * 0.28), y, x + int(w * 0.46), y + h], fill=(0, 47, 108))
-        draw.rectangle([x, y + int(h * 0.38), x + w, y + int(h * 0.62)], fill=(0, 47, 108))
-    elif cc == "SE":
-        draw.rectangle([x, y, x + w, y + h], fill=(0, 106, 167))
-        draw.rectangle([x + int(w * 0.28), y, x + int(w * 0.44), y + h], fill=(254, 204, 2))
-        draw.rectangle([x, y + int(h * 0.38), x + w, y + int(h * 0.62)], fill=(254, 204, 2))
-    elif cc == "CH":
-        draw.rectangle([x, y, x + w, y + h], fill=(213, 43, 30))
-        t = max(3, h // 6)
-        draw.rectangle([x + w // 2 - t, y + h // 5, x + w // 2 + t, y + h - h // 5], fill=(255, 255, 255))
-        draw.rectangle([x + w // 4, y + h // 2 - t, x + w - w // 4, y + h // 2 + t], fill=(255, 255, 255))
-    elif cc == "JP":
-        draw.rectangle([x, y, x + w, y + h], fill=(255, 255, 255))
-        cx, cy = x + w // 2, y + h // 2
-        r = max(6, h // 3 - 2)
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(188, 0, 45))
-    elif cc == "CN":
-        draw.rectangle([x, y, x + w, y + h], fill=(222, 41, 16))
-        draw.ellipse([x + 8, y + 6, x + 22, y + 20], fill=(255, 222, 0))
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    if isinstance(fill, Image.Image):
+        layer.paste(fill, (0, 0), mask_lo)
     else:
-        draw.rectangle([x, y, x + w, y + h], fill=(30, 58, 95))
-        pad = max(6, w // 4)
-        draw.ellipse([x + pad, y + 4, x + w - pad, y + h - 4], outline=(125, 211, 252), width=2)
-        draw.line([x + pad, y + h // 2, x + w - pad, y + h // 2], fill=(125, 211, 252), width=2)
+        solid = Image.new("RGBA", (w, h), fill)
+        layer.paste(solid, (0, 0), mask_lo)
 
-    draw.rectangle([x, y, x + w, y + h], outline=(255, 255, 255, 110), width=2)
+    if outline is not None and width > 0:
+        omask = Image.new("RGBA", (w * 2, h * 2), (0, 0, 0, 0))
+        od = ImageDraw.Draw(omask, "RGBA")
+        od.rounded_rectangle([x0, y0, x1, y1], radius=radius * 2, outline=outline, width=width * 2)
+        layer.alpha_composite(omask.resize((w, h), Image.Resampling.LANCZOS))
+    return layer
 
 
-def _draw_check_icon(draw, x: int, y: int, size: int, color: tuple[int, int, int, int], width: int = 8) -> None:
+def _draw_check_icon(draw, x: int, y: int, size: int, color: tuple[int, int, int, int], width: int = 7) -> None:
     p1 = (x + int(size * 0.16), y + int(size * 0.54))
     p2 = (x + int(size * 0.42), y + int(size * 0.78))
     p3 = (x + int(size * 0.86), y + int(size * 0.22))
     draw.line([p1, p2, p3], fill=color, width=width, joint="curve")
 
 
-def _draw_cross_icon(draw, x: int, y: int, size: int, color: tuple[int, int, int, int], width: int = 8) -> None:
+def _draw_cross_icon(draw, x: int, y: int, size: int, color: tuple[int, int, int, int], width: int = 7) -> None:
     m = int(size * 0.22)
     draw.line([(x + m, y + m), (x + size - m, y + size - m)], fill=color, width=width)
     draw.line([(x + size - m, y + m), (x + m, y + size - m)], fill=color, width=width)
 
 
 def _draw_key_icon(draw, x: int, y: int, size: int, color: tuple[int, int, int, int]) -> None:
-    r = max(7, int(size * 0.27))
-    cx, cy = x + r + 2, y + size // 2
-    draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=color, width=4)
-    draw.line([cx + r - 2, cy, x + size - 2, cy], fill=color, width=4)
-    draw.line([x + size - 6, cy, x + size - 6, cy + r], fill=color, width=4)
-    draw.line([x + size - 14, cy, x + size - 14, cy + max(4, r - 4)], fill=color, width=4)
+    r = max(6, int(size * 0.27))
+    cx, cy = x + r + 1, y + size // 2
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=color, width=3)
+    draw.line([cx + r - 1, cy, x + size - 1, cy], fill=color, width=3)
+    draw.line([x + size - 4, cy, x + size - 4, cy + r], fill=color, width=3)
+    draw.line([x + size - 10, cy, x + size - 10, cy + max(3, r - 2)], fill=color, width=3)
 
 
 def _prepare_avatar_tile(photo_bytes: Optional[bytes], name: str, size: int):
@@ -2641,31 +2524,34 @@ def _prepare_avatar_tile(photo_bytes: Optional[bytes], name: str, size: int):
             loaded = False
 
     if not loaded or tile is None:
-        tile = _make_linear_gradient(size, size, (56, 86, 124), (32, 48, 76), (16, 26, 46))
+        tile = _make_linear_gradient(size, size, (52, 82, 122), (30, 46, 76), (16, 26, 46))
         d = ImageDraw.Draw(tile)
         initials = _get_initials(name)
-        fnt = _load_font(int(size * 0.36), bold=True)
+        fnt = _load_font(int(size * 0.38), bold=True)
         bbox = d.textbbox((0, 0), initials, font=fnt)
         tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
         d.text(
             ((size - tw) / 2, (size - th) / 2 - bbox[1]),
             initials,
             font=fnt,
-            fill=(236, 242, 250, 255),
+            fill=(241, 245, 249, 255),
         )
 
-    radius = 48
-    mask = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=radius, fill=255)
+    radius = 30
+    mask = Image.new("L", (size * 2, size * 2), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, size * 2 - 1, size * 2 - 1], radius=radius * 2, fill=255)
+    mask_lo = mask.resize((size, size), Image.Resampling.LANCZOS)
+
     out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    out.paste(tile, (0, 0), mask)
-    ImageDraw.Draw(out).rounded_rectangle(
-        [0, 0, size - 1, size - 1], radius=radius, outline=(255, 255, 255, 65), width=4
+    out.paste(tile, (0, 0), mask_lo)
+    border = _draw_rounded_rect_aa(
+        (size, size), [0, 0, size - 1, size - 1], radius=radius, fill=(0, 0, 0, 0), outline=(255, 255, 255, 72), width=3
     )
+    out.alpha_composite(border)
     return out
 
 
-def _render_badge_assembly_hi(
+def _render_badge_assembly(
     *,
     name: str,
     username: str,
@@ -2678,189 +2564,180 @@ def _render_badge_assembly_hi(
     has_2fa: Optional[bool],
     has_mail: Optional[bool],
     avatar_bytes: Optional[bytes],
-    hi_w: int,
-    hi_h: int,
+    w: int,
+    h: int,
 ):
-    """Рендерит бейдж в 2× разрешении (hi_w × hi_h) для идеального сглаживания."""
-    layer = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 0))
+    """Рендерит крупный контрастный бейдж прямо в целевом разрешении без двойного ресайза."""
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer, "RGBA")
 
-    card_w = 1520
-    card_h = 884
-    card_x = (hi_w - card_w) // 2
-    card_y = 136
+    # Карточка занимает ~94% ширины кадра — текст остаётся крупным и читаемым даже в мобильном Telegram
+    card_w = w - 56
+    card_h = h - 78
+    card_x = (w - card_w) // 2
+    card_y = 48
 
-    # Шнурок сверху (точка подвеса — верхний центр)
-    strap_w = 104
-    strap_x = (hi_w - strap_w) // 2
-    draw.rectangle([strap_x, -60, strap_x + strap_w, card_y + 38], fill=(13, 19, 33, 255))
-    draw.line([(strap_x + 10, -60), (strap_x + 10, card_y + 38)], fill=(255, 255, 255, 32), width=4)
-    draw.line([(strap_x + strap_w - 10, -60), (strap_x + strap_w - 10, card_y + 38)], fill=(255, 255, 255, 32), width=4)
+    # Шнурок сверху
+    strap_w = 60
+    strap_x = (w - strap_w) // 2
+    draw.rectangle([strap_x, -20, strap_x + strap_w, card_y + 16], fill=(12, 18, 30, 255))
+    draw.line([(strap_x + 6, -20), (strap_x + 6, card_y + 16)], fill=(255, 255, 255, 36), width=2)
+    draw.line([(strap_x + strap_w - 6, -20), (strap_x + strap_w - 6, card_y + 16)], fill=(255, 255, 255, 36), width=2)
 
-    # Мягкая размытая тень под карточкой
-    shadow = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(shadow, "RGBA")
-    sd.rounded_rectangle(
-        [card_x + 6, card_y + 30, card_x + card_w + 6, card_y + card_h + 30],
-        radius=68,
-        fill=(3, 8, 18, 150),
+    # Контрастная подложка-тень
+    shadow = _draw_rounded_rect_aa(
+        (w, h),
+        [card_x + 2, card_y + 12, card_x + card_w + 2, card_y + card_h + 12],
+        radius=36,
+        fill=(3, 7, 16, 120),
     )
-    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=30))
     layer.alpha_composite(shadow)
 
-    # Тело карточки (глубокий синий градиент с мягким стеклянным блеском)
-    card_bg = _make_linear_gradient(card_w, card_h, (24, 38, 60), (15, 25, 42), (9, 16, 28))
-    card_mask = Image.new("L", (card_w, card_h), 0)
-    ImageDraw.Draw(card_mask).rounded_rectangle([0, 0, card_w - 1, card_h - 1], radius=68, fill=255)
-    card_rgba = Image.new("RGBA", (card_w, card_h), (0, 0, 0, 0))
-    card_rgba.paste(card_bg, (0, 0), card_mask)
-
-    cd = ImageDraw.Draw(card_rgba, "RGBA")
-    cd.rounded_rectangle([0, 0, card_w - 1, card_h - 1], radius=68, outline=(255, 255, 255, 48), width=4)
-
-    # Вырез под шнурок
-    slot_w, slot_h = 208, 34
-    slot_x = (card_w - slot_w) // 2
-    slot_color = (26, 102, 124, 235) if is_active else (64, 48, 70, 235)
-    cd.rounded_rectangle(
-        [slot_x, 38, slot_x + slot_w, 38 + slot_h],
-        radius=17,
-        fill=slot_color,
-        outline=(255, 255, 255, 42),
+    # Тело карточки (тёмный контрастный сланец — белый текст читается идеально даже после MP4-сжатия)
+    card_grad = _make_linear_gradient(card_w, card_h, (20, 32, 52), (13, 22, 38), (9, 15, 26))
+    card_rgba = _draw_rounded_rect_aa(
+        (card_w, card_h),
+        [0, 0, card_w - 1, card_h - 1],
+        radius=36,
+        fill=card_grad,
+        outline=(255, 255, 255, 58),
         width=2,
     )
+    cd = ImageDraw.Draw(card_rgba, "RGBA")
 
-    # Аватар слева (крупный и чёткий)
-    av_size = 382
-    av_x, av_y = 82, 126
+    # Вырез под шнурок
+    slot_w, slot_h = 112, 18
+    slot_x = (card_w - slot_w) // 2
+    slot_color = (26, 108, 130, 235) if is_active else (74, 48, 68, 235)
+    cd.rounded_rectangle([slot_x, 16, slot_x + slot_w, 16 + slot_h], radius=9, fill=slot_color, outline=(255, 255, 255, 52), width=1)
+
+    # Крупный аватар слева
+    av_size = 228
+    av_x, av_y = 38, 60
     av_tile = _prepare_avatar_tile(avatar_bytes, name, av_size)
     card_rgba.alpha_composite(av_tile, (av_x, av_y))
 
-    # Правая колонка с инфо (крупная, читаемая типографика!)
-    ix = av_x + av_size + 66
-    max_iw = card_w - ix - 72
+    # Правая колонка с МАКСИМАЛЬНО читаемой информацией
+    ix = av_x + av_size + 36
+    max_iw = card_w - ix - 34
 
-    # Флаг + код страны над именем
-    cc = (country_code or "").upper().strip() or "INT"
-    _draw_flag(cd, ix, av_y + 10, 68, 44, cc)
-    f_cc = _load_font(44, bold=True)
-    cd.text((ix + 88, av_y + 6), cc, font=f_cc, fill=(216, 226, 238, 255))
-
-    # Имя (крупно!)
-    f_name = _load_font(86, bold=True)
-    display_name = _fit_text(cd, name or "Без имени", f_name, max_iw)
-    cd.text((ix, av_y + 68), display_name, font=f_name, fill=(255, 255, 255, 255))
+    # Формат заголовка: «Страна, Name» (например: «RU, Алексей Волков» или «LK, User»)
+    clean_cc = str(country_code or "").upper().strip()
+    clean_name = str(name or "").strip() or "Без имени"
+    headline = f"{clean_cc}, {clean_name}" if clean_cc else clean_name
+    f_name, display_headline = _fit_font_and_text(cd, headline, max_iw, start_size=50, min_size=34, bold=True)
+    cd.text((ix, av_y + 4), display_headline, font=f_name, fill=(255, 255, 255, 255))
 
     # Username
-    f_user = _load_font(48, bold=False)
+    f_user = _load_font(31, bold=False)
     clean_un = str(username or "").lstrip("@").strip()
     un_label = _fit_text(cd, f"@{clean_un}" if clean_un else "без username", f_user, max_iw)
-    cd.text((ix, av_y + 174), un_label, font=f_user, fill=(125, 211, 252, 255))
+    cd.text((ix, av_y + 72), un_label, font=f_user, fill=(147, 224, 255, 255))
 
-    # Валидность сессии
-    val_y = av_y + 246
-    f_val = _load_font(44, bold=True)
+    # Валидность сессии (крупно и контрастно)
+    val_y = av_y + 122
+    f_val = _load_font(30, bold=True)
     if is_active:
-        val_color = (52, 211, 153, 255)
-        cd.ellipse([ix, val_y + 10, ix + 30, val_y + 40], fill=val_color)
-        cd.text((ix + 46, val_y), "Сессия: Активна", font=f_val, fill=val_color)
+        val_color = (74, 222, 128, 255)
+        cd.ellipse([ix, val_y + 8, ix + 18, val_y + 26], fill=val_color)
+        cd.text((ix + 28, val_y), "Сессия: Активна", font=f_val, fill=val_color)
     else:
         val_color = (251, 113, 133, 255)
-        cd.ellipse([ix, val_y + 10, ix + 30, val_y + 40], fill=val_color)
-        cd.text((ix + 46, val_y), "Сессия: Неактивна", font=f_val, fill=val_color)
+        cd.ellipse([ix, val_y + 8, ix + 18, val_y + 26], fill=val_color)
+        cd.text((ix + 28, val_y), "Сессия: Неактивна", font=f_val, fill=val_color)
 
-    # Ряд бейджей: Спамблок + Passkey (если установлен)
-    pill_y = av_y + 324
-    pill_h = 74
-    f_pill = _load_font(36, bold=True)
+    # Бейджи: Спамблок + Passkey (если установлен)
+    pill_y = av_y + 174
+    pill_h = 52
+    f_pill = _load_font(25, bold=True)
     if spamblock_cls == "clean":
         spb_text = "Спамблока нет"
-        spb_bg, spb_bd, spb_fg = (16, 185, 129, 54), (52, 211, 153, 145), (167, 243, 208, 255)
+        spb_bg, spb_bd, spb_fg = (16, 185, 129, 72), (74, 222, 128, 190), (220, 252, 231, 255)
     elif spamblock_cls == "temp":
         spb_text = "Врем. спамблок"
-        spb_bg, spb_bd, spb_fg = (245, 158, 11, 56), (251, 191, 36, 145), (253, 230, 138, 255)
+        spb_bg, spb_bd, spb_fg = (245, 158, 11, 74), (251, 191, 36, 190), (254, 243, 199, 255)
     elif spamblock_cls == "perm":
         spb_text = "Вечный спамблок"
-        spb_bg, spb_bd, spb_fg = (244, 63, 94, 56), (251, 113, 133, 145), (254, 205, 211, 255)
+        spb_bg, spb_bd, spb_fg = (244, 63, 94, 74), (251, 113, 133, 190), (255, 228, 230, 255)
     else:
         clean_raw = str(spamblock_label or "").replace("⚪", "").strip()
-        spb_text = _fit_text(cd, clean_raw or "Не проверялся", f_pill, 430)
-        spb_bg, spb_bd, spb_fg = (100, 116, 139, 56), (148, 163, 184, 120), (226, 232, 240, 255)
+        spb_text = _fit_text(cd, clean_raw or "Не проверялся", f_pill, 280)
+        spb_bg, spb_bd, spb_fg = (100, 116, 139, 74), (148, 163, 184, 170), (241, 245, 249, 255)
 
-    spb_w = int(cd.textlength(spb_text, font=f_pill)) + 64
+    spb_w = int(cd.textlength(spb_text, font=f_pill)) + 40
     cd.rounded_rectangle(
         [ix, pill_y, ix + spb_w, pill_y + pill_h],
         radius=pill_h // 2,
         fill=spb_bg,
         outline=spb_bd,
-        width=3,
+        width=2,
     )
-    cd.text((ix + 32, pill_y + 17), spb_text, font=f_pill, fill=spb_fg)
+    cd.text((ix + 20, pill_y + 11), spb_text, font=f_pill, fill=spb_fg)
 
     if has_passkey:
-        pk_x = ix + spb_w + 22
+        pk_x = ix + spb_w + 14
         pk_text = "Passkey"
-        pk_w = int(cd.textlength(pk_text, font=f_pill)) + 102
-        if pk_x + pk_w <= card_w - 48:
+        pk_w = int(cd.textlength(pk_text, font=f_pill)) + 64
+        if pk_x + pk_w <= card_w - 22:
             cd.rounded_rectangle(
                 [pk_x, pill_y, pk_x + pk_w, pill_y + pill_h],
                 radius=pill_h // 2,
-                fill=(245, 158, 11, 58),
-                outline=(251, 191, 36, 160),
-                width=3,
+                fill=(245, 158, 11, 78),
+                outline=(251, 191, 36, 200),
+                width=2,
             )
-            _draw_key_icon(cd, pk_x + 24, pill_y + 16, 42, (253, 224, 71, 255))
-            cd.text((pk_x + 76, pill_y + 17), pk_text, font=f_pill, fill=(254, 240, 138, 255))
+            _draw_key_icon(cd, pk_x + 15, pill_y + 12, 28, (254, 240, 138, 255))
+            cd.text((pk_x + 48, pill_y + 11), pk_text, font=f_pill, fill=(254, 249, 195, 255))
 
     # Разделительная линия
-    div_y = 582
-    cd.line([(82, div_y), (card_w - 82, div_y)], fill=(255, 255, 255, 42), width=3)
+    div_y = 326
+    cd.line([(38, div_y), (card_w - 38, div_y)], fill=(255, 255, 255, 58), width=2)
 
-    # Нижняя строка: 3 крупные колонки (без дубля спамблока)
-    f_big = _load_font(80, bold=True)
-    f_lbl = _load_font(40, bold=False)
+    # Нижняя строка: 3 КРУПНЫЕ колонки (без дубля спамблока)
+    f_big = _load_font(54, bold=True)
+    f_lbl = _load_font(27, bold=False)
 
     age_str = str(session_age_short or "неизв.").strip()
     if age_str.lower() == "неизвестно":
         age_str = "неизв."
-    age_str = _fit_text(cd, age_str, f_big, 640)
-    cd.text((82, div_y + 48), age_str, font=f_big, fill=(255, 255, 255, 255))
-    cd.text((82, div_y + 158), "возраст сессии", font=f_lbl, fill=(165, 180, 200, 255))
+    age_str = _fit_text(cd, age_str, f_big, 400)
+    cd.text((38, div_y + 28), age_str, font=f_big, fill=(255, 255, 255, 255))
+    cd.text((38, div_y + 104), "возраст сессии", font=f_lbl, fill=(203, 213, 225, 255))
 
     def _draw_bool_col(col_x: int, value: Optional[bool], label: str) -> None:
-        box_size = 92
-        by = div_y + 46
+        box_size = 62
+        by = div_y + 26
         if value is True:
             cd.rounded_rectangle(
                 [col_x, by, col_x + box_size, by + box_size],
-                radius=22,
-                fill=(16, 185, 129, 64),
-                outline=(52, 211, 153, 150),
-                width=4,
+                radius=14,
+                fill=(16, 185, 129, 76),
+                outline=(74, 222, 128, 200),
+                width=3,
             )
-            _draw_check_icon(cd, col_x + 12, by + 12, box_size - 24, (110, 231, 183, 255), width=10)
+            _draw_check_icon(cd, col_x + 8, by + 8, box_size - 16, (220, 252, 231, 255), width=7)
         elif value is False:
             cd.rounded_rectangle(
                 [col_x, by, col_x + box_size, by + box_size],
-                radius=22,
-                fill=(244, 63, 94, 64),
-                outline=(251, 113, 133, 150),
-                width=4,
+                radius=14,
+                fill=(244, 63, 94, 76),
+                outline=(251, 113, 133, 200),
+                width=3,
             )
-            _draw_cross_icon(cd, col_x + 14, by + 14, box_size - 28, (253, 164, 175, 255), width=10)
+            _draw_cross_icon(cd, col_x + 9, by + 9, box_size - 18, (255, 228, 230, 255), width=7)
         else:
             cd.rounded_rectangle(
                 [col_x, by, col_x + box_size, by + box_size],
-                radius=22,
-                fill=(100, 116, 139, 54),
-                outline=(148, 163, 184, 120),
-                width=4,
+                radius=14,
+                fill=(100, 116, 139, 72),
+                outline=(148, 163, 184, 175),
+                width=3,
             )
-            cd.line([(col_x + 26, by + 46), (col_x + 66, by + 46)], fill=(226, 232, 240, 255), width=9)
-        cd.text((col_x, div_y + 158), label, font=f_lbl, fill=(165, 180, 200, 255))
+            cd.line([(col_x + 17, by + 31), (col_x + 45, by + 31)], fill=(241, 245, 249, 255), width=6)
+        cd.text((col_x, div_y + 104), label, font=f_lbl, fill=(203, 213, 225, 255))
 
-    _draw_bool_col(886, has_2fa, "2FA")
-    _draw_bool_col(1196, has_mail, "Mail")
+    _draw_bool_col(528, has_2fa, "2FA")
+    _draw_bool_col(706, has_mail, "Mail")
 
     layer.alpha_composite(card_rgba, (card_x, card_y))
     return layer, (card_x, card_y, card_w, card_h)
@@ -2879,23 +2756,21 @@ def build_account_card_gif(
     has_2fa: Optional[bool] = None,
     has_mail: Optional[bool] = None,
     avatar_bytes: Optional[bytes] = None,
-    frames_count: int = 16,
+    frames_count: int = 14,
 ) -> bytes:
     """
-    Собирает чёткий зацикленный анимированный GIF-бейдж аккаунта (880×560, рендер 2× supersampling).
+    Собирает крупный чёткий анимированный GIF-бейдж аккаунта (960×580).
     """
     if not _PIL_AVAILABLE:
         raise RuntimeError("Pillow (PIL) не установлен — генерация GIF-карточки недоступна.")
 
-    out_w, out_h = 880, 560
-    hi_w, hi_h = out_w * 2, out_h * 2
-
+    w, h = 960, 580
     if is_active:
-        bg_hi = _make_linear_gradient(hi_w, hi_h, (14, 188, 160), (22, 124, 158), (28, 56, 122))
+        bg = _make_linear_gradient(w, h, (16, 186, 160), (22, 122, 156), (26, 54, 118))
     else:
-        bg_hi = _make_linear_gradient(hi_w, hi_h, (58, 72, 92), (66, 38, 56), (17, 24, 39))
+        bg = _make_linear_gradient(w, h, (56, 70, 90), (68, 36, 54), (16, 23, 38))
 
-    assembly_hi, (card_x, card_y, card_w, card_h) = _render_badge_assembly_hi(
+    assembly, (card_x, card_y, card_w, card_h) = _render_badge_assembly(
         name=name,
         username=username,
         country_code=country_code,
@@ -2907,66 +2782,52 @@ def build_account_card_gif(
         has_2fa=has_2fa,
         has_mail=has_mail,
         avatar_bytes=avatar_bytes,
-        hi_w=hi_w,
-        hi_h=hi_h,
+        w=w,
+        h=h,
     )
 
-    # Маска карточки для плавного диагонального блика
-    sheen_mask_hi = Image.new("L", (hi_w, hi_h), 0)
-    ImageDraw.Draw(sheen_mask_hi).rounded_rectangle(
+    sheen_mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(sheen_mask).rounded_rectangle(
         [card_x, card_y, card_x + card_w - 1, card_y + card_h - 1],
-        radius=68,
+        radius=36,
         fill=255,
     )
 
     rgb_frames: list = []
-    pivot = (hi_w / 2.0, 0.0)
+    pivot = (w / 2.0, 0.0)
     n = max(10, int(frames_count))
     for i in range(n):
         phase = (2.0 * math.pi * i) / n
-        angle = 1.9 * math.sin(phase)
+        # Лёгкое элегантное покачивание ±1.1° — сохраняет чёткость текста после сжатия Telegram
+        angle = 1.15 * math.sin(phase)
 
-        composed = assembly_hi.copy()
+        composed = assembly.copy()
         progress = i / float(n)
-        if progress <= 0.62:
-            p = progress / 0.62
-            sx = int(-320 + (hi_w + 640) * p)
-            sheen = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 0))
+        if progress <= 0.60:
+            p = progress / 0.60
+            sx = int(-200 + (w + 400) * p)
+            sheen = Image.new("RGBA", (w, h), (0, 0, 0, 0))
             sd = ImageDraw.Draw(sheen, "RGBA")
             sd.polygon(
                 [
-                    (sx, card_y - 40),
-                    (sx + 180, card_y - 40),
-                    (sx - 80, card_y + card_h + 40),
-                    (sx - 260, card_y + card_h + 40),
+                    (sx, card_y - 20),
+                    (sx + 92, card_y - 20),
+                    (sx - 44, card_y + card_h + 20),
+                    (sx - 136, card_y + card_h + 20),
                 ],
-                fill=(255, 255, 255, 26),
+                fill=(255, 255, 255, 22),
             )
-            sd.polygon(
-                [
-                    (sx + 50, card_y - 40),
-                    (sx + 130, card_y - 40),
-                    (sx - 130, card_y + card_h + 40),
-                    (sx - 210, card_y + card_h + 40),
-                ],
-                fill=(255, 255, 255, 24),
-            )
-            clipped = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 0))
-            clipped.paste(sheen, (0, 0), sheen_mask_hi)
+            clipped = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            clipped.paste(sheen, (0, 0), sheen_mask)
             composed.alpha_composite(clipped)
 
         rotated = composed.rotate(angle, resample=Image.Resampling.BICUBIC, center=pivot)
-        frame_hi = bg_hi.copy()
-        frame_hi.alpha_composite(rotated)
-        frame_lo = frame_hi.resize((out_w, out_h), Image.Resampling.LANCZOS).convert("RGB")
-        rgb_frames.append(frame_lo)
+        frame = bg.copy()
+        frame.alpha_composite(rotated)
+        rgb_frames.append(frame.convert("RGB"))
 
-    # Общая 256-цветная палитра (FASTOCTREE) — максимум чёткости на тексте и градиенте
     master_pal = rgb_frames[0].quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
-    pal_frames = [
-        f.quantize(palette=master_pal, dither=Image.Dither.NONE)
-        for f in rgb_frames
-    ]
+    pal_frames = [f.quantize(palette=master_pal, dither=Image.Dither.NONE) for f in rgb_frames]
 
     buf = io.BytesIO()
     pal_frames[0].save(
@@ -2974,7 +2835,7 @@ def build_account_card_gif(
         format="GIF",
         save_all=True,
         append_images=pal_frames[1:],
-        duration=105,
+        duration=110,
         loop=0,
         optimize=False,
         disposal=2,
