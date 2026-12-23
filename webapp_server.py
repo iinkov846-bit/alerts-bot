@@ -889,7 +889,7 @@ def humanize_telegram_error(exc_or_msg: Any) -> str:
         (("AUTH_KEY_UNREGISTERED", "SESSION_REVOKED", "SESSION_EXPIRED", "AUTH_KEY_INVALID", "AUTH_KEY_DUPLICATED"), "Сессия аккаунта завершена или сброшена. Выполните переавторизацию."),
         (("PHONE_NUMBER_INVALID",), "Некорректный номер телефона."),
         (("PHONE_NUMBER_BANNED",), "Этот номер телефона заблокирован в Telegram."),
-        (("PHONE_NUMBER_FLOOD",), "Слишком много попыток входа на этот номер. Попробуйте позже."),
+        (("PHONE_NUMBER_FLOOD",), "Слишком много запросов кода на этот номер. Подождите 1–2 часа и повторите попытку."),
         (("PHONE_CODE_INVALID",), "Неверный код подтверждения."),
         (("PHONE_CODE_EXPIRED", "PHONE_CODE_HASH_EXPIRED"), "Срок действия кода истёк. Запросите новый код."),
         (("SESSION_PASSWORD_NEEDED",), "На аккаунте включена двухфакторная аутентификация (2FA). Введите облачный пароль."),
@@ -2466,7 +2466,22 @@ class WebAppClientPool:
         if not callable(setter):
             return
         try:
-            setter(should_receive)
+            res = setter(should_receive)
+            if inspect.isawaitable(res):
+                task = asyncio.create_task(res)
+                task.add_done_callback(
+                    lambda t: (
+                        None
+                        if t.cancelled() or t.exception() is None
+                        else logger.debug(
+                            "set_receive_updates(%s) task failed (%s/%s): %s",
+                            should_receive,
+                            entry.user_id,
+                            entry.account_id,
+                            t.exception(),
+                        )
+                    )
+                )
             if not should_receive:
                 entry.updates_primed = False
         except Exception as exc:
@@ -7320,6 +7335,39 @@ class WebAppServer:
             logger.warning("Independent passkey snapshot refresh failed for %s/%s: %s", uid, acc_id, exc)
             return False
 
+    async def _pick_reauth_proxy(
+        self, uid: int, acc_meta: dict[str, Any], phone: str
+    ) -> tuple[Optional[str], Optional[str], bool, str]:
+        """Возвращает (proxy_uri, proxy_geo, auto_picked, warning_text) для переавторизации."""
+        existing_proxy = str(acc_meta.get("proxy") or "").strip() or None
+        if existing_proxy:
+            return existing_proxy, acc_meta.get("proxy_geo"), False, ""
+        combined, _ = self.storage.get_effective_proxy_pool(uid)
+        if combined:
+            try:
+                px_uri, px_geo, _ = await self._resolve_flow_proxy(
+                    uid,
+                    proxy_mode="auto_country",
+                    phone=phone,
+                    fallback_any=True,
+                )
+                if px_uri:
+                    logger.info(
+                        "Reauth auto-picked pool proxy for uid=%s phone=%s proxy=%s",
+                        uid,
+                        phone,
+                        format_proxy_display(px_uri),
+                    )
+                    return px_uri, px_geo, True, ""
+            except Exception as exc:
+                logger.warning("Reauth pool proxy auto-pick failed for uid=%s: %s", uid, exc)
+        return (
+            None,
+            None,
+            False,
+            "Переавторизация выполняется без прокси (общий IP сервера) — добавьте рабочий прокси в пул, чтобы снизить риск антифрода.",
+        )
+
     async def _start_and_try_headless_reauthorize(
         self,
         uid: int,
@@ -7375,7 +7423,9 @@ class WebAppServer:
             if plat == "ios"
             else {**generate_desktop_api_dict(), "platform": "desktop"}
         )
-        proxy_uri = str(acc_meta.get("proxy") or "").strip() or None
+        proxy_uri, proxy_geo, _auto_px, proxy_warning = await self._pick_reauth_proxy(
+            uid, acc_meta, phone
+        )
         if proxy_uri:
             api_meta["proxy"] = proxy_uri
 
@@ -7395,9 +7445,13 @@ class WebAppServer:
                 client.session.save()
             except Exception:
                 pass
-        except Exception:
+        except Exception as exc:
             await self.tg_manager._safe_disconnect(client)
             shutil.rmtree(temp_dir, ignore_errors=True)
+            if "PHONE_NUMBER_FLOOD" in str(exc).upper():
+                raise ValueError(
+                    "Слишком много запросов кода на этот номер. Подождите 1–2 часа и повторите попытку."
+                ) from exc
             raise
         finally:
             await self.tg_manager._safe_disconnect(client)
@@ -7412,6 +7466,7 @@ class WebAppServer:
             "phone_code_hash": str(sent.phone_code_hash),
             "api_meta": api_meta,
             "proxy_uri": proxy_uri,
+            "proxy_geo": proxy_geo,
             "temp_dir": temp_dir,
             "temp_session": temp_session,
             "pre_other_hashes": pre_other_hashes,
@@ -7423,12 +7478,12 @@ class WebAppServer:
 
         captured_code: Optional[str] = None
         if sent_info.get("is_app_code"):
-            deadline = time.monotonic() + 14.0
+            deadline = time.monotonic() + 25.0
             while time.monotonic() < deadline:
-                await asyncio.sleep(0.7)
+                await asyncio.sleep(0.8)
                 try:
                     msgs = await asyncio.wait_for(
-                        old_entry.client.get_messages(777000, limit=8), timeout=5.0
+                        old_entry.client.get_messages(777000, limit=8), timeout=6.0
                     )
                     for m in msgs or []:
                         mid = int(getattr(m, "id", 0) or 0)
@@ -7441,18 +7496,31 @@ class WebAppServer:
                             break
                     if captured_code:
                         break
-                except Exception:
-                    break
+                except FloodWaitError as f_exc:
+                    wait_s = min(float(getattr(f_exc, "seconds", 2) or 2), 5.0)
+                    await asyncio.sleep(wait_s)
+                except (asyncio.TimeoutError, ConnectionError, OSError):
+                    continue
+                except Exception as exc:
+                    err_up = str(exc).upper()
+                    if any(k in err_up for k in ("AUTH_KEY_UNREGISTERED", "SESSION_REVOKED", "SESSION_EXPIRED")):
+                        break
+                    logger.debug("Reauth 777000 poll transient error (%s): %s", acc_id, exc)
+                    continue
 
         if not captured_code:
-            return {
+            res_dict: dict[str, Any] = {
                 "status": "code_required",
                 "flow_id": flow_id,
                 "account_id": str(acc_id),
                 "phone": phone,
                 "device_label": f"{api_meta['device']} ({api_meta['sdk']})",
+                "reason": "код не пришёл в 777000 за 25с — введите вручную",
                 **sent_info,
             }
+            if proxy_warning:
+                res_dict["proxy_warning"] = proxy_warning
+            return res_dict
 
         try:
             res = await self.tg_manager.sign_in_with_code(
@@ -7606,7 +7674,9 @@ class WebAppServer:
             if platform == "ios"
             else {**generate_desktop_api_dict(), "platform": "desktop"}
         )
-        proxy_uri = str(acc_meta.get("proxy") or "").strip() or None
+        proxy_uri, proxy_geo, _auto_px, proxy_warning = await self._pick_reauth_proxy(
+            uid, acc_meta, phone
+        )
         if proxy_uri:
             api_meta["proxy"] = proxy_uri
 
@@ -7631,6 +7701,15 @@ class WebAppServer:
         except Exception as exc:
             await self.tg_manager._safe_disconnect(client)
             shutil.rmtree(temp_dir, ignore_errors=True)
+            if "PHONE_NUMBER_FLOOD" in str(exc).upper():
+                return web.json_response(
+                    {
+                        "ok": False,
+                        "status": "phone_flood",
+                        "error": "Слишком много запросов кода на этот номер. Подождите 1–2 часа и повторите попытку.",
+                    },
+                    status=429,
+                )
             if isinstance(exc, FloodWaitError):
                 return web.json_response(
                     {"ok": False, "error": f"Слишком много попыток входа. Повторите через {exc.seconds} сек."},
@@ -7650,6 +7729,7 @@ class WebAppServer:
             "phone_code_hash": str(sent.phone_code_hash),
             "api_meta": api_meta,
             "proxy_uri": proxy_uri,
+            "proxy_geo": proxy_geo,
             "temp_dir": temp_dir,
             "temp_session": temp_session,
             "pre_other_hashes": pre_other_hashes,
@@ -7660,11 +7740,12 @@ class WebAppServer:
         self._auth_flows[flow_id] = flow
 
         # Если код отправлен в активное приложение Telegram (777000) — пробуем перехватить автоматически
+        # (ожидание 25с с учётом задержки доставки после смены DC / PhoneMigrateError)
         captured_code: Optional[str] = None
         if sent_info.get("is_app_code"):
-            deadline = time.monotonic() + 16.0
+            deadline = time.monotonic() + 25.0
             while time.monotonic() < deadline:
-                await asyncio.sleep(0.9)
+                await asyncio.sleep(0.8)
                 try:
                     msgs = await asyncio.wait_for(
                         old_entry.client.get_messages(777000, limit=8), timeout=6.0
@@ -7680,20 +7761,31 @@ class WebAppServer:
                             break
                     if captured_code:
                         break
-                except Exception:
-                    break
+                except FloodWaitError as f_exc:
+                    wait_s = min(float(getattr(f_exc, "seconds", 2) or 2), 5.0)
+                    await asyncio.sleep(wait_s)
+                except (asyncio.TimeoutError, ConnectionError, OSError):
+                    continue
+                except Exception as exc:
+                    err_up = str(exc).upper()
+                    if any(k in err_up for k in ("AUTH_KEY_UNREGISTERED", "SESSION_REVOKED", "SESSION_EXPIRED")):
+                        break
+                    logger.debug("Reauth 777000 poll transient error (%s): %s", acc_id, exc)
+                    continue
 
         if not captured_code:
-            return web.json_response(
-                {
-                    "ok": True,
-                    "status": "code_required",
-                    "flow_id": flow_id,
-                    "phone": phone,
-                    "device_label": f"{api_meta['device']} ({api_meta['sdk']})",
-                    **sent_info,
-                }
-            )
+            resp_payload: dict[str, Any] = {
+                "ok": True,
+                "status": "code_required",
+                "flow_id": flow_id,
+                "phone": phone,
+                "device_label": f"{api_meta['device']} ({api_meta['sdk']})",
+                "warning": proxy_warning if proxy_warning else "Код не пришёл в 777000 за 25с — введите вручную.",
+                **sent_info,
+            }
+            if proxy_warning:
+                resp_payload["proxy_warning"] = proxy_warning
+            return web.json_response(resp_payload)
 
         try:
             res = await self.tg_manager.sign_in_with_code(
@@ -13342,11 +13434,27 @@ class WebAppServer:
                         if refreshed:
                             actions.append("выпущен независимый снимок Passkey от новой сессии")
                     await _emit("reauth", "done", "Переавторизация выполнена, снимок Passkey обновлён")
-                elif st in ("code_required", "2fa_required"):
+                elif st == "code_required":
                     reauth_flow = re_res
                     pending_post_reauth = True
-                    warnings.append("переавторизация ожидает подтверждения")
-                    await _emit("reauth", "warn", "Требуется подтверждение кода / 2FA")
+                    reason = str(
+                        re_res.get("warning")
+                        or re_res.get("reason")
+                        or "код не пришёл в 777000 за 25с — введите вручную"
+                    )
+                    if re_res.get("proxy_warning"):
+                        warnings.append(str(re_res["proxy_warning"]))
+                    warnings.append(f"переавторизация: {reason}")
+                    await _emit("reauth", "warn", f"Ожидание кода ({reason})")
+                elif st == "2fa_required":
+                    reauth_flow = re_res
+                    pending_post_reauth = True
+                    reason = str(
+                        re_res.get("warning")
+                        or "требуется облачный пароль 2FA"
+                    )
+                    warnings.append(f"переавторизация: {reason}")
+                    await _emit("reauth", "warn", f"Ожидание 2FA ({reason})")
             except Exception as exc:
                 msg = f"переавторизация: {humanize_telegram_error(exc)}"
                 warnings.append(msg)
