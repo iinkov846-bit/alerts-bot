@@ -3831,19 +3831,46 @@
       color: #fda4af;
     }
     .clear-progress-track {
+      position: relative;
       width: 100%;
-      height: 6px;
+      height: 8px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      overflow: visible;
+      margin: 4px 0;
     }
     .clear-progress-fill {
       height: 100%;
       width: 0%;
       border-radius: 999px;
       background: linear-gradient(90deg, #E54856, #F8A5AC);
-      transition: width 0.22s ease;
+      transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .clear-progress-thumb {
+      position: absolute;
+      top: 50%;
+      left: 0%;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      transform: translate(-50%, -50%);
+      background: #FFF1F2;
+      border: 2.5px solid #E54856;
+      box-shadow: 0 0 0 4px rgba(229, 72, 86, 0.22), 0 2px 10px rgba(0, 0, 0, 0.45);
+      transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+    .clear-progress-scale {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+      font-size: 11px;
+      color: var(--text-sec);
+      font-variant-numeric: tabular-nums;
+      margin-top: -2px;
+      opacity: 0.85;
     }
     .export-progress-card .clear-progress-fill {
       background: linear-gradient(90deg, #ef233c, #fb7185);
@@ -8995,8 +9022,14 @@
         <div class="clear-progress-title" id="clearProgressTitle">Очистка аккаунта</div>
         <div class="clear-progress-counter" id="clearProgressCounter">0 из 0</div>
       </div>
-      <div class="clear-progress-track">
+      <div class="clear-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="clearProgressTrack">
         <div class="clear-progress-fill" id="clearProgressFill"></div>
+        <div class="clear-progress-thumb" id="clearProgressThumb"></div>
+      </div>
+      <div class="clear-progress-scale">
+        <span>0%</span>
+        <span id="clearProgressStepHint">Подготовка</span>
+        <span>100%</span>
       </div>
       <div class="clear-progress-step-label" id="clearProgressStepLabel" style="display:none"></div>
       <div class="clear-progress-sub" id="clearProgressSub">Подготовка к очистке...</div>
@@ -26366,10 +26399,21 @@
             const modal = el("clearProgressModal");
             const titleEl = el("clearProgressTitle");
             const counterEl = el("clearProgressCounter");
+            const trackEl = el("clearProgressTrack");
             const fillEl = el("clearProgressFill");
+            const thumbEl = el("clearProgressThumb");
+            const stepHintEl = el("clearProgressStepHint");
             const subEl = el("clearProgressSub");
             const cancelBtn = el("clearProgressCancelBtn");
             const closeBtn = el("clearProgressCloseBtn");
+
+            const setSliderPercent = (rawPct) => {
+              const p = Math.max(0, Math.min(100, Math.round(Number(rawPct) || 0)));
+              fillEl.style.width = p + "%";
+              if (thumbEl) thumbEl.style.left = p + "%";
+              if (trackEl) trackEl.setAttribute("aria-valuenow", String(p));
+              return p;
+            };
 
             const abortCtrl = new AbortController();
             let isCancelled = false;
@@ -26377,11 +26421,12 @@
 
             const stepLabelEl = el("clearProgressStepLabel");
             titleEl.textContent = titleLabel;
-            counterEl.textContent = "Поиск...";
-            fillEl.style.width = "8%";
+            counterEl.textContent = "0%";
+            setSliderPercent(2);
+            if (stepHintEl) stepHintEl.textContent = "Запуск...";
             if (stepLabelEl) {
-              stepLabelEl.textContent = "";
-              stepLabelEl.style.display = "none";
+              stepLabelEl.textContent = "Подготовка операции...";
+              stepLabelEl.style.display = "block";
             }
             subEl.textContent = "Собираю список элементов для очистки...";
             closeBtn.style.display = "none";
@@ -26432,36 +26477,48 @@
 
                 const total = Number(job.total || 0);
                 const proc = Number(job.processed || 0);
+                const hasServerPct = typeof job.percent === "number" && Number.isFinite(job.percent);
                 if (job.status === "scanning") {
-                  counterEl.textContent = "Поиск...";
-                  fillEl.style.width = "10%";
+                  const scanPct = hasServerPct ? setSliderPercent(Math.max(4, job.percent)) : setSliderPercent(6);
+                  counterEl.textContent = scanPct + "%";
+                  if (stepHintEl) stepHintEl.textContent = "Сканирование";
                   if (stepLabelEl) {
-                    stepLabelEl.textContent = job.current_label || "";
-                    stepLabelEl.style.display = job.current_label ? "block" : "none";
+                    stepLabelEl.textContent = job.current_label || "Подготовка...";
+                    stepLabelEl.style.display = "block";
                   }
-                  subEl.textContent = job.current_detail || (job.mode === "autoreg" ? "Инициализация процесса..." : (job.current_label || "Сканирую аккаунт..."));
+                  subEl.textContent = job.current_detail || (job.mode === "autoreg" ? "Инициализация процесса «Авторег»..." : "Сканирую аккаунт (основные + архив)...");
                 } else {
-                  const pct = total > 0 ? Math.min(100, Math.round((proc / total) * 100)) : 100;
-                  counterEl.textContent = job.mode === "autoreg" ? (pct + "%") : (proc + " из " + total);
-                  fillEl.style.width = (total > 0 ? Math.max(5, pct) : 100) + "%";
+                  const rawPct = hasServerPct
+                    ? job.percent
+                    : (total > 0 ? Math.round((proc / total) * 100) : 100);
+                  const pct = setSliderPercent(job.status === "refreshing" ? 99 : rawPct);
+                  counterEl.textContent = pct + "%";
+                  if (job.mode === "autoreg") {
+                    const sIdx = Number(job.step_index || proc || 0);
+                    const sTot = Number(job.total_steps || total || 7);
+                    if (stepHintEl) stepHintEl.textContent = "Шаг " + Math.min(sIdx, sTot) + " из " + sTot;
+                  } else if (stepHintEl) {
+                    stepHintEl.textContent = total > 0 ? (proc + " из " + total) : "Готово";
+                  }
                   if (job.status === "running") {
                     if (stepLabelEl) {
                       stepLabelEl.textContent = job.current_label || "";
                       stepLabelEl.style.display = job.current_label ? "block" : "none";
                     }
                     if (job.mode === "autoreg") {
-                      subEl.textContent = job.current_detail || ("Шаг " + proc + " из " + total);
+                      subEl.textContent = job.current_detail || ("Выполнено " + pct + "%");
                     } else {
-                      const extraDet = job.current_detail ? (" — " + job.current_detail) : "";
-                      subEl.textContent = (job.current_label ? (job.current_label + extraDet + " • ") : "") + pct + "%";
+                      const counterPart = total > 0 ? (proc + " из " + total) : "";
+                      const detPart = job.current_detail || "";
+                      subEl.textContent = [counterPart, detPart].filter(Boolean).join(" • ") || ("Выполнено " + pct + "%");
                     }
                   } else if (job.status === "refreshing") {
-                    fillEl.style.width = "100%";
+                    if (stepHintEl) stepHintEl.textContent = "Завершение";
                     if (stepLabelEl) {
-                      stepLabelEl.textContent = "Завершение...";
+                      stepLabelEl.textContent = "Обновление аккаунта и чатов...";
                       stepLabelEl.style.display = "block";
                     }
-                    subEl.textContent = "Обновляю аккаунт и все чаты...";
+                    subEl.textContent = job.current_detail || "Синхронизирую список диалогов...";
                   }
                 }
 
@@ -26487,8 +26544,12 @@
               const totalDone = Number(finalJob.total || 0);
               const delCount = Number(finalJob.deleted || 0);
               const failCount = Number(finalJob.failed || 0);
-              fillEl.style.width = "100%";
-              counterEl.textContent = Number(finalJob.processed || delCount) + " из " + totalDone;
+              const botsStoppedCount = Number(finalJob.bots_stopped || 0);
+              const channelsLeftCount = Number(finalJob.channels_left || 0);
+              const groupsLeftCount = Number(finalJob.groups_left || 0);
+              setSliderPercent(100);
+              counterEl.textContent = "100%";
+              if (stepHintEl) stepHintEl.textContent = "Готово";
               subEl.textContent = "Обновляю аккаунт и чаты...";
 
               for (const k of Array.from(state.dialogsCache.keys())) {
@@ -26532,10 +26593,14 @@
                   repBox.style.whiteSpace = "pre-line";
                   repBox.style.lineHeight = "1.5";
                   const lines = [
-                    "✅ Аккаунт полностью очищен и переведён в статус «Авторег».",
+                    "✅ Аккаунт полностью очищен и переведён в статус «Авторег» (100%).",
                     "",
                     "• Удалено историй (Stories): " + Number(rep.stories_deleted || 0),
-                    "• Удалено диалогов и каналов: " + Number(rep.chats_deleted || 0) + (rep.chats_failed ? (" (ост.: " + rep.chats_failed + ")") : ""),
+                    "• Остановлено ботов (заблокировано): " + Number(rep.bots_stopped || 0),
+                    "• Отключено Business-ботов: " + Number(rep.business_bots_disconnected || 0),
+                    "• Выходов из каналов: " + Number(rep.channels_left || 0),
+                    "• Покинуто групп и супергрупп: " + Number(rep.groups_left || 0),
+                    "• Всего удалено диалогов: " + Number(rep.chats_deleted || 0) + (rep.chats_failed ? (" (ост.: " + rep.chats_failed + ")") : ""),
                     "• «Избранное»: " + (rep.saved_cleared ? "очищено" : "без изменений"),
                     "• Удалено контактов: " + Number(rep.contacts_deleted || 0),
                     "• Приватность: " + (rep.privacy_updated ? "максимально скрыта (Никто)" : "не изменена"),
@@ -26543,6 +26608,7 @@
                     "• @username: " + (rep.username_cleared ? "удалён" : "не изменён"),
                     "• Профиль и био: " + (rep.profile_reset ? ("сброшен (имя «" + (rep.neutral_first_name || "User") + "»)") : "не изменён"),
                     "• Остальные сессии: " + (rep.sessions_reset ? "завершены" : (rep.sessions_reset_note || "не завершены")),
+                    "• Веб-сессии: " + (rep.web_auth_reset ? "сброшены" : "пропущены"),
                     "• Тип аккаунта: " + (rep.account_type || "Авторег"),
                   ];
                   repBox.textContent = lines.join("\n");
@@ -26564,16 +26630,21 @@
                 return;
               }
 
+              const extraSummary = [];
+              if (botsStoppedCount) extraSummary.push("ост. ботов: " + botsStoppedCount);
+              if (channelsLeftCount) extraSummary.push("выходов из каналов: " + channelsLeftCount);
+              if (groupsLeftCount) extraSummary.push("покинуто групп: " + groupsLeftCount);
+              if (failCount) extraSummary.push("осталось: " + failCount);
               subEl.textContent = totalDone === 0
-                ? "Нечего удалять • Чаты обновлены"
-                : ("Готово! Очищено " + delCount + " из " + totalDone + (failCount ? (" • осталось: " + failCount) : ""));
+                ? "Нечего очищать • Чаты обновлены"
+                : ("Готово! Очищено " + delCount + " из " + totalDone + (extraSummary.length ? (" • " + extraSummary.join(" • ")) : ""));
 
               setTimeout(() => {
                 if (!isCancelled) {
                   modal.classList.remove("visible");
-                  showToast("Очищено: " + delCount + " из " + totalDone);
+                  showToast("Очищено: " + delCount + " из " + totalDone + (botsStoppedCount ? (" • боты стоп: " + botsStoppedCount) : ""));
                 }
-              }, 850);
+              }, 950);
             } catch (err) {
               if (isCancelled || (err && (err.isAbort || err.name === "AbortError"))) return;
               if (err && err.isProxyError) {
@@ -26588,16 +26659,16 @@
           };
 
           const targets = [
-            ["bots", "Очистить чаты с ботами", false],
-            ["groups", "Выйти из всех групп и каналов", false],
-            ["users", "Удалить все личные переписки", true],
-            ["all", "Полная очистка всех диалогов", true],
+            ["bots", "Остановить ботов и удалить чаты", false, "Все боты на аккаунте будут остановлены (заблокированы), а диалоги с ними — полностью удалены. Продолжить?"],
+            ["groups", "Выйти из всех каналов и групп", false, "Аккаунт выйдет из всех каналов и супергрупп, покинет базовые группы и удалит их из списка диалогов. Продолжить?"],
+            ["users", "Удалить все личные переписки", true, "Все личные переписки с пользователями (кроме 777000) будут удалены. Продолжить?"],
+            ["all", "Полная очистка всех диалогов", true, "Все боты будут остановлены (заблокированы) и удалены, из всех каналов и групп выполнится выход, личные чаты удалятся (кроме 777000). Продолжить?"],
           ];
-          for (const [mode, lbl, danger] of targets) {
+          for (const [mode, lbl, danger, confirmText] of targets) {
             const b = document.createElement("button"); b.type = "button";
             b.className = "btn-glass" + (danger ? " danger" : "");
             b.textContent = lbl;
-            b.addEventListener("click", () => openConfirm(lbl + " на этом аккаунте?", "Очистить", () => {
+            b.addEventListener("click", () => openConfirm(confirmText, "Выполнить", () => {
               runClearWithProgress(
                 lbl,
                 "/api/accounts/" + encodeURIComponent(accId) + "/clear",
@@ -26634,7 +26705,7 @@
           fullBtn.className = "btn-glass danger";
           setBtnIconLabel(fullBtn, ICONS.alertTriangle, "Удалить всё: чаты, контакты и ЧС");
           fullBtn.addEventListener("click", () => openConfirm(
-            "Удалить ВСЕ диалоги (кроме 777000), ВСЕ контакты и полностью очистить чёрный список на этом аккаунте?",
+            "Остановить всех ботов и удалить их чаты, выйти из всех каналов и групп, удалить личные диалоги (кроме 777000), удалить ВСЕ контакты и очистить ЧС (только что остановленные боты останутся заблокированными)?",
             "Удалить всё",
             () => {
               runClearWithProgress(
@@ -26653,11 +26724,13 @@
             "Вы уверены, что хотите превратить этот аккаунт в чистый «Авторег»?\n\n" +
             "Будут выполнены следующие действия:\n" +
             "• Удалены все истории (Stories) — активные и архивные\n" +
-            "• Удалены все диалоги, группы, каналы, боты, архив и «Избранное»\n" +
+            "• Отключены Business-боты, все боты остановлены (заблокированы) и удалены\n" +
+            "• Выполнен выход из всех каналов, супергрупп и групп (включая архив)\n" +
+            "• Удалены все личные диалоги и очищено «Избранное»\n" +
             "• Удалены все контакты\n" +
             "• Настройки приватности скрыты (Никто)\n" +
             "• Снята главная аватарка, удалены все фото, @username, био и сброшено имя на «User»\n" +
-            "• Завершены все остальные активные сессии\n" +
+            "• Сброшены веб-авторизации и завершены все остальные активные сессии\n" +
             "• Проставлен тип «Авторег» в базе",
             "Подтвердить / Запустить",
             () => {

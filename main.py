@@ -3753,9 +3753,9 @@ async def cb_acc_reset_yes(callback: CallbackQuery) -> None:
 
 
 _CLEAR_CHAT_MODE_DESC = {
-    "all": "<b>все чаты и диалоги</b> (кроме Telegram Notifications)",
-    "groups": "только <b>каналы, группы и супергруппы</b>",
-    "bots": "только <b>диалоги с ботами</b>",
+    "all": "<b>все чаты и диалоги</b> (боты останавливаются и удаляются, из каналов и групп выполняется выход; 777000 сохраняется)",
+    "groups": "выход из всех <b>каналов, групп и супергрупп</b>",
+    "bots": "<b>остановка (блокировка) и удаление</b> всех диалогов с ботами",
     "users": "только <b>личные переписки с пользователями</b> (кроме 777000)",
 }
 
@@ -3838,8 +3838,19 @@ async def _execute_clear_chats(
         res = await tg_manager.delete_chats_by_mode(
             session_path, acc, lock_key=f"{user_id}:{account_id}", mode=mode
         )
-        deleted = res.get("deleted", 0)
-        failed = res.get("failed", 0)
+        deleted = int(res.get("deleted", 0) or 0)
+        failed = int(res.get("failed", 0) or 0)
+        bots_stopped = int(res.get("bots_stopped", 0) or 0)
+        channels_left = int(res.get("channels_left", 0) or 0)
+        groups_left = int(res.get("groups_left", 0) or 0)
+        extra_lines = []
+        if bots_stopped:
+            extra_lines.append(f"🛑 Остановлено ботов (блок): <b>{bots_stopped}</b>")
+        if channels_left:
+            extra_lines.append(f"📢 Выходов из каналов: <b>{channels_left}</b>")
+        if groups_left:
+            extra_lines.append(f"👥 Покинуто групп/супергрупп: <b>{groups_left}</b>")
+        extra_block = ("\n" + "\n".join(extra_lines)) if extra_lines else ""
         kept_note = (
             "\n📩 Чат <b>Telegram Notifications</b> сохранён."
             if res.get("kept_notifications")
@@ -3849,6 +3860,7 @@ async def _execute_clear_chats(
         text = (
             "✅ <b>Очистка чатов завершена!</b>\n\n"
             f"🗑 Удалено чатов: <b>{deleted}</b>"
+            f"{extra_block}"
             f"{failed_note}"
             f"{kept_note}"
         )
@@ -3998,9 +4010,11 @@ async def cb_acc_clearall_ask(callback: CallbackQuery) -> None:
         callback,
         "💥 <b>Полная очистка аккаунта одной кнопкой</b>\n\n"
         "Будут безвозвратно выполнены следующие действия:\n"
-        "• 🧹 Удалены/покинуты <b>все чаты, группы и каналы</b> (сервисный чат <code>777000</code> сохранится)\n"
+        "• 🛑 Остановлены (заблокированы) и удалены <b>все боты</b>\n"
+        "• 📢 Выполнен выход из <b>всех каналов, групп и супергрупп</b>\n"
+        "• 🧹 Удалены <b>все личные чаты</b> (сервисный чат <code>777000</code> сохранится)\n"
         "• 👥 Удалены <b>все контакты</b>\n"
-        "• 🚫 Полностью очищен <b>чёрный список (ЧС)</b>\n\n"
+        "• 🚫 Очищен <b>чёрный список (ЧС)</b> (только что остановленные боты останутся заблокированными)\n\n"
         "Вы уверены, что хотите выполнить полную очистку?",
         reply_markup=clear_all_confirm_kb(account_id, page),
     )
@@ -4035,21 +4049,36 @@ async def cb_acc_clearall_yes(callback: CallbackQuery) -> None:
         res = await tg_manager.delete_all_full(
             session_path, acc, lock_key=f"{user_id}:{account_id}"
         )
-        ch = res.get("chats") or {}
-        co = res.get("contacts") or {}
-        bl = res.get("blacklist") or {}
+        d_del = int(res.get("dialogs_deleted", 0) or 0)
+        d_fail = int(res.get("dialogs_failed", 0) or 0)
+        b_stop = int(res.get("bots_stopped", 0) or 0)
+        ch_left = int(res.get("channels_left", 0) or 0)
+        gr_left = int(res.get("groups_left", 0) or 0)
+        c_del = int(res.get("contacts_deleted", 0) or 0)
+        c_fail = int(res.get("contacts_failed", 0) or 0)
+        bl_unb = int(res.get("blacklist_unblocked", 0) or 0)
+        bl_fail = int(res.get("blacklist_failed", 0) or 0)
+        bl_skip = int(res.get("blacklist_skipped_bots", 0) or 0)
+        kept_srv = "да" if res.get("kept_notifications") else "не обнаружен"
         storage.append_account_event(
             user_id,
             account_id,
             "Полная очистка",
-            f"чаты {ch.get('deleted', 0)}, контакты {co.get('deleted', 0)}, ЧС {bl.get('unblocked', 0)}",
+            f"чаты {d_del}, боты стоп {b_stop}, каналы {ch_left}, контакты {c_del}, ЧС {bl_unb}",
         )
         text = (
             "✅ <b>Полная очистка завершена!</b>\n\n"
-            f"💬 Чатов удалено/покинуто: <b>{ch.get('deleted', 0)}</b> из <b>{ch.get('total', 0)}</b>"
-            f" (777000 сохранён: {ch.get('kept_service', 0)})\n"
-            f"👥 Контактов удалено: <b>{co.get('deleted', 0)}</b> из <b>{co.get('total', 0)}</b>\n"
-            f"🚫 Разблокировано в ЧС: <b>{bl.get('unblocked', 0)}</b> из <b>{bl.get('total', 0)}</b>"
+            f"💬 Чатов удалено/покинуто: <b>{d_del}</b>"
+            + (f" (ошибок: {d_fail})" if d_fail else "")
+            + f" (777000 сохранён: {kept_srv})\n"
+            f"🛑 Остановлено ботов (блок): <b>{b_stop}</b>\n"
+            f"📢 Выходов из каналов: <b>{ch_left}</b> • Групп: <b>{gr_left}</b>\n"
+            f"👥 Контактов удалено: <b>{c_del}</b>"
+            + (f" (ошибок: {c_fail})" if c_fail else "")
+            + "\n"
+            f"🚫 Разблокировано в ЧС: <b>{bl_unb}</b>"
+            + (f" (оставлено ботов в ЧС: {bl_skip})" if bl_skip else "")
+            + (f" (ошибок: {bl_fail})" if bl_fail else "")
         )
     except Exception as exc:
         logger.exception("Error performing full clear for account %s", account_id)
@@ -4085,12 +4114,13 @@ async def cb_acc_autoreg_ask(callback: CallbackQuery) -> None:
         callback,
         "🤖 <b>Сделать Авторег — подтверждение</b>\n\n"
         "⚠️ <b>Внимание! Все следующие действия будут выполнены автоматически:</b>\n"
-        "1. 🧹 Удалятся <b>все диалоги, группы, каналы, боты</b>, архив и «Избранное».\n"
-        "2. 👥 Удалятся <b>все контакты</b> адресной книги.\n"
-        "3. 🔒 Приватность будет сброшена на <b>строгие закрытые настройки</b> (никто не видит номер, статус, фото, звонки и инвайты).\n"
-        "4. 🖼 Удалятся <b>все аватарки</b>, @username и описание (Bio); имя сбросится на нейтральное (<code>User</code>).\n"
-        "5. 📱 Завершатся <b>все другие активные сессии</b> (если сессия не свежесозданная).\n"
-        "6. 🏷 Тип аккаунта в базе и файле <code>.json</code> изменится на <b>Авторег</b>.\n\n"
+        "1. 🎞 Удалятся <b>все истории (Stories)</b> — активные, закреплённые и архивные.\n"
+        "2. 🛑 Отключатся <b>Business-боты</b>, все боты <b>остановятся (заблокируются)</b> и удалятся.\n"
+        "3. 📢 Выполнится выход из <b>всех каналов, групп и супергрупп</b>, удалятся все диалоги, архив и «Избранное».\n"
+        "4. 👥 Удалятся <b>все контакты</b> адресной книги.\n"
+        "5. 🔒 Приватность сбросится на <b>строгие закрытые настройки</b> (Никто).\n"
+        "6. 🖼 Снимется главная аватарка, удалятся все фото, @username и описание (Bio); имя станет <code>User</code>.\n"
+        "7. 📱 Сбросятся веб-сессии, завершатся <b>все другие активные сессии</b>; тип станет <b>Авторег</b>.\n\n"
         "Запустить подготовку аккаунта?",
         reply_markup=autoreg_confirm_kb(account_id, page),
     )
@@ -4120,20 +4150,32 @@ async def cb_acc_autoreg_yes(callback: CallbackQuery) -> None:
     await safe_edit_or_send(
         callback,
         "🤖 <b>Выполняю «Сделать Авторег»...</b>\n\n"
-        "⏳ Шаг 1/6: Подключаюсь к аккаунту через прокси...",
+        "<code>●───────────</code> <b>0%</b> (Шаг 1/7)\n"
+        "⚙️ <b>Подключение к аккаунту</b>\n"
+        "<i>Подключаюсь к аккаунту через прокси...</i>",
     )
 
-    async def _on_progress(step_idx: int, total_steps: int, title: str, detail: str) -> None:
+    async def _on_progress(
+        step_idx: int,
+        total_steps: int,
+        title: str,
+        detail: str,
+        percent: Optional[int] = None,
+    ) -> None:
         nonlocal last_edit_ts
         now_m = time.monotonic()
-        if step_idx > 1 and step_idx < total_steps and (now_m - last_edit_ts) < 0.8:
+        pct = int(percent) if percent is not None else int(round((step_idx / float(max(1, total_steps))) * 100))
+        pct = max(0, min(100, pct))
+        if pct < 100 and step_idx > 1 and (now_m - last_edit_ts) < 0.8:
             return
         last_edit_ts = now_m
-        bar = "▓" * step_idx + "░" * max(0, total_steps - step_idx)
+        bar_len = 12
+        pos = int(round((pct / 100.0) * (bar_len - 1)))
+        slider = ("━" * pos) + "●" + ("─" * max(0, bar_len - 1 - pos))
         await safe_edit_or_send(
             callback,
             f"🤖 <b>Выполняю «Сделать Авторег»...</b>\n\n"
-            f"<code>[{bar}]</code> Шаг {step_idx}/{total_steps}\n"
+            f"<code>{slider}</code> <b>{pct}%</b> (Шаг {step_idx}/{total_steps})\n"
             f"⚙️ <b>{html.escape(title)}</b>\n"
             f"<i>{html.escape(detail)}</i>",
         )
@@ -4164,8 +4206,13 @@ async def cb_acc_autoreg_yes(callback: CallbackQuery) -> None:
             else ""
         )
         text = (
-            "✅ <b>Аккаунт подготовлен как «Авторег»!</b>\n\n"
-            f"💬 Чаты/группы/каналы/Избранное: удалено <b>{rep.get('chats_deleted', 0)}</b>"
+            "✅ <b>Аккаунт подготовлен как «Авторег»! (100%)</b>\n\n"
+            f"🎞 Истории (Stories) удалены: <b>{rep.get('stories_deleted', 0)}</b>\n"
+            f"🛑 Остановлено ботов (блок): <b>{rep.get('bots_stopped', 0)}</b>"
+            + (f" • Business-ботов откл.: <b>{rep.get('business_bots_disconnected', 0)}</b>" if rep.get("business_bots_disconnected") else "")
+            + "\n"
+            f"📢 Выходов из каналов: <b>{rep.get('channels_left', 0)}</b> • Групп: <b>{rep.get('groups_left', 0)}</b>\n"
+            f"💬 Всего диалогов удалено: <b>{rep.get('chats_deleted', 0)}</b>"
             + (f" (осталось: {rep.get('chats_failed', 0)})" if rep.get("chats_failed") else "")
             + "\n"
             f"👥 Контакты: удалено <b>{rep.get('contacts_deleted', 0)}</b>\n"
@@ -4173,7 +4220,8 @@ async def cb_acc_autoreg_yes(callback: CallbackQuery) -> None:
             f"🖼 Аватарки удалены: <b>{rep.get('photos_deleted', 0)}</b>\n"
             f"🪪 Профиль: имя <code>{html.escape(str(rep.get('neutral_first_name') or 'User'))}</code>, "
             f"@username: {'сброшен' if rep.get('username_cleared') else 'без изменений'}\n"
-            f"📱 Сессии: {html.escape(str(rep.get('sessions_reset_note') or 'проверены'))}\n"
+            f"📱 Сессии: {html.escape(str(rep.get('sessions_reset_note') or 'проверены'))} "
+            f"(веб: {'сброшены' if rep.get('web_auth_reset') else 'пропущены'})\n"
             f"🏷 Тип аккаунта: <b>Авторег</b>"
             f"{warn_block}"
         )

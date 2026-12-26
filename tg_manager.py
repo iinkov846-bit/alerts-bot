@@ -4233,12 +4233,82 @@ class TgManager:
             finally:
                 await self._safe_disconnect(client)
 
+    @classmethod
+    async def _stop_bot_client(
+        cls,
+        client: TelegramClient,
+        peer: Any,
+        bot_id: int = 0,
+        timeout_sec: float = 5.0,
+    ) -> bool:
+        """Останавливает (блокирует) бота в Telegram перед удалением переписки."""
+        if bot_id == 777000:
+            return False
+        target_peer = peer
+        if BlockRequest is not None:
+            try:
+                await asyncio.wait_for(client(BlockRequest(id=target_peer)), timeout=timeout_sec)
+                return True
+            except FloodWaitError:
+                raise
+            except RPCError as exc:
+                err_up = str(exc).upper()
+                if "ALREADY" in err_up or "BLOCKED" in err_up and "YOU_BLOCKED" not in err_up:
+                    return True
+            except Exception:
+                pass
+        try:
+            inp_peer = target_peer
+            if not hasattr(inp_peer, "_bytes"):
+                inp_peer = await asyncio.wait_for(
+                    client.get_input_entity(target_peer), timeout=timeout_sec
+                )
+            elif isinstance(inp_peer, User) and InputPeerUser is not None:
+                inp_peer = InputPeerUser(
+                    user_id=int(inp_peer.id),
+                    access_hash=int(getattr(inp_peer, "access_hash", 0) or 0),
+                )
+            elif isinstance(inp_peer, InputUser) and InputPeerUser is not None:
+                inp_peer = InputPeerUser(
+                    user_id=int(inp_peer.user_id),
+                    access_hash=int(getattr(inp_peer, "access_hash", 0) or 0),
+                )
+            await asyncio.wait_for(client(cls._RawBlockReq(inp_peer)), timeout=timeout_sec)
+            return True
+        except FloodWaitError:
+            raise
+        except RPCError as exc:
+            err_up = str(exc).upper()
+            if "ALREADY" in err_up:
+                return True
+            return False
+        except Exception:
+            return False
+
     @staticmethod
+    def _dialog_kind_from_entity(entity: Any) -> str:
+        if isinstance(entity, User):
+            return "bot" if getattr(entity, "bot", False) else "user"
+        if isinstance(entity, Channel):
+            return "channel" if getattr(entity, "broadcast", False) else "group"
+        if isinstance(entity, Chat):
+            return "group"
+        return "group"
+
+    @classmethod
     async def _delete_single_dialog_client(
-        client: TelegramClient, dialog: Any, is_user: bool
-    ) -> None:
+        cls, client: TelegramClient, dialog: Any, is_user: bool
+    ) -> dict[str, Any]:
         entity = getattr(dialog, "entity", None)
         peer = getattr(dialog, "input_entity", None) or entity
+        is_bot = bool(is_user and isinstance(entity, User) and getattr(entity, "bot", False))
+        entity_id = int(getattr(entity, "id", 0) or 0)
+        outcome: dict[str, Any] = {
+            "bot_stopped": False,
+            "channel_left": False,
+            "group_left": False,
+            "bot_id": entity_id if is_bot else 0,
+        }
 
         async def _wipe_history(revoke_flag: bool) -> None:
             for _ in range(30):
@@ -4256,9 +4326,14 @@ class TgManager:
                 await asyncio.sleep(0.05)
 
         if is_user:
+            # Для ботов сначала обязательно останавливаем (блокируем) бота, затем удаляем чат.
+            if is_bot and entity_id != 777000:
+                outcome["bot_stopped"] = await cls._stop_bot_client(
+                    client, peer, bot_id=entity_id
+                )
             try:
                 await _wipe_history(True)
-                return
+                return outcome
             except FloodWaitError:
                 raise
             except RPCError:
@@ -4266,14 +4341,30 @@ class TgManager:
                     await client.delete_dialog(peer, revoke=False)
                 except RPCError:
                     await _wipe_history(False)
-            return
+            return outcome
 
         if isinstance(entity, Channel):
+            is_broadcast = bool(getattr(entity, "broadcast", False))
             if LeaveChannelRequest is not None:
                 try:
                     await client(LeaveChannelRequest(channel=peer))
+                    if is_broadcast:
+                        outcome["channel_left"] = True
+                    else:
+                        outcome["group_left"] = True
                 except FloodWaitError:
                     raise
+                except RPCError as exc:
+                    err_up = str(exc).upper()
+                    if (
+                        "USER_NOT_PARTICIPANT" in err_up
+                        or "CHANNEL_INVALID" in err_up
+                        or "CHANNEL_PRIVATE" in err_up
+                    ):
+                        if is_broadcast:
+                            outcome["channel_left"] = True
+                        else:
+                            outcome["group_left"] = True
                 except Exception:
                     pass
             try:
@@ -4285,12 +4376,13 @@ class TgManager:
                     await _wipe_history(False)
                 except Exception:
                     pass
-            return
+            return outcome
 
         deleted = False
         try:
             await client.delete_dialog(peer, revoke=True)
             deleted = True
+            outcome["group_left"] = True
         except FloodWaitError:
             raise
         except Exception:
@@ -4306,6 +4398,7 @@ class TgManager:
                     )
                 )
                 deleted = True
+                outcome["group_left"] = True
             except FloodWaitError:
                 raise
             except Exception:
@@ -4318,18 +4411,21 @@ class TgManager:
         except Exception:
             if not deleted:
                 await client.delete_dialog(peer, revoke=False)
+                outcome["group_left"] = True
+        return outcome
 
     async def _delete_chats_with_client(
         self,
         client: TelegramClient,
         mode: str = "all",
         keep_notifications: bool = True,
+        progress_cb: Optional[Callable[[int, int, str, str, str], Awaitable[None]]] = None,
     ) -> dict[str, Any]:
         kept_notifications = False
 
-        async def _collect_matching() -> list[tuple[Any, bool]]:
+        async def _collect_matching() -> list[tuple[Any, bool, str, str]]:
             nonlocal kept_notifications
-            out: list[tuple[Any, bool]] = []
+            out: list[tuple[Any, bool, str, str]] = []
             seen_ids: set[int] = set()
             for folder_id in (0, 1):
                 try:
@@ -4361,25 +4457,55 @@ class TgManager:
                             continue
                         if mode == "users" and not (is_user and not is_bot):
                             continue
-                        out.append((dialog, is_user))
+                        kind = self._dialog_kind_from_entity(entity)
+                        label = str(
+                            getattr(dialog, "name", None)
+                            or getattr(entity, "title", None)
+                            or getattr(entity, "username", None)
+                            or getattr(entity, "first_name", None)
+                            or f"ID {did}"
+                        ).strip()
+                        out.append((dialog, is_user, kind, label))
                 except Exception:
                     if folder_id == 0:
                         raise
             return out
 
         deleted_ids: set[int] = set()
+        stopped_bot_ids: set[int] = set()
+        channels_left_ids: set[int] = set()
+        groups_left_ids: set[int] = set()
+
         for pass_num in range(2):
             targets = await _collect_matching()
             if not targets:
                 break
-            for dialog, is_user in targets:
+            total_pass = len(targets)
+            for idx, (dialog, is_user, kind, label) in enumerate(targets, start=1):
+                if progress_cb is not None:
+                    try:
+                        await progress_cb(
+                            idx,
+                            total_pass,
+                            kind,
+                            label,
+                            "item" if pass_num == 0 else "retry",
+                        )
+                    except Exception:
+                        pass
                 entity = getattr(dialog, "entity", None)
                 did = int(getattr(dialog, "id", 0) or getattr(entity, "id", 0) or 0)
                 for attempt in range(3):
                     try:
-                        await self._delete_single_dialog_client(client, dialog, is_user)
+                        outcome = await self._delete_single_dialog_client(client, dialog, is_user)
                         if did:
                             deleted_ids.add(did)
+                        if outcome.get("bot_stopped") and outcome.get("bot_id"):
+                            stopped_bot_ids.add(int(outcome["bot_id"]))
+                        if outcome.get("channel_left") and did:
+                            channels_left_ids.add(did)
+                        if outcome.get("group_left") and did:
+                            groups_left_ids.add(did)
                         await asyncio.sleep(0.05)
                         break
                     except FloodWaitError as exc:
@@ -4395,12 +4521,16 @@ class TgManager:
         remaining = await _collect_matching()
         remaining_ids = {
             int(getattr(d, "id", 0) or getattr(getattr(d, "entity", None), "id", 0) or 0)
-            for d, _ in remaining
+            for d, _, _, _ in remaining
         }
         return {
             "deleted": len(deleted_ids - remaining_ids) if deleted_ids else 0,
             "failed": len(remaining),
             "kept_notifications": kept_notifications,
+            "bots_stopped": len(stopped_bot_ids),
+            "channels_left": len(channels_left_ids),
+            "groups_left": len(groups_left_ids),
+            "stopped_bot_ids": sorted(stopped_bot_ids),
         }
 
     async def delete_chats_by_mode(
@@ -4527,10 +4657,14 @@ class TgManager:
                         "Сессия не авторизована. Полная очистка невозможна."
                     )
 
-                # 1. Все чаты (кроме 777000)
+                # 1. Все чаты (кроме 777000): боты останавливаются, из каналов/групп выходим
                 chats_res = await self._delete_chats_with_client(client, mode="all")
                 dialogs_deleted = int(chats_res.get("deleted") or 0)
                 dialogs_failed = int(chats_res.get("failed") or 0)
+                bots_stopped = int(chats_res.get("bots_stopped") or 0)
+                channels_left = int(chats_res.get("channels_left") or 0)
+                groups_left = int(chats_res.get("groups_left") or 0)
+                stopped_bot_ids = {int(x) for x in (chats_res.get("stopped_bot_ids") or [])}
                 kept_notifications = bool(chats_res.get("kept_notifications"))
 
                 # 2. Все контакты
@@ -4586,9 +4720,10 @@ class TgManager:
                 except Exception:
                     pass
 
-                # 3. Чёрный список (заблокированные пользователи)
+                # 3. Чёрный список (только ранее заблокированные; только что остановленные боты остаются заблокированными)
                 blacklist_unblocked = 0
                 blacklist_failed = 0
+                blacklist_skipped_bots = 0
                 if GetBlockedRequest is not None:
                     seen_pids: set[int] = set()
                     for _ in range(25):
@@ -4618,6 +4753,9 @@ class TgManager:
                             if pid is None or pid in seen_pids:
                                 continue
                             seen_pids.add(pid)
+                            if abs(pid) in stopped_bot_ids:
+                                blacklist_skipped_bots += 1
+                                continue
                             progressed = True
                             try:
                                 inp: Any = None
@@ -4646,10 +4784,14 @@ class TgManager:
                 return {
                     "dialogs_deleted": dialogs_deleted,
                     "dialogs_failed": dialogs_failed,
+                    "bots_stopped": bots_stopped,
+                    "channels_left": channels_left,
+                    "groups_left": groups_left,
                     "contacts_deleted": contacts_deleted,
                     "contacts_failed": contacts_failed,
                     "blacklist_unblocked": blacklist_unblocked,
                     "blacklist_failed": blacklist_failed,
+                    "blacklist_skipped_bots": blacklist_skipped_bots,
                     "kept_notifications": kept_notifications,
                 }
             finally:
@@ -5246,9 +5388,19 @@ class TgManager:
                             pass
 
                         report["dialog_bots_found"] = len(bot_targets)
+                        bots_blocked = 0
                         bots_deleted = 0
-                        # Без лишнего BlockRequest — сразу удаляем диалог в 1 запрос для вдвое меньшей нагрузки на API
+                        # Сначала останавливаем (блокируем) бота, затем удаляем диалог
                         for _bid, peer in bot_targets:
+                            try:
+                                if await self._stop_bot_client(client, peer, bot_id=_bid, timeout_sec=3.0):
+                                    bots_blocked += 1
+                            except FloodWaitError as f_exc:
+                                report["dialog_bots_error"] = f"FloodWait {f_exc.seconds}с"
+                                warnings.append(f"остановка ботов прервана (FloodWait {f_exc.seconds}с)")
+                                break
+                            except Exception:
+                                pass
                             try:
                                 await asyncio.wait_for(client.delete_dialog(peer, revoke=True), timeout=3.5)
                                 bots_deleted += 1
@@ -5266,10 +5418,12 @@ class TgManager:
                                     break
                                 except Exception:
                                     pass
-                        report["dialog_bots_blocked"] = 0
+                        report["dialog_bots_blocked"] = bots_blocked
                         report["dialog_bots_deleted"] = bots_deleted
                         if len(bot_targets) > 0:
-                            actions.append(f"удалено ботов из диалогов: {bots_deleted} из {len(bot_targets)}")
+                            actions.append(
+                                f"остановлено/удалено ботов из диалогов: {bots_blocked}/{bots_deleted} из {len(bot_targets)}"
+                            )
                         else:
                             actions.append("ботов в последних диалогах не найдено")
 
@@ -5289,7 +5443,7 @@ class TgManager:
                     emit_detail = (
                         f"Веб: {web_st}; "
                         f"Business: откл. {report.get('business_bots_disconnected', 0)}; "
-                        f"Боты: удалено {report.get('dialog_bots_deleted', 0)} из {report.get('dialog_bots_found', 0)}"
+                        f"Боты: стоп {report.get('dialog_bots_blocked', 0)}, удалено {report.get('dialog_bots_deleted', 0)} из {report.get('dialog_bots_found', 0)}"
                     )
                     emit_st = (
                         "warn"
@@ -5349,9 +5503,20 @@ class TgManager:
                     await _emit("clear_chats", "running", f"Очищаю чаты ({clear_mode})...")
                     try:
                         res = await self._delete_chats_with_client(client, mode=clear_mode)
-                        cnt = res.get("deleted", 0)
-                        actions.append(f"очищено чатов: {cnt}")
-                        await _emit("clear_chats", "done", f"Удалено чатов: {cnt}")
+                        cnt = int(res.get("deleted") or 0)
+                        b_stop = int(res.get("bots_stopped") or 0)
+                        ch_left = int(res.get("channels_left") or 0)
+                        gr_left = int(res.get("groups_left") or 0)
+                        parts_txt = [f"удалено чатов: {cnt}"]
+                        if b_stop:
+                            parts_txt.append(f"остановлено ботов: {b_stop}")
+                        if ch_left:
+                            parts_txt.append(f"выходов из каналов: {ch_left}")
+                        if gr_left:
+                            parts_txt.append(f"покинуто групп: {gr_left}")
+                        summary_txt = ", ".join(parts_txt)
+                        actions.append(summary_txt)
+                        await _emit("clear_chats", "done", summary_txt.capitalize())
                     except Exception as exc:
                         msg = f"очистка чатов: {type(exc).__name__}"
                         warnings.append(msg)
@@ -5430,16 +5595,45 @@ class TgManager:
         session_path: Path,
         meta: dict[str, Any],
         lock_key: str,
-        progress_cb: Optional[Callable[[int, int, str, str], Awaitable[None]]] = None,
+        progress_cb: Optional[Callable[..., Awaitable[None]]] = None,
     ) -> dict[str, Any]:
         """Полная очистка и подготовка аккаунта под чистый «Авторег» через назначенный прокси."""
         total_steps = 7
         warnings: list[str] = []
+        cb_accepts_percent = False
+        if progress_cb is not None:
+            try:
+                import inspect as _inspect
+                sig = _inspect.signature(progress_cb)
+                params = list(sig.parameters.values())
+                cb_accepts_percent = len(params) >= 5 or any(
+                    p.kind in (_inspect.Parameter.VAR_POSITIONAL, _inspect.Parameter.VAR_KEYWORD)
+                    for p in params
+                )
+            except Exception:
+                cb_accepts_percent = False
 
-        async def _emit(step_idx: int, title: str, detail: str = "") -> None:
+        last_percent = 0
+
+        async def _emit(
+            step_idx: int,
+            title: str,
+            detail: str = "",
+            percent: Optional[int] = None,
+        ) -> None:
+            nonlocal last_percent
+            if percent is None:
+                computed = int(round((max(0, step_idx - 1) / float(total_steps)) * 100))
+            else:
+                computed = int(percent)
+            computed = max(last_percent, min(100, computed))
+            last_percent = computed
             if progress_cb is not None:
                 try:
-                    await progress_cb(step_idx, total_steps, title, detail)
+                    if cb_accepts_percent:
+                        await progress_cb(step_idx, total_steps, title, detail, computed)
+                    else:
+                        await progress_cb(step_idx, total_steps, title, detail)
                 except Exception:
                     pass
 
@@ -5447,7 +5641,7 @@ class TgManager:
         async with lock:
             client = build_client(session_path, meta)
             try:
-                await _emit(1, "Подключение к аккаунту", "Подключаюсь через прокси и проверяю сессию...")
+                await _emit(1, "Подключение к аккаунту", "Подключаюсь через прокси и проверяю сессию...", 4)
                 await client.connect()
                 if not await client.is_user_authorized():
                     raise ValueError("Сессия не авторизована. Преобразование в Авторег невозможно.")
@@ -5455,9 +5649,10 @@ class TgManager:
                 me = await self._retry_on_short_flood(lambda: client.get_me())
                 if me is None:
                     raise ValueError("Не удалось получить данные текущего аккаунта.")
+                await _emit(1, "Подключение к аккаунту", "Сессия подтверждена, перехожу к очистке...", 8)
 
                 # Шаг 2: Удаление всех Историй (Stories) — активных, закреплённых и архивных
-                await _emit(2, "Удаление историй (Stories)", "Получаю активные, закреплённые и архивные истории...")
+                await _emit(2, "Удаление историй (Stories)", "Получаю активные, закреплённые и архивные истории...", 10)
                 stories_deleted = 0
                 if DeleteStoriesRequest is not None and InputPeerSelf is not None:
                     story_ids: set[int] = set()
@@ -5537,6 +5732,7 @@ class TgManager:
                             2,
                             "Удаление историй (Stories)",
                             f"Найдено историй: {len(sorted_sids)}. Удаляю...",
+                            14,
                         )
                         for start in range(0, len(sorted_sids), 50):
                             batch = sorted_sids[start : start + 50]
@@ -5555,19 +5751,150 @@ class TgManager:
                 else:
                     warnings.append("модуль историй недоступен в текущей версии Telethon")
 
-                # Шаг 3: Удаление всех диалогов, групп, каналов, ботов, архива и «Избранного»
-                await _emit(3, "Очистка чатов и «Избранного»", "Удаляю диалоги, группы, каналы, ботов, архив и Избранное...")
+                # Шаг 3: Отключение Business-ботов, остановка ботов, выход из каналов/групп, удаление диалогов и «Избранного»
+                await _emit(
+                    3,
+                    "Остановка ботов и выход из каналов",
+                    "Проверяю и отключаю подключённых Business-ботов...",
+                    18,
+                )
+                business_bots_disconnected = 0
+                try:
+                    async def _disc_biz_bots() -> int:
+                        cnt_disc = 0
+                        conn_items: list[tuple[int, int]] = []
+                        cb_raw: Any = None
+                        if GetConnectedBotsRequest is not None:
+                            try:
+                                cb_raw = await asyncio.wait_for(client(GetConnectedBotsRequest()), timeout=5.0)
+                            except Exception:
+                                cb_raw = None
+                        if cb_raw is not None:
+                            cb_users = {
+                                int(u_o.id): u_o
+                                for u_o in (getattr(cb_raw, "users", None) or [])
+                                if getattr(u_o, "id", None) is not None
+                            }
+                            for b_o in (getattr(cb_raw, "connected_bots", None) or []):
+                                bid = int(getattr(b_o, "bot_id", 0) or 0)
+                                if not bid:
+                                    continue
+                                u_o = cb_users.get(bid)
+                                ah = int(getattr(u_o, "access_hash", 0) or 0) if u_o is not None else 0
+                                conn_items.append((bid, ah))
+                        else:
+                            try:
+                                cb_dict = await self._invoke_passkey_layer(
+                                    client,
+                                    meta,
+                                    self._RawGetConnectedBotsReq(),
+                                    layers=(195, 191, 200),
+                                    timeout=5.0,
+                                )
+                                cb_users = {
+                                    int(u_o.id): u_o
+                                    for u_o in ((cb_dict or {}).get("users") or [])
+                                    if getattr(u_o, "id", None) is not None
+                                }
+                                for b_o in (cb_dict or {}).get("bots") or []:
+                                    bid = int((b_o or {}).get("bot_id") or 0)
+                                    if not bid:
+                                        continue
+                                    u_o = cb_users.get(bid)
+                                    ah = int(getattr(u_o, "access_hash", 0) or 0) if u_o is not None else 0
+                                    conn_items.append((bid, ah))
+                            except Exception:
+                                pass
+                        for bid, ah in conn_items:
+                            try:
+                                if not ah:
+                                    try:
+                                        inp_e = await asyncio.wait_for(client.get_input_entity(bid), timeout=3.0)
+                                        ah = int(getattr(inp_e, "access_hash", 0) or 0)
+                                    except Exception:
+                                        pass
+                                if UpdateConnectedBotRequest is not None and InputBusinessBotRecipients is not None:
+                                    await asyncio.wait_for(
+                                        client(
+                                            UpdateConnectedBotRequest(
+                                                bot=InputUser(user_id=bid, access_hash=ah),
+                                                recipients=InputBusinessBotRecipients(),
+                                                deleted=True,
+                                            )
+                                        ),
+                                        timeout=4.0,
+                                    )
+                                else:
+                                    await self._invoke_passkey_layer(
+                                        client,
+                                        meta,
+                                        self._RawUpdateConnectedBotReq(user_id=bid, access_hash=ah, deleted=True),
+                                        layers=(195, 191, 200),
+                                        timeout=4.0,
+                                    )
+                                cnt_disc += 1
+                            except Exception:
+                                pass
+                        return cnt_disc
+
+                    business_bots_disconnected = await asyncio.wait_for(_disc_biz_bots(), timeout=10.0)
+                except Exception:
+                    business_bots_disconnected = 0
+
+                await _emit(
+                    3,
+                    "Остановка ботов и выход из каналов",
+                    "Собираю все диалоги, группы, каналы, ботов и архив...",
+                    20,
+                )
                 chats_deleted = 0
                 chats_failed = 0
+                bots_stopped = 0
+                channels_left = 0
+                groups_left = 0
+
+                async def _on_dialog_progress(
+                    idx: int, total_d: int, kind: str, label: str, phase: str
+                ) -> None:
+                    frac = (idx / float(max(1, total_d)))
+                    pct = 20 + int(round(frac * 38)) if phase == "item" else 58
+                    if kind == "bot":
+                        act = f"Останавливаю бота и удаляю чат: {label}"
+                    elif kind == "channel":
+                        act = f"Выхожу из канала: {label}"
+                    elif kind == "group":
+                        act = f"Покидаю группу: {label}"
+                    else:
+                        act = f"Удаляю личный чат: {label}"
+                    prefix = "Повтор • " if phase == "retry" else ""
+                    await _emit(
+                        3,
+                        "Остановка ботов и выход из каналов",
+                        f"{prefix}{act} ({idx}/{total_d})",
+                        pct,
+                    )
+
                 try:
                     chats_res = await self._delete_chats_with_client(
-                        client, mode="all", keep_notifications=False
+                        client,
+                        mode="all",
+                        keep_notifications=False,
+                        progress_cb=_on_dialog_progress,
                     )
                     chats_deleted = int(chats_res.get("deleted") or 0)
                     chats_failed = int(chats_res.get("failed") or 0)
+                    bots_stopped = int(chats_res.get("bots_stopped") or 0)
+                    channels_left = int(chats_res.get("channels_left") or 0)
+                    groups_left = int(chats_res.get("groups_left") or 0)
                 except Exception as exc:
                     warnings.append(f"часть диалогов не удалена: {type(exc).__name__}")
 
+                await _emit(
+                    3,
+                    "Очистка «Избранного»",
+                    "Очищаю сообщения в «Избранном» (Saved Messages)...",
+                    60,
+                )
                 saved_cleared = False
                 if InputPeerSelf is not None:
                     try:
@@ -5592,7 +5919,7 @@ class TgManager:
                         warnings.append(f"история «Избранного»: {type(exc).__name__}")
 
                 # Шаг 4: Удаление всех контактов
-                await _emit(4, "Удаление контактов", "Удаляю все контакты и сбрасываю сохранённых пользователей...")
+                await _emit(4, "Удаление контактов", "Удаляю все контакты и сбрасываю сохранённых пользователей...", 64)
                 contacts_deleted = 0
                 contacts_failed = 0
                 try:
@@ -5648,7 +5975,7 @@ class TgManager:
                     warnings.append(f"контакты: {type(exc).__name__}")
 
                 # Шаг 5: Сброс настроек приватности на стандартные закрытые
-                await _emit(5, "Сброс приватности", "Устанавливаю строгие закрытые правила приватности...")
+                await _emit(5, "Сброс приватности", "Устанавливаю строгие закрытые правила приватности...", 74)
                 privacy_updated = 0
                 nobody_rules = [InputPrivacyValueDisallowAll()]
                 privacy_keys: list[Any] = [
@@ -5671,9 +5998,17 @@ class TgManager:
                             privacy_keys.append(opt_cls())
                         except Exception:
                             pass
+                total_pkeys = max(1, len(privacy_keys))
                 for p_idx, key_obj in enumerate(privacy_keys):
                     if p_idx > 0:
                         await asyncio.sleep(random.uniform(0.7, 1.4))
+                    p_pct = 74 + int(round(((p_idx + 1) / float(total_pkeys)) * 9))
+                    await _emit(
+                        5,
+                        "Сброс приватности",
+                        f"Скрываю параметры приватности ({p_idx + 1}/{total_pkeys})...",
+                        p_pct,
+                    )
                     try:
                         await self._retry_on_short_flood(
                             lambda ko=key_obj: client(SetPrivacyRequest(key=ko, rules=nobody_rules))
@@ -5683,7 +6018,7 @@ class TgManager:
                         pass
 
                 # Шаг 6: Гарантированное удаление главной аватарки, всех фото, @username и описания профиля
-                await _emit(6, "Удаление главной аватарки и очистка профиля", "Снимаю главную фотографию, удаляю все фото, @username и био...")
+                await _emit(6, "Очистка профиля и аватарки", "Снимаю главную фотографию и удаляю все фото профиля...", 84)
                 photos_deleted = 0
                 main_photo_cleared = False
                 seen_photo_ids: set[int] = set()
@@ -5815,6 +6150,7 @@ class TgManager:
                 except Exception:
                     pass
 
+                await _emit(6, "Очистка профиля и аватарки", "Сбрасываю @username, имя и описание профиля (Bio)...", 90)
                 username_cleared = False
                 try:
                     await self._retry_on_short_flood(
@@ -5842,8 +6178,18 @@ class TgManager:
                 except Exception as exc:
                     warnings.append(f"сброс имени/bio: {type(exc).__name__}")
 
-                # Шаг 7: Завершение других активных сессий и обновление метаданных
-                await _emit(7, "Сброс сессий и сохранение", "Завершаю остальные активные сессии и обновляю базу...")
+                # Шаг 7: Завершение веб-сессий, других активных сессий и обновление метаданных
+                await _emit(7, "Сброс сессий и сохранение", "Сбрасываю веб-авторизации и завершаю остальные активные сессии...", 94)
+                web_auth_reset = False
+                if ResetWebAuthorizationsRequest is not None:
+                    try:
+                        await asyncio.wait_for(
+                            self._retry_on_short_flood(lambda: client(ResetWebAuthorizationsRequest())),
+                            timeout=6.0,
+                        )
+                        web_auth_reset = True
+                    except Exception:
+                        web_auth_reset = False
                 sessions_reset = False
                 sessions_reset_note = "Другие активные сессии завершены"
                 try:
@@ -5889,7 +6235,7 @@ class TgManager:
                     "first_name": neutral_first_name if profile_reset else (getattr(me, "first_name", None) or neutral_first_name),
                     "last_name": "" if profile_reset else (getattr(me, "last_name", None) or ""),
                     "username": None if username_cleared else getattr(me, "username", None),
-                    "about": "" if profile_reset else "",
+                    "about": "" if profile_reset else str(meta.get("about") or ""),
                     "origin": "autoreg",
                     "account_type": "Авторег",
                     "chats_count": remaining_chats,
@@ -5904,10 +6250,15 @@ class TgManager:
                 if sessions_count is not None:
                     updates["last_sessions_count"] = int(sessions_count)
 
+                await _emit(7, "Готово", "Аккаунт полностью очищен и переведён в «Авторег».", 100)
                 report = {
                     "stories_deleted": stories_deleted,
                     "chats_deleted": chats_deleted,
                     "chats_failed": chats_failed,
+                    "bots_stopped": bots_stopped,
+                    "channels_left": channels_left,
+                    "groups_left": groups_left,
+                    "business_bots_disconnected": business_bots_disconnected,
                     "saved_cleared": saved_cleared,
                     "contacts_deleted": contacts_deleted,
                     "contacts_failed": contacts_failed,
@@ -5920,6 +6271,7 @@ class TgManager:
                     "sessions_reset": sessions_reset,
                     "sessions_reset_note": sessions_reset_note,
                     "sessions_count": sessions_count,
+                    "web_auth_reset": web_auth_reset,
                     "origin": "autoreg",
                     "account_type": "Авторег",
                     "warnings": warnings,

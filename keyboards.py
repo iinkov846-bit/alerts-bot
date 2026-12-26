@@ -894,13 +894,13 @@ def clear_chats_mode_kb(account_id: str, page: int) -> InlineKeyboardMarkup:
     )
     builder.row(
         InlineKeyboardButton(
-            text="📢 Только каналы и группы",
+            text="📢 Каналы и группы (выход)",
             callback_data=f"acc:clearchats_mode:groups:{account_id}:{page}",
         )
     )
     builder.row(
         InlineKeyboardButton(
-            text="🤖 Только боты",
+            text="🤖 Боты (стоп + удаление)",
             callback_data=f"acc:clearchats_mode:bots:{account_id}:{page}",
         ),
         InlineKeyboardButton(
@@ -1875,9 +1875,9 @@ def auto_setup_kb(auto_cfg: dict[str, Any]) -> InlineKeyboardMarkup:
 
     mode_names = {
         "none": "Не очищать",
-        "groups": "Каналы и группы",
-        "bots": "Только боты",
-        "all": "Все (кроме 777000)",
+        "groups": "Каналы и группы (выход)",
+        "bots": "Боты (стоп + удал.)",
+        "all": "Все (стоп/выход, кроме 777000)",
     }
 
     builder.row(
@@ -1888,7 +1888,7 @@ def auto_setup_kb(auto_cfg: dict[str, Any]) -> InlineKeyboardMarkup:
     )
     builder.row(
         InlineKeyboardButton(
-            text=f"{'✅' if clean_bw else '▫️'} 1б. Веб-сессии и удаление ботов",
+            text=f"{'✅' if clean_bw else '▫️'} 1б. Веб-сессии, стоп и удал. ботов",
             callback_data="set:auto:toggle_bots_web",
         )
     )
