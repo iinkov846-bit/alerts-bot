@@ -243,6 +243,20 @@ try:
 except ImportError:
     DeleteChatUserRequest = None  # type: ignore
 try:
+    from telethon.tl.functions.messages import (  # type: ignore
+        GetDialogFiltersRequest,
+        UpdateDialogFilterRequest,
+        UpdateDialogFiltersOrderRequest,
+    )
+except ImportError:
+    GetDialogFiltersRequest = None  # type: ignore
+    UpdateDialogFilterRequest = None  # type: ignore
+    UpdateDialogFiltersOrderRequest = None  # type: ignore
+try:
+    from telethon.tl.types import DialogFilterDefault  # type: ignore
+except ImportError:
+    DialogFilterDefault = None  # type: ignore
+try:
     from telethon.tl.types import (  # type: ignore
         InputPeerChannel,
         InputPeerChat,
@@ -4414,6 +4428,71 @@ class TgManager:
                 outcome["group_left"] = True
         return outcome
 
+    @classmethod
+    async def clear_custom_folders_client(cls, client: TelegramClient) -> dict[str, Any]:
+        """Удаляет все пользовательские папки Telegram (DialogFilters), не затрагивая основную папку."""
+        deleted = 0
+        failed = 0
+        errors: list[str] = []
+        if GetDialogFiltersRequest is None or UpdateDialogFilterRequest is None:
+            return {"deleted": 0, "failed": 0, "errors": errors}
+        try:
+            raw_res = await asyncio.wait_for(client(GetDialogFiltersRequest()), timeout=15)
+        except FloodWaitError as exc:
+            secs = int(getattr(exc, "seconds", 0) or 0)
+            errors.append(f"FloodWait при чтении папок: подождите {secs} сек.")
+            return {"deleted": 0, "failed": 0, "errors": errors}
+        except Exception as exc:
+            errors.append(f"Не удалось получить список папок: {exc}")
+            return {"deleted": 0, "failed": 0, "errors": errors}
+
+        if isinstance(raw_res, (list, tuple)):
+            filters_list = list(raw_res)
+        else:
+            filters_list = list(getattr(raw_res, "filters", None) or [])
+
+        for flt in filters_list:
+            if DialogFilterDefault is not None and isinstance(flt, DialogFilterDefault):
+                continue
+            fid = getattr(flt, "id", None)
+            if not isinstance(fid, int) or fid < 2:
+                continue
+            for attempt in range(2):
+                try:
+                    await asyncio.wait_for(
+                        client(UpdateDialogFilterRequest(id=fid, filter=None)),
+                        timeout=10,
+                    )
+                    deleted += 1
+                    await asyncio.sleep(0.08)
+                    break
+                except FloodWaitError as exc:
+                    secs = int(getattr(exc, "seconds", 0) or 0)
+                    if attempt == 0 and secs <= 5:
+                        await asyncio.sleep(secs + 1)
+                        continue
+                    failed += 1
+                    msg = f"FloodWait при удалении папки {fid}: подождите {secs} сек."
+                    if msg not in errors and len(errors) < 10:
+                        errors.append(msg)
+                    break
+                except Exception as exc:
+                    failed += 1
+                    msg = f"Папка {fid}: {exc}"
+                    if msg not in errors and len(errors) < 10:
+                        errors.append(msg)
+                    break
+
+        if deleted > 0 and UpdateDialogFiltersOrderRequest is not None:
+            try:
+                await asyncio.wait_for(
+                    client(UpdateDialogFiltersOrderRequest(order=[])),
+                    timeout=8,
+                )
+            except Exception:
+                pass
+        return {"deleted": deleted, "failed": failed, "errors": errors}
+
     async def _delete_chats_with_client(
         self,
         client: TelegramClient,
@@ -4422,12 +4501,21 @@ class TgManager:
         progress_cb: Optional[Callable[[int, int, str, str, str], Awaitable[None]]] = None,
     ) -> dict[str, Any]:
         kept_notifications = False
+        errors: list[str] = []
+        flood_wait_seconds = 0
+
+        def _record_error(msg: str) -> None:
+            clean = str(msg or "").strip()
+            if clean and clean not in errors and len(errors) < 10:
+                errors.append(clean)
 
         async def _collect_matching() -> list[tuple[Any, bool, str, str]]:
-            nonlocal kept_notifications
+            nonlocal kept_notifications, flood_wait_seconds
             out: list[tuple[Any, bool, str, str]] = []
             seen_ids: set[int] = set()
             for folder_id in (0, 1):
+                if folder_id == 1:
+                    await asyncio.sleep(0.25)
                 try:
                     it = client.iter_dialogs(limit=None, folder=folder_id)
                 except TypeError:
@@ -4466,71 +4554,124 @@ class TgManager:
                             or f"ID {did}"
                         ).strip()
                         out.append((dialog, is_user, kind, label))
-                except Exception:
-                    if folder_id == 0:
+                except FloodWaitError as exc:
+                    secs = int(getattr(exc, "seconds", 0) or 0)
+                    flood_wait_seconds = max(flood_wait_seconds, secs)
+                    msg = f"Ограничение Telegram (FloodWait) при загрузке списка чатов: подождите {secs} сек."
+                    _record_error(msg)
+                    if folder_id == 0 and not out:
                         raise
+                    break
+                except Exception as exc:
+                    if folder_id == 0 and not out:
+                        raise
+                    _record_error(f"Ошибка загрузки архива: {exc}")
             return out
 
         deleted_ids: set[int] = set()
+        failed_targets: list[tuple[Any, bool, str, str]] = []
         stopped_bot_ids: set[int] = set()
         channels_left_ids: set[int] = set()
         groups_left_ids: set[int] = set()
 
-        for pass_num in range(2):
-            targets = await _collect_matching()
-            if not targets:
-                break
-            total_pass = len(targets)
-            for idx, (dialog, is_user, kind, label) in enumerate(targets, start=1):
+        targets = await _collect_matching()
+        total_pass = len(targets)
+        for idx, item in enumerate(targets, start=1):
+            dialog, is_user, kind, label = item
+            if progress_cb is not None:
+                try:
+                    await progress_cb(idx, total_pass, kind, label, "item")
+                except Exception:
+                    pass
+            entity = getattr(dialog, "entity", None)
+            did = int(getattr(dialog, "id", 0) or getattr(entity, "id", 0) or 0)
+            ok_del = False
+            for attempt in range(2):
+                try:
+                    outcome = await self._delete_single_dialog_client(client, dialog, is_user)
+                    if did:
+                        deleted_ids.add(did)
+                    if outcome.get("bot_stopped") and outcome.get("bot_id"):
+                        stopped_bot_ids.add(int(outcome["bot_id"]))
+                    if outcome.get("channel_left") and did:
+                        channels_left_ids.add(did)
+                    if outcome.get("group_left") and did:
+                        groups_left_ids.add(did)
+                    ok_del = True
+                    await asyncio.sleep(0.12)
+                    break
+                except FloodWaitError as exc:
+                    secs = int(getattr(exc, "seconds", 0) or 0)
+                    flood_wait_seconds = max(flood_wait_seconds, secs)
+                    if attempt == 0 and secs <= 5:
+                        await asyncio.sleep(secs + 1)
+                        continue
+                    _record_error(f"FloodWait при удалении «{label}»: подождите {secs} сек.")
+                    break
+                except Exception as exc:
+                    _record_error(f"«{label}»: {exc}")
+                    break
+            if not ok_del:
+                failed_targets.append(item)
+
+        # Одна точечная повторная попытка только для неудачных чатов (без повторного GetDialogsRequest)
+        still_failed: list[tuple[Any, bool, str, str]] = []
+        if failed_targets and flood_wait_seconds <= 5:
+            await asyncio.sleep(0.4)
+            total_retry = len(failed_targets)
+            for idx, item in enumerate(failed_targets, start=1):
+                dialog, is_user, kind, label = item
                 if progress_cb is not None:
                     try:
-                        await progress_cb(
-                            idx,
-                            total_pass,
-                            kind,
-                            label,
-                            "item" if pass_num == 0 else "retry",
-                        )
+                        await progress_cb(idx, total_retry, kind, label, "retry")
                     except Exception:
                         pass
                 entity = getattr(dialog, "entity", None)
                 did = int(getattr(dialog, "id", 0) or getattr(entity, "id", 0) or 0)
-                for attempt in range(3):
-                    try:
-                        outcome = await self._delete_single_dialog_client(client, dialog, is_user)
-                        if did:
-                            deleted_ids.add(did)
-                        if outcome.get("bot_stopped") and outcome.get("bot_id"):
-                            stopped_bot_ids.add(int(outcome["bot_id"]))
-                        if outcome.get("channel_left") and did:
-                            channels_left_ids.add(did)
-                        if outcome.get("group_left") and did:
-                            groups_left_ids.add(did)
-                        await asyncio.sleep(0.05)
-                        break
-                    except FloodWaitError as exc:
-                        if attempt < 2 and exc.seconds <= 30:
-                            await asyncio.sleep(exc.seconds + 1)
-                            continue
-                        break
-                    except Exception:
-                        break
-            if pass_num == 0:
-                await asyncio.sleep(0.35)
+                try:
+                    outcome = await self._delete_single_dialog_client(client, dialog, is_user)
+                    if did:
+                        deleted_ids.add(did)
+                    if outcome.get("bot_stopped") and outcome.get("bot_id"):
+                        stopped_bot_ids.add(int(outcome["bot_id"]))
+                    if outcome.get("channel_left") and did:
+                        channels_left_ids.add(did)
+                    if outcome.get("group_left") and did:
+                        groups_left_ids.add(did)
+                    await asyncio.sleep(0.12)
+                except FloodWaitError as exc:
+                    secs = int(getattr(exc, "seconds", 0) or 0)
+                    flood_wait_seconds = max(flood_wait_seconds, secs)
+                    _record_error(f"FloodWait при повторе «{label}»: подождите {secs} сек.")
+                    still_failed.append(item)
+                except Exception as exc:
+                    _record_error(f"«{label}»: {exc}")
+                    still_failed.append(item)
+        else:
+            still_failed = failed_targets
 
-        remaining = await _collect_matching()
-        remaining_ids = {
-            int(getattr(d, "id", 0) or getattr(getattr(d, "entity", None), "id", 0) or 0)
-            for d, _, _, _ in remaining
-        }
+        folders_deleted = 0
+        folders_failed = 0
+        if mode == "all":
+            f_res = await self.clear_custom_folders_client(client)
+            folders_deleted = int(f_res.get("deleted") or 0)
+            folders_failed = int(f_res.get("failed") or 0)
+            for fe in (f_res.get("errors") or []):
+                _record_error(fe)
+
         return {
-            "deleted": len(deleted_ids - remaining_ids) if deleted_ids else 0,
-            "failed": len(remaining),
+            "deleted": len(deleted_ids),
+            "failed": len(still_failed),
             "kept_notifications": kept_notifications,
             "bots_stopped": len(stopped_bot_ids),
             "channels_left": len(channels_left_ids),
             "groups_left": len(groups_left_ids),
+            "folders_deleted": folders_deleted,
+            "folders_failed": folders_failed,
             "stopped_bot_ids": sorted(stopped_bot_ids),
+            "flood_wait_seconds": flood_wait_seconds,
+            "errors": errors,
+            "last_error": errors[0] if errors else "",
         }
 
     async def delete_chats_by_mode(
@@ -4542,7 +4683,7 @@ class TgManager:
     ) -> dict[str, Any]:
         lock = self.lock_manager.get_lock(lock_key)
         async with lock:
-            client = build_client(session_path, meta)
+            client = build_client(session_path, meta, flood_sleep_threshold=3)
             try:
                 await client.connect()
                 if not await client.is_user_authorized():
@@ -4649,7 +4790,7 @@ class TgManager:
         """Удаляет все чаты (кроме 777000), все контакты и очищает чёрный список за один проход."""
         lock = self.lock_manager.get_lock(lock_key)
         async with lock:
-            client = build_client(session_path, meta)
+            client = build_client(session_path, meta, flood_sleep_threshold=3)
             try:
                 await client.connect()
                 if not await client.is_user_authorized():
@@ -4657,13 +4798,16 @@ class TgManager:
                         "Сессия не авторизована. Полная очистка невозможна."
                     )
 
-                # 1. Все чаты (кроме 777000): боты останавливаются, из каналов/групп выходим
+                # 1. Все чаты (кроме 777000) и пользовательские папки: боты останавливаются, из каналов/групп выходим
                 chats_res = await self._delete_chats_with_client(client, mode="all")
                 dialogs_deleted = int(chats_res.get("deleted") or 0)
                 dialogs_failed = int(chats_res.get("failed") or 0)
                 bots_stopped = int(chats_res.get("bots_stopped") or 0)
                 channels_left = int(chats_res.get("channels_left") or 0)
                 groups_left = int(chats_res.get("groups_left") or 0)
+                folders_deleted = int(chats_res.get("folders_deleted") or 0)
+                folders_failed = int(chats_res.get("folders_failed") or 0)
+                chat_errors = list(chats_res.get("errors") or [])
                 stopped_bot_ids = {int(x) for x in (chats_res.get("stopped_bot_ids") or [])}
                 kept_notifications = bool(chats_res.get("kept_notifications"))
 
@@ -4787,12 +4931,16 @@ class TgManager:
                     "bots_stopped": bots_stopped,
                     "channels_left": channels_left,
                     "groups_left": groups_left,
+                    "folders_deleted": folders_deleted,
+                    "folders_failed": folders_failed,
                     "contacts_deleted": contacts_deleted,
                     "contacts_failed": contacts_failed,
                     "blacklist_unblocked": blacklist_unblocked,
                     "blacklist_failed": blacklist_failed,
                     "blacklist_skipped_bots": blacklist_skipped_bots,
                     "kept_notifications": kept_notifications,
+                    "errors": chat_errors,
+                    "last_error": chat_errors[0] if chat_errors else "",
                 }
             finally:
                 await self._safe_disconnect(client)
@@ -5639,7 +5787,7 @@ class TgManager:
 
         lock = self.lock_manager.get_lock(lock_key)
         async with lock:
-            client = build_client(session_path, meta)
+            client = build_client(session_path, meta, flood_sleep_threshold=3)
             try:
                 await _emit(1, "Подключение к аккаунту", "Подключаюсь через прокси и проверяю сессию...", 4)
                 await client.connect()
@@ -5852,6 +6000,7 @@ class TgManager:
                 bots_stopped = 0
                 channels_left = 0
                 groups_left = 0
+                folders_deleted = 0
 
                 async def _on_dialog_progress(
                     idx: int, total_d: int, kind: str, label: str, phase: str
@@ -5886,8 +6035,12 @@ class TgManager:
                     bots_stopped = int(chats_res.get("bots_stopped") or 0)
                     channels_left = int(chats_res.get("channels_left") or 0)
                     groups_left = int(chats_res.get("groups_left") or 0)
+                    folders_deleted = int(chats_res.get("folders_deleted") or 0)
+                    for ce in (chats_res.get("errors") or []):
+                        if ce not in warnings:
+                            warnings.append(ce)
                 except Exception as exc:
-                    warnings.append(f"часть диалогов не удалена: {type(exc).__name__}")
+                    warnings.append(f"часть диалогов не удалена: {exc}")
 
                 await _emit(
                     3,
@@ -6258,6 +6411,7 @@ class TgManager:
                     "bots_stopped": bots_stopped,
                     "channels_left": channels_left,
                     "groups_left": groups_left,
+                    "folders_deleted": folders_deleted,
                     "business_bots_disconnected": business_bots_disconnected,
                     "saved_cleared": saved_cleared,
                     "contacts_deleted": contacts_deleted,

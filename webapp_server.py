@@ -1650,6 +1650,7 @@ class _ManagedClient:
         self.unread_total: int = 0
         self.updates_primed: bool = False
         self.updates_prime_lock = asyncio.Lock()
+        self.busy_bulk_op: bool = False
 
 
 class WebAppClientPool:
@@ -2184,13 +2185,16 @@ class WebAppClientPool:
     async def fetch_dialogs_with_archive(
         self, client: TelegramClient, limit: int = 60, timeout: float = 20.0
     ) -> list[tuple[Any, bool]]:
-        main_coro = asyncio.wait_for(client.get_dialogs(limit=limit, folder=0), timeout=timeout)
-        arch_coro = asyncio.wait_for(
-            client.get_dialogs(limit=min(limit, 60), folder=1), timeout=min(timeout, 15.0)
-        )
-        main_res, arch_res = await asyncio.gather(main_coro, arch_coro, return_exceptions=True)
-        if isinstance(main_res, BaseException):
-            raise main_res
+        main_res = await asyncio.wait_for(client.get_dialogs(limit=limit, folder=0), timeout=timeout)
+        arch_res: Any = []
+        try:
+            await asyncio.sleep(0.2)
+            arch_res = await asyncio.wait_for(
+                client.get_dialogs(limit=min(limit, 60), folder=1), timeout=min(timeout, 15.0)
+            )
+        except Exception as exc:
+            logger.debug("Archive dialog fetch skipped (%s)", exc)
+            arch_res = []
         seen: set[int] = set()
         merged: list[tuple[Any, bool]] = []
         for d in main_res:
@@ -2199,13 +2203,12 @@ class WebAppClientPool:
             dlg_folder = int(getattr(getattr(d, "dialog", None), "folder_id", 0) or 0)
             is_arch = bool(getattr(d, "archived", False) or dlg_folder == 1)
             merged.append((d, is_arch))
-        if not isinstance(arch_res, BaseException):
-            for d in arch_res:
-                pid = int(d.id)
-                if pid in seen:
-                    continue
-                seen.add(pid)
-                merged.append((d, True))
+        for d in arch_res:
+            pid = int(d.id)
+            if pid in seen:
+                continue
+            seen.add(pid)
+            merged.append((d, True))
         return merged
 
     async def prewarm(self, user_id: int, account_id: str) -> None:
@@ -2359,7 +2362,7 @@ class WebAppClientPool:
                 "connection_retries": 2,
                 "request_retries": 2,
                 "timeout": 15,
-                "flood_sleep_threshold": 30,
+                "flood_sleep_threshold": 3,
             }
             if proxy_arg is not None:
                 kwargs["proxy"] = proxy_arg
@@ -2773,9 +2776,9 @@ class WebAppClientPool:
             return entity
         except Exception:
             pass
-        if not entry.dialogs_warmed:
+        if not entry.dialogs_warmed and not entry.busy_bulk_op:
             async with entry.dialogs_lock:
-                if not entry.dialogs_warmed:
+                if not entry.dialogs_warmed and not entry.busy_bulk_op:
                     dialogs = await asyncio.wait_for(entry.client.get_dialogs(limit=60), timeout=15)
                     entry.dialogs_warmed = True
                     for d in dialogs:
@@ -3032,6 +3035,7 @@ class WebAppServer:
         app.router.add_get("/api/support/ticket", self.handle_support_ticket_get)
         app.router.add_post("/api/support/message", self.handle_support_message_post)
         app.router.add_post("/api/support/close", self.handle_support_close)
+        app.router.add_post("/api/report_error", self.handle_report_error)
         app.router.add_get("/api/announcement", self.handle_announcement_get)
         app.router.add_post("/api/announcement/ack", self.handle_announcement_ack)
 
@@ -3214,6 +3218,50 @@ class WebAppServer:
                 )
         except Exception as exc:
             logger.debug("Bot API notify failed for chat_id=%s: %s", chat_id, exc)
+
+    async def handle_report_error(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        action = str(body.get("action") or "Неизвестное действие").strip()[:160]
+        reason = str(body.get("reason") or "Причина не указана").strip()[:1200]
+        detail = str(body.get("detail") or "").strip()[:1800]
+        acc_id = str(body.get("account_id") or "").strip()[:80]
+        acc_label = ""
+        if acc_id:
+            acc = self.storage.get_account(uid, acc_id) or {}
+            fn = str(acc.get("first_name") or "").strip()
+            ln = str(acc.get("last_name") or "").strip()
+            phone = str(acc.get("phone") or "").strip()
+            parts = [p for p in (" ".join(x for x in (fn, ln) if x), phone) if p]
+            acc_label = f"{' • '.join(parts)} (ID: {acc_id})" if parts else f"ID: {acc_id}"
+        lines = [
+            "⚠️ Отчёт об ошибке в MiniApp",
+            f"Действие: {action}",
+        ]
+        if acc_label:
+            lines.append(f"Аккаунт: {acc_label}")
+        lines.append(f"Причина: {reason}")
+        if detail and detail != reason:
+            lines.append("")
+            lines.append("Подробности:")
+            lines.append(detail)
+        report_text = "\n".join(lines)[:4096]
+        if not self.bot_token:
+            return web.json_response(
+                {"ok": False, "error": "Токен бота не настроен на сервере."},
+                status=503,
+            )
+        await self._send_bot_text(uid, report_text)
+        return web.json_response({"ok": True})
 
     async def _send_bot_document(
         self, chat_id: int, file_bytes: bytes, filename: str, caption: str = ""
@@ -3638,6 +3686,17 @@ class WebAppServer:
                     "error": f"Аккаунт невалиден: {inv_reason}",
                 },
                 status=400,
+            )
+        if isinstance(exc, FloodWaitError):
+            secs = int(getattr(exc, "seconds", 0) or 0)
+            return web.json_response(
+                {
+                    "ok": False,
+                    "code": "flood_wait",
+                    "flood_wait_seconds": secs,
+                    "error": humanize_telegram_error(exc),
+                },
+                status=429,
             )
         return web.json_response({"ok": False, "error": humanize_telegram_error(exc)}, status=400)
 
@@ -4914,8 +4973,8 @@ class WebAppServer:
             return web.Response(status=204, headers={"Cache-Control": "no-store"})
 
         live_entry = self.pool._clients.get((uid, acc_id))
-        if live_entry is None or not live_entry.client.is_connected():
-            # Не блокируем HTTP-пул браузера ожиданием подключения прокси ради аватаров
+        if live_entry is None or not live_entry.client.is_connected() or live_entry.busy_bulk_op:
+            # Не блокируем HTTP-пул и массовое удаление загрузкой аватаров
             return web.Response(status=204, headers={"Cache-Control": "no-store"})
 
         loop = asyncio.get_running_loop()
@@ -4983,6 +5042,8 @@ class WebAppServer:
 
         try:
             entry = await self.pool.get_entry(uid, acc_id)
+            if entry.busy_bulk_op:
+                return web.Response(status=503, headers={"Retry-After": "3", "Cache-Control": "no-store"})
             async with entry.media_sem:
                 entry.last_used = time.monotonic()
                 msg = (entry.msg_obj_cache.get(peer_id) or {}).get(msg_id)
@@ -5392,6 +5453,8 @@ class WebAppServer:
                                 entry.client(LeaveChannelRequest(channel=input_peer)),
                                 timeout=12,
                             )
+                        except FloodWaitError:
+                            raise
                         except Exception:
                             await asyncio.wait_for(
                                 entry.client.delete_dialog(input_peer),
@@ -5408,6 +5471,8 @@ class WebAppServer:
                             entry.client.delete_dialog(input_peer, revoke=revoke),
                             timeout=12,
                         )
+                    except FloodWaitError:
+                        raise
                     except TypeError:
                         await asyncio.wait_for(
                             entry.client.delete_dialog(input_peer),
@@ -8450,6 +8515,9 @@ class WebAppServer:
         except Exception:
             return False
 
+    async def _clear_custom_folders(self, entry: _ManagedClient) -> dict[str, Any]:
+        return await TgManager.clear_custom_folders_client(entry.client)
+
     async def _collect_dialogs_for_clear(
         self, entry: _ManagedClient, mode: str = "all"
     ) -> tuple[list[tuple[Any, bool, str, str]], bool]:
@@ -8457,6 +8525,8 @@ class WebAppServer:
         seen_ids: set[int] = set()
         kept = False
         for folder_id in (0, 1):
+            if folder_id == 1:
+                await asyncio.sleep(0.25)
             try:
                 it = entry.client.iter_dialogs(limit=None, folder=folder_id)
             except TypeError:
@@ -8494,8 +8564,12 @@ class WebAppServer:
 
             try:
                 await asyncio.wait_for(_drain_folder(), timeout=35)
+            except FloodWaitError:
+                if folder_id == 0 and not targets:
+                    raise
+                break
             except Exception:
-                if folder_id == 0:
+                if folder_id == 0 and not targets:
                     raise
         return targets, kept
 
@@ -8533,7 +8607,7 @@ class WebAppServer:
                     break
                 await asyncio.sleep(0.05)
 
-        for attempt in range(3):
+        for attempt in range(2):
             try:
                 if is_user:
                     # Сначала останавливаем (блокируем) бота, затем полностью удаляем чат
@@ -8549,6 +8623,8 @@ class WebAppServer:
                                 entry.client.delete_dialog(peer, revoke=False),
                                 timeout=12,
                             )
+                        except FloodWaitError:
+                            raise
                         except RPCError:
                             await _wipe_history(False)
                 elif isinstance(ent, Channel):
@@ -8588,6 +8664,8 @@ class WebAppServer:
                     except Exception:
                         try:
                             await _wipe_history(False)
+                        except FloodWaitError:
+                            raise
                         except Exception:
                             pass
                 else:
@@ -8639,8 +8717,9 @@ class WebAppServer:
                     entry.entities.pop(did, None)
                 return outcome
             except FloodWaitError as exc:
-                if attempt < 2 and exc.seconds <= 30:
-                    await asyncio.sleep(exc.seconds + 1)
+                secs = int(getattr(exc, "seconds", 0) or 0)
+                if attempt == 0 and secs <= 5:
+                    await asyncio.sleep(secs + 1)
                     continue
                 raise
         return outcome
@@ -8727,9 +8806,14 @@ class WebAppServer:
                 "bots_stopped": 0,
                 "channels_left": 0,
                 "groups_left": 0,
+                "folders_deleted": 0,
+                "folders_failed": 0,
                 "current_label": "Собираю список диалогов (основные + архив)...",
                 "current_detail": "",
                 "kept_notifications": False,
+                "errors": [],
+                "last_error": "",
+                "flood_wait_seconds": 0,
                 "error": "",
                 "is_proxy_error": False,
                 "created_at": time.monotonic(),
@@ -8745,74 +8829,54 @@ class WebAppServer:
                     parts.append(f"выходов из каналов: {job['channels_left']}")
                 if job["groups_left"]:
                     parts.append(f"покинуто групп: {job['groups_left']}")
+                if job["folders_deleted"]:
+                    parts.append(f"папок: {job['folders_deleted']}")
                 return " • ".join(parts)
+
+            def _record_job_error(exc: Exception, label: str = "") -> None:
+                if isinstance(exc, FloodWaitError):
+                    secs = int(getattr(exc, "seconds", 0) or 0)
+                    job["flood_wait_seconds"] = max(int(job.get("flood_wait_seconds") or 0), secs)
+                reason = humanize_telegram_error(exc)
+                msg = f"«{label}»: {reason}" if label else reason
+                errs = list(job.get("errors") or [])
+                if msg not in errs and len(errs) < 10:
+                    errs.append(msg)
+                job["errors"] = errs
+                if not job.get("last_error"):
+                    job["last_error"] = msg
 
             async def _run_job() -> None:
                 stopped_bot_ids: set[int] = set()
                 channels_left_ids: set[int] = set()
                 groups_left_ids: set[int] = set()
+                failed_targets: list[tuple[Any, bool, str, str]] = []
                 try:
                     async with entry.op_lock:
-                        entry.last_used = time.monotonic()
-                        targets, kept = await self._collect_dialogs_for_clear(entry, mode=mode)
-                        job["kept_notifications"] = kept
-                        job["total"] = len(targets)
-                        job["status"] = "running"
-                        job["percent"] = 0 if targets else 100
-                        job["current_label"] = (
-                            "Подготовка к очистке..." if targets else "Нет диалогов для очистки"
-                        )
-                        job["updated_at"] = time.monotonic()
-                        for dialog, is_user, label, kind in targets:
-                            if job.get("cancelled"):
-                                raise asyncio.CancelledError()
-                            ent_d = getattr(dialog, "entity", None)
-                            did = int(getattr(dialog, "id", 0) or getattr(ent_d, "id", 0) or 0)
-                            job["current_label"] = self._format_clear_action_label(kind, label)
-                            job["current_detail"] = _fmt_clear_counters()
-                            job["updated_at"] = time.monotonic()
-                            try:
-                                out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
-                                job["deleted"] += 1
-                                if out.get("bot_stopped") and out.get("bot_id"):
-                                    stopped_bot_ids.add(int(out["bot_id"]))
-                                    job["bots_stopped"] = len(stopped_bot_ids)
-                                if out.get("channel_left") and did:
-                                    channels_left_ids.add(did)
-                                    job["channels_left"] = len(channels_left_ids)
-                                if out.get("group_left") and did:
-                                    groups_left_ids.add(did)
-                                    job["groups_left"] = len(groups_left_ids)
-                            except Exception:
-                                job["failed"] += 1
-                            job["processed"] += 1
-                            job["percent"] = (
-                                min(96, int(round((job["processed"] / max(1, job["total"])) * 95)))
-                                if job["total"] > 0
-                                else 100
+                        entry.busy_bulk_op = True
+                        try:
+                            entry.last_used = time.monotonic()
+                            targets, kept = await self._collect_dialogs_for_clear(entry, mode=mode)
+                            job["kept_notifications"] = kept
+                            job["total"] = len(targets)
+                            job["status"] = "running"
+                            job["percent"] = 0 if targets else 94
+                            job["current_label"] = (
+                                "Подготовка к очистке..." if targets else "Нет диалогов для очистки"
                             )
-                            job["current_detail"] = _fmt_clear_counters()
                             job["updated_at"] = time.monotonic()
-                            await asyncio.sleep(0.04)
-
-                        # Контрольный повторный проход по оставшимся (если Telegram не успел или чат был в архиве)
-                        if targets and not job.get("cancelled"):
-                            await asyncio.sleep(0.35)
-                            job["current_label"] = "Контрольная проверка оставшихся чатов..."
-                            job["percent"] = 97
-                            job["updated_at"] = time.monotonic()
-                            rem_targets, kept2 = await self._collect_dialogs_for_clear(entry, mode=mode)
-                            if kept2:
-                                job["kept_notifications"] = True
-                            for dialog, is_user, label, kind in rem_targets:
+                            for item in targets:
+                                dialog, is_user, label, kind = item
                                 if job.get("cancelled"):
                                     raise asyncio.CancelledError()
                                 ent_d = getattr(dialog, "entity", None)
                                 did = int(getattr(dialog, "id", 0) or getattr(ent_d, "id", 0) or 0)
-                                job["current_label"] = self._format_clear_action_label(kind, label, "Повтор • ")
+                                job["current_label"] = self._format_clear_action_label(kind, label)
+                                job["current_detail"] = _fmt_clear_counters()
                                 job["updated_at"] = time.monotonic()
                                 try:
                                     out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
+                                    job["deleted"] += 1
                                     if out.get("bot_stopped") and out.get("bot_id"):
                                         stopped_bot_ids.add(int(out["bot_id"]))
                                         job["bots_stopped"] = len(stopped_bot_ids)
@@ -8822,15 +8886,68 @@ class WebAppServer:
                                     if out.get("group_left") and did:
                                         groups_left_ids.add(did)
                                         job["groups_left"] = len(groups_left_ids)
-                                except Exception:
-                                    pass
-                                await asyncio.sleep(0.05)
-                            if rem_targets:
-                                await asyncio.sleep(0.2)
-                                final_rem, _ = await self._collect_dialogs_for_clear(entry, mode=mode)
-                                job["failed"] = len(final_rem)
-                                job["deleted"] = max(0, len(targets) - len(final_rem))
-                            job["current_detail"] = _fmt_clear_counters()
+                                except Exception as exc:
+                                    job["failed"] += 1
+                                    failed_targets.append(item)
+                                    _record_job_error(exc, label)
+                                job["processed"] += 1
+                                job["percent"] = (
+                                    min(92, int(round((job["processed"] / max(1, job["total"])) * 92)))
+                                    if job["total"] > 0
+                                    else 92
+                                )
+                                job["current_detail"] = _fmt_clear_counters()
+                                job["updated_at"] = time.monotonic()
+                                await asyncio.sleep(0.12)
+
+                            # Одна точечная повторная попытка только для неудачных чатов (без повторного GetDialogsRequest)
+                            if failed_targets and not job.get("cancelled") and int(job.get("flood_wait_seconds") or 0) <= 5:
+                                await asyncio.sleep(0.35)
+                                retry_failed = 0
+                                for dialog, is_user, label, kind in failed_targets:
+                                    if job.get("cancelled"):
+                                        raise asyncio.CancelledError()
+                                    ent_d = getattr(dialog, "entity", None)
+                                    did = int(getattr(dialog, "id", 0) or getattr(ent_d, "id", 0) or 0)
+                                    job["current_label"] = self._format_clear_action_label(kind, label, "Повтор • ")
+                                    job["updated_at"] = time.monotonic()
+                                    try:
+                                        out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
+                                        job["deleted"] += 1
+                                        if out.get("bot_stopped") and out.get("bot_id"):
+                                            stopped_bot_ids.add(int(out["bot_id"]))
+                                            job["bots_stopped"] = len(stopped_bot_ids)
+                                        if out.get("channel_left") and did:
+                                            channels_left_ids.add(did)
+                                            job["channels_left"] = len(channels_left_ids)
+                                        if out.get("group_left") and did:
+                                            groups_left_ids.add(did)
+                                            job["groups_left"] = len(groups_left_ids)
+                                    except Exception as exc:
+                                        retry_failed += 1
+                                        _record_job_error(exc, label)
+                                    await asyncio.sleep(0.12)
+                                job["failed"] = retry_failed
+                                job["current_detail"] = _fmt_clear_counters()
+
+                            # Удаляем созданные пользовательские папки Telegram
+                            if mode == "all" and not job.get("cancelled"):
+                                job["current_label"] = "Удаляю пользовательские папки..."
+                                job["percent"] = max(job["percent"], 95)
+                                job["updated_at"] = time.monotonic()
+                                f_res = await self._clear_custom_folders(entry)
+                                job["folders_deleted"] = int(f_res.get("deleted") or 0)
+                                job["folders_failed"] = int(f_res.get("failed") or 0)
+                                for fe in (f_res.get("errors") or []):
+                                    errs = list(job.get("errors") or [])
+                                    if fe not in errs and len(errs) < 10:
+                                        errs.append(fe)
+                                    job["errors"] = errs
+                                    if not job.get("last_error"):
+                                        job["last_error"] = fe
+                                job["current_detail"] = _fmt_clear_counters()
+                        finally:
+                            entry.busy_bulk_op = False
 
                     job["status"] = "refreshing"
                     job["percent"] = 99
@@ -8838,8 +8955,13 @@ class WebAppServer:
                     job["updated_at"] = time.monotonic()
                     await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
                     job["percent"] = 100
-                    job["status"] = "done"
-                    job["current_label"] = "Очистка завершена"
+                    if job["failed"] > 0 and job["deleted"] == 0 and job["folders_deleted"] == 0 and job.get("last_error"):
+                        job["status"] = "error"
+                        job["error"] = str(job["last_error"])
+                        job["current_label"] = "Не удалось выполнить очистку"
+                    else:
+                        job["status"] = "done"
+                        job["current_label"] = "Очистка завершена"
                     job["current_detail"] = _fmt_clear_counters()
                     job["updated_at"] = time.monotonic()
                 except asyncio.CancelledError:
@@ -8864,6 +8986,8 @@ class WebAppServer:
                             else humanize_telegram_error(exc)
                         )
                     )
+                    if not job.get("last_error"):
+                        job["last_error"] = job["error"]
                     job["updated_at"] = time.monotonic()
 
             job["task"] = asyncio.create_task(_run_job())
@@ -8871,50 +8995,52 @@ class WebAppServer:
 
         deleted = 0
         failed = 0
+        folders_deleted = 0
+        folders_failed = 0
         kept_777000 = False
         stopped_bot_ids: set[int] = set()
         channels_left_ids: set[int] = set()
         groups_left_ids: set[int] = set()
+        errors: list[str] = []
+        flood_wait_seconds = 0
+        failed_targets: list[tuple[Any, bool, str, str]] = []
         try:
             async with entry.op_lock:
-                entry.last_used = time.monotonic()
-                targets, kept_777000 = await self._collect_dialogs_for_clear(entry, mode=mode)
-                for dialog, is_user, _, kind in targets:
-                    ent_d = getattr(dialog, "entity", None)
-                    did = int(getattr(dialog, "id", 0) or getattr(ent_d, "id", 0) or 0)
-                    try:
-                        out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
-                        deleted += 1
-                        if out.get("bot_stopped") and out.get("bot_id"):
-                            stopped_bot_ids.add(int(out["bot_id"]))
-                        if out.get("channel_left") and did:
-                            channels_left_ids.add(did)
-                        if out.get("group_left") and did:
-                            groups_left_ids.add(did)
-                    except Exception:
-                        failed += 1
-                if targets:
-                    await asyncio.sleep(0.35)
-                    rem_targets, kept2 = await self._collect_dialogs_for_clear(entry, mode=mode)
-                    if kept2:
-                        kept_777000 = True
-                    for dialog, is_user, _, kind in rem_targets:
+                entry.busy_bulk_op = True
+                try:
+                    entry.last_used = time.monotonic()
+                    targets, kept_777000 = await self._collect_dialogs_for_clear(entry, mode=mode)
+                    for item in targets:
+                        dialog, is_user, label, kind = item
                         ent_d = getattr(dialog, "entity", None)
                         did = int(getattr(dialog, "id", 0) or getattr(ent_d, "id", 0) or 0)
                         try:
                             out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
+                            deleted += 1
                             if out.get("bot_stopped") and out.get("bot_id"):
                                 stopped_bot_ids.add(int(out["bot_id"]))
                             if out.get("channel_left") and did:
                                 channels_left_ids.add(did)
                             if out.get("group_left") and did:
                                 groups_left_ids.add(did)
-                        except Exception:
-                            pass
-                    if rem_targets:
-                        final_rem, _ = await self._collect_dialogs_for_clear(entry, mode=mode)
-                        failed = len(final_rem)
-                        deleted = max(0, len(targets) - len(final_rem))
+                        except Exception as exc:
+                            failed += 1
+                            failed_targets.append(item)
+                            if isinstance(exc, FloodWaitError):
+                                flood_wait_seconds = max(flood_wait_seconds, int(getattr(exc, "seconds", 0) or 0))
+                            msg = f"«{label}»: {humanize_telegram_error(exc)}"
+                            if msg not in errors and len(errors) < 10:
+                                errors.append(msg)
+                        await asyncio.sleep(0.12)
+                    if mode == "all":
+                        f_res = await self._clear_custom_folders(entry)
+                        folders_deleted = int(f_res.get("deleted") or 0)
+                        folders_failed = int(f_res.get("failed") or 0)
+                        for fe in (f_res.get("errors") or []):
+                            if fe not in errors and len(errors) < 10:
+                                errors.append(fe)
+                finally:
+                    entry.busy_bulk_op = False
             await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
@@ -8928,7 +9054,12 @@ class WebAppServer:
                 "bots_stopped": len(stopped_bot_ids),
                 "channels_left": len(channels_left_ids),
                 "groups_left": len(groups_left_ids),
+                "folders_deleted": folders_deleted,
+                "folders_failed": folders_failed,
                 "kept_notifications": kept_777000,
+                "flood_wait_seconds": flood_wait_seconds,
+                "errors": errors,
+                "last_error": errors[0] if errors else "",
             }
         )
 
@@ -9362,12 +9493,17 @@ class WebAppServer:
                 "bots_stopped": 0,
                 "channels_left": 0,
                 "groups_left": 0,
+                "folders_deleted": 0,
+                "folders_failed": 0,
                 "current_label": "Собираю чаты, контакты и чёрный список...",
                 "current_detail": "",
                 "kept_notifications": False,
                 "dialogs_deleted": 0,
                 "contacts_deleted": 0,
                 "blacklist_unblocked": 0,
+                "errors": [],
+                "last_error": "",
+                "flood_wait_seconds": 0,
                 "error": "",
                 "is_proxy_error": False,
                 "created_at": time.monotonic(),
@@ -9383,87 +9519,72 @@ class WebAppServer:
                     parts.append(f"выходов из каналов: {job['channels_left']}")
                 if job["groups_left"]:
                     parts.append(f"покинуто групп: {job['groups_left']}")
+                if job["folders_deleted"]:
+                    parts.append(f"папок: {job['folders_deleted']}")
                 if job["contacts_deleted"]:
                     parts.append(f"контактов: {job['contacts_deleted']}")
                 if job["blacklist_unblocked"]:
                     parts.append(f"ЧС: {job['blacklist_unblocked']}")
                 return " • ".join(parts)
 
+            def _record_all_error(exc: Exception, label: str = "") -> None:
+                if isinstance(exc, FloodWaitError):
+                    secs = int(getattr(exc, "seconds", 0) or 0)
+                    job["flood_wait_seconds"] = max(int(job.get("flood_wait_seconds") or 0), secs)
+                reason = humanize_telegram_error(exc)
+                msg = f"«{label}»: {reason}" if label else reason
+                errs = list(job.get("errors") or [])
+                if msg not in errs and len(errs) < 10:
+                    errs.append(msg)
+                job["errors"] = errs
+                if not job.get("last_error"):
+                    job["last_error"] = msg
+
             async def _run_all_job() -> None:
                 stopped_bot_ids: set[int] = set()
                 channels_left_ids: set[int] = set()
                 groups_left_ids: set[int] = set()
+                failed_dialogs: list[tuple[Any, bool, str, str]] = []
                 try:
                     async with entry.op_lock:
-                        entry.last_used = time.monotonic()
-                        d_targets, kept_777000 = await self._collect_dialogs_for_clear(entry, mode="all")
+                        entry.busy_bulk_op = True
+                        try:
+                            entry.last_used = time.monotonic()
+                            d_targets, kept_777000 = await self._collect_dialogs_for_clear(entry, mode="all")
 
-                        input_users = await _collect_contacts_inputs()
+                            input_users = await _collect_contacts_inputs()
 
-                        # Считаем заблокированных (приблизительно для прогресс-бара)
-                        blocked_count_est = 0
-                        if GetBlockedRequest is not None:
-                            try:
-                                b_peek = await asyncio.wait_for(
-                                    entry.client(GetBlockedRequest(offset=0, limit=100)), timeout=10
-                                )
-                                blocked_count_est = len(list(getattr(b_peek, "blocked", None) or []))
-                            except Exception:
-                                blocked_count_est = 0
+                            # Считаем заблокированных (приблизительно для прогресс-бара)
+                            blocked_count_est = 0
+                            if GetBlockedRequest is not None:
+                                try:
+                                    b_peek = await asyncio.wait_for(
+                                        entry.client(GetBlockedRequest(offset=0, limit=100)), timeout=10
+                                    )
+                                    blocked_count_est = len(list(getattr(b_peek, "blocked", None) or []))
+                                except Exception:
+                                    blocked_count_est = 0
 
-                        job["kept_notifications"] = kept_777000
-                        job["total"] = len(d_targets) + len(input_users) + blocked_count_est
-                        job["status"] = "running"
-                        job["percent"] = 0 if job["total"] > 0 else 100
-                        job["updated_at"] = time.monotonic()
-
-                        # 1. Чаты (все папки): боты останавливаются, из каналов/групп выходим
-                        for dialog, is_user, label, kind in d_targets:
-                            if job.get("cancelled"):
-                                raise asyncio.CancelledError()
-                            ent_d = getattr(dialog, "entity", None)
-                            did = int(getattr(dialog, "id", 0) or getattr(ent_d, "id", 0) or 0)
-                            job["current_label"] = self._format_clear_action_label(kind, label)
-                            job["current_detail"] = _fmt_all_counters()
+                            job["kept_notifications"] = kept_777000
+                            job["total"] = len(d_targets) + len(input_users) + blocked_count_est
+                            job["status"] = "running"
+                            job["percent"] = 0 if job["total"] > 0 else 94
                             job["updated_at"] = time.monotonic()
-                            try:
-                                out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
-                                job["deleted"] += 1
-                                job["dialogs_deleted"] += 1
-                                if out.get("bot_stopped") and out.get("bot_id"):
-                                    stopped_bot_ids.add(int(out["bot_id"]))
-                                    job["bots_stopped"] = len(stopped_bot_ids)
-                                if out.get("channel_left") and did:
-                                    channels_left_ids.add(did)
-                                    job["channels_left"] = len(channels_left_ids)
-                                if out.get("group_left") and did:
-                                    groups_left_ids.add(did)
-                                    job["groups_left"] = len(groups_left_ids)
-                            except Exception:
-                                job["failed"] += 1
-                            job["processed"] += 1
-                            if job["total"] > 0:
-                                job["percent"] = min(92, int(round((job["processed"] / job["total"]) * 92)))
-                            job["current_detail"] = _fmt_all_counters()
-                            job["updated_at"] = time.monotonic()
-                            await asyncio.sleep(0.04)
 
-                        if d_targets and not job.get("cancelled"):
-                            await asyncio.sleep(0.35)
-                            job["current_label"] = "Контрольная проверка чатов..."
-                            job["updated_at"] = time.monotonic()
-                            rem_dialogs, kept2 = await self._collect_dialogs_for_clear(entry, mode="all")
-                            if kept2:
-                                job["kept_notifications"] = True
-                            for dialog, is_user, label, kind in rem_dialogs:
+                            # 1. Чаты (все папки): боты останавливаются, из каналов/групп выходим
+                            for item in d_targets:
+                                dialog, is_user, label, kind = item
                                 if job.get("cancelled"):
                                     raise asyncio.CancelledError()
                                 ent_d = getattr(dialog, "entity", None)
                                 did = int(getattr(dialog, "id", 0) or getattr(ent_d, "id", 0) or 0)
-                                job["current_label"] = self._format_clear_action_label(kind, label, "Повтор • ")
+                                job["current_label"] = self._format_clear_action_label(kind, label)
+                                job["current_detail"] = _fmt_all_counters()
                                 job["updated_at"] = time.monotonic()
                                 try:
                                     out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
+                                    job["deleted"] += 1
+                                    job["dialogs_deleted"] += 1
                                     if out.get("bot_stopped") and out.get("bot_id"):
                                         stopped_bot_ids.add(int(out["bot_id"]))
                                         job["bots_stopped"] = len(stopped_bot_ids)
@@ -9473,56 +9594,107 @@ class WebAppServer:
                                     if out.get("group_left") and did:
                                         groups_left_ids.add(did)
                                         job["groups_left"] = len(groups_left_ids)
-                                except Exception:
-                                    pass
-                                await asyncio.sleep(0.05)
-                            if rem_dialogs:
-                                await asyncio.sleep(0.2)
-                                final_rem, _ = await self._collect_dialogs_for_clear(entry, mode="all")
-                                job["dialogs_deleted"] = max(0, len(d_targets) - len(final_rem))
-                                job["failed"] = len(final_rem)
-                                job["deleted"] = job["dialogs_deleted"]
+                                except Exception as exc:
+                                    job["failed"] += 1
+                                    failed_dialogs.append(item)
+                                    _record_all_error(exc, label)
+                                job["processed"] += 1
+                                if job["total"] > 0:
+                                    job["percent"] = min(88, int(round((job["processed"] / job["total"]) * 88)))
+                                job["current_detail"] = _fmt_all_counters()
+                                job["updated_at"] = time.monotonic()
+                                await asyncio.sleep(0.12)
 
-                        # 2. Контакты
-                        for start in range(0, len(input_users), 50):
+                            # Одна точечная попытка только для неудачных чатов (без повторного GetDialogsRequest)
+                            if failed_dialogs and not job.get("cancelled") and int(job.get("flood_wait_seconds") or 0) <= 5:
+                                await asyncio.sleep(0.35)
+                                retry_failed = 0
+                                for dialog, is_user, label, kind in failed_dialogs:
+                                    if job.get("cancelled"):
+                                        raise asyncio.CancelledError()
+                                    ent_d = getattr(dialog, "entity", None)
+                                    did = int(getattr(dialog, "id", 0) or getattr(ent_d, "id", 0) or 0)
+                                    job["current_label"] = self._format_clear_action_label(kind, label, "Повтор • ")
+                                    job["updated_at"] = time.monotonic()
+                                    try:
+                                        out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
+                                        job["deleted"] += 1
+                                        job["dialogs_deleted"] += 1
+                                        if out.get("bot_stopped") and out.get("bot_id"):
+                                            stopped_bot_ids.add(int(out["bot_id"]))
+                                            job["bots_stopped"] = len(stopped_bot_ids)
+                                        if out.get("channel_left") and did:
+                                            channels_left_ids.add(did)
+                                            job["channels_left"] = len(channels_left_ids)
+                                        if out.get("group_left") and did:
+                                            groups_left_ids.add(did)
+                                            job["groups_left"] = len(groups_left_ids)
+                                    except Exception as exc:
+                                        retry_failed += 1
+                                        _record_all_error(exc, label)
+                                    await asyncio.sleep(0.12)
+                                job["failed"] = retry_failed
+
+                            # 1.5 Пользовательские папки Telegram
+                            if not job.get("cancelled"):
+                                job["current_label"] = "Удаляю пользовательские папки..."
+                                job["percent"] = max(job["percent"], 90)
+                                job["updated_at"] = time.monotonic()
+                                f_res = await self._clear_custom_folders(entry)
+                                job["folders_deleted"] = int(f_res.get("deleted") or 0)
+                                job["folders_failed"] = int(f_res.get("failed") or 0)
+                                for fe in (f_res.get("errors") or []):
+                                    errs = list(job.get("errors") or [])
+                                    if fe not in errs and len(errs) < 10:
+                                        errs.append(fe)
+                                    job["errors"] = errs
+                                    if not job.get("last_error"):
+                                        job["last_error"] = fe
+                                job["current_detail"] = _fmt_all_counters()
+
+                            # 2. Контакты
+                            for start in range(0, len(input_users), 50):
+                                if job.get("cancelled"):
+                                    raise asyncio.CancelledError()
+                                batch = input_users[start : start + 50]
+                                job["current_label"] = f"Удаляю контакты ({min(start + len(batch), len(input_users))}/{len(input_users)})..."
+                                job["current_detail"] = _fmt_all_counters()
+                                job["updated_at"] = time.monotonic()
+                                try:
+                                    await asyncio.wait_for(
+                                        entry.client(DeleteContactsRequest(id=batch)), timeout=12
+                                    )
+                                    job["deleted"] += len(batch)
+                                    job["contacts_deleted"] += len(batch)
+                                except Exception as exc:
+                                    job["failed"] += len(batch)
+                                    _record_all_error(exc, "Контакты")
+                                job["processed"] += len(batch)
+                                if job["total"] > 0:
+                                    job["percent"] = min(94, int(round((job["processed"] / job["total"]) * 94)))
+                                job["updated_at"] = time.monotonic()
+                            try:
+                                await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
+                            except Exception:
+                                pass
+
+                            # 3. Чёрный список (оставляем только что остановленных ботов заблокированными)
                             if job.get("cancelled"):
                                 raise asyncio.CancelledError()
-                            batch = input_users[start : start + 50]
-                            job["current_label"] = f"Удаляю контакты ({min(start + len(batch), len(input_users))}/{len(input_users)})..."
+                            job["current_label"] = "Очищаю чёрный список (ЧС)..."
+                            job["percent"] = max(job["percent"], 95)
                             job["current_detail"] = _fmt_all_counters()
                             job["updated_at"] = time.monotonic()
-                            try:
-                                await asyncio.wait_for(
-                                    entry.client(DeleteContactsRequest(id=batch)), timeout=12
-                                )
-                                job["deleted"] += len(batch)
-                                job["contacts_deleted"] += len(batch)
-                            except Exception:
-                                job["failed"] += len(batch)
-                            job["processed"] += len(batch)
-                            if job["total"] > 0:
-                                job["percent"] = min(94, int(round((job["processed"] / job["total"]) * 94)))
-                            job["updated_at"] = time.monotonic()
-                        try:
-                            await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
-                        except Exception:
-                            pass
-
-                        # 3. Чёрный список (оставляем только что остановленных ботов заблокированными)
-                        if job.get("cancelled"):
-                            raise asyncio.CancelledError()
-                        job["current_label"] = "Очищаю чёрный список (ЧС)..."
-                        job["percent"] = max(job["percent"], 95)
-                        job["current_detail"] = _fmt_all_counters()
-                        job["updated_at"] = time.monotonic()
-                        b_unblocked, b_failed = await self._clear_account_blacklist(
-                            entry, skip_ids=stopped_bot_ids
-                        )
-                        job["deleted"] += b_unblocked
-                        job["blacklist_unblocked"] = b_unblocked
-                        job["failed"] += b_failed
-                        job["processed"] = max(job["total"], job["processed"] + b_unblocked + b_failed)
-                        job["total"] = max(job["total"], job["processed"])
+                            b_unblocked, b_failed = await self._clear_account_blacklist(
+                                entry, skip_ids=stopped_bot_ids
+                            )
+                            job["deleted"] += b_unblocked
+                            job["blacklist_unblocked"] = b_unblocked
+                            job["failed"] += b_failed
+                            job["processed"] = max(job["total"], job["processed"] + b_unblocked + b_failed)
+                            job["total"] = max(job["total"], job["processed"])
+                        finally:
+                            entry.busy_bulk_op = False
 
                     job["status"] = "refreshing"
                     job["percent"] = 99
@@ -9531,8 +9703,13 @@ class WebAppServer:
                     job["updated_at"] = time.monotonic()
                     await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
                     job["percent"] = 100
-                    job["status"] = "done"
-                    job["current_label"] = "Полная очистка завершена"
+                    if job["failed"] > 0 and job["deleted"] == 0 and job["folders_deleted"] == 0 and job.get("last_error"):
+                        job["status"] = "error"
+                        job["error"] = str(job["last_error"])
+                        job["current_label"] = "Не удалось выполнить полную очистку"
+                    else:
+                        job["status"] = "done"
+                        job["current_label"] = "Полная очистка завершена"
                     job["current_detail"] = _fmt_all_counters()
                     job["updated_at"] = time.monotonic()
                 except asyncio.CancelledError:
@@ -9557,6 +9734,8 @@ class WebAppServer:
                             else humanize_telegram_error(exc)
                         )
                     )
+                    if not job.get("last_error"):
+                        job["last_error"] = job["error"]
                     job["updated_at"] = time.monotonic()
 
             job["task"] = asyncio.create_task(_run_all_job())
@@ -9564,6 +9743,8 @@ class WebAppServer:
 
         dialogs_deleted = 0
         dialogs_failed = 0
+        folders_deleted = 0
+        folders_failed = 0
         contacts_deleted = 0
         contacts_failed = 0
         blacklist_unblocked = 0
@@ -9572,69 +9753,67 @@ class WebAppServer:
         stopped_bot_ids: set[int] = set()
         channels_left_ids: set[int] = set()
         groups_left_ids: set[int] = set()
+        errors: list[str] = []
 
         try:
             async with entry.op_lock:
-                entry.last_used = time.monotonic()
-                # 1. Диалоги (основные + архив, кроме Telegram 777000)
-                d_targets, kept_notifications = await self._collect_dialogs_for_clear(entry, mode="all")
-                for dialog, is_user, _, kind in d_targets:
-                    ent_d = getattr(dialog, "entity", None)
-                    did = int(getattr(dialog, "id", 0) or getattr(ent_d, "id", 0) or 0)
-                    try:
-                        out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
-                        dialogs_deleted += 1
-                        if out.get("bot_stopped") and out.get("bot_id"):
-                            stopped_bot_ids.add(int(out["bot_id"]))
-                        if out.get("channel_left") and did:
-                            channels_left_ids.add(did)
-                        if out.get("group_left") and did:
-                            groups_left_ids.add(did)
-                    except Exception:
-                        dialogs_failed += 1
-                if d_targets:
-                    await asyncio.sleep(0.35)
-                    rem_dialogs, kept2 = await self._collect_dialogs_for_clear(entry, mode="all")
-                    if kept2:
-                        kept_notifications = True
-                    for dialog, is_user, _, kind in rem_dialogs:
+                entry.busy_bulk_op = True
+                try:
+                    entry.last_used = time.monotonic()
+                    # 1. Диалоги (основные + архив, кроме Telegram 777000)
+                    d_targets, kept_notifications = await self._collect_dialogs_for_clear(entry, mode="all")
+                    for dialog, is_user, label, kind in d_targets:
                         ent_d = getattr(dialog, "entity", None)
                         did = int(getattr(dialog, "id", 0) or getattr(ent_d, "id", 0) or 0)
                         try:
                             out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
+                            dialogs_deleted += 1
                             if out.get("bot_stopped") and out.get("bot_id"):
                                 stopped_bot_ids.add(int(out["bot_id"]))
                             if out.get("channel_left") and did:
                                 channels_left_ids.add(did)
                             if out.get("group_left") and did:
                                 groups_left_ids.add(did)
-                        except Exception:
-                            pass
-                    if rem_dialogs:
-                        final_rem, _ = await self._collect_dialogs_for_clear(entry, mode="all")
-                        dialogs_failed = len(final_rem)
-                        dialogs_deleted = max(0, len(d_targets) - len(final_rem))
+                        except Exception as exc:
+                            dialogs_failed += 1
+                            msg = f"«{label}»: {humanize_telegram_error(exc)}"
+                            if msg not in errors and len(errors) < 10:
+                                errors.append(msg)
+                        await asyncio.sleep(0.12)
 
-                # 2. Контакты
-                input_users = await _collect_contacts_inputs()
-                for start in range(0, len(input_users), 50):
-                    batch = input_users[start : start + 50]
+                    # 1.5 Пользовательские папки
+                    f_res = await self._clear_custom_folders(entry)
+                    folders_deleted = int(f_res.get("deleted") or 0)
+                    folders_failed = int(f_res.get("failed") or 0)
+                    for fe in (f_res.get("errors") or []):
+                        if fe not in errors and len(errors) < 10:
+                            errors.append(fe)
+
+                    # 2. Контакты
+                    input_users = await _collect_contacts_inputs()
+                    for start in range(0, len(input_users), 50):
+                        batch = input_users[start : start + 50]
+                        try:
+                            await asyncio.wait_for(
+                                entry.client(DeleteContactsRequest(id=batch)), timeout=12
+                            )
+                            contacts_deleted += len(batch)
+                        except Exception as exc:
+                            contacts_failed += len(batch)
+                            msg = f"Контакты: {humanize_telegram_error(exc)}"
+                            if msg not in errors and len(errors) < 10:
+                                errors.append(msg)
                     try:
-                        await asyncio.wait_for(
-                            entry.client(DeleteContactsRequest(id=batch)), timeout=12
-                        )
-                        contacts_deleted += len(batch)
+                        await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
                     except Exception:
-                        contacts_failed += len(batch)
-                try:
-                    await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
-                except Exception:
-                    pass
+                        pass
 
-                # 3. Чёрный список (не разблокируем только что остановленных ботов)
-                blacklist_unblocked, blacklist_failed = await self._clear_account_blacklist(
-                    entry, skip_ids=stopped_bot_ids
-                )
+                    # 3. Чёрный список (не разблокируем только что остановленных ботов)
+                    blacklist_unblocked, blacklist_failed = await self._clear_account_blacklist(
+                        entry, skip_ids=stopped_bot_ids
+                    )
+                finally:
+                    entry.busy_bulk_op = False
 
             await self._refresh_account_and_dialogs_after_clear(uid, acc_id, entry)
         except Exception as exc:
@@ -9648,11 +9827,15 @@ class WebAppServer:
                 "bots_stopped": len(stopped_bot_ids),
                 "channels_left": len(channels_left_ids),
                 "groups_left": len(groups_left_ids),
+                "folders_deleted": folders_deleted,
+                "folders_failed": folders_failed,
                 "contacts_deleted": contacts_deleted,
                 "contacts_failed": contacts_failed,
                 "blacklist_unblocked": blacklist_unblocked,
                 "blacklist_failed": blacklist_failed,
                 "kept_notifications": kept_notifications,
+                "errors": errors,
+                "last_error": errors[0] if errors else "",
             }
         )
 
@@ -9750,6 +9933,7 @@ class WebAppServer:
                         f"сторис: {report.get('stories_deleted', 0)}, "
                         f"боты стоп: {report.get('bots_stopped', 0)}, "
                         f"каналы: {report.get('channels_left', 0)}, "
+                        f"папки: {report.get('folders_deleted', 0)}, "
                         f"чатов: {report.get('chats_deleted', 0)}, "
                         f"контактов: {report.get('contacts_deleted', 0)}"
                     ),
@@ -9760,6 +9944,7 @@ class WebAppServer:
                 job["bots_stopped"] = int(report.get("bots_stopped") or 0)
                 job["channels_left"] = int(report.get("channels_left") or 0)
                 job["groups_left"] = int(report.get("groups_left") or 0)
+                job["folders_deleted"] = int(report.get("folders_deleted") or 0)
                 job["business_bots_disconnected"] = int(report.get("business_bots_disconnected") or 0)
                 job["contacts_deleted"] = int(report.get("contacts_deleted") or 0)
                 job["stories_deleted"] = int(report.get("stories_deleted") or 0)

@@ -8661,8 +8661,345 @@
         bottom: 20px;
       }
     }
+
+    /* === 10. TELEGRAM DARK THEME & LIQUID GLASS === */
+    :root {
+      --bg: #0E1621 !important;
+      --bg-0: #0E1621 !important;
+      --bg-1: #17212B !important;
+      --surface: #17212B !important;
+      --surface-1: #17212B !important;
+      --surface-2: #1E2C3A !important;
+      --surface-3: #232E3C !important;
+      --surface-card: #17212B !important;
+      --surface-hover: #202B36 !important;
+      --glass-bg: rgba(23, 33, 43, 0.72) !important;
+      --glass-bg-strong: rgba(23, 33, 43, 0.88) !important;
+      --glass-border: rgba(255, 255, 255, 0.14) !important;
+      --glass-active-border: rgba(42, 171, 238, 0.55) !important;
+      --glass-specular: rgba(255, 255, 255, 0.22) !important;
+      --line: rgba(255, 255, 255, 0.08) !important;
+      --border: rgba(255, 255, 255, 0.08) !important;
+      --text: #F5F5F5 !important;
+      --text-primary: #F5F5F5 !important;
+      --text-sec: #708499 !important;
+      --text-muted: #6C7883 !important;
+      --accent: #5288C1 !important;
+      --accent-strong: #2AABEE !important;
+      --accent-soft: rgba(42, 171, 238, 0.16) !important;
+      --bubble-out: #2B5278 !important;
+      --bubble-in: #182533 !important;
+      --danger: #E55353 !important;
+      --danger-soft: rgba(229, 83, 83, 0.16) !important;
+    }
+
+    html, body, #app, .tab-page, .home-page, .chats-page, .add-page, .passkeys-page {
+      background: #0E1621 !important;
+      color: #F5F5F5 !important;
+    }
+    .ambient-bg {
+      background:
+        radial-gradient(60% 45% at 18% 8%, rgba(42, 171, 238, 0.10) 0%, transparent 65%),
+        radial-gradient(50% 40% at 88% 92%, rgba(82, 136, 193, 0.08) 0%, transparent 70%),
+        #0E1621 !important;
+    }
+
+    /* Telegram Dark chrome: header, sidebar, dock, modals, chat pane */
+    .app-header,
+    .bottom-dock,
+    .desktop-sidebar,
+    .sidebar-pane,
+    .chat-header,
+    .composer-wrap,
+    .modal-sheet,
+    .global-progress-card,
+    .gate-card,
+    .tg-ctx-menu {
+      background: rgba(23, 33, 43, 0.94) !important;
+      border-color: rgba(255, 255, 255, 0.08) !important;
+    }
+    .chat-pane,
+    .chat-messages,
+    .dialog-list,
+    .chat-empty {
+      background: #0E1621 !important;
+    }
+    .dialog-row,
+    .dialog-item {
+      background: transparent !important;
+      border-bottom-color: rgba(16, 25, 33, 0.85) !important;
+    }
+    .dialog-row:hover,
+    .dialog-item:hover {
+      background: #202B36 !important;
+    }
+    .dialog-row.active,
+    .dialog-item.active {
+      background: #2B5278 !important;
+    }
+    .msg-bubble.in {
+      background: #182533 !important;
+      border-color: rgba(255, 255, 255, 0.06) !important;
+      color: #F5F5F5 !important;
+    }
+    .msg-bubble.out {
+      background: #2B5278 !important;
+      border-color: rgba(82, 136, 193, 0.28) !important;
+      color: #FFFFFF !important;
+    }
+    .info-row,
+    .status-note,
+    .field-inp,
+    .composer-input,
+    select.field-inp,
+    textarea.field-inp {
+      background: #232E3C !important;
+      border-color: rgba(255, 255, 255, 0.10) !important;
+      color: #F5F5F5 !important;
+    }
+    .field-inp::placeholder,
+    .composer-input::placeholder,
+    .search-wrap input::placeholder {
+      color: #6C7883 !important;
+    }
+    .unread-badge,
+    .dock-badge,
+    .badge-accent,
+    .progress-bar-fill,
+    .gp-bar-fill {
+      background: linear-gradient(90deg, #5288C1 0%, #2AABEE 100%) !important;
+    }
+    .progress-thumb {
+      border-color: #2AABEE !important;
+      background: #FFFFFF !important;
+    }
+    input[type="checkbox"] {
+      accent-color: #2AABEE !important;
+    }
+    .acc-card,
+    .pk-card,
+    .home-stat-card,
+    .section-card,
+    .settings-card,
+    .proxy-card {
+      background: #17212B !important;
+      border-color: rgba(255, 255, 255, 0.08) !important;
+    }
+    .dock-item {
+      color: #708499 !important;
+    }
+    .dock-item.active {
+      color: #2AABEE !important;
+      background: rgba(42, 171, 238, 0.12) !important;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+    }
+
+    /* Liquid Glass Buttons (excluding #tabAccount layout/geometry) */
+    .btn-glass,
+    .home-act-btn,
+    .seg-btn,
+    .glass-icon-btn,
+    .acc-card-act-btn,
+    .top-mode-btn,
+    .tg-prof-act,
+    .floating-search-fab,
+    .single-scroll-top-btn,
+    .float-scroll-btn {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(42, 171, 238, 0.06) 50%, rgba(23, 33, 43, 0.56) 100%) !important;
+      border: 1px solid rgba(255, 255, 255, 0.16) !important;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.24),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.24),
+        0 6px 18px rgba(0, 0, 0, 0.28) !important;
+      backdrop-filter: blur(18px) saturate(165%) !important;
+      -webkit-backdrop-filter: blur(18px) saturate(165%) !important;
+      color: #F5F5F5 !important;
+      transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, transform 0.12s ease !important;
+    }
+    .btn-glass:hover:not(:disabled),
+    .home-act-btn:hover:not(:disabled),
+    .seg-btn:hover:not(:disabled),
+    .glass-icon-btn:hover:not(:disabled),
+    .acc-card-act-btn:hover:not(:disabled),
+    .top-mode-btn:hover:not(:disabled),
+    .tg-prof-act:hover:not(:disabled) {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(42, 171, 238, 0.14) 55%, rgba(32, 43, 54, 0.72) 100%) !important;
+      border-color: rgba(255, 255, 255, 0.26) !important;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.34),
+        0 8px 22px rgba(42, 171, 238, 0.14) !important;
+    }
+    .btn-glass:active:not(:disabled),
+    .home-act-btn:active:not(:disabled),
+    .seg-btn:active:not(:disabled),
+    .glass-icon-btn:active:not(:disabled) {
+      transform: scale(0.975) !important;
+    }
+    .btn-glass.primary,
+    .top-mode-btn.active,
+    .seg-btn.active {
+      background: linear-gradient(180deg, rgba(42, 171, 238, 0.42) 0%, rgba(43, 82, 120, 0.78) 100%) !important;
+      border-color: rgba(42, 171, 238, 0.62) !important;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.34),
+        0 6px 20px rgba(42, 171, 238, 0.26) !important;
+      color: #FFFFFF !important;
+    }
+    .btn-glass.primary:hover:not(:disabled) {
+      background: linear-gradient(180deg, rgba(42, 171, 238, 0.56) 0%, rgba(43, 82, 120, 0.90) 100%) !important;
+      border-color: rgba(42, 171, 238, 0.80) !important;
+    }
+    .btn-glass.danger {
+      background: linear-gradient(180deg, rgba(229, 83, 83, 0.24) 0%, rgba(120, 32, 36, 0.58) 100%) !important;
+      border-color: rgba(229, 83, 83, 0.48) !important;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 200, 200, 0.24),
+        0 6px 18px rgba(229, 83, 83, 0.16) !important;
+      color: #FFD9D9 !important;
+    }
+    .btn-glass.danger:hover:not(:disabled) {
+      background: linear-gradient(180deg, rgba(229, 83, 83, 0.36) 0%, rgba(145, 36, 40, 0.72) 100%) !important;
+      border-color: rgba(229, 83, 83, 0.68) !important;
+    }
+
+    /* #tabAccount (Управление): COLOR-ONLY recolor to real Telegram Dark (layout untouched) */
+    #tabAccount {
+      background: #0E1621 !important;
+      color: #F5F5F5 !important;
+    }
+    #tabAccount .menu-top-strip {
+      background: #17212B !important;
+      border-color: rgba(255, 255, 255, 0.07) !important;
+      color: #F5F5F5 !important;
+    }
+    #tabAccount .mgmt-summary-card,
+    #tabAccount .menu-drawer-sheet {
+      background: #17212B !important;
+      border-color: rgba(255, 255, 255, 0.08) !important;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24) !important;
+      color: #F5F5F5 !important;
+    }
+    #tabAccount .mgmt-reauth-btn {
+      background: #2B5278 !important;
+      border-color: rgba(82, 136, 193, 0.45) !important;
+      color: #FFFFFF !important;
+      box-shadow: none !important;
+    }
+    #tabAccount .mgmt-reauth-btn:hover {
+      background: #366491 !important;
+    }
+    #tabAccount .mgmt-quick-btn,
+    #tabAccount .menu-drawer-item {
+      background: #1E2C3A !important;
+      border-color: rgba(255, 255, 255, 0.07) !important;
+      color: #F5F5F5 !important;
+      box-shadow: none !important;
+    }
+    #tabAccount .mgmt-quick-btn:hover,
+    #tabAccount .menu-drawer-item:hover {
+      background: #243547 !important;
+      border-color: rgba(42, 171, 238, 0.32) !important;
+    }
+    #tabAccount .menu-drawer-item.featured {
+      background: rgba(42, 171, 238, 0.14) !important;
+      border-color: rgba(42, 171, 238, 0.34) !important;
+    }
+    #tabAccount .menu-drawer-item.danger {
+      background: rgba(229, 83, 83, 0.12) !important;
+      border-color: rgba(229, 83, 83, 0.30) !important;
+      color: #FFAAAA !important;
+    }
+    #tabAccount .menu-drawer-ico {
+      background: rgba(82, 136, 193, 0.22) !important;
+      border-color: rgba(82, 136, 193, 0.34) !important;
+      color: #64B5F6 !important;
+    }
+    #tabAccount .menu-drawer-item.featured .menu-drawer-ico {
+      background: #2AABEE !important;
+      color: #FFFFFF !important;
+    }
+    #tabAccount .menu-drawer-item.danger .menu-drawer-ico {
+      background: rgba(229, 83, 83, 0.20) !important;
+      color: #FF7B7B !important;
+    }
+    #tabAccount .mgmt-quick-btn svg {
+      color: #64B5F6 !important;
+    }
+    #tabAccount .menu-drawer-item.admin-owner-tile {
+      background: rgba(43, 82, 120, 0.38) !important;
+      border-color: rgba(42, 171, 238, 0.42) !important;
+    }
+
+    /* Restore Search in Chats (#tabChats) */
+    #tabChats .search-box {
+      display: flex !important;
+      height: auto !important;
+      min-height: 0 !important;
+      padding: 8px 12px 6px !important;
+      margin: 0 !important;
+      background: #17212B !important;
+      flex-shrink: 0 !important;
+    }
+    #tabChats .search-wrap {
+      flex: 1 !important;
+      display: flex !important;
+      align-items: center !important;
+      gap: 8px !important;
+      height: 40px !important;
+      padding: 0 12px !important;
+      border-radius: 13px !important;
+      background: rgba(35, 46, 60, 0.88) !important;
+      border: 1px solid rgba(255, 255, 255, 0.12) !important;
+      backdrop-filter: blur(14px) !important;
+      -webkit-backdrop-filter: blur(14px) !important;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;
+    }
+    #tabChats .search-wrap:focus-within {
+      border-color: rgba(42, 171, 238, 0.65) !important;
+      box-shadow: 0 0 0 2px rgba(42, 171, 238, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+    }
+    #tabChats .search-wrap input {
+      color: #F5F5F5 !important;
+      outline: none !important;
+    }
+
+    /* Proxy Alert Card recolor */
+    .proxy-alert-card {
+      background: #17212B !important;
+      border-color: rgba(229, 83, 83, 0.42) !important;
+    }
+    .proxy-alert-badge {
+      background: rgba(229, 83, 83, 0.18) !important;
+      color: #FF8E8E !important;
+    }
+    .proxy-modal-meta {
+      font-size: 12.5px;
+      color: #708499;
+      background: #232E3C;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 11px;
+      padding: 8px 10px;
+      word-break: break-word;
+    }
+    .modal-stack-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .action-error-box {
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: #F5F5F5;
+      background: #232E3C;
+      border: 1px solid rgba(229, 83, 83, 0.35);
+      border-radius: 12px;
+      padding: 10px 12px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
   </style>
-<script src="/_aistudio-iframe.js?v=b4dec409"></script></head>
+</head>
 <body>
   <div class="ambient-bg"></div>
 
@@ -8742,7 +9079,7 @@
       <section class="tab-page chats-page" id="tabChats">
         <div class="chats-split">
           <div class="sidebar-pane">
-            <div class="search-box" aria-hidden="true">
+            <div class="search-box">
               <div class="search-wrap">
                 <span id="searchLoupe" style="color:var(--text-sec);display:inline-flex"></span>
                 <input id="searchInput" type="search" placeholder="Поиск чатов, @username, t.me/+" autocomplete="off" />
@@ -8994,6 +9331,42 @@
         <div class="modal-actions-row">
           <button type="button" class="btn-glass danger action-main" id="confirmOkBtn">Подтвердить</button>
           <button type="button" class="btn-glass action-cancel" id="confirmCancelBtn">Отменить</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Proxy Disconnect Modal -->
+  <div class="modal-backdrop" id="proxyErrorModal" role="dialog" aria-modal="true" aria-labelledby="proxyErrorModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <span id="proxyErrorModalTitle">⚠️ Прокси оборвался</span>
+        <button type="button" class="glass-icon-btn" id="closeProxyErrorBtn" style="width:32px;height:32px;border-radius:10px" aria-label="Закрыть"><svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <div class="modal-body" style="gap:10px">
+        <div class="proxy-modal-meta" id="proxyErrorModalMeta"></div>
+        <div id="proxyErrorModalText" style="font-size:13.5px;line-height:1.45;color:var(--text)">Прокси перестал отвечать. Выберите дальнейшее действие:</div>
+        <div class="modal-stack-actions">
+          <button type="button" class="btn-glass primary" id="proxyErrReconnectBtn">Переподключиться</button>
+          <button type="button" class="btn-glass" id="proxyErrReplaceBtn">Заменить на живой</button>
+          <button type="button" class="btn-glass danger" id="proxyErrUnlinkBtn">Отключить прокси</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Action Error Modal -->
+  <div class="modal-backdrop" id="actionErrorModal" role="dialog" aria-modal="true" aria-labelledby="actionErrorModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <span id="actionErrorModalTitle">⚠️ Ошибка выполнения</span>
+        <button type="button" class="glass-icon-btn" id="closeActionErrorBtn" style="width:32px;height:32px;border-radius:10px" aria-label="Закрыть"><svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <div class="modal-body" style="gap:10px">
+        <div class="action-error-box" id="actionErrorModalText"></div>
+        <div class="modal-actions-row">
+          <button type="button" class="btn-glass primary action-main" id="actionErrorSendBtn">Отправь ошибку в чат</button>
+          <button type="button" class="btn-glass action-cancel" id="actionErrorCancelBtn">Отменить</button>
         </div>
       </div>
     </div>
@@ -10134,9 +10507,9 @@
       function applyTelegramTheme() {
         if (!tg) return;
         try {
-          if (typeof tg.setHeaderColor === "function") tg.setHeaderColor("#040102");
-          if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor("#040102");
-          if (typeof tg.setBottomBarColor === "function") tg.setBottomBarColor("#040102");
+          if (typeof tg.setHeaderColor === "function") tg.setHeaderColor("#17212B");
+          if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor("#0E1621");
+          if (typeof tg.setBottomBarColor === "function") tg.setBottomBarColor("#17212B");
         } catch (_) {}
         if (tg.viewportStableHeight) {
           document.documentElement.style.setProperty("--app-h", tg.viewportStableHeight + "px");
@@ -10481,6 +10854,67 @@
         }
       }
 
+      let _proxyErrorModalAccId = "";
+      let _proxyErrorModalLastShown = { accId: "", ts: 0 };
+      let _actionErrorCtx = { action: "", reason: "", detail: "", account_id: "" };
+
+      function openProxyErrorModal(accId, message) {
+        if (!accId) return;
+        const modal = el("proxyErrorModal");
+        if (!modal) return;
+        const now = Date.now();
+        if (modal.classList.contains("visible") && _proxyErrorModalAccId === accId) {
+          const txt = el("proxyErrorModalText");
+          if (txt && message) txt.textContent = String(message);
+          return;
+        }
+        if (_proxyErrorModalLastShown.accId === accId && (now - _proxyErrorModalLastShown.ts) < 2500) {
+          return;
+        }
+        _proxyErrorModalAccId = accId;
+        _proxyErrorModalLastShown = { accId, ts: now };
+        const acc = state.accounts.find((a) => a.account_id === accId);
+        const accName = acc ? (((acc.first_name || "") + " " + (acc.last_name || "")).trim() || ("ID " + accId)) : ("ID " + accId);
+        const proxyStr = acc && acc.proxy_display ? acc.proxy_display : "прокси не указан";
+        const metaEl = el("proxyErrorModalMeta");
+        const textEl = el("proxyErrorModalText");
+        if (metaEl) metaEl.textContent = accName + " • " + proxyStr;
+        if (textEl) textEl.textContent = String(message || "Соединение через прокси оборвалось. Выберите дальнейшее действие:");
+        const rBtn = el("proxyErrReconnectBtn");
+        const repBtn = el("proxyErrReplaceBtn");
+        const unBtn = el("proxyErrUnlinkBtn");
+        if (rBtn) { rBtn.disabled = false; rBtn.textContent = "Переподключиться"; }
+        if (repBtn) { repBtn.disabled = false; repBtn.textContent = "Заменить на живой"; }
+        if (unBtn) { unBtn.disabled = false; unBtn.textContent = "Отключить прокси"; }
+        modal.classList.add("visible");
+        updateBackButton();
+      }
+
+      function openActionErrorModal(actionTitle, reason, rawDetail, accIdOverride) {
+        const modal = el("actionErrorModal");
+        if (!modal) return;
+        const cleanReason = String(reason || "Неизвестная ошибка").trim();
+        const cleanAction = String(actionTitle || "Выполнение действия").trim();
+        const cleanDetail = String(rawDetail || cleanReason).trim();
+        _actionErrorCtx = {
+          action: cleanAction,
+          reason: cleanReason,
+          detail: cleanDetail,
+          account_id: String(accIdOverride || state.activeAccountId || ""),
+        };
+        const titleEl = el("actionErrorModalTitle");
+        const textEl = el("actionErrorModalText");
+        const sendBtn = el("actionErrorSendBtn");
+        if (titleEl) titleEl.textContent = "⚠️ Ошибка: " + cleanAction;
+        if (textEl) textEl.textContent = "Действие не может быть выполнено по причине: " + cleanReason;
+        if (sendBtn) {
+          sendBtn.disabled = false;
+          sendBtn.textContent = "Отправь ошибку в чат";
+        }
+        modal.classList.add("visible");
+        updateBackButton();
+      }
+
       function markAccountProxyError(accId, message) {
         if (!accId) return;
         const cleanMsg = String(message || "Ваш прокси завис или недоступен. Смените его или отключите.");
@@ -10493,6 +10927,7 @@
           if (el("accModal").classList.contains("visible")) renderAccountModal();
           if (state.mainTab === "account" && state.accountSub === "hub") renderAccountTab();
         }
+        openProxyErrorModal(accId, cleanMsg);
       }
 
       function clearAccountProxyError(accId) {
@@ -11480,7 +11915,7 @@
       }
 
       function getAllModalIds() {
-        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "avatarCropModal", "batchTagTdataModal", "massActionsModal", "lightbox"];
+        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "proxyErrorModal", "actionErrorModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "avatarCropModal", "batchTagTdataModal", "massActionsModal", "lightbox"];
       }
 
       function openProgressOverlay(title, overlayOpts) {
@@ -20097,7 +20532,12 @@
           }
           try { await loadDialogs(true, true); } catch (_) {}
         } catch (err) {
-          showToast(err.message);
+          if (err && err.isProxyError) {
+            showToast(err.message);
+            return;
+          }
+          const actName = action === "leave" ? "Выход из чата" : action === "delete" ? "Удаление чата" : "Действие с чатом";
+          openActionErrorModal(actName, (err && err.message) || "Ошибка Telegram", (err && err.data && err.data.error) || (err && err.message) || "", state.activeAccountId);
         }
       }
 
@@ -26392,7 +26832,7 @@
 
         if (state.accountSub === "clear") {
           const note = document.createElement("div"); note.className = "info-row";
-          note.textContent = "Сервисный чат Telegram (777000) при очистке сообщений всегда сохраняется.";
+          note.textContent = "Сервисный чат Telegram (777000) при очистке сообщений всегда сохраняется. При полной очистке также удаляются созданные папки.";
           panel.appendChild(note);
 
           const runClearWithProgress = async (titleLabel, endpoint, bodyObj) => {
@@ -26530,14 +26970,24 @@
               if (isCancelled || !finalJob || finalJob.status === "cancelled") return;
 
               if (finalJob.status === "error") {
-                if (finalJob.is_proxy_error) markAccountProxyError(accId, finalJob.error);
+                if (finalJob.is_proxy_error) {
+                  markAccountProxyError(accId, finalJob.error);
+                  modal.classList.remove("visible");
+                  return;
+                }
+                const errReason = finalJob.error || finalJob.last_error || "Ошибка при очистке";
+                const errDetails = Array.isArray(finalJob.errors) && finalJob.errors.length
+                  ? finalJob.errors.join("\n")
+                  : errReason;
                 if (stepLabelEl) {
                   stepLabelEl.textContent = "Ошибка";
                   stepLabelEl.style.display = "block";
                 }
-                subEl.textContent = finalJob.error || "Ошибка при очистке";
+                subEl.textContent = errReason;
                 if (cancelBtn) cancelBtn.style.display = "none";
                 closeBtn.style.display = "inline-flex";
+                modal.classList.remove("visible");
+                openActionErrorModal(titleLabel, errReason, errDetails, accId);
                 return;
               }
 
@@ -26547,6 +26997,7 @@
               const botsStoppedCount = Number(finalJob.bots_stopped || 0);
               const channelsLeftCount = Number(finalJob.channels_left || 0);
               const groupsLeftCount = Number(finalJob.groups_left || 0);
+              const foldersDeletedCount = Number(finalJob.folders_deleted || 0);
               setSliderPercent(100);
               counterEl.textContent = "100%";
               if (stepHintEl) stepHintEl.textContent = "Готово";
@@ -26600,6 +27051,7 @@
                     "• Отключено Business-ботов: " + Number(rep.business_bots_disconnected || 0),
                     "• Выходов из каналов: " + Number(rep.channels_left || 0),
                     "• Покинуто групп и супергрупп: " + Number(rep.groups_left || 0),
+                    "• Удалено папок: " + Number(rep.folders_deleted || 0),
                     "• Всего удалено диалогов: " + Number(rep.chats_deleted || 0) + (rep.chats_failed ? (" (ост.: " + rep.chats_failed + ")") : ""),
                     "• «Избранное»: " + (rep.saved_cleared ? "очищено" : "без изменений"),
                     "• Удалено контактов: " + Number(rep.contacts_deleted || 0),
@@ -26634,15 +27086,26 @@
               if (botsStoppedCount) extraSummary.push("ост. ботов: " + botsStoppedCount);
               if (channelsLeftCount) extraSummary.push("выходов из каналов: " + channelsLeftCount);
               if (groupsLeftCount) extraSummary.push("покинуто групп: " + groupsLeftCount);
+              if (foldersDeletedCount) extraSummary.push("папок: " + foldersDeletedCount);
               if (failCount) extraSummary.push("осталось: " + failCount);
-              subEl.textContent = totalDone === 0
+              subEl.textContent = totalDone === 0 && !foldersDeletedCount
                 ? "Нечего очищать • Чаты обновлены"
                 : ("Готово! Очищено " + delCount + " из " + totalDone + (extraSummary.length ? (" • " + extraSummary.join(" • ")) : ""));
 
               setTimeout(() => {
                 if (!isCancelled) {
                   modal.classList.remove("visible");
-                  showToast("Очищено: " + delCount + " из " + totalDone + (botsStoppedCount ? (" • боты стоп: " + botsStoppedCount) : ""));
+                  if (failCount > 0 && finalJob.last_error) {
+                    const errDetails = Array.isArray(finalJob.errors) && finalJob.errors.length
+                      ? finalJob.errors.join("\n")
+                      : String(finalJob.last_error);
+                    openActionErrorModal(titleLabel, String(finalJob.last_error), errDetails, accId);
+                  } else {
+                    const toastParts = ["Очищено: " + delCount + " из " + totalDone];
+                    if (botsStoppedCount) toastParts.push("боты стоп: " + botsStoppedCount);
+                    if (foldersDeletedCount) toastParts.push("папок: " + foldersDeletedCount);
+                    showToast(toastParts.join(" • "));
+                  }
                 }
               }, 950);
             } catch (err) {
@@ -26652,17 +27115,17 @@
                 showToast(err.message);
                 return;
               }
-              subEl.textContent = (err && err.message) || "Ошибка очистки";
+              const errMsg = (err && err.message) || "Ошибка очистки";
+              subEl.textContent = errMsg;
               if (cancelBtn) cancelBtn.style.display = "none";
               closeBtn.style.display = "inline-flex";
+              modal.classList.remove("visible");
+              openActionErrorModal(titleLabel, errMsg, errMsg, accId);
             }
           };
 
           const targets = [
-            ["bots", "Остановить ботов и удалить чаты", false, "Все боты на аккаунте будут остановлены (заблокированы), а диалоги с ними — полностью удалены. Продолжить?"],
-            ["groups", "Выйти из всех каналов и групп", false, "Аккаунт выйдет из всех каналов и супергрупп, покинет базовые группы и удалит их из списка диалогов. Продолжить?"],
-            ["users", "Удалить все личные переписки", true, "Все личные переписки с пользователями (кроме 777000) будут удалены. Продолжить?"],
-            ["all", "Полная очистка всех диалогов", true, "Все боты будут остановлены (заблокированы) и удалены, из всех каналов и групп выполнится выход, личные чаты удалятся (кроме 777000). Продолжить?"],
+            ["all", "Полная очистка всех диалогов", true, "Все боты будут остановлены (заблокированы) и удалены, из всех каналов и групп выполнится выход, личные чаты (кроме 777000) и созданные папки будут удалены. Продолжить?"],
           ];
           for (const [mode, lbl, danger, confirmText] of targets) {
             const b = document.createElement("button"); b.type = "button";
@@ -26705,7 +27168,7 @@
           fullBtn.className = "btn-glass danger";
           setBtnIconLabel(fullBtn, ICONS.alertTriangle, "Удалить всё: чаты, контакты и ЧС");
           fullBtn.addEventListener("click", () => openConfirm(
-            "Остановить всех ботов и удалить их чаты, выйти из всех каналов и групп, удалить личные диалоги (кроме 777000), удалить ВСЕ контакты и очистить ЧС (только что остановленные боты останутся заблокированными)?",
+            "Остановить всех ботов и удалить их чаты, выйти из всех каналов и групп, удалить личные диалоги (кроме 777000), созданные папки, ВСЕ контакты и очистить ЧС (только что остановленные боты останутся заблокированными)?",
             "Удалить всё",
             () => {
               runClearWithProgress(
@@ -28710,9 +29173,120 @@
       }
       el("refreshAccsBtn").addEventListener("click", () => refreshAccountsList({ skipDialogs: true }));
 
-      ["closeAccModalBtn", "closeAccDetailsBtn", "closeFragmentModalBtn", "closeInfoModalBtn", "closeMsgActionBtn", "closeForwardBtn", "closeConfirmBtn", "confirmCancelBtn", "closeReauthModalBtn", "closeLoginCodeModalBtn", "closeAttachChoiceBtn", "closeTrollModalBtn", "trollCancelBtn", "closeAvatarCropBtn", "avatarCropCancelBtn", "lightbox"].forEach((id) => {
+      ["closeAccModalBtn", "closeAccDetailsBtn", "closeFragmentModalBtn", "closeInfoModalBtn", "closeMsgActionBtn", "closeForwardBtn", "closeConfirmBtn", "confirmCancelBtn", "closeProxyErrorBtn", "closeActionErrorBtn", "actionErrorCancelBtn", "closeReauthModalBtn", "closeLoginCodeModalBtn", "closeAttachChoiceBtn", "closeTrollModalBtn", "trollCancelBtn", "closeAvatarCropBtn", "avatarCropCancelBtn", "lightbox"].forEach((id) => {
         if (el(id)) el(id).addEventListener("click", closeAllModals);
       });
+      if (el("proxyErrReconnectBtn")) {
+        el("proxyErrReconnectBtn").addEventListener("click", async () => {
+          const accId = _proxyErrorModalAccId || state.activeAccountId;
+          const btn = el("proxyErrReconnectBtn");
+          if (!accId) { closeAllModals(); return; }
+          btn.disabled = true;
+          btn.textContent = "Подключаемся...";
+          clearAccountProxyError(accId);
+          _proxyErrorModalLastShown = { accId: "", ts: 0 };
+          try {
+            el("proxyErrorModal").classList.remove("visible");
+            updateBackButton();
+            if (state.activeAccountId === accId) {
+              if (state.mainTab === "chats") await loadDialogs(true, true);
+              else if (state.mainTab === "account") renderAccountTab();
+              connectWs();
+            }
+            showToast("Переподключение выполнено");
+          } catch (e) {
+            showToast((e && e.message) || "Не удалось переподключиться");
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "Переподключиться";
+          }
+        });
+      }
+      if (el("proxyErrReplaceBtn")) {
+        el("proxyErrReplaceBtn").addEventListener("click", async () => {
+          const accId = _proxyErrorModalAccId || state.activeAccountId;
+          const btn = el("proxyErrReplaceBtn");
+          if (!accId) { closeAllModals(); return; }
+          btn.disabled = true;
+          btn.textContent = "Ищу живой прокси...";
+          try {
+            await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/proxy", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "replace" }),
+              timeoutMs: 32000,
+            });
+            clearAccountProxyError(accId);
+            _proxyErrorModalLastShown = { accId: "", ts: 0 };
+            el("proxyErrorModal").classList.remove("visible");
+            updateBackButton();
+            showToast("Прокси заменён на рабочий!");
+            await refreshAccountsList();
+            if (state.activeAccountId === accId) {
+              if (state.mainTab === "chats") loadDialogs(true, true);
+              connectWs();
+            }
+          } catch (e) {
+            showToast((e && e.message) || "Не удалось заменить прокси");
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "Заменить на живой";
+          }
+        });
+      }
+      if (el("proxyErrUnlinkBtn")) {
+        el("proxyErrUnlinkBtn").addEventListener("click", async () => {
+          const accId = _proxyErrorModalAccId || state.activeAccountId;
+          const btn = el("proxyErrUnlinkBtn");
+          if (!accId) { closeAllModals(); return; }
+          btn.disabled = true;
+          btn.textContent = "Отключаем...";
+          try {
+            await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/proxy", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "unlink" }),
+            });
+            clearAccountProxyError(accId);
+            _proxyErrorModalLastShown = { accId: "", ts: 0 };
+            el("proxyErrorModal").classList.remove("visible");
+            updateBackButton();
+            showToast("Прокси отключён (прямое подключение)");
+            await refreshAccountsList();
+            if (state.activeAccountId === accId) {
+              if (state.mainTab === "chats") loadDialogs(true, true);
+              connectWs();
+            }
+          } catch (e) {
+            showToast((e && e.message) || "Не удалось отключить прокси");
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "Отключить прокси";
+          }
+        });
+      }
+      if (el("actionErrorSendBtn")) {
+        el("actionErrorSendBtn").addEventListener("click", async () => {
+          const btn = el("actionErrorSendBtn");
+          btn.disabled = true;
+          btn.textContent = "Отправляю...";
+          try {
+            await apiFetch("/api/report_error", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(_actionErrorCtx),
+              timeoutMs: 15000,
+            });
+            el("actionErrorModal").classList.remove("visible");
+            updateBackButton();
+            showToast("Отчёт об ошибке отправлен в чат с ботом", "success");
+          } catch (e) {
+            showToast((e && e.message) || "Не удалось отправить ошибку в чат");
+            btn.disabled = false;
+            btn.textContent = "Отправь ошибку в чат";
+          }
+        });
+      }
       el("clearProgressCloseBtn").addEventListener("click", () => {
         el("clearProgressModal").classList.remove("visible");
       });
@@ -28726,7 +29300,7 @@
           acknowledgeAnnouncement(aid);
         });
       });
-      ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "reauthModal", "loginCodeModal", "attachChoiceModal", "trollModal", "avatarCropModal", "batchTagTdataModal", "massActionsModal"].forEach((id) => {
+      ["accModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "proxyErrorModal", "actionErrorModal", "reauthModal", "loginCodeModal", "attachChoiceModal", "trollModal", "avatarCropModal", "batchTagTdataModal", "massActionsModal"].forEach((id) => {
         el(id).addEventListener("click", (ev) => { if (ev.target === el(id)) closeAllModals(); });
       });
       if (el("closeBatchTagTdataBtn")) {
