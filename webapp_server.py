@@ -8629,12 +8629,14 @@ class WebAppServer:
                             await _wipe_history(False)
                 elif isinstance(ent, Channel):
                     is_broadcast = bool(getattr(ent, "broadcast", False))
+                    left_ok = False
                     if LeaveChannelRequest is not None:
                         try:
                             await asyncio.wait_for(
                                 entry.client(LeaveChannelRequest(channel=peer)),
                                 timeout=12,
                             )
+                            left_ok = True
                             if is_broadcast:
                                 outcome["channel_left"] = True
                             else:
@@ -8648,26 +8650,32 @@ class WebAppServer:
                                 or "CHANNEL_INVALID" in err_up
                                 or "CHANNEL_PRIVATE" in err_up
                             ):
+                                left_ok = True
                                 if is_broadcast:
                                     outcome["channel_left"] = True
                                 else:
                                     outcome["group_left"] = True
                         except Exception:
                             pass
-                    try:
-                        await asyncio.wait_for(
-                            entry.client.delete_dialog(peer),
-                            timeout=12,
-                        )
-                    except FloodWaitError:
-                        raise
-                    except Exception:
+                    if not left_ok:
                         try:
-                            await _wipe_history(False)
+                            await asyncio.wait_for(
+                                entry.client.delete_dialog(peer),
+                                timeout=12,
+                            )
+                            if is_broadcast:
+                                outcome["channel_left"] = True
+                            else:
+                                outcome["group_left"] = True
                         except FloodWaitError:
                             raise
                         except Exception:
-                            pass
+                            try:
+                                await _wipe_history(False)
+                            except FloodWaitError:
+                                raise
+                            except Exception:
+                                pass
                 else:
                     deleted = False
                     try:
@@ -8865,7 +8873,7 @@ class WebAppServer:
                                 "Подготовка к очистке..." if targets else "Нет диалогов для очистки"
                             )
                             job["updated_at"] = time.monotonic()
-                            for item in targets:
+                            for idx, item in enumerate(targets, start=1):
                                 dialog, is_user, label, kind = item
                                 if job.get("cancelled"):
                                     raise asyncio.CancelledError()
@@ -8874,6 +8882,7 @@ class WebAppServer:
                                 job["current_label"] = self._format_clear_action_label(kind, label)
                                 job["current_detail"] = _fmt_clear_counters()
                                 job["updated_at"] = time.monotonic()
+                                flood_abort = False
                                 try:
                                     out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
                                     job["deleted"] += 1
@@ -8886,6 +8895,25 @@ class WebAppServer:
                                     if out.get("group_left") and did:
                                         groups_left_ids.add(did)
                                         job["groups_left"] = len(groups_left_ids)
+                                except FloodWaitError as exc:
+                                    secs = int(getattr(exc, "seconds", 0) or 0)
+                                    job["flood_wait_seconds"] = max(int(job.get("flood_wait_seconds") or 0), secs)
+                                    remaining = max(0, len(targets) - idx)
+                                    job["failed"] += 1 + remaining
+                                    failed_targets.append(item)
+                                    if secs > 5:
+                                        msg = (
+                                            f"Telegram ограничил запросы (FloodWait): подождите {secs} сек. "
+                                            f"Остановка выполнена сразу, чтобы не продлить лимит (осталось: {remaining})."
+                                        )
+                                        errs = list(job.get("errors") or [])
+                                        if msg not in errs and len(errs) < 10:
+                                            errs.insert(0, msg)
+                                        job["errors"] = errs
+                                        job["last_error"] = msg
+                                        flood_abort = True
+                                    else:
+                                        _record_job_error(exc, label)
                                 except Exception as exc:
                                     job["failed"] += 1
                                     failed_targets.append(item)
@@ -8898,13 +8926,15 @@ class WebAppServer:
                                 )
                                 job["current_detail"] = _fmt_clear_counters()
                                 job["updated_at"] = time.monotonic()
-                                await asyncio.sleep(0.12)
+                                if flood_abort:
+                                    break
+                                await asyncio.sleep(random.uniform(0.8, 1.2))
 
                             # Одна точечная повторная попытка только для неудачных чатов (без повторного GetDialogsRequest)
                             if failed_targets and not job.get("cancelled") and int(job.get("flood_wait_seconds") or 0) <= 5:
-                                await asyncio.sleep(0.35)
+                                await asyncio.sleep(0.8)
                                 retry_failed = 0
-                                for dialog, is_user, label, kind in failed_targets:
+                                for r_idx, (dialog, is_user, label, kind) in enumerate(failed_targets, start=1):
                                     if job.get("cancelled"):
                                         raise asyncio.CancelledError()
                                     ent_d = getattr(dialog, "entity", None)
@@ -8923,15 +8953,32 @@ class WebAppServer:
                                         if out.get("group_left") and did:
                                             groups_left_ids.add(did)
                                             job["groups_left"] = len(groups_left_ids)
+                                    except FloodWaitError as exc:
+                                        secs = int(getattr(exc, "seconds", 0) or 0)
+                                        job["flood_wait_seconds"] = max(int(job.get("flood_wait_seconds") or 0), secs)
+                                        remaining = max(0, len(failed_targets) - r_idx)
+                                        retry_failed += 1 + remaining
+                                        if secs > 5:
+                                            msg = (
+                                                f"Telegram ограничил запросы (FloodWait): подождите {secs} сек. "
+                                                f"Остановка выполнена сразу, чтобы не продлить лимит (осталось: {remaining})."
+                                            )
+                                            errs = list(job.get("errors") or [])
+                                            if msg not in errs and len(errs) < 10:
+                                                errs.insert(0, msg)
+                                            job["errors"] = errs
+                                            job["last_error"] = msg
+                                            break
+                                        _record_job_error(exc, label)
                                     except Exception as exc:
                                         retry_failed += 1
                                         _record_job_error(exc, label)
-                                    await asyncio.sleep(0.12)
+                                    await asyncio.sleep(random.uniform(0.8, 1.2))
                                 job["failed"] = retry_failed
                                 job["current_detail"] = _fmt_clear_counters()
 
                             # Удаляем созданные пользовательские папки Telegram
-                            if mode == "all" and not job.get("cancelled"):
+                            if mode == "all" and not job.get("cancelled") and int(job.get("flood_wait_seconds") or 0) <= 5:
                                 job["current_label"] = "Удаляю пользовательские папки..."
                                 job["percent"] = max(job["percent"], 95)
                                 job["updated_at"] = time.monotonic()
@@ -8948,6 +8995,18 @@ class WebAppServer:
                                 job["current_detail"] = _fmt_clear_counters()
                         finally:
                             entry.busy_bulk_op = False
+
+                    if int(job.get("flood_wait_seconds") or 0) > 5:
+                        job["status"] = "error"
+                        job["percent"] = 100
+                        job["error"] = str(
+                            job.get("last_error")
+                            or f"Telegram ограничил запросы (FloodWait): подождите {int(job['flood_wait_seconds'])} сек. Остановка выполнена сразу, чтобы не продлить лимит."
+                        )
+                        job["current_label"] = f"Остановлено: FloodWait {int(job['flood_wait_seconds'])} сек."
+                        job["current_detail"] = _fmt_clear_counters()
+                        job["updated_at"] = time.monotonic()
+                        return
 
                     job["status"] = "refreshing"
                     job["percent"] = 99
@@ -9010,10 +9069,11 @@ class WebAppServer:
                 try:
                     entry.last_used = time.monotonic()
                     targets, kept_777000 = await self._collect_dialogs_for_clear(entry, mode=mode)
-                    for item in targets:
+                    for idx, item in enumerate(targets, start=1):
                         dialog, is_user, label, kind = item
                         ent_d = getattr(dialog, "entity", None)
                         did = int(getattr(dialog, "id", 0) or getattr(ent_d, "id", 0) or 0)
+                        flood_abort = False
                         try:
                             out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
                             deleted += 1
@@ -9023,16 +9083,33 @@ class WebAppServer:
                                 channels_left_ids.add(did)
                             if out.get("group_left") and did:
                                 groups_left_ids.add(did)
+                        except FloodWaitError as exc:
+                            secs = int(getattr(exc, "seconds", 0) or 0)
+                            flood_wait_seconds = max(flood_wait_seconds, secs)
+                            remaining = max(0, len(targets) - idx)
+                            failed += 1 + remaining
+                            failed_targets.append(item)
+                            if secs > 5:
+                                msg = (
+                                    f"Telegram ограничил запросы (FloodWait): подождите {secs} сек. "
+                                    f"Остановка выполнена сразу, чтобы не продлить лимит (осталось: {remaining})."
+                                )
+                                errors.insert(0, msg)
+                                flood_abort = True
+                            else:
+                                msg = f"«{label}»: {humanize_telegram_error(exc)}"
+                                if msg not in errors and len(errors) < 10:
+                                    errors.append(msg)
                         except Exception as exc:
                             failed += 1
                             failed_targets.append(item)
-                            if isinstance(exc, FloodWaitError):
-                                flood_wait_seconds = max(flood_wait_seconds, int(getattr(exc, "seconds", 0) or 0))
                             msg = f"«{label}»: {humanize_telegram_error(exc)}"
                             if msg not in errors and len(errors) < 10:
                                 errors.append(msg)
-                        await asyncio.sleep(0.12)
-                    if mode == "all":
+                        if flood_abort:
+                            break
+                        await asyncio.sleep(random.uniform(0.8, 1.2))
+                    if mode == "all" and flood_wait_seconds <= 5:
                         f_res = await self._clear_custom_folders(entry)
                         folders_deleted = int(f_res.get("deleted") or 0)
                         folders_failed = int(f_res.get("failed") or 0)
@@ -9572,7 +9649,7 @@ class WebAppServer:
                             job["updated_at"] = time.monotonic()
 
                             # 1. Чаты (все папки): боты останавливаются, из каналов/групп выходим
-                            for item in d_targets:
+                            for idx, item in enumerate(d_targets, start=1):
                                 dialog, is_user, label, kind = item
                                 if job.get("cancelled"):
                                     raise asyncio.CancelledError()
@@ -9581,6 +9658,7 @@ class WebAppServer:
                                 job["current_label"] = self._format_clear_action_label(kind, label)
                                 job["current_detail"] = _fmt_all_counters()
                                 job["updated_at"] = time.monotonic()
+                                flood_abort = False
                                 try:
                                     out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
                                     job["deleted"] += 1
@@ -9594,6 +9672,25 @@ class WebAppServer:
                                     if out.get("group_left") and did:
                                         groups_left_ids.add(did)
                                         job["groups_left"] = len(groups_left_ids)
+                                except FloodWaitError as exc:
+                                    secs = int(getattr(exc, "seconds", 0) or 0)
+                                    job["flood_wait_seconds"] = max(int(job.get("flood_wait_seconds") or 0), secs)
+                                    remaining = max(0, len(d_targets) - idx)
+                                    job["failed"] += 1 + remaining
+                                    failed_dialogs.append(item)
+                                    if secs > 5:
+                                        msg = (
+                                            f"Telegram ограничил запросы (FloodWait): подождите {secs} сек. "
+                                            f"Остановка выполнена сразу, чтобы не продлить лимит (осталось диалогов: {remaining})."
+                                        )
+                                        errs = list(job.get("errors") or [])
+                                        if msg not in errs and len(errs) < 10:
+                                            errs.insert(0, msg)
+                                        job["errors"] = errs
+                                        job["last_error"] = msg
+                                        flood_abort = True
+                                    else:
+                                        _record_all_error(exc, label)
                                 except Exception as exc:
                                     job["failed"] += 1
                                     failed_dialogs.append(item)
@@ -9603,13 +9700,15 @@ class WebAppServer:
                                     job["percent"] = min(88, int(round((job["processed"] / job["total"]) * 88)))
                                 job["current_detail"] = _fmt_all_counters()
                                 job["updated_at"] = time.monotonic()
-                                await asyncio.sleep(0.12)
+                                if flood_abort:
+                                    break
+                                await asyncio.sleep(random.uniform(0.8, 1.2))
 
                             # Одна точечная попытка только для неудачных чатов (без повторного GetDialogsRequest)
                             if failed_dialogs and not job.get("cancelled") and int(job.get("flood_wait_seconds") or 0) <= 5:
-                                await asyncio.sleep(0.35)
+                                await asyncio.sleep(0.8)
                                 retry_failed = 0
-                                for dialog, is_user, label, kind in failed_dialogs:
+                                for r_idx, (dialog, is_user, label, kind) in enumerate(failed_dialogs, start=1):
                                     if job.get("cancelled"):
                                         raise asyncio.CancelledError()
                                     ent_d = getattr(dialog, "entity", None)
@@ -9629,14 +9728,31 @@ class WebAppServer:
                                         if out.get("group_left") and did:
                                             groups_left_ids.add(did)
                                             job["groups_left"] = len(groups_left_ids)
+                                    except FloodWaitError as exc:
+                                        secs = int(getattr(exc, "seconds", 0) or 0)
+                                        job["flood_wait_seconds"] = max(int(job.get("flood_wait_seconds") or 0), secs)
+                                        remaining = max(0, len(failed_dialogs) - r_idx)
+                                        retry_failed += 1 + remaining
+                                        if secs > 5:
+                                            msg = (
+                                                f"Telegram ограничил запросы (FloodWait): подождите {secs} сек. "
+                                                f"Остановка выполнена сразу, чтобы не продлить лимит (осталось диалогов: {remaining})."
+                                            )
+                                            errs = list(job.get("errors") or [])
+                                            if msg not in errs and len(errs) < 10:
+                                                errs.insert(0, msg)
+                                            job["errors"] = errs
+                                            job["last_error"] = msg
+                                            break
+                                        _record_all_error(exc, label)
                                     except Exception as exc:
                                         retry_failed += 1
                                         _record_all_error(exc, label)
-                                    await asyncio.sleep(0.12)
+                                    await asyncio.sleep(random.uniform(0.8, 1.2))
                                 job["failed"] = retry_failed
 
                             # 1.5 Пользовательские папки Telegram
-                            if not job.get("cancelled"):
+                            if not job.get("cancelled") and int(job.get("flood_wait_seconds") or 0) <= 5:
                                 job["current_label"] = "Удаляю пользовательские папки..."
                                 job["percent"] = max(job["percent"], 90)
                                 job["updated_at"] = time.monotonic()
@@ -9653,48 +9769,70 @@ class WebAppServer:
                                 job["current_detail"] = _fmt_all_counters()
 
                             # 2. Контакты
-                            for start in range(0, len(input_users), 50):
-                                if job.get("cancelled"):
-                                    raise asyncio.CancelledError()
-                                batch = input_users[start : start + 50]
-                                job["current_label"] = f"Удаляю контакты ({min(start + len(batch), len(input_users))}/{len(input_users)})..."
-                                job["current_detail"] = _fmt_all_counters()
-                                job["updated_at"] = time.monotonic()
-                                try:
-                                    await asyncio.wait_for(
-                                        entry.client(DeleteContactsRequest(id=batch)), timeout=12
-                                    )
-                                    job["deleted"] += len(batch)
-                                    job["contacts_deleted"] += len(batch)
-                                except Exception as exc:
-                                    job["failed"] += len(batch)
-                                    _record_all_error(exc, "Контакты")
-                                job["processed"] += len(batch)
-                                if job["total"] > 0:
-                                    job["percent"] = min(94, int(round((job["processed"] / job["total"]) * 94)))
-                                job["updated_at"] = time.monotonic()
-                            try:
-                                await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
-                            except Exception:
-                                pass
+                            if int(job.get("flood_wait_seconds") or 0) <= 5:
+                                for start in range(0, len(input_users), 50):
+                                    if job.get("cancelled"):
+                                        raise asyncio.CancelledError()
+                                    batch = input_users[start : start + 50]
+                                    job["current_label"] = f"Удаляю контакты ({min(start + len(batch), len(input_users))}/{len(input_users)})..."
+                                    job["current_detail"] = _fmt_all_counters()
+                                    job["updated_at"] = time.monotonic()
+                                    try:
+                                        await asyncio.wait_for(
+                                            entry.client(DeleteContactsRequest(id=batch)), timeout=12
+                                        )
+                                        job["deleted"] += len(batch)
+                                        job["contacts_deleted"] += len(batch)
+                                    except FloodWaitError as exc:
+                                        secs = int(getattr(exc, "seconds", 0) or 0)
+                                        job["flood_wait_seconds"] = max(int(job.get("flood_wait_seconds") or 0), secs)
+                                        job["failed"] += len(input_users) - start
+                                        _record_all_error(exc, "Контакты")
+                                        if secs > 5:
+                                            break
+                                    except Exception as exc:
+                                        job["failed"] += len(batch)
+                                        _record_all_error(exc, "Контакты")
+                                    job["processed"] += len(batch)
+                                    if job["total"] > 0:
+                                        job["percent"] = min(94, int(round((job["processed"] / job["total"]) * 94)))
+                                    job["updated_at"] = time.monotonic()
+                                if int(job.get("flood_wait_seconds") or 0) <= 5:
+                                    try:
+                                        await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
+                                    except Exception:
+                                        pass
 
                             # 3. Чёрный список (оставляем только что остановленных ботов заблокированными)
-                            if job.get("cancelled"):
-                                raise asyncio.CancelledError()
-                            job["current_label"] = "Очищаю чёрный список (ЧС)..."
-                            job["percent"] = max(job["percent"], 95)
-                            job["current_detail"] = _fmt_all_counters()
-                            job["updated_at"] = time.monotonic()
-                            b_unblocked, b_failed = await self._clear_account_blacklist(
-                                entry, skip_ids=stopped_bot_ids
-                            )
-                            job["deleted"] += b_unblocked
-                            job["blacklist_unblocked"] = b_unblocked
-                            job["failed"] += b_failed
-                            job["processed"] = max(job["total"], job["processed"] + b_unblocked + b_failed)
-                            job["total"] = max(job["total"], job["processed"])
+                            if int(job.get("flood_wait_seconds") or 0) <= 5:
+                                if job.get("cancelled"):
+                                    raise asyncio.CancelledError()
+                                job["current_label"] = "Очищаю чёрный список (ЧС)..."
+                                job["percent"] = max(job["percent"], 95)
+                                job["current_detail"] = _fmt_all_counters()
+                                job["updated_at"] = time.monotonic()
+                                b_unblocked, b_failed = await self._clear_account_blacklist(
+                                    entry, skip_ids=stopped_bot_ids
+                                )
+                                job["deleted"] += b_unblocked
+                                job["blacklist_unblocked"] = b_unblocked
+                                job["failed"] += b_failed
+                                job["processed"] = max(job["total"], job["processed"] + b_unblocked + b_failed)
+                                job["total"] = max(job["total"], job["processed"])
                         finally:
                             entry.busy_bulk_op = False
+
+                    if int(job.get("flood_wait_seconds") or 0) > 5:
+                        job["status"] = "error"
+                        job["percent"] = 100
+                        job["error"] = str(
+                            job.get("last_error")
+                            or f"Telegram ограничил запросы (FloodWait): подождите {int(job['flood_wait_seconds'])} сек. Остановка выполнена сразу, чтобы не продлить лимит."
+                        )
+                        job["current_label"] = f"Остановлено: FloodWait {int(job['flood_wait_seconds'])} сек."
+                        job["current_detail"] = _fmt_all_counters()
+                        job["updated_at"] = time.monotonic()
+                        return
 
                     job["status"] = "refreshing"
                     job["percent"] = 99
@@ -9762,9 +9900,11 @@ class WebAppServer:
                     entry.last_used = time.monotonic()
                     # 1. Диалоги (основные + архив, кроме Telegram 777000)
                     d_targets, kept_notifications = await self._collect_dialogs_for_clear(entry, mode="all")
-                    for dialog, is_user, label, kind in d_targets:
+                    flood_wait_seconds = 0
+                    for idx, (dialog, is_user, label, kind) in enumerate(d_targets, start=1):
                         ent_d = getattr(dialog, "entity", None)
                         did = int(getattr(dialog, "id", 0) or getattr(ent_d, "id", 0) or 0)
+                        flood_abort = False
                         try:
                             out = await self._delete_single_dialog(entry, dialog, is_user, kind=kind)
                             dialogs_deleted += 1
@@ -9774,44 +9914,74 @@ class WebAppServer:
                                 channels_left_ids.add(did)
                             if out.get("group_left") and did:
                                 groups_left_ids.add(did)
+                        except FloodWaitError as exc:
+                            secs = int(getattr(exc, "seconds", 0) or 0)
+                            flood_wait_seconds = max(flood_wait_seconds, secs)
+                            remaining = max(0, len(d_targets) - idx)
+                            dialogs_failed += 1 + remaining
+                            if secs > 5:
+                                msg = (
+                                    f"Telegram ограничил запросы (FloodWait): подождите {secs} сек. "
+                                    f"Остановка выполнена сразу, чтобы не продлить лимит (осталось диалогов: {remaining})."
+                                )
+                                errors.insert(0, msg)
+                                flood_abort = True
+                            else:
+                                msg = f"«{label}»: {humanize_telegram_error(exc)}"
+                                if msg not in errors and len(errors) < 10:
+                                    errors.append(msg)
                         except Exception as exc:
                             dialogs_failed += 1
                             msg = f"«{label}»: {humanize_telegram_error(exc)}"
                             if msg not in errors and len(errors) < 10:
                                 errors.append(msg)
-                        await asyncio.sleep(0.12)
+                        if flood_abort:
+                            break
+                        await asyncio.sleep(random.uniform(0.8, 1.2))
 
-                    # 1.5 Пользовательские папки
-                    f_res = await self._clear_custom_folders(entry)
-                    folders_deleted = int(f_res.get("deleted") or 0)
-                    folders_failed = int(f_res.get("failed") or 0)
-                    for fe in (f_res.get("errors") or []):
-                        if fe not in errors and len(errors) < 10:
-                            errors.append(fe)
+                    if flood_wait_seconds <= 5:
+                        # 1.5 Пользовательские папки
+                        f_res = await self._clear_custom_folders(entry)
+                        folders_deleted = int(f_res.get("deleted") or 0)
+                        folders_failed = int(f_res.get("failed") or 0)
+                        for fe in (f_res.get("errors") or []):
+                            if fe not in errors and len(errors) < 10:
+                                errors.append(fe)
 
-                    # 2. Контакты
-                    input_users = await _collect_contacts_inputs()
-                    for start in range(0, len(input_users), 50):
-                        batch = input_users[start : start + 50]
-                        try:
-                            await asyncio.wait_for(
-                                entry.client(DeleteContactsRequest(id=batch)), timeout=12
+                        # 2. Контакты
+                        input_users = await _collect_contacts_inputs()
+                        for start in range(0, len(input_users), 50):
+                            batch = input_users[start : start + 50]
+                            try:
+                                await asyncio.wait_for(
+                                    entry.client(DeleteContactsRequest(id=batch)), timeout=12
+                                )
+                                contacts_deleted += len(batch)
+                            except FloodWaitError as exc:
+                                secs = int(getattr(exc, "seconds", 0) or 0)
+                                flood_wait_seconds = max(flood_wait_seconds, secs)
+                                contacts_failed += len(input_users) - start
+                                msg = f"Контакты: {humanize_telegram_error(exc)}"
+                                if msg not in errors and len(errors) < 10:
+                                    errors.append(msg)
+                                if secs > 5:
+                                    break
+                            except Exception as exc:
+                                contacts_failed += len(batch)
+                                msg = f"Контакты: {humanize_telegram_error(exc)}"
+                                if msg not in errors and len(errors) < 10:
+                                    errors.append(msg)
+                        if flood_wait_seconds <= 5:
+                            try:
+                                await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
+                            except Exception:
+                                pass
+
+                        # 3. Чёрный список (не разблокируем только что остановленных ботов)
+                        if flood_wait_seconds <= 5:
+                            blacklist_unblocked, blacklist_failed = await self._clear_account_blacklist(
+                                entry, skip_ids=stopped_bot_ids
                             )
-                            contacts_deleted += len(batch)
-                        except Exception as exc:
-                            contacts_failed += len(batch)
-                            msg = f"Контакты: {humanize_telegram_error(exc)}"
-                            if msg not in errors and len(errors) < 10:
-                                errors.append(msg)
-                    try:
-                        await asyncio.wait_for(entry.client(ResetSavedRequest()), timeout=8)
-                    except Exception:
-                        pass
-
-                    # 3. Чёрный список (не разблокируем только что остановленных ботов)
-                    blacklist_unblocked, blacklist_failed = await self._clear_account_blacklist(
-                        entry, skip_ids=stopped_bot_ids
-                    )
                 finally:
                     entry.busy_bulk_op = False
 

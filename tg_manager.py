@@ -4359,9 +4359,11 @@ class TgManager:
 
         if isinstance(entity, Channel):
             is_broadcast = bool(getattr(entity, "broadcast", False))
+            left_ok = False
             if LeaveChannelRequest is not None:
                 try:
                     await client(LeaveChannelRequest(channel=peer))
+                    left_ok = True
                     if is_broadcast:
                         outcome["channel_left"] = True
                     else:
@@ -4375,14 +4377,21 @@ class TgManager:
                         or "CHANNEL_INVALID" in err_up
                         or "CHANNEL_PRIVATE" in err_up
                     ):
+                        left_ok = True
                         if is_broadcast:
                             outcome["channel_left"] = True
                         else:
                             outcome["group_left"] = True
                 except Exception:
                     pass
+            if left_ok:
+                return outcome
             try:
                 await client.delete_dialog(peer)
+                if is_broadcast:
+                    outcome["channel_left"] = True
+                else:
+                    outcome["group_left"] = True
             except FloodWaitError:
                 raise
             except Exception:
@@ -4586,6 +4595,7 @@ class TgManager:
             entity = getattr(dialog, "entity", None)
             did = int(getattr(dialog, "id", 0) or getattr(entity, "id", 0) or 0)
             ok_del = False
+            abort_flood = False
             for attempt in range(2):
                 try:
                     outcome = await self._delete_single_dialog_client(client, dialog, is_user)
@@ -4598,7 +4608,7 @@ class TgManager:
                     if outcome.get("group_left") and did:
                         groups_left_ids.add(did)
                     ok_del = True
-                    await asyncio.sleep(0.12)
+                    await asyncio.sleep(random.uniform(0.8, 1.2))
                     break
                 except FloodWaitError as exc:
                     secs = int(getattr(exc, "seconds", 0) or 0)
@@ -4606,18 +4616,27 @@ class TgManager:
                     if attempt == 0 and secs <= 5:
                         await asyncio.sleep(secs + 1)
                         continue
-                    _record_error(f"FloodWait при удалении «{label}»: подождите {secs} сек.")
+                    remaining = max(0, total_pass - idx)
+                    _record_error(
+                        f"Telegram ограничил запросы (FloodWait): подождите {secs} сек. "
+                        f"Остановка на «{label}», чтобы не продлить лимит (осталось: {remaining})."
+                    )
+                    abort_flood = True
                     break
                 except Exception as exc:
                     _record_error(f"«{label}»: {exc}")
                     break
             if not ok_del:
                 failed_targets.append(item)
+            if abort_flood:
+                if idx < total_pass:
+                    failed_targets.extend(targets[idx:])
+                break
 
         # Одна точечная повторная попытка только для неудачных чатов (без повторного GetDialogsRequest)
         still_failed: list[tuple[Any, bool, str, str]] = []
         if failed_targets and flood_wait_seconds <= 5:
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(0.8)
             total_retry = len(failed_targets)
             for idx, item in enumerate(failed_targets, start=1):
                 dialog, is_user, kind, label = item
@@ -4638,12 +4657,19 @@ class TgManager:
                         channels_left_ids.add(did)
                     if outcome.get("group_left") and did:
                         groups_left_ids.add(did)
-                    await asyncio.sleep(0.12)
+                    await asyncio.sleep(random.uniform(0.8, 1.2))
                 except FloodWaitError as exc:
                     secs = int(getattr(exc, "seconds", 0) or 0)
                     flood_wait_seconds = max(flood_wait_seconds, secs)
-                    _record_error(f"FloodWait при повторе «{label}»: подождите {secs} сек.")
+                    remaining = max(0, total_retry - idx)
+                    _record_error(
+                        f"Telegram ограничил запросы (FloodWait): подождите {secs} сек. "
+                        f"Повтор остановлен на «{label}» (осталось: {remaining})."
+                    )
                     still_failed.append(item)
+                    if idx < total_retry:
+                        still_failed.extend(failed_targets[idx:])
+                    break
                 except Exception as exc:
                     _record_error(f"«{label}»: {exc}")
                     still_failed.append(item)
@@ -4652,7 +4678,7 @@ class TgManager:
 
         folders_deleted = 0
         folders_failed = 0
-        if mode == "all":
+        if mode == "all" and flood_wait_seconds <= 5:
             f_res = await self.clear_custom_folders_client(client)
             folders_deleted = int(f_res.get("deleted") or 0)
             folders_failed = int(f_res.get("failed") or 0)
