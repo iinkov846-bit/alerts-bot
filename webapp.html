@@ -11527,6 +11527,10 @@
           { d: "M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" },
           { d: "M16 16h5v5" },
         ], 18),
+        send: () => makeSvg([
+          { d: "M22 2L11 13" },
+          { d: "M22 2l-7 20-4-9-9-4 20-7z" },
+        ], 18),
         wallet: () => makeSvg([
           { d: "M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5" },
           { d: "M16 13h2" },
@@ -26164,7 +26168,7 @@
               btn.className = "menu-drawer-item" + (t.featured ? " featured" : "") + (t.danger ? " danger" : "") + (t.extraCls ? " " + t.extraCls : "");
               const ico = document.createElement("div");
               ico.className = "menu-drawer-ico";
-              ico.appendChild(t.ico());
+              if (typeof t.ico === "function") ico.appendChild(t.ico());
               const txt = document.createElement("div");
               txt.className = "menu-drawer-text";
               const tt = document.createElement("div");
