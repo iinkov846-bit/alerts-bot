@@ -9601,12 +9601,26 @@
       min-width: 0;
     }
     .wr-acc-name {
+      display: flex;
+      align-items: center;
+      gap: 6px;
       font-size: 13px;
       font-weight: 650;
       color: var(--text);
+      min-width: 0;
+      overflow: hidden;
+    }
+    .wr-acc-name-text {
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .wr-acc-name .acc-tag-chip {
+      flex-shrink: 0;
+      font-size: 10px;
+      padding: 1px 6px;
+      line-height: 1.3;
     }
     .wr-acc-sub {
       font-size: 11px;
@@ -15811,6 +15825,7 @@
             if ("tg_ton_balance" in res) target.tg_ton_balance = res.tg_ton_balance;
             if ("gifts_count" in res) target.gifts_count = res.gifts_count;
             if ("nft_gifts_count" in res) target.nft_gifts_count = res.nft_gifts_count || 0;
+            if ("gifts_total_stars" in res) target.gifts_total_stars = res.gifts_total_stars;
             if ("is_premium" in res) target.is_premium = !!res.is_premium;
             if ("premium_until" in res) target.premium_until = res.premium_until;
             if ("premium_status_text" in res) target.premium_status_text = res.premium_status_text || "";
@@ -15958,7 +15973,10 @@
             const parts = [];
             if (accFresh.account_reg_year) parts.push("~" + accFresh.account_reg_year + " г.");
             if (accFresh.stars_balance !== null && accFresh.stars_balance !== undefined && accFresh.stars_balance !== "" && !Number.isNaN(Number(accFresh.stars_balance))) parts.push("⭐ " + formatNumCompact(accFresh.stars_balance, 2));
-            if (accFresh.gifts_count !== null && accFresh.gifts_count !== undefined) parts.push("🎁 " + formatNumCompact(accFresh.gifts_count, 0));
+            if (accFresh.gifts_count !== null && accFresh.gifts_count !== undefined) {
+              const gStarsVal = Number(accFresh.gifts_total_stars || 0);
+              parts.push("🎁 " + formatNumCompact(accFresh.gifts_count, 0) + (Number(accFresh.gifts_count) > 0 && gStarsVal > 0 ? (" (" + formatNumCompact(gStarsVal, 0) + "⭐️)") : ""));
+            }
             updateCheckProgressModal(token, 100, "Готово" + (parts.length ? ": " + parts.join(" · ") : "!"));
             if (!cfg.silentToast) {
               showToast("Детали обновлены" + (parts.length ? " (" + parts.join(", ") + ")" : ""), "success");
@@ -16046,7 +16064,11 @@
         }
         if (giftsVal) {
           if (isLoading && (acc.gifts_count === null || acc.gifts_count === undefined)) giftsVal.textContent = "···";
-          else giftsVal.textContent = (acc.gifts_count !== null && acc.gifts_count !== undefined) ? String(acc.gifts_count) : "—";
+          else if (acc.gifts_count !== null && acc.gifts_count !== undefined) {
+            const gCntS = Number(acc.gifts_count);
+            const gStarsS = Number(acc.gifts_total_stars || 0);
+            giftsVal.textContent = String(acc.gifts_count) + (gCntS > 0 && gStarsS > 0 ? (" (" + formatNumCompact(gStarsS, 0) + "⭐️)") : "");
+          } else giftsVal.textContent = "—";
         }
         if (statusVal) {
           if (state.spbChecking.has(accId)) {
@@ -16379,7 +16401,10 @@
           tGifts.appendChild(sk1); tGifts.appendChild(sk2);
         } else {
           const v5 = document.createElement("div"); v5.className = "metric-v";
-          v5.textContent = giftsCnt !== null ? (formatNumCompact(giftsCnt, 0) + " шт.") : "—";
+          const gStarsTile = Number(acc.gifts_total_stars || 0);
+          v5.textContent = giftsCnt !== null
+            ? (formatNumCompact(giftsCnt, 0) + " шт." + (giftsCnt > 0 && gStarsTile > 0 ? (" (" + formatNumCompact(gStarsTile, 0) + "⭐️)") : ""))
+            : "—";
           const s5 = document.createElement("div");
           s5.className = "metric-s" + (totalNftDisplay > 0 ? " ok" : "");
           s5.textContent = totalNftDisplay > 0
@@ -18100,7 +18125,10 @@
             cStars.textContent = "⭐ " + (hasStarsList ? formatNumCompact(acc.stars_balance, 2) : "—");
             const cGifts = document.createElement("span"); cGifts.className = "mini-stat-chip";
             const gCnt = acc.gifts_count !== null && acc.gifts_count !== undefined ? Number(acc.gifts_count) : null;
-            cGifts.textContent = "🎁 " + (gCnt !== null ? (formatNumCompact(gCnt, 0) + (acc.nft_gifts_count ? (" (" + acc.nft_gifts_count + " NFT)") : "")) : "—");
+            const gStars = Number(acc.gifts_total_stars || 0);
+            const gStarsPart = (gCnt !== null && gCnt > 0 && gStars > 0) ? (" (" + formatNumCompact(gStars, 0) + "⭐️)") : "";
+            const gNftPart = acc.nft_gifts_count ? (" " + acc.nft_gifts_count + " NFT") : "";
+            cGifts.textContent = "🎁 " + (gCnt !== null ? (formatNumCompact(gCnt, 0) + gStarsPart + gNftPart) : "—");
             const totalTonList = computeDisplayTonTotal(acc);
             const cWallet = document.createElement("span");
             cWallet.className = "mini-stat-chip";
@@ -18353,8 +18381,11 @@
         const coll = Array.isArray(frag.collectible_usernames) && frag.collectible_usernames.length
           ? frag.collectible_usernames.join(", ")
           : "нет";
+        const gStarsModal = Number(acc.gifts_total_stars || 0);
         const giftsTxt = acc.gifts_count !== null && acc.gifts_count !== undefined
-          ? (formatNumCompact(acc.gifts_count, 0) + (acc.nft_gifts_count ? (" (NFT: " + acc.nft_gifts_count + ")") : ""))
+          ? (formatNumCompact(acc.gifts_count, 0)
+            + (Number(acc.gifts_count) > 0 && gStarsModal > 0 ? (" (" + formatNumCompact(gStarsModal, 0) + "⭐️)") : "")
+            + (acc.nft_gifts_count ? (" (NFT: " + acc.nft_gifts_count + ")") : ""))
           : "не проверено";
         fText.textContent =
           "Анонимный +888: " + (frag.is_anon_888 ? "Да" : "Нет") +
@@ -26082,7 +26113,7 @@
               key: "gifts",
               label: "Подарки",
               val: (acc.gifts_count !== null && acc.gifts_count !== undefined)
-                ? String(acc.gifts_count)
+                ? (String(acc.gifts_count) + (Number(acc.gifts_count) > 0 && Number(acc.gifts_total_stars || 0) > 0 ? (" (" + formatNumCompact(acc.gifts_total_stars, 0) + "⭐️)") : ""))
                 : (isMLoading ? "···" : "—"),
               cls: "",
               onClick: () => openAccountDetailsModal(accId),
@@ -26339,6 +26370,17 @@
             return "💎 " + (g !== null ? g.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) : "0") + " TON";
           };
           const dispName = (a) => ((a.first_name || "") + " " + (a.last_name || "")).trim() || (a.username ? "@" + a.username : (a.phone || a.account_id));
+          const fmtTagSuffix = (a) => {
+            const parts = [];
+            if (a && a.tag_label) parts.push(String(a.tag_label).trim());
+            if (a && Array.isArray(a.tags)) {
+              a.tags.forEach((t) => {
+                const s = String(t || "").trim();
+                if (s && !parts.includes(s)) parts.push(s);
+              });
+            }
+            return parts.length ? (" [" + parts.join(", ") + "]") : "";
+          };
 
           const topRow = document.createElement("div");
           topRow.style.display = "flex";
@@ -26373,6 +26415,16 @@
           }
           panel.appendChild(statusBanner);
 
+          const modeWarnBox = document.createElement("div");
+          modeWarnBox.style.display = "none";
+          panel.appendChild(modeWarnBox);
+          apiFetch("/api/admin/wallet_relay/accounts").then((r) => {
+            if (!r || r.transfer_configured) return;
+            modeWarnBox.style.display = "";
+            modeWarnBox.className = "wr-alert warn";
+            modeWarnBox.textContent = "Отправка TON пока не подключена на сервере: запустите gram_signer_server.py (переменная GRAM_TRANSFER_WEBHOOK) или установите tonutils с сид-фразой в env (WALLET_RELAY_MNEMONIC / WALLET_MNEMONIC_<ID>).";
+          }).catch(() => {});
+
           const fromLbl = document.createElement("label");
           fromLbl.className = "field-lbl";
           fromLbl.textContent = "Откуда (Аккаунт-отправитель)";
@@ -26385,12 +26437,36 @@
           allAccs.forEach((a) => {
             const opt = document.createElement("option");
             opt.value = a.account_id;
-            opt.textContent = dispName(a) + " — " + fmtGram(a);
+            opt.textContent = dispName(a) + fmtTagSuffix(a) + " — " + fmtGram(a);
             if (a.account_id === state._anonSendFromId) opt.selected = true;
             fromSel.appendChild(opt);
           });
+          const fromTagsRow = document.createElement("div");
+          fromTagsRow.style.display = "flex";
+          fromTagsRow.style.flexWrap = "wrap";
+          fromTagsRow.style.gap = "4px";
+          fromTagsRow.style.marginTop = "2px";
+          const renderFromTags = () => {
+            fromTagsRow.textContent = "";
+            const sender = allAccs.find((a) => a.account_id === fromSel.value);
+            if (!sender) return;
+            if (sender.tag_label) {
+              const tc = buildTagChip(sender.tag_label, sender.tag_color);
+              if (tc) fromTagsRow.appendChild(tc);
+            }
+            if (Array.isArray(sender.tags)) {
+              sender.tags.forEach((t) => {
+                const s = String(t || "").trim();
+                if (s && s !== sender.tag_label) {
+                  const tc = buildTagChip(s, "#38bdf8");
+                  if (tc) fromTagsRow.appendChild(tc);
+                }
+              });
+            }
+          };
           panel.appendChild(fromLbl);
           panel.appendChild(fromSel);
+          panel.appendChild(fromTagsRow);
 
           const balHint = document.createElement("div");
           balHint.style.fontSize = "12px";
@@ -26428,7 +26504,7 @@
             allAccs.filter((a) => a.account_id !== fromSel.value).forEach((a) => {
               const opt = document.createElement("option");
               opt.value = a.account_id;
-              opt.textContent = dispName(a) + (a.username ? " (@" + a.username + ")" : "") + " — " + fmtGram(a);
+              opt.textContent = dispName(a) + fmtTagSuffix(a) + (a.username ? " (@" + a.username + ")" : "") + " — " + fmtGram(a);
               if (a.account_id === state._anonSendTargetAccId) opt.selected = true;
               toSel.appendChild(opt);
             });
@@ -26496,9 +26572,11 @@
 
           fromSel.addEventListener("change", () => {
             state._anonSendFromId = fromSel.value;
+            renderFromTags();
             rebuildToSel();
             updateBalanceHint();
           });
+          renderFromTags();
           syncMode();
           updateBalanceHint();
 
@@ -29919,8 +29997,16 @@
             const res = await apiFetch("/api/admin/wallet_relay/accounts");
             const relayAccounts = Array.isArray(res.accounts) ? res.accounts : [];
             const transferConfigured = !!res.transfer_configured;
+            const transferMode = String(res.transfer_mode || (transferConfigured ? "webhook" : "none"));
             const amountGram = Number(res.default_amount_gram || 0.1);
-            if (!state._wrDonorId) {
+            const savedDonorServer = String(res.saved_donor_id || "").trim();
+            let savedDonorLocal = "";
+            try { savedDonorLocal = String(localStorage.getItem("tgmgr_wr_donor_id") || "").trim(); } catch (_) {}
+            const preferredDonor = savedDonorServer || state._wrDonorId || savedDonorLocal;
+            if (preferredDonor && relayAccounts.some((a) => a.account_id === preferredDonor)) {
+              state._wrDonorId = preferredDonor;
+              try { localStorage.setItem("tgmgr_wr_donor_id", preferredDonor); } catch (_) {}
+            } else {
               const defDonor = relayAccounts.find((a) => Number(a.gram_balance || 0) >= amountGram) || relayAccounts[0];
               state._wrDonorId = defDonor ? defDonor.account_id : "";
             }
@@ -29934,8 +30020,16 @@
             if (!transferConfigured) {
               const warn = document.createElement("div");
               warn.className = "wr-alert warn";
-              warn.textContent = "Для живой отправки 0.1 GRAM подключите обработчик переводов (GRAM_TRANSFER_WEBHOOK) на сервере. Без него запуск остановится с ошибкой и не подделает перевод.";
+              warn.textContent = "Для живой отправки " + amountGram + " TON подключите обработчик на сервере: запустите gram_signer_server.py (GRAM_TRANSFER_WEBHOOK) или установите pip install tonutils и задайте WALLET_RELAY_MNEMONIC / WALLET_MNEMONIC_<ID>. Прокси при сбое заменяются автоматически.";
               wrap.appendChild(warn);
+            } else {
+              const okMode = document.createElement("div");
+              okMode.className = "wr-alert ok";
+              const modeLabel = transferMode === "webhook"
+                ? "внешний signer-шлюз (GRAM_TRANSFER_WEBHOOK)"
+                : ("прямая on-chain отправка (" + transferMode + ")");
+              okMode.textContent = "Шлюз отправки активен: " + modeLabel + ". При падении прокси аккаунта выполняется автозамена на живой из пула.";
+              wrap.appendChild(okMode);
             }
 
             const panelDonor = document.createElement("div");
@@ -30277,6 +30371,27 @@
                   + (a.phone || a.account_id)
                   + (a.money_wallet_active ? " · Кошелёк вкл." : " · Не активен");
 
+                const appendRelayTags = (container, accItem) => {
+                  const used = new Set();
+                  if (accItem.tag_label) {
+                    const tc = buildTagChip(accItem.tag_label, accItem.tag_color);
+                    if (tc) {
+                      container.appendChild(tc);
+                      used.add(String(accItem.tag_label).trim());
+                    }
+                  }
+                  if (Array.isArray(accItem.tags)) {
+                    accItem.tags.forEach((tg) => {
+                      const s = String(tg || "").trim();
+                      if (s && !used.has(s)) {
+                        const tc = buildTagChip(s, "#38bdf8");
+                        if (tc) container.appendChild(tc);
+                        used.add(s);
+                      }
+                    });
+                  }
+                };
+
                 // Donor radio row
                 const dRow = document.createElement("div");
                 dRow.className = "wr-acc-row" + (state._wrDonorId === a.account_id ? " selected" : "");
@@ -30288,7 +30403,11 @@
                 dMeta.className = "wr-acc-meta";
                 const dN = document.createElement("div");
                 dN.className = "wr-acc-name";
-                dN.textContent = a.name;
+                const dNTxt = document.createElement("span");
+                dNTxt.className = "wr-acc-name-text";
+                dNTxt.textContent = a.name + (state._wrDonorId === a.account_id ? " (запомнен)" : "");
+                dN.appendChild(dNTxt);
+                appendRelayTags(dN, a);
                 const dS = document.createElement("div");
                 dS.className = "wr-acc-sub";
                 dS.textContent = subText;
@@ -30303,6 +30422,12 @@
                 dRow.addEventListener("click", () => {
                   state._wrDonorId = a.account_id;
                   state._wrTargetIds.delete(a.account_id);
+                  try { localStorage.setItem("tgmgr_wr_donor_id", a.account_id); } catch (_) {}
+                  apiFetch("/api/admin/wallet_relay/donor", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ donor_account_id: a.account_id }),
+                  }).catch(() => {});
                   renderLists();
                 });
                 donorList.appendChild(dRow);
@@ -30319,7 +30444,11 @@
                 tMeta.className = "wr-acc-meta";
                 const tN = document.createElement("div");
                 tN.className = "wr-acc-name";
-                tN.textContent = a.name + (isDonor ? " (Донор)" : "");
+                const tNTxt = document.createElement("span");
+                tNTxt.className = "wr-acc-name-text";
+                tNTxt.textContent = a.name + (isDonor ? " (Донор)" : "");
+                tN.appendChild(tNTxt);
+                appendRelayTags(tN, a);
                 const tS = document.createElement("div");
                 tS.className = "wr-acc-sub";
                 tS.textContent = subText;

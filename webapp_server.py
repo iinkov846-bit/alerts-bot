@@ -3222,6 +3222,7 @@ class WebAppServer:
         app.router.add_post("/api/admin/database/restore", self.handle_admin_db_restore)
         app.router.add_post("/api/admin/database/reload", self.handle_admin_db_reload)
         app.router.add_get("/api/admin/wallet_relay/accounts", self.handle_admin_wallet_relay_accounts)
+        app.router.add_post("/api/admin/wallet_relay/donor", self.handle_admin_wallet_relay_donor)
         app.router.add_post("/api/admin/wallet_relay/start", self.handle_admin_wallet_relay_start)
         app.router.add_get("/api/admin/wallet_relay/status", self.handle_admin_wallet_relay_status)
         app.router.add_post("/api/admin/wallet_relay/cancel", self.handle_admin_wallet_relay_cancel)
@@ -3786,6 +3787,7 @@ class WebAppServer:
                     "tg_ton_balance": a.get("tg_ton_balance") if a.get("tg_ton_balance") is not None else None,
                     "gifts_count": a.get("gifts_count") if a.get("gifts_count") is not None else None,
                     "nft_gifts_count": int(a.get("nft_gifts_count") or 0),
+                    "gifts_total_stars": a.get("gifts_total_stars") if a.get("gifts_total_stars") is not None else None,
                     "ton_address": str(a.get("ton_address") or ""),
                     "ton_source": str(a.get("ton_source") or ""),
                     "ton_balance": a.get("ton_balance") if a.get("ton_balance") is not None else None,
@@ -11423,14 +11425,33 @@ class WebAppServer:
 
     async def _fetch_account_gifts_mtproto(
         self, entry: _ManagedClient, full_u: Any
-    ) -> tuple[Optional[int], int]:
-        """Быстрое получение количества подарков на аккаунте и числа коллекционных NFT-подарков."""
+    ) -> tuple[Optional[int], int, Optional[int]]:
+        """Быстрое получение количества подарков, числа NFT-подарков и суммарной стоимости в звёздах."""
         has_proxy = bool(entry.meta.get("proxy"))
         full_obj = getattr(full_u, "full_user", None)
         base_cnt = getattr(full_obj, "stargifts_count", None)
         total_cnt: Optional[int] = int(base_cnt) if base_cnt is not None else None
         nft_cnt = 0
+        total_stars: Optional[int] = None
+        stars_sum = 0
+        stars_seen = False
         got_gifts_rpc = False
+
+        def _extract_gift_stars(item_obj: Any, gift_obj: Any) -> int:
+            for cand in (
+                getattr(gift_obj, "stars", None),
+                getattr(item_obj, "stars", None),
+                getattr(item_obj, "convert_stars", None),
+                getattr(gift_obj, "convert_stars", None),
+            ):
+                if cand is not None:
+                    try:
+                        val = int(cand)
+                        if val > 0:
+                            return val
+                    except (TypeError, ValueError):
+                        continue
+            return 0
 
         res = None
         if GetSavedStarGiftsRequest is not None:
@@ -11462,6 +11483,10 @@ class WebAppServer:
                     or getattr(gift_obj, "slug", None) is not None
                 ):
                     nft_cnt += 1
+                gs = _extract_gift_stars(item, gift_obj)
+                if gs > 0:
+                    stars_sum += gs
+                    stars_seen = True
 
         if not got_gifts_rpc:
             try:
@@ -11501,6 +11526,10 @@ class WebAppServer:
                         or getattr(gift_obj, "slug", None) is not None
                     ):
                         nft_cnt += 1
+                    gs = _extract_gift_stars(item, gift_obj)
+                    if gs > 0:
+                        stars_sum += gs
+                        stars_seen = True
             except Exception as exc_u:
                 if _is_proxy_exception(exc_u, has_proxy=has_proxy) or _is_session_invalid_exception(exc_u, has_proxy=has_proxy)[0]:
                     raise
@@ -11520,7 +11549,12 @@ class WebAppServer:
                     raise
                 logger.debug("Direct Raw GetUserStarGiftsRequest skipped (%s): %s", entry.account_id, exc_raw_ug)
 
-        return total_cnt, nft_cnt
+        if stars_seen:
+            total_stars = stars_sum
+        elif total_cnt == 0:
+            total_stars = 0
+
+        return total_cnt, nft_cnt, total_stars
 
     async def _fetch_money_wallet_mtproto(
         self, entry: _ManagedClient, fast: bool = False
@@ -12401,6 +12435,7 @@ class WebAppServer:
                     "tg_ton_balance": acc_meta.get("tg_ton_balance"),
                     "gifts_count": acc_meta.get("gifts_count"),
                     "nft_gifts_count": int(acc_meta.get("nft_gifts_count") or 0),
+                    "gifts_total_stars": acc_meta.get("gifts_total_stars"),
                     "is_premium": bool(acc_meta.get("is_premium", False)),
                     "premium_until": acc_meta.get("premium_until"),
                     "premium_status_text": str(acc_meta.get("premium_status_text") or ""),
@@ -12428,6 +12463,7 @@ class WebAppServer:
         tg_ton_bal: Optional[float] = None
         gifts_cnt: Optional[int] = None
         nft_gifts_cnt = int(acc_meta.get("nft_gifts_count") or 0)
+        gifts_total_stars: Optional[int] = acc_meta.get("gifts_total_stars")
         is_prem = bool(acc_meta.get("is_premium", False))
         prem_until = acc_meta.get("premium_until")
         prem_status_txt = str(acc_meta.get("premium_status_text") or "")
@@ -12531,7 +12567,7 @@ class WebAppServer:
                     stars_bal, tg_ton_bal = await self._fetch_account_stars_mtproto(
                         entry, include_ton=do_full_extras
                     )
-                    gifts_cnt, nft_gifts_cnt = await self._fetch_account_gifts_mtproto(entry, full_u)
+                    gifts_cnt, nft_gifts_cnt, gifts_total_stars = await self._fetch_account_gifts_mtproto(entry, full_u)
 
                 if do_full_extras:
                     bio = str(getattr(getattr(full_u, "full_user", None), "about", "") or "")
@@ -12615,6 +12651,8 @@ class WebAppServer:
                 updates["tg_ton_balance"] = tg_ton_bal
             if gifts_cnt is not None:
                 updates["gifts_count"] = gifts_cnt
+            if gifts_total_stars is not None:
+                updates["gifts_total_stars"] = int(gifts_total_stars)
         if do_year_wallet:
             updates["ton_address"] = ton_addr
             updates["ton_source"] = ton_src
@@ -12640,6 +12678,7 @@ class WebAppServer:
         final_stars = updates.get("stars_balance", acc_meta.get("stars_balance"))
         final_tg_ton = updates.get("tg_ton_balance", acc_meta.get("tg_ton_balance"))
         final_gifts = updates.get("gifts_count", acc_meta.get("gifts_count"))
+        final_gifts_stars = updates.get("gifts_total_stars", acc_meta.get("gifts_total_stars"))
 
         return web.json_response(
             {
@@ -12650,6 +12689,7 @@ class WebAppServer:
                 "tg_ton_balance": final_tg_ton,
                 "gifts_count": final_gifts,
                 "nft_gifts_count": nft_gifts_cnt,
+                "gifts_total_stars": final_gifts_stars,
                 "is_premium": is_prem,
                 "premium_until": prem_until,
                 "premium_status_text": prem_status_txt,
@@ -18675,14 +18715,15 @@ class WebAppServer:
         url = str(raw_url or "").strip()
         if not url:
             return ""
+        allow_local = str(os.environ.get("GRAM_TRANSFER_WEBHOOK_ALLOW_LOCAL") or "").strip().lower() in ("1", "true", "yes")
         parsed = urlparse(url)
         if parsed.scheme not in ("https", "http"):
             raise ValueError("GRAM_TRANSFER_WEBHOOK должен использовать схему http:// или https://.")
         host = (parsed.hostname or "").strip()
         if not host:
             raise ValueError("GRAM_TRANSFER_WEBHOOK не содержит корректного хоста.")
-        if host.lower() in ("localhost", "ip6-localhost"):
-            raise ValueError("Запрещён локальный адрес для GRAM_TRANSFER_WEBHOOK.")
+        if not allow_local and host.lower() in ("localhost", "ip6-localhost"):
+            raise ValueError("Запрещён локальный адрес для GRAM_TRANSFER_WEBHOOK (для локального signer-сервера задайте GRAM_TRANSFER_WEBHOOK_ALLOW_LOCAL=1).")
         try:
             infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
         except OSError as exc:
@@ -18690,6 +18731,8 @@ class WebAppServer:
         for info in infos:
             ip_str = info[4][0]
             ip_obj = ipaddress.ip_address(ip_str)
+            if allow_local and ip_obj.is_loopback:
+                continue
             if (
                 ip_obj.is_private
                 or ip_obj.is_loopback
@@ -18700,6 +18743,176 @@ class WebAppServer:
             ):
                 raise ValueError("GRAM_TRANSFER_WEBHOOK указывает на приватный/служебный IP-адрес.")
         return url
+
+    def _get_account_mnemonic(self, uid: int, account_id: str) -> str:
+        """Возвращает сид-фразу кошелька из env/метаданных сервера (никогда не отдаётся на клиент и не логируется)."""
+        safe_id = re.sub(r"[^A-Za-z0-9]+", "_", str(account_id or "").strip()).strip("_").upper()
+        if safe_id:
+            per_acc_env = (os.environ.get(f"WALLET_MNEMONIC_{safe_id}") or "").strip()
+            if per_acc_env:
+                return per_acc_env
+        acc_meta = self.storage.get_account(uid, account_id) or {}
+        for k in ("money_wallet_mnemonic", "ton_mnemonic"):
+            val = str(acc_meta.get(k) or "").strip()
+            if val:
+                return val
+        return (
+            os.environ.get("WALLET_RELAY_MNEMONIC")
+            or os.environ.get("TON_WALLET_MNEMONIC")
+            or ""
+        ).strip()
+
+    @staticmethod
+    def _has_module(mod_name: str) -> bool:
+        try:
+            __import__(mod_name)
+            return True
+        except Exception:
+            return False
+
+    def _detect_transfer_mode(self, uid: int) -> str:
+        """Определяет активный реальный режим отправки TON: webhook | tonutils | tonsdk | none."""
+        if (os.environ.get("GRAM_TRANSFER_WEBHOOK") or "").strip():
+            return "webhook"
+        has_any_mnemonic = bool(
+            (os.environ.get("WALLET_RELAY_MNEMONIC") or os.environ.get("TON_WALLET_MNEMONIC") or "").strip()
+        )
+        if not has_any_mnemonic:
+            for env_k, env_v in os.environ.items():
+                if env_k.startswith("WALLET_MNEMONIC_") and str(env_v or "").strip():
+                    has_any_mnemonic = True
+                    break
+        if not has_any_mnemonic:
+            for a in self.storage.list_accounts(uid):
+                if str(a.get("money_wallet_mnemonic") or a.get("ton_mnemonic") or "").strip():
+                    has_any_mnemonic = True
+                    break
+        if has_any_mnemonic:
+            if self._has_module("tonutils"):
+                return "tonutils"
+            if self._has_module("tonsdk"):
+                return "tonsdk"
+        return "none"
+
+    @staticmethod
+    def _is_retryable_proxy_error(exc: BaseException, has_proxy: bool = True) -> bool:
+        if isinstance(exc, (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError)):
+            return True
+        if _is_proxy_exception(exc, has_proxy=has_proxy):
+            return True
+        low = str(exc or "").lower()
+        return any(
+            k in low
+            for k in (
+                "превышено время ожидания",
+                "время ожидания",
+                "timed out",
+                "timeout",
+                "proxy",
+                "socks",
+                "connection reset",
+                "broken pipe",
+                "network is unreachable",
+                "host unreachable",
+                "не удалось подключиться",
+            )
+        )
+
+    async def _auto_replace_dead_proxy(
+        self,
+        uid: int,
+        acc_id: str,
+        *,
+        reason: str = "",
+        dead_cache: Optional[set[str]] = None,
+        job: Optional[dict[str, Any]] = None,
+    ) -> Optional[str]:
+        """Мгновенная автозамена зависшего/упавшего прокси аккаунта на первый живой из пула."""
+        acc_meta = self.storage.get_account(uid, acc_id) or {}
+        label = self._wallet_relay_display_name(acc_meta)
+        dead_proxy = str(acc_meta.get("proxy") or "").strip()
+        if dead_cache is None:
+            dead_cache = set()
+        if dead_proxy:
+            dead_cache.add(dead_proxy)
+            self.pool.mark_proxy_error(uid, acc_id, dead_proxy, reason or "прокси недоступен")
+        await self.pool.evict(uid, acc_id)
+
+        pool_list, geo_map = self.storage.get_effective_proxy_pool(uid)
+        candidates = [p for p in pool_list if p and p != dead_proxy and p not in dead_cache]
+        phone_str = str(acc_meta.get("phone") or "").strip()
+        phone_cc = infer_phone_country(phone_str) if phone_str else None
+        if phone_cc and candidates:
+            matched = [
+                p
+                for p in candidates
+                if extract_country_code_from_geo(
+                    geo_map.get(p) or self.pool._proxy_geo_cache.get(p)
+                )
+                == phone_cc
+            ]
+            others = [p for p in candidates if p not in matched]
+            candidates = matched + others
+
+        if not candidates:
+            if job is not None:
+                self._relay_log(
+                    job,
+                    f"Прокси на «{label}» упал, но в пуле нет свободных живых прокси для замены.",
+                    "warn",
+                )
+            return None
+
+        if job is not None:
+            self._relay_log(
+                job,
+                f"Прокси на «{label}» завис/упал — ищу живой прокси в пуле ({len(candidates)} канд.)...",
+                "warn",
+            )
+        new_proxy = await self._pick_first_alive_proxy(
+            candidates[:64], timeout=4.0, dead_cache=dead_cache
+        )
+        if not new_proxy:
+            if job is not None:
+                self._relay_log(
+                    job,
+                    f"Не удалось найти живой прокси для «{label}» — оставляю ошибку.",
+                    "error",
+                )
+            return None
+
+        p_geo: Optional[str] = self.pool._proxy_geo_cache.get(new_proxy) or geo_map.get(new_proxy)
+        if not p_geo:
+            try:
+                p_geo = await resolve_proxy_geo(new_proxy, timeout=2.5)
+            except Exception:
+                p_geo = None
+        if p_geo:
+            self.pool._proxy_geo_cache[new_proxy] = p_geo
+
+        self.storage.update_account_metadata(
+            uid,
+            acc_id,
+            {"proxy": new_proxy, "proxy_geo": p_geo},
+        )
+        self.pool.clear_proxy_error(uid, acc_id)
+        disp_new = format_proxy_display(new_proxy)
+        geo_tag = f" ({p_geo})" if p_geo else ""
+        try:
+            self.storage.append_account_event(
+                uid,
+                acc_id,
+                f"Автозамена прокси при активации кошелька → {disp_new}{geo_tag}",
+            )
+        except Exception:
+            pass
+        if job is not None:
+            self._relay_log(
+                job,
+                f"Прокси на «{label}» автоматически заменён на живой: {disp_new}{geo_tag}. Повторяю операцию...",
+                "ok",
+            )
+        return new_proxy
 
     def _serialize_wallet_relay_account(self, a: dict[str, Any]) -> dict[str, Any]:
         addr = str(a.get("money_wallet_address") or a.get("ton_address") or "").strip()
@@ -18722,6 +18935,11 @@ class WebAppServer:
             "money_wallet_address": addr,
             "gram_balance": gram_num,
             "ton_balance": a.get("ton_balance"),
+            "tag_label": str(a.get("tag_label") or "").strip(),
+            "tag_color": str(a.get("tag_color") or "").strip(),
+            "tags": list(a.get("tags") or []),
+            "gifts_count": a.get("gifts_count") if a.get("gifts_count") is not None else None,
+            "gifts_total_stars": a.get("gifts_total_stars") if a.get("gifts_total_stars") is not None else None,
         }
 
     def _serialize_wallet_relay_job(self, job: dict[str, Any]) -> dict[str, Any]:
@@ -18768,7 +18986,13 @@ class WebAppServer:
         job["updated_at"] = ts
 
     async def _read_live_gram_balance(
-        self, uid: int, acc_id: str, fallback_addr: str = ""
+        self,
+        uid: int,
+        acc_id: str,
+        fallback_addr: str = "",
+        *,
+        job: Optional[dict[str, Any]] = None,
+        dead_cache: Optional[set[str]] = None,
     ) -> tuple[Optional[float], str]:
         acc_meta = self.storage.get_account(uid, acc_id) or {}
         addr = str(
@@ -18794,27 +19018,37 @@ class WebAppServer:
                     return g_num, addr
             except Exception as exc:
                 logger.debug("Relay balance fetch (TonAPI) failed for %s: %s", acc_id, exc)
-        try:
-            entry = await self.pool.get_entry(uid, acc_id)
-            async with entry.op_lock:
-                st = await self._fetch_money_wallet_mtproto(entry, fast=True)
-            if st.get("address"):
-                addr = str(st["address"]).strip()
-            if st.get("balance") is not None:
-                g_num = float(st["balance"])
-                self.storage.update_account_metadata(
-                    uid,
-                    acc_id,
-                    {
-                        "money_wallet_active": bool(st.get("active", True)),
-                        "money_wallet_address": addr,
-                        "money_wallet_gram": g_num,
-                        "money_wallet_balance": g_num,
-                    },
-                )
-                return g_num, addr
-        except Exception as exc:
-            logger.debug("Relay balance fetch (MTProto) failed for %s: %s", acc_id, exc)
+        for attempt in range(3):
+            try:
+                entry = await self.pool.get_entry(uid, acc_id)
+                async with entry.op_lock:
+                    st = await self._fetch_money_wallet_mtproto(entry, fast=True)
+                if st.get("address"):
+                    addr = str(st["address"]).strip()
+                if st.get("balance") is not None:
+                    g_num = float(st["balance"])
+                    self.storage.update_account_metadata(
+                        uid,
+                        acc_id,
+                        {
+                            "money_wallet_active": bool(st.get("active", True)),
+                            "money_wallet_address": addr,
+                            "money_wallet_gram": g_num,
+                            "money_wallet_balance": g_num,
+                        },
+                    )
+                    return g_num, addr
+                break
+            except Exception as exc:
+                cur_has_proxy = bool((self.storage.get_account(uid, acc_id) or {}).get("proxy"))
+                if attempt < 2 and self._is_retryable_proxy_error(exc, has_proxy=cur_has_proxy):
+                    swapped = await self._auto_replace_dead_proxy(
+                        uid, acc_id, reason=str(exc), dead_cache=dead_cache, job=job
+                    )
+                    if swapped:
+                        continue
+                logger.debug("Relay balance fetch (MTProto) failed for %s: %s", acc_id, exc)
+                break
         cached = acc_meta.get("money_wallet_gram")
         if cached is None:
             cached = acc_meta.get("money_wallet_balance")
@@ -18824,7 +19058,13 @@ class WebAppServer:
             return None, addr
 
     async def _ensure_money_wallet_ready(
-        self, uid: int, acc_id: str, label: str
+        self,
+        uid: int,
+        acc_id: str,
+        label: str,
+        *,
+        job: Optional[dict[str, Any]] = None,
+        dead_cache: Optional[set[str]] = None,
     ) -> dict[str, Any]:
         acc_meta = self.storage.get_account(uid, acc_id)
         if acc_meta is None:
@@ -18833,16 +19073,113 @@ class WebAppServer:
             raise RuntimeError(f"Сессия аккаунта {label} невалидна или заблокирована.")
         addr = str(acc_meta.get("money_wallet_address") or acc_meta.get("ton_address") or "").strip()
         if not acc_meta.get("money_wallet_active") or not addr:
-            res = await self._activate_money_wallet_for_account(uid, acc_id)
-            if not res.get("ok"):
-                raise RuntimeError(
-                    str(res.get("error") or f"Не удалось активировать кошелёк на {label}.")
-                )
+            last_err = ""
+            res: dict[str, Any] = {}
+            for attempt in range(3):
+                try:
+                    res = await self._activate_money_wallet_for_account(uid, acc_id)
+                    if res.get("ok"):
+                        break
+                    last_err = str(res.get("error") or f"Не удалось активировать кошелёк на {label}.")
+                    cur_has_proxy = bool((self.storage.get_account(uid, acc_id) or {}).get("proxy"))
+                    if attempt < 2 and self._is_retryable_proxy_error(RuntimeError(last_err), has_proxy=cur_has_proxy):
+                        swapped = await self._auto_replace_dead_proxy(
+                            uid, acc_id, reason=last_err, dead_cache=dead_cache, job=job
+                        )
+                        if swapped:
+                            continue
+                    raise RuntimeError(last_err)
+                except Exception as exc:
+                    last_err = str(exc) or f"Не удалось активировать кошелёк на {label}."
+                    cur_has_proxy = bool((self.storage.get_account(uid, acc_id) or {}).get("proxy"))
+                    if attempt < 2 and self._is_retryable_proxy_error(exc, has_proxy=cur_has_proxy):
+                        swapped = await self._auto_replace_dead_proxy(
+                            uid, acc_id, reason=last_err, dead_cache=dead_cache, job=job
+                        )
+                        if swapped:
+                            continue
+                    raise RuntimeError(last_err) from exc
             addr = str(res.get("address") or addr).strip()
         if not addr:
             raise RuntimeError(f"У аккаунта {label} отсутствует адрес кошелька Telegram «Деньги».")
-        bal, addr = await self._read_live_gram_balance(uid, acc_id, addr)
+        bal, addr = await self._read_live_gram_balance(
+            uid, acc_id, addr, job=job, dead_cache=dead_cache
+        )
         return {"account_id": acc_id, "name": label, "address": addr, "gram_balance": bal}
+
+    async def _send_ton_via_tonutils(
+        self,
+        *,
+        mnemonic: str,
+        to_address: str,
+        amount_ton: float,
+        comment: str = "",
+    ) -> dict[str, Any]:
+        from tonutils.client import ToncenterV2Client
+        from tonutils.wallet import WalletV4R2
+
+        api_key = (os.environ.get("TONCENTER_API_KEY") or "").strip() or None
+        client = ToncenterV2Client(api_key=api_key, is_testnet=False)
+        wallet, _pub, _priv, _mnem = WalletV4R2.from_mnemonic(client, mnemonic.split())
+        tx_hash = await wallet.transfer(
+            destination=to_address,
+            amount=float(amount_ton),
+            body=comment or None,
+        )
+        return {"ok": True, "tx_hash": str(tx_hash or ""), "confirmed": False}
+
+    async def _send_ton_via_tonsdk(
+        self,
+        *,
+        mnemonic: str,
+        to_address: str,
+        amount_ton: float,
+        comment: str = "",
+    ) -> dict[str, Any]:
+        import base64
+        from tonsdk.contract.wallet import Wallets, WalletVersionEnum
+        from tonsdk.utils import to_nano
+
+        _mnem, _pub, _priv, wallet = Wallets.from_mnemonics(
+            mnemonic.split(), WalletVersionEnum.v4r2, 0
+        )
+        api_key = (os.environ.get("TONCENTER_API_KEY") or "").strip()
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["X-API-Key"] = api_key
+        base_url = "https://toncenter.com/api/v2"
+        src_addr = wallet.address.to_string(True, True, True)
+        async with ClientSession(timeout=ClientTimeout(total=25)) as sess:
+            async with sess.get(
+                f"{base_url}/runGetMethod",
+                params={"address": src_addr, "method": "seqno", "stack": "[]"},
+                headers=headers,
+            ) as sr:
+                sdata = await sr.json()
+            seqno = 0
+            try:
+                stack = (sdata.get("result") or {}).get("stack") or []
+                if stack and len(stack[0]) >= 2:
+                    seqno = int(str(stack[0][1]), 16)
+            except Exception:
+                seqno = 0
+            query = wallet.create_transfer_message(
+                to_addr=to_address,
+                amount=to_nano(float(amount_ton), "ton"),
+                seqno=seqno,
+                payload=comment or None,
+            )
+            boc_b64 = base64.b64encode(query["message"].to_boc(False)).decode("utf-8")
+            async with sess.post(
+                f"{base_url}/sendBocReturnHash",
+                json={"boc": boc_b64},
+                headers=headers,
+            ) as br:
+                bdata = await br.json()
+            if br.status >= 400 or not bdata.get("ok"):
+                raise RuntimeError(str((bdata or {}).get("error") or f"Ошибка Toncenter (HTTP {br.status})."))
+            tx_hash = str(((bdata.get("result") or {}).get("hash")) or "")
+            return {"ok": True, "tx_hash": tx_hash, "confirmed": False}
 
     async def _send_gram_transfer(
         self,
@@ -18861,14 +19198,13 @@ class WebAppServer:
         extra_payload: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """
-        Адаптер отправки GRAM между встроенными кошельками Telegram «Деньги».
+        Реальный адаптер отправки TON (Telegram «Деньги» / Wallet).
 
-        ВАЖНО: публичный Telethon не содержит TL-конструкторов подписи и отправки
-        переводов wallet.sendTransaction (подпись ключей некастодиального кошелька
-        выполняется на стороне доверенного signer-сервиса).
-        Подключите ваш signer-эндпоинт через переменную окружения GRAM_TRANSFER_WEBHOOK
-        (опционально GRAM_TRANSFER_WEBHOOK_SECRET) либо замените тело этого метода
-        на прямой вызов вашего кошелька/MTProto-подписчика.
+        Поддерживаемые режимы (без подделки транзакций):
+        1) GRAM_TRANSFER_WEBHOOK — внешний или локальный signer-сервер (см. gram_signer_server.py),
+           опционально защищённый HMAC-SHA256 через GRAM_TRANSFER_WEBHOOK_SECRET.
+        2) Прямая on-chain отправка через tonutils или tonsdk, если библиотека установлена
+           на сервере и задана сид-фраза (WALLET_MNEMONIC_<ID> / WALLET_RELAY_MNEMONIC / TON_WALLET_MNEMONIC).
         """
         has_recipient_hint = bool(
             to_address
@@ -18880,58 +19216,75 @@ class WebAppServer:
             raise RuntimeError("Сумма перевода должна быть больше нуля.")
 
         raw_webhook = (os.environ.get("GRAM_TRANSFER_WEBHOOK") or "").strip()
-        if not raw_webhook:
-            raise RuntimeError(
-                "Не настроен обработчик отправки GRAM (переменная окружения GRAM_TRANSFER_WEBHOOK). "
-                "Подключите сервис подписи переводов для живой отправки."
-            )
+        if raw_webhook:
+            webhook_url = self._validate_relay_webhook_url(raw_webhook)
+            webhook_secret = (os.environ.get("GRAM_TRANSFER_WEBHOOK_SECRET") or "").strip()
+            payload = {
+                "job_id": job_id,
+                "step_index": step_index,
+                "purpose": purpose,  # "relay" | "emergency_refund" | "anonymous_send"
+                "owner_id": int(uid),
+                "from_account_id": from_account_id,
+                "from_name": from_name,
+                "from_address": from_address,
+                "to_account_id": to_account_id,
+                "to_name": to_name,
+                "to_address": to_address,
+                "amount_gram": round(float(amount_gram), 6),
+                "amount_ton": round(float(amount_gram), 6),
+            }
+            if isinstance(extra_payload, dict):
+                for k, v in extra_payload.items():
+                    if k not in payload and v is not None:
+                        payload[k] = v
+            body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            headers = {
+                "Content-Type": "application/json",
+                "User-Agent": "TgAccountManager-WalletRelay/1.0",
+            }
+            if webhook_secret:
+                sig = hmac.new(webhook_secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
+                headers["X-Relay-Signature"] = f"sha256={sig}"
 
-        webhook_url = self._validate_relay_webhook_url(raw_webhook)
-        webhook_secret = (os.environ.get("GRAM_TRANSFER_WEBHOOK_SECRET") or "").strip()
-        payload = {
-            "job_id": job_id,
-            "step_index": step_index,
-            "purpose": purpose,  # "relay" | "emergency_refund"
-            "owner_id": int(uid),
-            "from_account_id": from_account_id,
-            "from_name": from_name,
-            "from_address": from_address,
-            "to_account_id": to_account_id,
-            "to_name": to_name,
-            "to_address": to_address,
-            "amount_gram": round(float(amount_gram), 6),
-        }
-        if isinstance(extra_payload, dict):
-            for k, v in extra_payload.items():
-                if k not in payload and v is not None:
-                    payload[k] = v
-        body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        headers = {
-            "Content-Type": "application/json",
-            "User-Agent": "TgAccountManager-WalletRelay/1.0",
-        }
-        if webhook_secret:
-            sig = hmac.new(webhook_secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
-            headers["X-Relay-Signature"] = f"sha256={sig}"
+            async with ClientSession(timeout=ClientTimeout(total=35)) as sess:
+                async with sess.post(webhook_url, data=body_bytes, headers=headers) as resp:
+                    txt = await resp.text()
+                    try:
+                        data = json.loads(txt) if txt else {}
+                    except Exception:
+                        data = {}
+                    if resp.status >= 400 or not data.get("ok", resp.status < 300):
+                        err_msg = str(
+                            (data or {}).get("error")
+                            or f"Ошибка шлюза отправки (HTTP {resp.status})."
+                        )
+                        raise RuntimeError(err_msg)
+                    return {
+                        "ok": True,
+                        "tx_hash": str((data or {}).get("tx_hash") or (data or {}).get("hash") or ""),
+                        "confirmed": bool((data or {}).get("confirmed", False)),
+                    }
 
-        async with ClientSession(timeout=ClientTimeout(total=35)) as sess:
-            async with sess.post(webhook_url, data=body_bytes, headers=headers) as resp:
-                txt = await resp.text()
-                try:
-                    data = json.loads(txt) if txt else {}
-                except Exception:
-                    data = {}
-                if resp.status >= 400 or not data.get("ok", resp.status < 300):
-                    err_msg = str(
-                        (data or {}).get("error")
-                        or f"Ошибка шлюза отправки (HTTP {resp.status})."
-                    )
-                    raise RuntimeError(err_msg)
-                return {
-                    "ok": True,
-                    "tx_hash": str((data or {}).get("tx_hash") or (data or {}).get("hash") or ""),
-                    "confirmed": bool((data or {}).get("confirmed", False)),
-                }
+        mnemonic = self._get_account_mnemonic(uid, from_account_id)
+        if mnemonic and to_address:
+            if self._has_module("tonutils"):
+                return await self._send_ton_via_tonutils(
+                    mnemonic=mnemonic,
+                    to_address=to_address,
+                    amount_ton=float(amount_gram),
+                )
+            if self._has_module("tonsdk"):
+                return await self._send_ton_via_tonsdk(
+                    mnemonic=mnemonic,
+                    to_address=to_address,
+                    amount_ton=float(amount_gram),
+                )
+
+        raise RuntimeError(
+            "Не настроен обработчик отправки TON. "
+            "Либо запустите gram_signer_server.py и задайте GRAM_TRANSFER_WEBHOOK, "
+            "либо установите pip install tonutils и укажите WALLET_RELAY_MNEMONIC (или WALLET_MNEMONIC_<ID>) в переменных окружения сервера."
+        )
 
     async def _wait_for_gram_receipt(
         self,
@@ -19133,106 +19486,117 @@ class WebAppServer:
         failed_accounts = 0
         details: list[dict[str, Any]] = []
 
+        dead_proxy_cache: set[str] = set()
         for aid in participant_ids:
             name = participant_names.get(aid, aid)
             acc_dialogs = 0
             acc_messages = 0
             acc_err = ""
-            try:
-                entry = await self.pool.get_entry(uid, aid)
-                async with entry.op_lock:
-                    me = await asyncio.wait_for(entry.client.get_me(), timeout=8)
-                    own_tg_id = int(getattr(me, "id", 0) or 0)
-                    handled_peer_ids: set[int] = set()
+            for cl_attempt in range(2):
+                try:
+                    entry = await self.pool.get_entry(uid, aid)
+                    async with entry.op_lock:
+                        me = await asyncio.wait_for(entry.client.get_me(), timeout=8)
+                        own_tg_id = int(getattr(me, "id", 0) or 0)
+                        handled_peer_ids: set[int] = set()
 
-                    # 1. Проход по диалогам аккаунта
-                    async for dialog in entry.client.iter_dialogs(limit=120):
-                        ent = getattr(dialog, "entity", None)
-                        inp = getattr(dialog, "input_entity", None)
-                        if ent is None or inp is None:
-                            continue
-                        ent_id = int(getattr(ent, "id", 0) or 0)
-                        if ent_id == own_tg_id:
-                            continue
-                        ent_uname = str(getattr(ent, "username", "") or "").strip().lstrip("@").lower()
+                        # 1. Проход по диалогам аккаунта
+                        async for dialog in entry.client.iter_dialogs(limit=120):
+                            ent = getattr(dialog, "entity", None)
+                            inp = getattr(dialog, "input_entity", None)
+                            if ent is None or inp is None:
+                                continue
+                            ent_id = int(getattr(ent, "id", 0) or 0)
+                            if ent_id == own_tg_id:
+                                continue
+                            ent_uname = str(getattr(ent, "username", "") or "").strip().lstrip("@").lower()
 
-                        # A) Официальный бот/сервис кошелька «Деньги» / Wallet
-                        if self._is_wallet_service_dialog(dialog):
-                            if await self._delete_peer_history_both_sides(entry.client, inp):
-                                acc_dialogs += 1
-                                handled_peer_ids.add(ent_id)
-                            continue
+                            # A) Официальный бот/сервис кошелька «Деньги» / Wallet
+                            if self._is_wallet_service_dialog(dialog):
+                                if await self._delete_peer_history_both_sides(entry.client, inp):
+                                    acc_dialogs += 1
+                                    handled_peer_ids.add(ent_id)
+                                continue
 
-                        # B) Личные сообщения между участниками цепочки (удаление с обеих сторон, revoke=True)
-                        is_peer_participant = (
-                            (ent_id > 0 and ent_id in participant_tg_ids)
-                            or (bool(ent_uname) and ent_uname in participant_usernames)
+                            # B) Личные сообщения между участниками цепочки (удаление с обеих сторон, revoke=True)
+                            is_peer_participant = (
+                                (ent_id > 0 and ent_id in participant_tg_ids)
+                                or (bool(ent_uname) and ent_uname in participant_usernames)
+                            )
+                            if is_peer_participant and not bool(getattr(ent, "bot", False)):
+                                if await self._delete_peer_history_both_sides(entry.client, inp):
+                                    acc_dialogs += 1
+                                    handled_peer_ids.add(ent_id)
+                                continue
+
+                            # C) Системные сервисные уведомления (777000 / support) — удаляем только сообщения о переводах
+                            if ent_id == 777000 or bool(getattr(ent, "support", False)):
+                                msg_ids_to_del: list[int] = []
+                                try:
+                                    async for m in entry.client.iter_messages(inp, limit=40):
+                                        m_txt = str(getattr(m, "message", "") or "")
+                                        if self._is_transfer_service_message(m_txt):
+                                            msg_ids_to_del.append(int(m.id))
+                                    if msg_ids_to_del:
+                                        await asyncio.wait_for(
+                                            entry.client.delete_messages(inp, msg_ids_to_del, revoke=True),
+                                            timeout=12,
+                                        )
+                                        acc_messages += len(msg_ids_to_del)
+                                except Exception as svc_exc:
+                                    logger.debug("Relay service msg cleanup skipped (%s): %s", aid, svc_exc)
+
+                        # 2. Дополнительная явная попытка удалить @wallet (если не попал в первые 120 диалогов)
+                        try:
+                            w_ent = await asyncio.wait_for(entry.client.get_entity("wallet"), timeout=6)
+                            w_id = int(getattr(w_ent, "id", 0) or 0)
+                            if w_id and w_id not in handled_peer_ids:
+                                if await self._delete_peer_history_both_sides(entry.client, w_ent):
+                                    acc_dialogs += 1
+                        except Exception:
+                            pass
+
+                    ok_accounts += 1
+                    total_dialogs += acc_dialogs
+                    total_messages += acc_messages
+                    details.append(
+                        {
+                            "account_id": aid,
+                            "name": name,
+                            "status": "done",
+                            "deleted_dialogs": acc_dialogs,
+                            "deleted_messages": acc_messages,
+                            "error": "",
+                        }
+                    )
+                    self._relay_log(
+                        job,
+                        f"Очищен «{name}»: удалено чатов — {acc_dialogs}, уведомлений — {acc_messages}.",
+                        "ok",
+                    )
+                    break
+                except Exception as exc:
+                    cur_has_proxy = bool((self.storage.get_account(uid, aid) or {}).get("proxy"))
+                    if cl_attempt == 0 and self._is_retryable_proxy_error(exc, has_proxy=cur_has_proxy):
+                        swapped = await self._auto_replace_dead_proxy(
+                            uid, aid, reason=str(exc), dead_cache=dead_proxy_cache, job=job
                         )
-                        if is_peer_participant and not bool(getattr(ent, "bot", False)):
-                            if await self._delete_peer_history_both_sides(entry.client, inp):
-                                acc_dialogs += 1
-                                handled_peer_ids.add(ent_id)
+                        if swapped:
                             continue
-
-                        # C) Системные сервисные уведомления (777000 / support) — удаляем только сообщения о переводах
-                        if ent_id == 777000 or bool(getattr(ent, "support", False)):
-                            msg_ids_to_del: list[int] = []
-                            try:
-                                async for m in entry.client.iter_messages(inp, limit=40):
-                                    m_txt = str(getattr(m, "message", "") or "")
-                                    if self._is_transfer_service_message(m_txt):
-                                        msg_ids_to_del.append(int(m.id))
-                                if msg_ids_to_del:
-                                    await asyncio.wait_for(
-                                        entry.client.delete_messages(inp, msg_ids_to_del, revoke=True),
-                                        timeout=12,
-                                    )
-                                    acc_messages += len(msg_ids_to_del)
-                            except Exception as svc_exc:
-                                logger.debug("Relay service msg cleanup skipped (%s): %s", aid, svc_exc)
-
-                    # 2. Дополнительная явная попытка удалить @wallet (если не попал в первые 120 диалогов)
-                    try:
-                        w_ent = await asyncio.wait_for(entry.client.get_entity("wallet"), timeout=6)
-                        w_id = int(getattr(w_ent, "id", 0) or 0)
-                        if w_id and w_id not in handled_peer_ids:
-                            if await self._delete_peer_history_both_sides(entry.client, w_ent):
-                                acc_dialogs += 1
-                    except Exception:
-                        pass
-
-                ok_accounts += 1
-                total_dialogs += acc_dialogs
-                total_messages += acc_messages
-                details.append(
-                    {
-                        "account_id": aid,
-                        "name": name,
-                        "status": "done",
-                        "deleted_dialogs": acc_dialogs,
-                        "deleted_messages": acc_messages,
-                        "error": "",
-                    }
-                )
-                self._relay_log(
-                    job,
-                    f"Очищен «{name}»: удалено чатов — {acc_dialogs}, уведомлений — {acc_messages}.",
-                    "ok",
-                )
-            except Exception as exc:
-                acc_err = str(exc)[:180]
-                failed_accounts += 1
-                details.append(
-                    {
-                        "account_id": aid,
-                        "name": name,
-                        "status": "error",
-                        "deleted_dialogs": acc_dialogs,
-                        "deleted_messages": acc_messages,
-                        "error": acc_err,
-                    }
-                )
-                self._relay_log(job, f"Ошибка очистки «{name}»: {acc_err}", "warn")
+                    acc_err = str(exc)[:180]
+                    failed_accounts += 1
+                    details.append(
+                        {
+                            "account_id": aid,
+                            "name": name,
+                            "status": "error",
+                            "deleted_dialogs": acc_dialogs,
+                            "deleted_messages": acc_messages,
+                            "error": acc_err,
+                        }
+                    )
+                    self._relay_log(job, f"Ошибка очистки «{name}»: {acc_err}", "warn")
+                    break
 
             job["cleanup_details"] = list(details)
             job["cleanup_stats"] = {
@@ -19380,23 +19744,26 @@ class WebAppServer:
         holder_addr = ""
         donor_addr = ""
         funds_left_donor = False
+        dead_proxy_cache: set[str] = set()
 
         try:
             job["status"] = "running"
             job["status_message"] = f"Проверка кошелька Донора «{donor_name}»..."
             self._relay_log(
                 job,
-                f"Старт кольцевой активации ({amt_str} GRAM): "
+                f"Старт кольцевой активации ({amt_str} TON): "
                 + " → ".join(n["name"] for n in chain),
                 "info",
             )
 
-            donor_info = await self._ensure_money_wallet_ready(uid, donor_id, donor_name)
+            donor_info = await self._ensure_money_wallet_ready(
+                uid, donor_id, donor_name, job=job, dead_cache=dead_proxy_cache
+            )
             donor_addr = donor_info["address"]
             holder_addr = donor_addr
             if donor_info["gram_balance"] is not None and donor_info["gram_balance"] + 1e-9 < amount_gram:
                 raise RuntimeError(
-                    f"На Доноре «{donor_name}» недостаточно GRAM: {self._wallet_relay_fmt_gram(donor_info['gram_balance'])} < {amt_str} GRAM."
+                    f"На Доноре «{donor_name}» недостаточно TON: {self._wallet_relay_fmt_gram(donor_info['gram_balance'])} < {amt_str} TON."
                 )
 
             for idx, step in enumerate(steps):
@@ -19413,13 +19780,15 @@ class WebAppServer:
                     f"Шаг {idx + 1}/{total_steps}: подготовка «{from_node['name']}» → «{to_node['name']}»"
                 )
 
-                # Получаем/активируем кошелёк получателя перед переводом
+                # Получаем/активируем кошелёк получателя перед переводом (с автозаменой упавшего прокси)
                 if to_node["account_id"] == donor_id:
                     to_addr = donor_addr
-                    to_before, _ = await self._read_live_gram_balance(uid, donor_id, donor_addr)
+                    to_before, _ = await self._read_live_gram_balance(
+                        uid, donor_id, donor_addr, job=job, dead_cache=dead_proxy_cache
+                    )
                 else:
                     to_info = await self._ensure_money_wallet_ready(
-                        uid, to_node["account_id"], to_node["name"]
+                        uid, to_node["account_id"], to_node["name"], job=job, dead_cache=dead_proxy_cache
                     )
                     to_addr = to_info["address"]
                     to_before = to_info["gram_balance"]
@@ -19604,7 +19973,11 @@ class WebAppServer:
         uid = int(u["user_id"])
         raw_accounts = self._serialize_user_accounts(uid)
         relay_accounts = [self._serialize_wallet_relay_account(a) for a in raw_accounts]
-        webhook_configured = bool((os.environ.get("GRAM_TRANSFER_WEBHOOK") or "").strip())
+        transfer_mode = self._detect_transfer_mode(uid)
+        owner_settings = self.storage.get_user_settings(uid) or {}
+        saved_donor_id = str(owner_settings.get("wallet_relay_donor_id") or "").strip()
+        if saved_donor_id and not any(a["account_id"] == saved_donor_id for a in relay_accounts):
+            saved_donor_id = ""
         # Возвращаем последнюю активную/недавнюю задачу, если есть
         latest_job = None
         if self._wallet_relay_jobs:
@@ -19614,11 +19987,32 @@ class WebAppServer:
             {
                 "ok": True,
                 "accounts": relay_accounts,
-                "transfer_configured": webhook_configured,
+                "saved_donor_id": saved_donor_id,
+                "transfer_mode": transfer_mode,
+                "transfer_configured": transfer_mode != "none",
                 "default_amount_gram": 0.1,
                 "latest_job": latest_job,
             }
         )
+
+    async def handle_admin_wallet_relay_donor(self, request: web.Request) -> web.Response:
+        """Сохранение выбранного аккаунта-донора на сервере (только OWNER_ID)."""
+        try:
+            u = await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        donor_id = str((body or {}).get("donor_account_id") or "").strip()
+        if donor_id and self.storage.get_account(uid, donor_id) is None:
+            return web.json_response({"ok": False, "error": "Аккаунт-донор не найден."}, status=404)
+        self.storage.update_user_settings(uid, {"wallet_relay_donor_id": donor_id})
+        return web.json_response({"ok": True, "saved_donor_id": donor_id})
 
     async def handle_admin_wallet_relay_start(self, request: web.Request) -> web.Response:
         try:
@@ -19655,7 +20049,7 @@ class WebAppServer:
         except (TypeError, ValueError):
             amount_gram = 0.1
         if amount_gram <= 0 or amount_gram > 1000:
-            return web.json_response({"ok": False, "error": "Некорректная сумма GRAM."}, status=400)
+            return web.json_response({"ok": False, "error": "Некорректная сумма TON."}, status=400)
 
         if not donor_id:
             return web.json_response({"ok": False, "error": "Выберите аккаунт-донор."}, status=400)
@@ -19663,6 +20057,7 @@ class WebAppServer:
         donor_meta = self.storage.get_account(uid, donor_id)
         if donor_meta is None:
             return web.json_response({"ok": False, "error": "Аккаунт-донор не найден."}, status=404)
+        self.storage.update_user_settings(uid, {"wallet_relay_donor_id": donor_id})
 
         target_ids: list[str] = []
         seen: set[str] = set()
