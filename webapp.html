@@ -9138,8 +9138,222 @@
       background: rgba(42, 171, 238, 0.34);
       color: #FFFFFF;
     }
-  </style>
-</head>
+
+    /* Clean account list cards: no neon border/glow, only clean selection outline */
+    .acc-list-card,
+    #accModal .lg-card {
+      background: rgba(23, 33, 43, 0.90) !important;
+      border: 1px solid rgba(255, 255, 255, 0.085) !important;
+      box-shadow: none !important;
+    }
+    .acc-list-card:hover,
+    #accModal .lg-card:hover {
+      background: rgba(29, 41, 54, 0.94) !important;
+      border-color: rgba(255, 255, 255, 0.16) !important;
+      box-shadow: none !important;
+    }
+    .acc-list-card.selected,
+    .acc-list-card.is-active,
+    .acc-list-card.active,
+    #accModal .lg-card.selected {
+      background: rgba(34, 52, 70, 0.92) !important;
+      border: 1.5px solid #2AABEE !important;
+      box-shadow: none !important;
+    }
+    .acc-list-card.tag-shimmer-card::after,
+    #accModal .lg-card.tag-shimmer-card::after {
+      display: none !important;
+    }
+
+    /* High-contrast spamblock status chips & summary values */
+    .mini-stat-chip.spb-ok {
+      background: rgba(16, 185, 129, 0.18) !important;
+      border-color: rgba(52, 211, 153, 0.58) !important;
+      color: #6EE7B7 !important;
+    }
+    .mini-stat-chip.spb-warn {
+      background: rgba(245, 158, 11, 0.20) !important;
+      border-color: rgba(251, 191, 36, 0.62) !important;
+      color: #FDE68A !important;
+    }
+    .mini-stat-chip.spb-danger {
+      background: rgba(239, 68, 68, 0.22) !important;
+      border-color: rgba(248, 113, 113, 0.68) !important;
+      color: #FCA5A5 !important;
+    }
+    .mini-stat-chip.spb-unknown {
+      background: rgba(148, 163, 184, 0.14) !important;
+      border-color: rgba(148, 163, 184, 0.34) !important;
+      color: #CBD5E1 !important;
+    }
+    .mini-stat-chip .spb-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: inline-block;
+    }
+    .mini-stat-chip.spb-ok .spb-dot { background: #34D399; box-shadow: 0 0 6px rgba(52, 211, 153, 0.75); }
+    .mini-stat-chip.spb-warn .spb-dot { background: #FBBF24; box-shadow: 0 0 6px rgba(251, 191, 36, 0.75); }
+    .mini-stat-chip.spb-danger .spb-dot { background: #F87171; box-shadow: 0 0 6px rgba(248, 113, 113, 0.8); }
+    .mini-stat-chip.spb-unknown .spb-dot { background: #94A3B8; }
+    .mini-stat-chip.reg-year {
+      background: rgba(42, 171, 238, 0.12) !important;
+      border-color: rgba(100, 181, 246, 0.32) !important;
+      color: #BAE6FD !important;
+    }
+    .mgmt-sum-v.is-ok { color: #4ADE80 !important; }
+    .mgmt-sum-v.is-warn { color: #FBBF24 !important; }
+    .mgmt-sum-v.is-danger { color: #FB7185 !important; }
+
+    /* Liquid Glass Check Progress Modal */
+    .lg-check-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 1200;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(8, 13, 20, 0.56);
+      backdrop-filter: blur(14px) saturate(140%);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+    }
+    .lg-check-backdrop.visible {
+      display: flex;
+    }
+    .lg-check-card {
+      width: 100%;
+      max-width: 348px;
+      padding: 20px 18px 16px;
+      border-radius: 24px;
+      background: linear-gradient(155deg, rgba(36, 52, 70, 0.72) 0%, rgba(16, 24, 34, 0.84) 100%);
+      backdrop-filter: blur(28px) saturate(165%);
+      -webkit-backdrop-filter: blur(28px) saturate(165%);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow:
+        0 24px 60px rgba(0, 0, 0, 0.52),
+        inset 0 1px 0 rgba(255, 255, 255, 0.24),
+        inset 0 -1px 0 rgba(42, 171, 238, 0.14);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      animation: lgCheckPop 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes lgCheckPop {
+      from { opacity: 0; transform: translateY(10px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .lg-check-head {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+    .lg-check-orb {
+      width: 38px;
+      height: 38px;
+      border-radius: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(145deg, rgba(42, 171, 238, 0.28), rgba(100, 181, 246, 0.12));
+      border: 1px solid rgba(100, 181, 246, 0.38);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      flex-shrink: 0;
+    }
+    .lg-check-spinner {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 2.2px solid rgba(255, 255, 255, 0.20);
+      border-top-color: #64B5F6;
+      animation: lgCheckSpin 0.8s linear infinite;
+    }
+    @keyframes lgCheckSpin {
+      to { transform: rotate(360deg); }
+    }
+    .lg-check-title-wrap {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .lg-check-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #FFFFFF;
+      letter-spacing: -0.01em;
+    }
+    .lg-check-acc {
+      font-size: 12px;
+      color: rgba(203, 213, 225, 0.86);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .lg-check-pct {
+      font-size: 13px;
+      font-weight: 700;
+      color: #7DD3FC;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    .lg-check-track {
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      position: relative;
+    }
+    .lg-check-fill {
+      height: 100%;
+      width: 8%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #2AABEE 0%, #64B5F6 55%, #38BDF8 100%);
+      transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+      box-shadow: 0 0 12px rgba(42, 171, 238, 0.48);
+    }
+    .lg-check-step {
+      font-size: 12.5px;
+      line-height: 1.38;
+      color: #E2E8F0;
+      min-height: 18px;
+    }
+    .lg-check-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .lg-check-cancel-btn {
+      width: 100%;
+      padding: 10px 14px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      color: #F8FAFC;
+      font-size: 13.5px;
+      font-weight: 650;
+      cursor: pointer;
+      transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
+    }
+    .lg-check-cancel-btn:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.22);
+      border-color: rgba(248, 113, 113, 0.45);
+      color: #FEE2E2;
+    }
+    .lg-check-cancel-btn:active:not(:disabled) {
+      transform: scale(0.985);
+    }
+    .lg-check-cancel-btn:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+  </style></head>
 <body>
   <div class="ambient-bg"></div>
 
@@ -9589,6 +9803,27 @@
       <div class="progress-actions-row" id="filesImportActions" style="display:flex">
         <button type="button" class="btn-glass danger sm" id="filesImportCancelBtn" style="min-width:110px">Отменить</button>
         <button type="button" class="btn-glass primary sm" id="filesImportCloseBtn" style="display:none;min-width:100px">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Liquid Glass Account Check Progress Modal -->
+  <div class="lg-check-backdrop" id="checkProgressModal">
+    <div class="lg-check-card">
+      <div class="lg-check-head">
+        <span class="lg-check-orb"><span class="lg-check-spinner" id="checkProgressSpinner"></span></span>
+        <div class="lg-check-title-wrap">
+          <div class="lg-check-title" id="checkProgressTitle">Проверка аккаунта</div>
+          <div class="lg-check-acc" id="checkProgressAcc"></div>
+        </div>
+        <div class="lg-check-pct" id="checkProgressPct">0%</div>
+      </div>
+      <div class="lg-check-track">
+        <div class="lg-check-fill" id="checkProgressBarFill"></div>
+      </div>
+      <div class="lg-check-step" id="checkProgressStep">Подготовка...</div>
+      <div class="lg-check-actions">
+        <button type="button" class="lg-check-cancel-btn" id="checkProgressCancelBtn">Отмена</button>
       </div>
     </div>
   </div>
@@ -11305,16 +11540,26 @@
       }
 
       function getSpamblockDotEmoji(acc) {
-        if (!acc) return "⚪️";
+        if (!acc) return "⚪";
         const st = String(acc.spamblock_state || "").toLowerCase();
-        if (st === "clean" || acc.spamblock_has === false) return "🟡";
-        if (st === "temp" || st === "perm" || acc.spamblock_has === true) return "🔴";
         const raw = String(acc.spamblock_status || "").toLowerCase();
-        if (raw) {
-          if (raw.includes("чист") || raw.includes("🟡")) return "🟡";
-          if (raw.includes("времен") || raw.includes("спамблок") || raw.includes("заморож") || raw.includes("заблок") || raw.includes("🔴")) return "🔴";
+        if (raw.includes("заморож") || raw.includes("frozen")) return "🔴";
+        if (st === "clean" || acc.spamblock_has === false || raw.includes("чист")) return "🟢";
+        if (st === "temp" || raw.includes("времен")) return "🟡";
+        if (st === "perm" || acc.spamblock_has === true || raw.includes("вечн") || raw.includes("спамблок") || raw.includes("заблок") || raw.includes("🔴")) return "🔴";
+        if (raw.includes("🟡")) return "🟢";
+        return "⚪";
+      }
+
+      function formatRegYearShort(acc) {
+        if (!acc) return "";
+        if (acc.account_reg_year) {
+          return "~" + String(acc.account_reg_year) + " г.";
         }
-        return "⚪️";
+        const raw = String(acc.account_age_label || "").trim();
+        const m = raw.match(/(20\d{2})/);
+        if (m) return "~" + m[1] + " г.";
+        return "";
       }
 
       const TAG_COLOR_PRESETS = [
@@ -12069,7 +12314,7 @@
       }
 
       function getAllModalIds() {
-        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "proxyErrorModal", "actionErrorModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "avatarCropModal", "batchTagTdataModal", "massActionsModal", "lightbox"];
+        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "proxyErrorModal", "actionErrorModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "avatarCropModal", "batchTagTdataModal", "massActionsModal", "checkProgressModal", "lightbox"];
       }
 
       function openProgressOverlay(title, overlayOpts) {
@@ -12497,6 +12742,7 @@
         backArrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
         trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>',
         walletActivate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5"/><circle class="ico-shield-pulse" cx="16.5" cy="13.5" r="1.2" fill="currentColor"/></svg>',
+        shieldCheck: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>',
       };
 
       function makeActionSvg(key) {
@@ -12725,10 +12971,15 @@
         bodyHost.appendChild(mkItem("Установить Метку и цвет", "tag", () => {
           renderAccountQuickMenu(acc, "tags");
         }));
-        bodyHost.appendChild(mkItem("Обновить детали (Спамблок и т.д)", "refresh", () => {
+        bodyHost.appendChild(mkItem("Обновить детали", "refresh", () => {
           el("accQuickActionModal").classList.remove("visible");
           updateBackButton();
-          refreshAccountStatsAndSpamblock(acc.account_id);
+          runAccountDetailsCheckFlow(acc.account_id);
+        }));
+        bodyHost.appendChild(mkItem("Проверить спамблок", "shieldCheck", () => {
+          el("accQuickActionModal").classList.remove("visible");
+          updateBackButton();
+          runAccountSpamblockCheckFlow(acc.account_id);
         }));
         bodyHost.appendChild(mkItem("📨 Обжаловать спамблок", "mailShield", () => {
           el("accQuickActionModal").classList.remove("visible");
@@ -14838,13 +15089,13 @@
         const raw = String(acc.spamblock_status || "").trim();
         const rawLow = raw.toLowerCase();
         if (rawLow.includes("заморож") || rawLow.includes("frozen")) {
-          return { icon: "❄️", label: "Заморожен", sub: raw || "Ограничен", tone: "danger" };
-        }
-        if (st === "clean" || acc.spamblock_has === false || rawLow.includes("чист") || rawLow.includes("🟡")) {
-          return { icon: "🟢", label: "Чистый", sub: "Без ограничений", tone: "ok" };
+          return { icon: "🔴", label: "Заморожен", sub: raw || "Ограничен", tone: "danger" };
         }
         if (st === "temp" || rawLow.includes("времен")) {
           return { icon: "🟡", label: "Временный", sub: raw || "Временный спамблок", tone: "warn" };
+        }
+        if (st === "clean" || acc.spamblock_has === false || rawLow.includes("чист") || rawLow.includes("🟡")) {
+          return { icon: "🟢", label: "Чистый", sub: "Без ограничений", tone: "ok" };
         }
         if (st === "perm" || acc.spamblock_has === true || rawLow.includes("вечн") || rawLow.includes("спамблок") || rawLow.includes("заблок") || rawLow.includes("🔴")) {
           return { icon: "🔴", label: "Вечный / Бан", sub: raw || "Есть ограничения", tone: "danger" };
@@ -14857,8 +15108,11 @@
         };
       }
 
-      async function quickCheckAccountSpamblock(accId) {
-        if (!accId || state.spbChecking.has(accId)) return;
+      async function quickCheckAccountSpamblock(accId, opts) {
+        const cfg = opts || {};
+        const signal = cfg.signal;
+        const silent = !!cfg.silent;
+        if (!accId || state.spbChecking.has(accId)) return { ok: false, busy: true };
         state.spbChecking.add(accId);
         if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
         if (el("accDetailsModal").classList.contains("visible") && el("accDetailsModal").dataset.accId === accId) {
@@ -14868,6 +15122,7 @@
           const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/check", {
             method: "POST",
             timeoutMs: 65000,
+            signal,
           });
           const target = state.accounts.find((a) => a.account_id === accId);
           if (target && res) {
@@ -14878,9 +15133,14 @@
               : ((res.spamblock_state === "temp" || res.spamblock_state === "perm") ? true : null);
           }
           state.connectedAccounts.add(accId);
-          showToast("СпамБлок: " + (res.spamblock || "проверено"));
+          if (!silent) showToast("СпамБлок: " + (res.spamblock || "проверено"));
+          return { ok: true, data: res };
         } catch (err) {
-          showToast(err && err.message ? err.message : "Ошибка проверки @SpamBot");
+          if (err && (err.isAbort || err.name === "AbortError")) {
+            return { ok: false, aborted: true };
+          }
+          if (!silent) showToast(err && err.message ? err.message : "Ошибка проверки @SpamBot");
+          return { ok: false, error: err };
         } finally {
           state.spbChecking.delete(accId);
           renderHeaderAndCapsules();
@@ -15048,14 +15308,17 @@
         return Number(((onChain || 0) + distinctMw + (t || 0)).toFixed(6));
       }
 
-      async function loadAccountMetrics(accId, forceRefresh) {
-        if (!accId || state.metricsLoading.has(accId)) return;
+      async function loadAccountMetrics(accId, forceRefresh, opts) {
+        const cfg = opts || {};
+        const signal = cfg.signal;
+        const silent = !!cfg.silent;
+        if (!accId || state.metricsLoading.has(accId)) return { ok: false, busy: true };
         state.metricsLoading.add(accId);
         if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
         try {
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(accId) + "/wallet_metrics" + (forceRefresh ? "?refresh=1" : ""),
-            { timeoutMs: 65000 }
+            { timeoutMs: 65000, signal }
           );
           const target = state.accounts.find((a) => a.account_id === accId);
           if (target && res) {
@@ -15072,22 +15335,31 @@
             if ("gram_balance" in res) target.gram_balance = res.gram_balance;
             if ("ton_error" in res) target.ton_error = res.ton_error || "";
             if ("money_wallet_active" in res) target.money_wallet_active = !!res.money_wallet_active;
+            if ("money_wallet_unavailable" in res) target.money_wallet_unavailable = !!res.money_wallet_unavailable;
             if ("money_wallet_address" in res) target.money_wallet_address = res.money_wallet_address || "";
             if ("money_wallet_balance" in res) target.money_wallet_balance = res.money_wallet_balance;
             if ("money_wallet_gram" in res) target.money_wallet_gram = res.money_wallet_gram;
             if ("money_wallet_backup" in res) target.money_wallet_backup = !!res.money_wallet_backup;
             if ("money_wallet_nfts_count" in res) target.money_wallet_nfts_count = res.money_wallet_nfts_count || 0;
             if ("fragment_status" in res) target.fragment_status = res.fragment_status || {};
+            if ("account_reg_year" in res && res.account_reg_year) target.account_reg_year = res.account_reg_year;
+            if ("account_reg_month" in res && res.account_reg_month) target.account_reg_month = res.account_reg_month;
+            if ("account_age_label" in res && res.account_age_label) target.account_age_label = res.account_age_label;
             if ("metrics_updated_at" in res) target.metrics_updated_at = res.metrics_updated_at || 0;
             if ("metrics_schema_v" in res) target.metrics_schema_v = res.metrics_schema_v || 5;
           }
           state.metricsFetchedOnce.add(accId);
           state.connectedAccounts.add(accId);
+          return { ok: true, data: res };
         } catch (err) {
+          if (err && (err.isAbort || err.name === "AbortError")) {
+            return { ok: false, aborted: true };
+          }
           state.metricsFetchedOnce.add(accId);
-          if (forceRefresh && err && err.message && !err.isAbort) {
+          if (forceRefresh && !silent && err && err.message && !err.isAbort) {
             showToast(err.message);
           }
+          return { ok: false, error: err };
         } finally {
           state.metricsLoading.delete(accId);
           if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
@@ -15096,6 +15368,171 @@
             renderAccountDetailsModalBody(accId);
           }
           renderHeaderAndCapsules();
+        }
+      }
+
+      let activeCheckProgressToken = 0;
+      let activeCheckProgressAbort = null;
+
+      function openCheckProgressModal(title, accLabel, onCancel) {
+        const modal = el("checkProgressModal");
+        const titleEl = el("checkProgressTitle");
+        const accEl = el("checkProgressAcc");
+        const stepEl = el("checkProgressStep");
+        const pctEl = el("checkProgressPct");
+        const fillEl = el("checkProgressBarFill");
+        const cancelBtn = el("checkProgressCancelBtn");
+        activeCheckProgressToken += 1;
+        const token = activeCheckProgressToken;
+        if (titleEl) titleEl.textContent = title || "Проверка аккаунта";
+        if (accEl) accEl.textContent = accLabel || "";
+        if (stepEl) stepEl.textContent = "Подготовка...";
+        if (pctEl) pctEl.textContent = "10%";
+        if (fillEl) fillEl.style.width = "10%";
+        if (cancelBtn) {
+          cancelBtn.disabled = false;
+          cancelBtn.textContent = "Отмена";
+          cancelBtn.onclick = () => {
+            if (activeCheckProgressToken !== token) return;
+            cancelBtn.disabled = true;
+            cancelBtn.textContent = "Отменяю...";
+            if (typeof onCancel === "function") onCancel();
+          };
+        }
+        if (modal) modal.classList.add("visible");
+        updateBackButton();
+        return token;
+      }
+
+      function updateCheckProgressModal(token, pct, stepText) {
+        if (activeCheckProgressToken !== token) return;
+        const stepEl = el("checkProgressStep");
+        const pctEl = el("checkProgressPct");
+        const fillEl = el("checkProgressBarFill");
+        const p = Math.max(0, Math.min(100, Math.round(Number(pct || 0))));
+        if (pctEl) pctEl.textContent = p + "%";
+        if (fillEl) fillEl.style.width = p + "%";
+        if (stepEl && stepText) stepEl.textContent = stepText;
+      }
+
+      function closeCheckProgressModal(token) {
+        if (token !== undefined && activeCheckProgressToken !== token) return;
+        const modal = el("checkProgressModal");
+        if (modal) modal.classList.remove("visible");
+        activeCheckProgressAbort = null;
+        updateBackButton();
+      }
+
+      function getAccountDisplayLabel(accId) {
+        const acc = state.accounts.find((a) => a.account_id === accId);
+        if (!acc) return "";
+        const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Аккаунт";
+        const ph = acc.phone ? (" · " + acc.phone) : "";
+        return full + ph;
+      }
+
+      async function runAccountDetailsCheckFlow(accId, opts) {
+        const cfg = opts || {};
+        if (!accId) return;
+        if (activeCheckProgressAbort) {
+          try { activeCheckProgressAbort.abort(); } catch (_) {}
+          activeCheckProgressAbort = null;
+        }
+        const ctrl = new AbortController();
+        activeCheckProgressAbort = ctrl;
+        let cancelled = false;
+        const title = cfg.title || (cfg.postAdd ? "Проверка нового аккаунта" : "Обновление деталей");
+        const token = openCheckProgressModal(title, getAccountDisplayLabel(accId), () => {
+          cancelled = true;
+          try { ctrl.abort(); } catch (_) {}
+          closeCheckProgressModal(token);
+          showToast("Проверка отменена", "info");
+        });
+
+        let fakeTimer = null;
+        let fakePct = 18;
+        try {
+          updateCheckProgressModal(token, 18, "Проверяю подарки, звёзды, кошелёк и год регистрации...");
+          fakeTimer = setInterval(() => {
+            if (cancelled || activeCheckProgressToken !== token) return;
+            fakePct = Math.min(88, fakePct + 6);
+            const txt = fakePct < 42
+              ? "Получаю звёзды и подарки аккаунта..."
+              : fakePct < 68
+                ? "Проверяю кошелёк и статус Premium..."
+                : "Определяю год регистрации и балансы...";
+            updateCheckProgressModal(token, fakePct, txt);
+          }, 850);
+
+          const res = await loadAccountMetrics(accId, true, { signal: ctrl.signal, silent: true });
+          if (fakeTimer) { clearInterval(fakeTimer); fakeTimer = null; }
+          if (cancelled || (res && res.aborted)) return;
+
+          if (res && res.ok) {
+            const accFresh = state.accounts.find((a) => a.account_id === accId) || {};
+            const parts = [];
+            if (accFresh.account_reg_year) parts.push("~" + accFresh.account_reg_year + " г.");
+            if (accFresh.stars_balance !== null && accFresh.stars_balance !== undefined) parts.push("⭐ " + formatNumCompact(accFresh.stars_balance, 0));
+            if (accFresh.gifts_count !== null && accFresh.gifts_count !== undefined) parts.push("🎁 " + formatNumCompact(accFresh.gifts_count, 0));
+            updateCheckProgressModal(token, 100, "Готово" + (parts.length ? ": " + parts.join(" · ") : "!"));
+            if (!cfg.silentToast) {
+              showToast("Детали обновлены" + (parts.length ? " (" + parts.join(", ") + ")" : ""), "success");
+            }
+            await new Promise((r) => setTimeout(r, 420));
+          } else if (res && res.error && res.error.message) {
+            updateCheckProgressModal(token, 100, res.error.message);
+            showToast(res.error.message, "error");
+            await new Promise((r) => setTimeout(r, 550));
+          }
+        } finally {
+          if (fakeTimer) clearInterval(fakeTimer);
+          closeCheckProgressModal(token);
+        }
+      }
+
+      async function runAccountSpamblockCheckFlow(accId) {
+        if (!accId) return;
+        if (activeCheckProgressAbort) {
+          try { activeCheckProgressAbort.abort(); } catch (_) {}
+          activeCheckProgressAbort = null;
+        }
+        const ctrl = new AbortController();
+        activeCheckProgressAbort = ctrl;
+        let cancelled = false;
+        const token = openCheckProgressModal("Проверка спамблока", getAccountDisplayLabel(accId), () => {
+          cancelled = true;
+          try { ctrl.abort(); } catch (_) {}
+          closeCheckProgressModal(token);
+          showToast("Проверка спамблока отменена", "info");
+        });
+
+        let fakeTimer = null;
+        let fakePct = 22;
+        try {
+          updateCheckProgressModal(token, 22, "Отправляю запрос в @SpamBot...");
+          fakeTimer = setInterval(() => {
+            if (cancelled || activeCheckProgressToken !== token) return;
+            fakePct = Math.min(86, fakePct + 7);
+            updateCheckProgressModal(token, fakePct, fakePct < 55 ? "Ожидаю ответ от @SpamBot..." : "Анализирую ограничения аккаунта...");
+          }, 800);
+
+          const res = await quickCheckAccountSpamblock(accId, { signal: ctrl.signal, silent: true });
+          if (fakeTimer) { clearInterval(fakeTimer); fakeTimer = null; }
+          if (cancelled || (res && res.aborted)) return;
+
+          if (res && res.ok) {
+            const label = (res.data && res.data.spamblock) || "Проверено";
+            updateCheckProgressModal(token, 100, "СпамБлок: " + label);
+            showToast("СпамБлок: " + label, "success");
+            await new Promise((r) => setTimeout(r, 450));
+          } else if (res && res.error && res.error.message) {
+            updateCheckProgressModal(token, 100, res.error.message);
+            showToast(res.error.message, "error");
+            await new Promise((r) => setTimeout(r, 550));
+          }
+        } finally {
+          if (fakeTimer) clearInterval(fakeTimer);
+          closeCheckProgressModal(token);
         }
       }
 
@@ -15755,6 +16192,14 @@
         const reauthFlow = autoRes && autoRes.reauth_flow ? autoRes.reauth_flow : null;
         const deferred = !!(autoRes && autoRes.post_reauth_deferred);
         const autoCfg = cfg.autoSetup || state.autoSetup;
+        const onAllDone = typeof cfg.onAllDone === "function" ? cfg.onAllDone : null;
+
+        const finishAll = async () => {
+          if (deferred) {
+            await runPostEmailCleanupPhase(accId, autoCfg);
+          }
+          if (onAllDone) onAllDone();
+        };
 
         const afterReauthDone = () => {
           if (bindLogin || bindRecovery) {
@@ -15764,10 +16209,12 @@
               title: cfg.emailTitle || "📧 Пошаговая привязка почты после переавторизации",
               account: accObj,
               preStatusText: cfg.preStatusText || "Автонастройка и переавторизация выполнены!",
-              onDone: deferred ? (() => runPostEmailCleanupPhase(accId, autoCfg)) : undefined,
+              onDone: finishAll,
             });
           } else if (deferred) {
-            runPostEmailCleanupPhase(accId, autoCfg);
+            finishAll();
+          } else if (onAllDone) {
+            onAllDone();
           }
         };
 
@@ -15786,12 +16233,12 @@
             title: cfg.emailTitle || "📧 Пошаговая привязка почты после входа",
             account: accObj,
             preStatusText: cfg.preStatusText || "Аккаунт добавлен!",
-            onDone: deferred ? (() => runPostEmailCleanupPhase(accId, autoCfg)) : undefined,
+            onDone: finishAll,
           });
           return true;
         }
         if (deferred) {
-          runPostEmailCleanupPhase(accId, autoCfg);
+          finishAll();
           return true;
         }
         return false;
@@ -15811,14 +16258,27 @@
           const autoCfg = state.autoSetup || {};
           const wantLogin = !!autoCfg.bind_login_email && !String(accFresh.login_email || "").trim();
           const wantRecovery = !!autoCfg.bind_recovery_email && !String(accFresh.recovery_email || "").trim();
-          return runOrderedPostAuthContinuation(accFresh.account_id, autoSetupRes, {
+          const runFinalCheck = () => {
+            setTimeout(() => {
+              runAccountDetailsCheckFlow(accFresh.account_id, {
+                postAdd: true,
+                title: "Проверка нового аккаунта",
+              });
+            }, 120);
+          };
+          const handled = runOrderedPostAuthContinuation(accFresh.account_id, autoSetupRes, {
             bindLogin: wantLogin,
             bindRecovery: wantRecovery,
             autoSetup: autoCfg,
             account: accFresh,
             emailTitle: "📧 Пошаговая привязка почты после входа",
             preStatusText: "Аккаунт добавлен!",
+            onAllDone: runFinalCheck,
           });
+          if (!handled) {
+            runFinalCheck();
+          }
+          return true;
         };
 
         const mTabs = document.createElement("div");
@@ -16936,18 +17396,7 @@
 
             const card = document.createElement("div");
             card.className = "acc-list-card" + (selected ? " selected" : "");
-            if (isInvalid) {
-              applyCardTagStyle(card, "", selected);
-              applyVipBorderClass(card, "");
-              applyInvalidAccountState(card, true);
-            } else if (acc.tag_color) {
-              applyInvalidAccountState(card, false);
-              applyCardTagStyle(card, acc.tag_color, selected);
-            } else {
-              applyInvalidAccountState(card, false);
-              applyCardTagStyle(card, "", selected);
-              applyVipBorderClass(card, accVip);
-            }
+            applyInvalidAccountState(card, isInvalid);
 
             const top = document.createElement("div");
             top.className = "acc-card-head";
@@ -16978,12 +17427,6 @@
             const bInfo = getAccountBadgeInfo(acc);
             const tc = buildTagChip(bInfo.label, bInfo.color);
             if (tc) bdg.appendChild(tc);
-            if (selected) {
-              const sTag = document.createElement("span");
-              sTag.className = "lg-selected-tag";
-              sTag.textContent = "АКТИВЕН";
-              bdg.appendChild(sTag);
-            }
             if (bdg.childElementCount) hrow.appendChild(bdg);
 
             const sub = document.createElement("div");
@@ -17007,8 +17450,15 @@
               chips.appendChild(cPk);
             }
             const sb = getSpamblockBadgeMeta(acc);
-            const cSpb = document.createElement("span"); cSpb.className = "mini-stat-chip";
-            setBtnIconLabel(cSpb, ICONS.shield, sb.label);
+            const spbCls = sb.tone === "ok" ? "spb-ok" : sb.tone === "warn" ? "spb-warn" : sb.tone === "danger" ? "spb-danger" : "spb-unknown";
+            const cSpb = document.createElement("span");
+            cSpb.className = "mini-stat-chip " + spbCls;
+            const spbDot = document.createElement("span");
+            spbDot.className = "spb-dot";
+            cSpb.appendChild(spbDot);
+            cSpb.appendChild(document.createTextNode(sb.label));
+
+            const regYrShort = formatRegYearShort(acc);
             const cStars = document.createElement("span"); cStars.className = "mini-stat-chip";
             cStars.textContent = "⭐ " + (acc.stars_balance !== null && acc.stars_balance !== undefined ? formatNumCompact(acc.stars_balance, 0) : "—");
             const cGifts = document.createElement("span"); cGifts.className = "mini-stat-chip";
@@ -17021,10 +17471,13 @@
             cTon.textContent = totalTonList !== null
               ? ((acc.money_wallet_active ? "💎 " : "💠 ") + formatTonAmount(totalTonList) + " TON")
               : (acc.money_wallet_active ? "💎 Деньги: вкл." : (acc.ton_address ? "💠 — TON" : "💠 Кошелёк: нет"));
-            const frag = acc.fragment_status || {};
-            const cFrag = document.createElement("span"); cFrag.className = "mini-stat-chip" + (frag.linked ? " frag" : "");
-            cFrag.textContent = "🌐 " + (frag.linked ? (frag.label || "Fragment") : "Fragment");
             chips.appendChild(cSpb);
+            if (regYrShort) {
+              const cReg = document.createElement("span");
+              cReg.className = "mini-stat-chip reg-year";
+              cReg.textContent = "📅 " + regYrShort;
+              chips.appendChild(cReg);
+            }
             chips.appendChild(cStars);
             chips.appendChild(cGifts);
             chips.appendChild(cPrem);
@@ -17035,7 +17488,6 @@
               cGram.textContent = "🪙 " + formatNumCompact(acc.money_wallet_gram, 1) + " GRAM";
               chips.appendChild(cGram);
             }
-            chips.appendChild(cFrag);
             card.appendChild(chips);
 
             const listMoreBtn = document.createElement("button");
@@ -17909,18 +18361,7 @@
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "lg-card" + (selected ? " selected" : "");
-          if (isInvalid) {
-            applyCardTagStyle(btn, "", selected);
-            applyVipBorderClass(btn, "");
-            applyInvalidAccountState(btn, true);
-          } else if (acc.tag_color) {
-            applyInvalidAccountState(btn, false);
-            applyCardTagStyle(btn, acc.tag_color, selected);
-          } else {
-            applyInvalidAccountState(btn, false);
-            applyCardTagStyle(btn, "", selected);
-            applyVipBorderClass(btn, accVip);
-          }
+          applyInvalidAccountState(btn, isInvalid);
           const av = document.createElement("div");
           av.className = "avatar md";
           const full = (acc.first_name + " " + (acc.last_name || "")).trim() || "Без имени";
@@ -17977,6 +18418,8 @@
           if (phoneWithFlag) subParts.push({ txt: phoneWithFlag, vip: "" });
           if (acc.username) subParts.push({ txt: "@" + acc.username, vip: accVip });
           subParts.push({ txt: hasProxyErr ? "⚠️ прокси не отвечает" : (acc.proxy_country ? acc.proxy_country : (acc.has_proxy ? "🌐 VPN" : "Без VPN")), vip: "" });
+          const modRegYr = formatRegYearShort(acc);
+          if (modRegYr) subParts.push({ txt: modRegYr, vip: "" });
           if (isInvalid) subParts.push({ txt: "Невалиден", vip: "" });
           subParts.push({ txt: getSpamblockDotEmoji(acc), vip: "" });
           subParts.forEach((sp, idx) => {

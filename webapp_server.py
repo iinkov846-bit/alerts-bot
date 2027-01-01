@@ -3687,6 +3687,18 @@ class WebAppServer:
             acc_proxy_err = self.pool.get_proxy_error(user_id, acc_id, p_uri) if p_uri else None
             acc_pk = self.storage.get_account_passkey(user_id, acc_id, acc_uid)
 
+            reg_y = a.get("account_reg_year")
+            reg_m = a.get("account_reg_month")
+            age_lbl = str(a.get("account_age_label") or "").strip()
+            if (not reg_y or not age_lbl) and acc_uid and int(acc_uid) > 0:
+                est_y, est_m, est_lbl = _estimate_tg_account_age(int(acc_uid))
+                if not reg_y:
+                    reg_y = est_y
+                if not reg_m:
+                    reg_m = est_m
+                if not age_lbl:
+                    age_lbl = est_lbl
+
             out.append(
                 {
                     "account_id": acc_id,
@@ -3722,6 +3734,9 @@ class WebAppServer:
                     "has_passkey": acc_pk is not None,
                     "passkey_id": str(acc_pk.get("passkey_id") or "") if acc_pk else "",
                     "passkey_label": str(acc_pk.get("label") or "") if acc_pk else "",
+                    "account_reg_year": int(reg_y) if reg_y else None,
+                    "account_reg_month": int(reg_m) if reg_m else None,
+                    "account_age_label": age_lbl or "",
                     "is_premium": bool(a.get("is_premium", False)),
                     "premium_until": a.get("premium_until") or None,
                     "premium_status_text": str(a.get("premium_status_text") or ""),
@@ -3734,6 +3749,7 @@ class WebAppServer:
                     "ton_balance": a.get("ton_balance") if a.get("ton_balance") is not None else None,
                     "gram_balance": a.get("gram_balance") if a.get("gram_balance") is not None else None,
                     "money_wallet_active": bool(a.get("money_wallet_active", False)),
+                    "money_wallet_unavailable": bool(a.get("money_wallet_unavailable", False)),
                     "money_wallet_address": str(a.get("money_wallet_address") or ""),
                     "money_wallet_balance": a.get("money_wallet_balance") if a.get("money_wallet_balance") is not None else None,
                     "money_wallet_gram": a.get("money_wallet_gram") if a.get("money_wallet_gram") is not None else None,
@@ -12188,6 +12204,18 @@ class WebAppServer:
             and acc_meta.get("gifts_count") is not None
         )
         if not force and schema_ok and last_ts > 0 and (now_ts - last_ts) < _WALLET_METRICS_TTL_SECONDS:
+            c_uid = int(acc_meta.get("user_id") or 0) if str(acc_meta.get("user_id") or "").lstrip("-").isdigit() else 0
+            c_reg_y = acc_meta.get("account_reg_year")
+            c_reg_m = acc_meta.get("account_reg_month")
+            c_age_lbl = str(acc_meta.get("account_age_label") or "").strip()
+            if (not c_reg_y or not c_age_lbl) and c_uid > 0:
+                est_y, est_m, est_lbl = _estimate_tg_account_age(c_uid)
+                if not c_reg_y:
+                    c_reg_y = est_y
+                if not c_reg_m:
+                    c_reg_m = est_m
+                if not c_age_lbl:
+                    c_age_lbl = est_lbl
             return web.json_response(
                 {
                     "ok": True,
@@ -12204,12 +12232,16 @@ class WebAppServer:
                     "ton_balance": acc_meta.get("ton_balance"),
                     "gram_balance": acc_meta.get("gram_balance"),
                     "money_wallet_active": bool(acc_meta.get("money_wallet_active", False)),
+                    "money_wallet_unavailable": bool(acc_meta.get("money_wallet_unavailable", False)),
                     "money_wallet_address": str(acc_meta.get("money_wallet_address") or ""),
                     "money_wallet_balance": acc_meta.get("money_wallet_balance"),
                     "money_wallet_gram": acc_meta.get("money_wallet_gram"),
                     "money_wallet_backup": bool(acc_meta.get("money_wallet_backup", False)),
                     "money_wallet_nfts_count": int(acc_meta.get("money_wallet_nfts_count") or 0),
                     "fragment_status": acc_meta.get("fragment_status") or {},
+                    "account_reg_year": int(c_reg_y) if c_reg_y else None,
+                    "account_reg_month": int(c_reg_m) if c_reg_m else None,
+                    "account_age_label": c_age_lbl or "",
                     "metrics_updated_at": last_ts,
                     "metrics_schema_v": _WALLET_METRICS_SCHEMA_VERSION,
                 }
@@ -12292,6 +12324,11 @@ class WebAppServer:
             web_auth_active=web_auth_active,
         )
 
+        resolved_uid = int(entry.me_id or 0) or (
+            int(acc_meta.get("user_id") or 0) if str(acc_meta.get("user_id") or "").lstrip("-").isdigit() else 0
+        )
+        reg_y, reg_m, age_lbl = _estimate_tg_account_age(resolved_uid) if resolved_uid > 0 else (None, None, "")
+
         updates: dict[str, Any] = {
             "is_premium": is_prem,
             "premium_until": prem_until,
@@ -12311,6 +12348,14 @@ class WebAppServer:
             "metrics_updated_at": now_ts,
             "metrics_schema_v": _WALLET_METRICS_SCHEMA_VERSION,
         }
+        if reg_y:
+            updates["account_reg_year"] = int(reg_y)
+        if reg_m:
+            updates["account_reg_month"] = int(reg_m)
+        if age_lbl:
+            updates["account_age_label"] = age_lbl
+        if money_active:
+            updates["money_wallet_unavailable"] = False
         if stars_bal is not None:
             updates["stars_balance"] = stars_bal
         if tg_ton_bal is not None:
@@ -12340,12 +12385,16 @@ class WebAppServer:
                 "gram_balance": ton_res.get("gram_balance"),
                 "ton_error": ton_res.get("error") or "",
                 "money_wallet_active": money_active,
+                "money_wallet_unavailable": False if money_active else bool(acc_meta.get("money_wallet_unavailable", False)),
                 "money_wallet_address": money_addr,
                 "money_wallet_balance": money_bal,
                 "money_wallet_gram": money_gram,
                 "money_wallet_backup": bool(money_wallet.get("backup_enabled")),
                 "money_wallet_nfts_count": money_nfts_cnt,
                 "fragment_status": frag_info,
+                "account_reg_year": int(reg_y) if reg_y else None,
+                "account_reg_month": int(reg_m) if reg_m else None,
+                "account_age_label": age_lbl or "",
                 "metrics_updated_at": now_ts,
                 "metrics_schema_v": _WALLET_METRICS_SCHEMA_VERSION,
             }
