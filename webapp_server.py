@@ -11463,33 +11463,54 @@ class WebAppServer:
             "used_temp_android": True,
         }
 
-        try:
-            api_id = int(str(os.environ.get("WALLET_ANDROID_API_ID") or "4").strip())
-        except Exception:
-            api_id = 4
-        api_hash = (
-            str(
-                os.environ.get("WALLET_ANDROID_API_HASH")
-                or "014b35b6184100b085b0d0572f9b5103"
-            ).strip()
-            or "014b35b6184100b085b0d0572f9b5103"
-        )
-
-        api_meta: dict[str, Any] = {
-            "app_id": api_id,
-            "app_hash": api_hash,
-            "device": "Samsung SM-S928B",
-            "sdk": "SDK 34",
-            "app_version": "11.9.0 (5822)",
-            "lang_code": "en",
-            "system_lang_code": "en-US",
-            "lang_pack": "android",
-            "platform": "android",
-        }
         raw_proxy = str(entry.meta.get("proxy") or "").strip()
-        if raw_proxy:
-            api_meta["proxy"] = raw_proxy
         has_proxy = bool(raw_proxy)
+
+        api_candidates: list[dict[str, Any]] = []
+        env_api_id_raw = str(os.environ.get("WALLET_ANDROID_API_ID") or "").strip()
+        env_api_hash = str(os.environ.get("WALLET_ANDROID_API_HASH") or "").strip()
+        if env_api_id_raw and env_api_hash:
+            try:
+                env_api_id = int(env_api_id_raw)
+                if env_api_id > 0:
+                    api_candidates.append(
+                        {
+                            "app_id": env_api_id,
+                            "app_hash": env_api_hash,
+                            "device": "Samsung SM-S928B",
+                            "sdk": "SDK 34",
+                            "app_version": "0.26.8.1725-arm64-v8a",
+                            "lang_code": "en",
+                            "system_lang_code": "en-US",
+                            "lang_pack": "android",
+                            "platform": "android",
+                        }
+                    )
+            except Exception:
+                pass
+
+        # Кандидат 1: Android X (без заблокированного api_id=4)
+        api_candidates.append(
+            {
+                "app_id": 21724,
+                "app_hash": "3e0cb5efcd52300aec5994fdfc5bdc16",
+                "device": "Samsung SM-S928B",
+                "sdk": "SDK 34",
+                "app_version": "0.26.8.1725-arm64-v8a",
+                "lang_code": "en",
+                "system_lang_code": "en-US",
+                "lang_pack": "android",
+                "platform": "android",
+            }
+        )
+        # Кандидат 2: рабочий Desktop из generate_desktop_api_dict() (app_id=2040, lang_pack=tdesktop)
+        api_candidates.append({**generate_desktop_api_dict(), "platform": "desktop"})
+
+        for cand in api_candidates:
+            if raw_proxy:
+                cand["proxy"] = raw_proxy
+        api_meta: dict[str, Any] = dict(api_candidates[0])
+        api_id = int(api_meta["app_id"])
 
         uid = int(entry.key[0]) if isinstance(entry.key, tuple) and len(entry.key) >= 1 else 0
         eff_pwd = str(twofa_password or "").strip()
@@ -11717,33 +11738,78 @@ class WebAppServer:
                     exc_prev,
                 )
 
-            # 2) Открываем временный клиент и запрашиваем код штатным методом tg_manager
-            temp_client = build_client(temp_session, api_meta)
-            await asyncio.wait_for(temp_client.connect(), timeout=15.0)
-            try:
-                sent = await asyncio.wait_for(
-                    self.tg_manager._send_phone_code_req(temp_client, phone_str, api_meta),
-                    timeout=20.0,
-                )
-            except FloodWaitError as exc_fw:
-                secs = int(getattr(exc_fw, "seconds", 0) or 0)
-                result["error"] = f"Слишком много запросов (FloodWait): подождите {secs} сек."
-                return result
-            except Exception as exc_sc:
-                if _is_proxy_exception(exc_sc, has_proxy=has_proxy):
-                    raise
-                clean_sc = self._strip_telethon_caused_by(exc_sc)
-                logger.error(
-                    "Temp Android _send_phone_code_req failed (acc=%s, api_id=%r): %s: %s\n%s",
-                    entry.account_id,
-                    api_id,
-                    type(exc_sc).__name__,
-                    clean_sc,
-                    traceback.format_exc(),
-                )
+            # 2) Открываем временный клиент и запрашиваем код с перебором кандидатов при ApiIdPublishedFloodError
+            sent = None
+            last_send_err: Optional[Exception] = None
+            for cand_idx, cand_meta in enumerate(api_candidates):
+                api_meta = dict(cand_meta)
+                api_id = int(api_meta["app_id"])
+                for suffix in ("", "-journal", "-wal", "-shm"):
+                    p_rem = Path(str(temp_session) + suffix)
+                    if p_rem.exists():
+                        try:
+                            p_rem.unlink()
+                        except Exception:
+                            pass
+                temp_client = build_client(temp_session, api_meta)
+                await asyncio.wait_for(temp_client.connect(), timeout=15.0)
+                try:
+                    sent = await asyncio.wait_for(
+                        self.tg_manager._send_phone_code_req(temp_client, phone_str, api_meta),
+                        timeout=20.0,
+                    )
+                    break
+                except FloodWaitError as exc_fw:
+                    secs = int(getattr(exc_fw, "seconds", 0) or 0)
+                    result["error"] = f"Слишком много запросов (FloodWait): подождите {secs} сек."
+                    return result
+                except Exception as exc_sc:
+                    if _is_proxy_exception(exc_sc, has_proxy=has_proxy):
+                        raise
+                    last_send_err = exc_sc
+                    clean_sc = self._strip_telethon_caused_by(exc_sc)
+                    is_api_id_flood = (
+                        type(exc_sc).__name__ == "ApiIdPublishedFloodError"
+                        or "API_ID_PUBLISHED_FLOOD" in clean_sc.upper()
+                        or "published somewhere" in clean_sc.lower()
+                    )
+                    if is_api_id_flood:
+                        logger.warning(
+                            "Temp Android _send_phone_code_req hit ApiIdPublishedFloodError on api_id=%r (acc=%s, candidate=%d/%d), switching candidate",
+                            api_id,
+                            entry.account_id,
+                            cand_idx + 1,
+                            len(api_candidates),
+                        )
+                        await self.tg_manager._safe_disconnect(temp_client)
+                        temp_client = None
+                        for suffix in ("", "-journal", "-wal", "-shm"):
+                            p_rem = Path(str(temp_session) + suffix)
+                            if p_rem.exists():
+                                try:
+                                    p_rem.unlink()
+                                except Exception:
+                                    pass
+                        continue
+                    logger.error(
+                        "Temp Android _send_phone_code_req failed (acc=%s, api_id=%r): %s: %s\n%s",
+                        entry.account_id,
+                        api_id,
+                        type(exc_sc).__name__,
+                        clean_sc,
+                        traceback.format_exc(),
+                    )
+                    result["error"] = (
+                        f"Не удалось запросить код входа для временной Android-сессии: "
+                        f"{humanize_telegram_error(clean_sc or exc_sc)}"
+                    )
+                    return result
+
+            if sent is None:
+                clean_last = self._strip_telethon_caused_by(last_send_err) if last_send_err else ""
                 result["error"] = (
-                    f"Не удалось запросить код входа для временной Android-сессии: "
-                    f"{humanize_telegram_error(clean_sc or exc_sc)}"
+                    f"Не удалось запросить код входа: все официальные API ID отклонены Telegram "
+                    f"({humanize_telegram_error(clean_last or 'ApiIdPublishedFloodError')})."
                 )
                 return result
 
