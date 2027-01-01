@@ -601,6 +601,24 @@ class _RawWalletGetNftsRequest(TLRequest):
         return cnt
 
 
+class _RawWalletReplaceNewRequest(TLRequest):
+    """wallet.replaceWallet#d8c72eec flags:# wallet:InputWalletReplacement password:flags.0?InputCheckPasswordSRP = WalletState;
+    Использует inputWalletNew#63a440dc для активации/создания встроенного GRAM Кошелька («Деньги» / Money).
+    """
+
+    def __init__(self, password: Any = None) -> None:
+        self.password = password
+
+    def _bytes(self) -> bytes:
+        if self.password is not None:
+            return struct.pack("<III", 0xD8C72EEC, 1, 0x63A440DC) + bytes(self.password)
+        return struct.pack("<III", 0xD8C72EEC, 0, 0x63A440DC)
+
+    @staticmethod
+    def read_result(reader: Any) -> dict[str, Any]:
+        return _RawWalletGetStateRequest.read_result(reader)
+
+
 class ProxyUnavailableError(RuntimeError):
     def __init__(self, message: str, detail: str = "", proxy_display: str = "") -> None:
         super().__init__(message)
@@ -3004,6 +3022,7 @@ class WebAppServer:
         app.router.add_get("/api/accounts/{account_id}/wallet_metrics", self.handle_wallet_metrics)
         app.router.add_post("/api/accounts/wallet_metrics/batch", self.handle_wallet_metrics_batch)
         app.router.add_post("/api/accounts/{account_id}/ton_address", self.handle_ton_address_post)
+        app.router.add_post("/api/accounts/{account_id}/wallet/activate", self.handle_wallet_activate)
         app.router.add_get("/api/fragment/lookup", self.handle_fragment_lookup)
 
         # Ключи доступа (Passkeys)
@@ -10949,6 +10968,253 @@ class WebAppServer:
             pass
         return state
 
+    async def _activate_money_wallet_mtproto(
+        self, entry: _ManagedClient, pwd_hint: str = ""
+    ) -> dict[str, Any]:
+        """Активирует встроенный некастодиальный GRAM Кошелёк Telegram («Деньги» / Money)
+        тем же MTProto-вызовом, что и exteraGram / tdesktop (Layer 230+):
+        1) wallet.getState#ab83b33a — проверка, не активен ли кошелёк уже.
+        2) wallet.replaceWallet#d8c72eec(wallet=inputWalletNew#63a440dc) — инициализация.
+        3) При статусе creating — короткий опрос wallet.getState.
+        """
+        result: dict[str, Any] = {
+            "ok": False,
+            "active": False,
+            "creating": False,
+            "already_active": False,
+            "need_2fa": False,
+            "address": "",
+            "balance": None,
+            "backup_enabled": False,
+            "nfts_count": 0,
+            "message": "",
+            "error": "",
+        }
+
+        async def _fill_active(st: dict[str, Any], already: bool = False) -> dict[str, Any]:
+            result["ok"] = True
+            result["active"] = True
+            result["already_active"] = already
+            result["address"] = str(st.get("address") or "").strip()
+            result["balance"] = st.get("balance")
+            result["backup_enabled"] = bool(st.get("backup_enabled"))
+            try:
+                nfts_cnt = await self._invoke_raw_with_layer(
+                    entry,
+                    _RawWalletGetNftsRequest(limit=50),
+                    layers=(236, 234, 232, 230),
+                    timeout=5.0,
+                )
+                if isinstance(nfts_cnt, int) and nfts_cnt >= 0:
+                    result["nfts_count"] = nfts_cnt
+            except Exception:
+                pass
+            result["message"] = (
+                "GRAM Кошелёк (Деньги) уже активирован"
+                if already
+                else "GRAM Кошелёк (Деньги) успешно активирован"
+            )
+            return result
+
+        # 1. Проверяем текущее состояние (чтобы никогда не перезаписывать уже активный кошелёк)
+        try:
+            cur = await self._invoke_raw_with_layer(
+                entry,
+                _RawWalletGetStateRequest(),
+                layers=(236, 234, 232, 230),
+                timeout=8.0,
+            )
+            if isinstance(cur, dict):
+                if cur.get("active"):
+                    return await _fill_active(cur, already=True)
+                if cur.get("creating"):
+                    result["creating"] = True
+        except FloodWaitError as exc_fw:
+            secs = int(getattr(exc_fw, "seconds", 0) or 0)
+            result["error"] = f"Слишком много запросов (FloodWait): подождите {secs} сек."
+            return result
+        except Exception as exc_st:
+            logger.debug("wallet.getState before activate (%s): %s", entry.account_id, exc_st)
+
+        # 2. Если создание не запущено — вызываем wallet.replaceWallet(inputWalletNew)
+        res_state: Optional[dict[str, Any]] = None
+        if not result["creating"]:
+            try:
+                raw_out = await self._invoke_raw_with_layer(
+                    entry,
+                    _RawWalletReplaceNewRequest(),
+                    layers=(236, 234, 232, 230),
+                    timeout=12.0,
+                )
+                if isinstance(raw_out, dict):
+                    res_state = raw_out
+            except FloodWaitError as exc_fw:
+                secs = int(getattr(exc_fw, "seconds", 0) or 0)
+                result["error"] = f"Слишком много запросов (FloodWait): подождите {secs} сек."
+                return result
+            except Exception as exc_rep:
+                err_up = str(exc_rep).upper()
+                if "SESSION_PASSWORD_NEEDED" in err_up or "PASSWORD_HASH_INVALID" in err_up or "SRP" in err_up:
+                    clean_pwd = str(pwd_hint or "").strip()
+                    if clean_pwd and GetPasswordRequest is not None:
+                        try:
+                            pwd_info = await asyncio.wait_for(
+                                entry.client(GetPasswordRequest()), timeout=10
+                            )
+                            srp_check = compute_check(pwd_info, clean_pwd)
+                            raw_out = await self._invoke_raw_with_layer(
+                                entry,
+                                _RawWalletReplaceNewRequest(password=srp_check),
+                                layers=(236, 234, 232, 230),
+                                timeout=12.0,
+                            )
+                            if isinstance(raw_out, dict):
+                                res_state = raw_out
+                        except Exception as exc_2fa:
+                            result["need_2fa"] = True
+                            result["error"] = f"Неверный или требуемый пароль 2FA: {humanize_telegram_error(exc_2fa)}"
+                            return result
+                    else:
+                        result["need_2fa"] = True
+                        result["error"] = "Для активации кошелька требуется облачный пароль (2FA) этого аккаунта."
+                        return result
+                else:
+                    if any(k in err_up for k in ("METHOD_INVALID", "CONSTRUCTOR_INVALID", "TYPE NOT FOUND", "LAYER_INVALID")):
+                        result["error"] = (
+                            "Сервер Telegram не позволил активировать кошелёк через этот запрос "
+                            "(может требоваться входящий микроперевод GRAM в exteraGram/Telegram или функция недоступна для региона аккаунта)."
+                        )
+                    elif any(k in err_up for k in ("DISABLED", "UNAVAILABLE", "FORBIDDEN", "RESTRICTED", "COUNTRY")):
+                        result["error"] = f"GRAM Кошелёк (Деньги) недоступен для этого аккаунта: {humanize_telegram_error(exc_rep)}"
+                    else:
+                        result["error"] = humanize_telegram_error(exc_rep)
+                    return result
+
+        if isinstance(res_state, dict):
+            if res_state.get("active"):
+                return await _fill_active(res_state, already=False)
+            if res_state.get("creating"):
+                result["creating"] = True
+
+        # 3. Если кошелёк в статусе creating — делаем до 4 быстрых проверок состояния
+        if result["creating"]:
+            for _ in range(4):
+                await asyncio.sleep(1.2)
+                try:
+                    polled = await self._invoke_raw_with_layer(
+                        entry,
+                        _RawWalletGetStateRequest(),
+                        layers=(236, 234, 232, 230),
+                        timeout=7.0,
+                    )
+                    if isinstance(polled, dict) and polled.get("active"):
+                        return await _fill_active(polled, already=False)
+                except Exception:
+                    break
+            result["ok"] = True
+            result["message"] = "Активация GRAM Кошелька запущена на сервере Telegram. Обновите данные через пару секунд."
+            return result
+
+        # 4. Доп. проверка на существующий баланс (wallet.getExistingWaltBalance)
+        try:
+            ex_res = await self._invoke_raw_with_layer(
+                entry,
+                _RawWalletGetExistingBalanceRequest(),
+                layers=(236, 234, 232, 230),
+                timeout=6.0,
+            )
+            if isinstance(ex_res, dict) and ex_res.get("has_balance"):
+                result["ok"] = True
+                result["active"] = True
+                result["message"] = "GRAM Кошелёк (Деньги) обнаружен и активен."
+                return result
+        except Exception:
+            pass
+
+        result["error"] = (
+            "Кошелёк пока не активировался автоматически. Telegram может требовать "
+            "подтверждение в клиенте exteraGram/Telegram или входящий микроперевод GRAM."
+        )
+        return result
+
+    async def _activate_money_wallet_for_account(
+        self, uid: int, acc_id: str, pwd_hint: str = ""
+    ) -> dict[str, Any]:
+        acc_meta = self.storage.get_account(uid, acc_id) or {}
+        eff_pwd = str(pwd_hint or "").strip()
+        if not eff_pwd:
+            settings = self.storage.get_user_settings(uid) or {}
+            auto_cfg = settings.get("auto_setup") or {}
+            eff_pwd = str(
+                acc_meta.get("password_2fa")
+                or acc_meta.get("twofa_password")
+                or auto_cfg.get("set_2fa_password")
+                or ""
+            ).strip()
+        entry = await self.pool.get_entry(uid, acc_id)
+        async with entry.op_lock:
+            entry.last_used = time.monotonic()
+            res = await self._activate_money_wallet_mtproto(entry, pwd_hint=eff_pwd)
+        if res.get("active"):
+            updates: dict[str, Any] = {
+                "money_wallet_active": True,
+                "money_wallet_backup": bool(res.get("backup_enabled")),
+                "money_wallet_nfts_count": int(res.get("nfts_count") or 0),
+            }
+            if res.get("address"):
+                updates["money_wallet_address"] = str(res["address"])
+            if res.get("balance") is not None:
+                updates["money_wallet_balance"] = res["balance"]
+                updates["money_wallet_gram"] = res["balance"]
+            self.storage.update_account_metadata(uid, acc_id, updates)
+        return res
+
+    async def handle_wallet_activate(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_user(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        acc_id = str(request.match_info["account_id"])
+        acc_meta = self.storage.get_account(uid, acc_id)
+        if acc_meta is None:
+            return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        pwd_hint = str((body or {}).get("password") or "").strip()
+        try:
+            res = await self._activate_money_wallet_for_account(uid, acc_id, pwd_hint=pwd_hint)
+        except Exception as exc:
+            return self._rpc_error_response(exc, uid, acc_id)
+        if not res.get("ok"):
+            status_code = 409 if res.get("need_2fa") else 400
+            return web.json_response(
+                {
+                    "ok": False,
+                    "error": str(res.get("error") or "Не удалось активировать кошелёк."),
+                    "need_2fa": bool(res.get("need_2fa")),
+                },
+                status=status_code,
+            )
+        return web.json_response(
+            {
+                "ok": True,
+                "active": bool(res.get("active")),
+                "already_active": bool(res.get("already_active")),
+                "creating": bool(res.get("creating")),
+                "address": str(res.get("address") or ""),
+                "balance": res.get("balance"),
+                "backup_enabled": bool(res.get("backup_enabled")),
+                "nfts_count": int(res.get("nfts_count") or 0),
+                "message": str(res.get("message") or ""),
+                "accounts": self._serialize_user_accounts(uid),
+            }
+        )
+
     async def _fetch_premium_details_mtproto(
         self, entry: _ManagedClient, me: Any
     ) -> tuple[bool, Optional[str], str]:
@@ -13697,6 +13963,8 @@ class WebAppServer:
                 auto_upd["bind_login_email"] = bool(raw_auto["bind_login_email"])
             if "bind_recovery_email" in raw_auto:
                 auto_upd["bind_recovery_email"] = bool(raw_auto["bind_recovery_email"])
+            if "activate_wallet" in raw_auto:
+                auto_upd["activate_wallet"] = bool(raw_auto["activate_wallet"])
             updates["auto_setup"] = auto_upd
         if isinstance(body.get("reauth_prefs"), dict):
             raw_rp = body["reauth_prefs"]
@@ -13978,6 +14246,26 @@ class WebAppServer:
             warnings.extend(res_post.get("warnings") or [])
             if isinstance(res_post.get("report"), dict):
                 report.update(res_post["report"])
+            if bool(auto_cfg.get("activate_wallet")):
+                await _emit("activate_wallet", "running", "Активирую GRAM Кошелёк (Деньги)...")
+                try:
+                    w_res = await self._activate_money_wallet_for_account(
+                        uid, acc_id, pwd_hint=str(auto_cfg.get("set_2fa_password") or "").strip()
+                    )
+                    if w_res.get("active"):
+                        actions.append("GRAM Кошелёк (Деньги) активирован" if not w_res.get("already_active") else "GRAM Кошелёк (Деньги) уже активен")
+                        await _emit("activate_wallet", "done", str(w_res.get("message") or "Активирован"))
+                    elif w_res.get("creating"):
+                        actions.append("запущена активация GRAM Кошелька")
+                        await _emit("activate_wallet", "warn", str(w_res.get("message") or "Запущена активация"))
+                    else:
+                        msg_w = str(w_res.get("error") or "не удалось активировать")
+                        warnings.append(f"GRAM Кошелёк: {msg_w}")
+                        await _emit("activate_wallet", "warn", msg_w)
+                except Exception as exc_w:
+                    msg_w = f"GRAM Кошелёк: {humanize_telegram_error(exc_w)}"
+                    warnings.append(msg_w)
+                    await _emit("activate_wallet", "error", msg_w)
             return {
                 "actions": actions,
                 "warnings": warnings,
@@ -14141,6 +14429,32 @@ class WebAppServer:
                 await _emit("clear_contacts", "warn", defer_msg)
             if bool(auto_cfg.get("hide_privacy")):
                 await _emit("hide_privacy", "warn", defer_msg)
+
+        # 9. Активация GRAM Кошелька («Деньги» / Money)
+        wants_wallet = bool(auto_cfg.get("activate_wallet"))
+        if wants_wallet:
+            if not pending_post_reauth and not defer_post_email:
+                await _emit("activate_wallet", "running", "Активирую GRAM Кошелёк (Деньги)...")
+                try:
+                    w_res = await self._activate_money_wallet_for_account(
+                        uid, acc_id, pwd_hint=str(auto_cfg.get("set_2fa_password") or "").strip()
+                    )
+                    if w_res.get("active"):
+                        actions.append("GRAM Кошелёк (Деньги) активирован" if not w_res.get("already_active") else "GRAM Кошелёк (Деньги) уже активен")
+                        await _emit("activate_wallet", "done", str(w_res.get("message") or "Активирован"))
+                    elif w_res.get("creating"):
+                        actions.append("запущена активация GRAM Кошелька")
+                        await _emit("activate_wallet", "warn", str(w_res.get("message") or "Запущена активация"))
+                    else:
+                        msg_w = str(w_res.get("error") or "не удалось активировать")
+                        warnings.append(f"GRAM Кошелёк: {msg_w}")
+                        await _emit("activate_wallet", "warn", msg_w)
+                except Exception as exc_w:
+                    msg_w = f"GRAM Кошелёк: {humanize_telegram_error(exc_w)}"
+                    warnings.append(msg_w)
+                    await _emit("activate_wallet", "error", msg_w)
+            else:
+                await _emit("activate_wallet", "warn", "Будет выполнено после подтверждения")
 
         return {
             "actions": actions,
@@ -17964,6 +18278,7 @@ class WebAppServer:
                 str(auto_cfg.get("clear_chats_mode") or "none") != "none",
                 bool(auto_cfg.get("clear_contacts")),
                 bool(auto_cfg.get("hide_privacy")),
+                bool(auto_cfg.get("activate_wallet")),
             ]
         )
         if has_any_auto:
@@ -18645,6 +18960,8 @@ class WebAppServer:
             steps.append({"key": "clear_contacts", "title": "Удаление контактов", "status": "pending", "detail": ""})
         if bool(auto_cfg.get("hide_privacy")):
             steps.append({"key": "hide_privacy", "title": "Настройка приватности", "status": "pending", "detail": ""})
+        if bool(auto_cfg.get("activate_wallet")):
+            steps.append({"key": "activate_wallet", "title": "Активация GRAM Кошелька (Деньги)", "status": "pending", "detail": ""})
         return steps
 
     async def _parse_add_files_multipart(self, request: web.Request) -> dict[str, Any]:
@@ -18762,6 +19079,7 @@ class WebAppServer:
                 "clear_chats": "Очистка чатов...",
                 "clear_contacts": "Удаление контактов...",
                 "hide_privacy": "Настройка приватности...",
+                "activate_wallet": "Активация GRAM Кошелька (Деньги)...",
             }
             _update_step(step_key, status, detail, label=step_labels.get(step_key))
 

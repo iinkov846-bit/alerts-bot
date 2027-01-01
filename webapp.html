@@ -10181,6 +10181,7 @@
         metricsFetchedOnce: new Set(),
         spbChecking: new Set(),
         spbAppealing: new Set(),
+        walletActivating: new Set(),
         accountSub: "hub", // hub | support | passkeys | profile | privacy | password | email | sessions | ids | warmup | clear | export | proxy | tag
         addMethod: "phone", // phone | qr | files | passkey
         passkeys: [],
@@ -10208,6 +10209,7 @@
           reauthorize: false,
           bind_login_email: false,
           bind_recovery_email: false,
+          activate_wallet: false,
         },
         reauthPrefs: null,
         trollConfig: {
@@ -10849,6 +10851,10 @@
           { d: "M3 3v5h5" },
           { d: "M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" },
           { d: "M16 16h5v5" },
+        ], 18),
+        wallet: () => makeSvg([
+          { d: "M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5" },
+          { d: "M16 13h2" },
         ], 18),
         support: () => makeSvg([
           { d: "M4 13v-2a8 8 0 0 1 16 0v2" },
@@ -12490,6 +12496,7 @@
         swipeReply: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>',
         backArrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
         trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>',
+        walletActivate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5"/><circle class="ico-shield-pulse" cx="16.5" cy="13.5" r="1.2" fill="currentColor"/></svg>',
       };
 
       function makeActionSvg(key) {
@@ -14932,6 +14939,99 @@
         }
       }
 
+      async function activateAccountWallet(accId, explicitPassword) {
+        if (!accId || state.walletActivating.has(accId)) return;
+        state.walletActivating.add(accId);
+        if (state.mainTab === "account" && state.accountSub === "hub") {
+          renderAccountTab({ preserveScroll: true });
+        }
+        showToast("Активирую GRAM Кошелёк (Деньги)...", "info");
+        try {
+          const payload = explicitPassword ? { password: String(explicitPassword) } : {};
+          const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/wallet/activate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+            timeoutMs: 30000,
+          });
+          if (res && Array.isArray(res.accounts)) {
+            state.accounts = res.accounts;
+          }
+          const target = state.accounts.find((a) => a.account_id === accId);
+          if (target && res) {
+            if (res.active) target.money_wallet_active = true;
+            if (res.address) target.money_wallet_address = res.address;
+            if (res.balance !== undefined && res.balance !== null) {
+              target.money_wallet_balance = res.balance;
+              target.money_wallet_gram = res.balance;
+            }
+            if ("backup_enabled" in res) target.money_wallet_backup = !!res.backup_enabled;
+            if ("nfts_count" in res) target.money_wallet_nfts_count = res.nfts_count || 0;
+          }
+          if (res && res.active) {
+            const addrShort = res.address ? (" (" + String(res.address).slice(0, 6) + "..." + String(res.address).slice(-4) + ")") : "";
+            showToast((res.already_active ? "Кошелёк уже активирован" : "GRAM Кошелёк (Деньги) активирован!") + addrShort, "success");
+          } else if (res && res.creating) {
+            showToast(res.message || "Активация запущена в Telegram, обновите через пару секунд", "info");
+            setTimeout(() => { try { loadAccountMetrics(accId, true); } catch (_) {} }, 3500);
+          } else {
+            showToast((res && res.message) || "Готово", "info");
+          }
+        } catch (err) {
+          if (err && err.isProxyError) {
+            showToast(err.message, "error");
+            return;
+          }
+          const errData = (err && err.data) || {};
+          if (errData.need_2fa) {
+            const infoM = el("infoModal");
+            const infoT = el("infoModalTitle");
+            const infoB = el("infoModalBody");
+            if (infoM && infoT && infoB) {
+              infoT.textContent = "Пароль 2FA для кошелька";
+              infoB.innerHTML = "";
+              const desc = document.createElement("div");
+              desc.className = "status-note";
+              desc.textContent = (err && err.message) || "Введите облачный пароль (2FA) аккаунта для активации GRAM Кошелька (Деньги).";
+              const inp = document.createElement("input");
+              inp.type = "password";
+              inp.className = "field-inp";
+              inp.placeholder = "Пароль 2FA";
+              const btnGo = document.createElement("button");
+              btnGo.type = "button";
+              btnGo.className = "btn-glass primary";
+              btnGo.textContent = "Активировать Кошелёк";
+              btnGo.addEventListener("click", () => {
+                const pwdVal = inp.value.trim();
+                if (!pwdVal) { showToast("Введите пароль 2FA", "warning"); return; }
+                infoM.classList.remove("visible");
+                updateBackButton();
+                activateAccountWallet(accId, pwdVal);
+              });
+              infoB.appendChild(desc);
+              infoB.appendChild(inp);
+              infoB.appendChild(btnGo);
+              infoM.classList.add("visible");
+              updateBackButton();
+              return;
+            }
+          }
+          openActionErrorModal(
+            "Активация GRAM Кошелька",
+            (err && err.message) || "Не удалось активировать кошелёк",
+            (errData && errData.error) || (err && err.message) || "",
+            accId,
+            () => activateAccountWallet(accId, explicitPassword)
+          );
+        } finally {
+          state.walletActivating.delete(accId);
+          renderHeaderAndCapsules();
+          if (state.mainTab === "account" && state.accountSub === "hub") {
+            renderAccountTab({ preserveScroll: true });
+          }
+        }
+      }
+
       function computeDisplayTonTotal(acc) {
         if (!acc) return null;
         const w = acc.ton_balance !== null && acc.ton_balance !== undefined ? Number(acc.ton_balance) : null;
@@ -15322,6 +15422,7 @@
           reauthorize: false,
           bind_login_email: false,
           bind_recovery_email: false,
+          activate_wallet: false,
         }, state.autoSetup);
         if (draft.reset_sessions && typeof state.autoSetup.clean_bots_web === "undefined") {
           draft.clean_bots_web = true;
@@ -15331,7 +15432,7 @@
         desc.className = "autosetup-pipeline-banner";
         desc.innerHTML =
           "<strong>Последовательность работы автонастройки при входе:</strong><br>" +
-          "1. Вход → 2. Сброс сессий и старых Passkey → 2б. Веб-сессии, Business-боты и боты в чатах → 3. Пароль 2FA → 4. Свой Passkey → 5. Переавторизация → 6. Почта → 7. Очистка → 8. Приватность";
+          "1. Вход → 2. Сброс сессий и старых Passkey → 2б. Веб-сессии, Business-боты и боты в чатах → 3. Пароль 2FA → 4. Свой Passkey → 5. Переавторизация → 6. Почта → 7. Очистка → 8. Приватность → 9. GRAM Кошелёк";
         panel.appendChild(desc);
 
         const secPreTitle = document.createElement("div");
@@ -15454,6 +15555,10 @@
         panel.appendChild(makeToggleRow("8. Скрыть приватность (Никто)", !!draft.hide_privacy, async (v) => {
           draft.hide_privacy = v;
         }, "Скрывает телефон, онлайн, фото, звонки и приглашения", "privacyHide"));
+
+        panel.appendChild(makeToggleRow("9. Активировать GRAM Кошелёк (Деньги)", !!draft.activate_wallet, async (v) => {
+          draft.activate_wallet = v;
+        }, "Автоматически активирует встроенный кошелёк Telegram («Деньги» / Money), как в exteraGram", "walletActivate"));
 
         const setBtnWithIcon = (btnEl, icoKey, text) => {
           btnEl.textContent = "";
@@ -25018,6 +25123,21 @@
             },
             { sub: "proxy", ico: ICONS.globe, title: "Прокси страны", subTxt: acc.has_proxy ? formatVpnCountryLabel(acc) : "Подключить VPN" },
             { sub: "tag", ico: ICONS.tag, title: "Метка и цвет", subEl: tagSubEl, subTxt: "Тег до 8 букв" },
+            {
+              action: () => activateAccountWallet(accId),
+              ico: ICONS.wallet,
+              title: state.walletActivating.has(accId)
+                ? "Активация кошелька..."
+                : (acc.money_wallet_active ? "Кошелёк активен" : "Активировать Кошелёк"),
+              subTxt: state.walletActivating.has(accId)
+                ? "Выполняется запрос в Telegram..."
+                : (acc.money_wallet_active
+                  ? (acc.money_wallet_address
+                    ? ("GRAM • " + String(acc.money_wallet_address).slice(0, 6) + "..." + String(acc.money_wallet_address).slice(-4))
+                    : "GRAM Кошелёк (Деньги) активирован")
+                  : "GRAM Кошелёк (Деньги)"),
+              featured: !acc.money_wallet_active,
+            },
           ]);
 
           appendDrawerGroup("Профиль и безопасность", [

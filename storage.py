@@ -1069,6 +1069,7 @@ class LocalStorage:
                 "reauthorize": False,
                 "bind_login_email": False,
                 "bind_recovery_email": False,
+                "activate_wallet": False,
             },
             "reauth_prefs": {
                 "platform": "ios",
