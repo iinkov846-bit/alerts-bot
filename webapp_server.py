@@ -11092,7 +11092,9 @@ class WebAppServer:
                         raise
                     last_exc = exc_s
                     clean_err = self._strip_telethon_caused_by(exc_s)
-                    logger.warning(
+                    is_expected_wallet_unavail = is_wallet_req and self._is_wallet_unavailable_error(exc_s)
+                    log_fn = logger.debug if is_expected_wallet_unavail else logger.warning
+                    log_fn(
                         "Fresh MTProtoSender %s failed on layer=%s app_id=%s lang_pack=%s (acc=%s): %s: %s",
                         type(raw_req).__name__,
                         target_layer,
@@ -18783,7 +18785,7 @@ class WebAppServer:
                     has_any_mnemonic = True
                     break
         if not has_any_mnemonic:
-            for a in self.storage.list_accounts(uid):
+            for a in self.storage.list_user_accounts(uid):
                 if str(a.get("money_wallet_mnemonic") or a.get("ton_mnemonic") or "").strip():
                     has_any_mnemonic = True
                     break
@@ -23886,7 +23888,7 @@ class WebAppServer:
         else:
             req_ids = [
                 str(a.get("account_id") or "").strip()
-                for a in (self.storage.list_accounts(uid) or [])
+                for a in (self.storage.list_user_accounts(uid) or [])
                 if str(a.get("account_id") or "").strip()
             ]
 
