@@ -15374,7 +15374,7 @@
       let activeCheckProgressToken = 0;
       let activeCheckProgressAbort = null;
 
-      function openCheckProgressModal(title, accLabel, onCancel) {
+      function openCheckProgressModal(title, accLabel, onCancel, cancelLabel) {
         const modal = el("checkProgressModal");
         const titleEl = el("checkProgressTitle");
         const accEl = el("checkProgressAcc");
@@ -15391,11 +15391,11 @@
         if (fillEl) fillEl.style.width = "10%";
         if (cancelBtn) {
           cancelBtn.disabled = false;
-          cancelBtn.textContent = "Отмена";
+          cancelBtn.textContent = cancelLabel || "Отмена";
           cancelBtn.onclick = () => {
             if (activeCheckProgressToken !== token) return;
             cancelBtn.disabled = true;
-            cancelBtn.textContent = "Отменяю...";
+            cancelBtn.textContent = cancelLabel === "Остановить" ? "Останавливаю..." : "Отменяю...";
             if (typeof onCancel === "function") onCancel();
           };
         }
@@ -15576,12 +15576,101 @@
       }
 
       async function refreshAllVisibleMetrics() {
-        const list = state.accounts.slice(0, 8).filter((a) => !state.proxyErrors.has(a.account_id));
-        for (let idx = 0; idx < list.length; idx++) {
-          await loadAccountMetrics(list[idx].account_id, true);
-          if (idx + 1 < list.length) {
-            await new Promise((r) => setTimeout(r, 1500));
+        const list = (state.accounts || []).filter((a) => a && a.session_active !== false && !state.proxyErrors.has(a.account_id));
+        if (!list.length) {
+          showToast("Нет доступных аккаунтов для проверки", "info");
+          return;
+        }
+        if (activeCheckProgressAbort) {
+          try { activeCheckProgressAbort.abort(); } catch (_) {}
+          activeCheckProgressAbort = null;
+        }
+        let stopped = false;
+        let currentCtrl = null;
+        let okCount = 0;
+        let errCount = 0;
+        const total = list.length;
+
+        const token = openCheckProgressModal(
+          "Обновление балансов",
+          "Аккаунтов в очереди: " + total,
+          () => {
+            stopped = true;
+            if (currentCtrl) {
+              try { currentCtrl.abort(); } catch (_) {}
+            }
+            closeCheckProgressModal(token);
+            showToast(
+              "Проверка остановлена (" + okCount + " из " + total + (errCount ? ", ошибок: " + errCount : "") + ")",
+              "info"
+            );
+          },
+          "Остановить"
+        );
+
+        try {
+          for (let idx = 0; idx < total; idx++) {
+            if (stopped || activeCheckProgressToken !== token) break;
+            const acc = list[idx];
+            const accLbl = getAccountDisplayLabel(acc.account_id);
+            const accEl = el("checkProgressAcc");
+            if (accEl) accEl.textContent = (idx + 1) + " / " + total + (accLbl ? (" · " + accLbl) : "");
+            const basePct = Math.round((idx / total) * 100);
+            updateCheckProgressModal(
+              token,
+              Math.max(4, basePct),
+              "Проверяю звёзды, подарки, Premium, год и кошелёк..."
+            );
+
+            currentCtrl = new AbortController();
+            activeCheckProgressAbort = currentCtrl;
+            const res = await loadAccountMetrics(acc.account_id, true, {
+              signal: currentCtrl.signal,
+              silent: true,
+            });
+            currentCtrl = null;
+            if (stopped || activeCheckProgressToken !== token || (res && res.aborted)) break;
+
+            if (res && res.ok) {
+              okCount += 1;
+            } else if (!res || !res.busy) {
+              errCount += 1;
+            }
+            const donePct = Math.round(((idx + 1) / total) * 100);
+            updateCheckProgressModal(
+              token,
+              donePct,
+              "Готово: " + (idx + 1) + " / " + total + (errCount ? (" (ошибок: " + errCount + ")") : "")
+            );
+
+            if (idx + 1 < total && !stopped) {
+              await new Promise((resolve) => {
+                const t = setTimeout(resolve, 650);
+                const checkStop = setInterval(() => {
+                  if (stopped || activeCheckProgressToken !== token) {
+                    clearTimeout(t);
+                    clearInterval(checkStop);
+                    resolve();
+                  }
+                }, 100);
+                setTimeout(() => clearInterval(checkStop), 700);
+              });
+            }
           }
+          if (!stopped && activeCheckProgressToken === token) {
+            updateCheckProgressModal(
+              token,
+              100,
+              "Завершено: обновлено " + okCount + " из " + total + (errCount ? (", ошибок: " + errCount) : "")
+            );
+            showToast(
+              "Балансы обновлены: " + okCount + " из " + total + (errCount ? (", ошибок: " + errCount) : ""),
+              errCount && !okCount ? "error" : "success"
+            );
+            await new Promise((r) => setTimeout(r, 550));
+          }
+        } finally {
+          closeCheckProgressModal(token);
         }
       }
 
@@ -17156,7 +17245,7 @@
           return b;
         };
 
-        acts.appendChild(makeHomeActBtn("Балансы", "Обновить балансы и спамблок", "", refreshAllVisibleMetrics, ICONS.refresh));
+        acts.appendChild(makeHomeActBtn("Балансы", "Обновить все аккаунты: звёзды, подарки, Premium, год и кошелёк", "", refreshAllVisibleMetrics, ICONS.refresh));
         acts.appendChild(makeHomeActBtn("Массовые действия", "Массовые операции над аккаунтами", "", () => openMassActionsModal(), ICONS.zap));
 
         tbHead.appendChild(acts);

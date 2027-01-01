@@ -1031,6 +1031,7 @@ def humanize_telegram_error(exc_or_msg: Any) -> str:
         (("FIRSTNAME_INVALID",), "Некорректное имя профиля."),
         (("ABOUT_TOO_LONG",), "Описание профиля (Bio) слишком длинное."),
         (("TAKEOUT_INIT_DELAY",), "Telegram временно отложил экспорт в целях безопасности. Повторите позже."),
+        (("MATCHING CONSTRUCTOR ID", "COULD NOT FIND A MATCHING CONSTRUCTOR", "TypeNotFoundError"), "Несовместимость версии протокола Telegram (MTProto). Повторите действие — слой соединения обновлён автоматически."),
     )
 
     for tokens, ru_text in exact_map:
@@ -10870,6 +10871,20 @@ class WebAppServer:
         return p
 
     @staticmethod
+    def _is_type_not_found_error(exc: BaseException) -> bool:
+        if TypeNotFoundError is not None and isinstance(exc, TypeNotFoundError):
+            return True
+        name = type(exc).__name__.lower()
+        if "typenotfound" in name:
+            return True
+        msg = str(exc or "").lower()
+        return (
+            "matching constructor id" in msg
+            or "could not find a matching constructor" in msg
+            or "constructor id" in msg
+        )
+
+    @staticmethod
     async def _ensure_client_layer_ready(
         entry: _ManagedClient, reconnect: bool = False
     ) -> None:
@@ -10885,6 +10900,38 @@ class WebAppServer:
                 await asyncio.wait_for(entry.client(GetNearestDcRequest()), timeout=5.0)
             except Exception:
                 pass
+
+    async def _restore_telethon_layer(
+        self, entry: _ManagedClient, reconnect: bool = True
+    ) -> None:
+        """Сбрасывает серверный MTProto-слой auth_key обратно на слой Telethon."""
+        orig_init = self._build_raw_init_params(entry)
+        if _TELETHON_LAYER > 0:
+            try:
+                if entry.client.is_connected():
+                    await asyncio.wait_for(
+                        entry.client(_RawRestoreLayerRequest(_TELETHON_LAYER, orig_init)),
+                        timeout=4.0,
+                    )
+            except Exception:
+                pass
+        if reconnect:
+            try:
+                await asyncio.wait_for(entry.client.disconnect(), timeout=3.0)
+            except Exception:
+                pass
+            try:
+                await asyncio.wait_for(entry.client.connect(), timeout=8.0)
+            except Exception:
+                pass
+            if _TELETHON_LAYER > 0:
+                try:
+                    await asyncio.wait_for(
+                        entry.client(_RawRestoreLayerRequest(_TELETHON_LAYER, orig_init)),
+                        timeout=4.0,
+                    )
+                except Exception:
+                    pass
 
     async def _invoke_raw_via_fresh_sender(
         self,
@@ -10946,6 +10993,7 @@ class WebAppServer:
 
         last_exc: Optional[Exception] = None
         executed_any = False
+        orig_init_params = self._build_raw_init_params(entry)
 
         for prof_idx, init_params in enumerate(profiles_list):
             prof_app_id = int(init_params.get("app_id") or 0)
@@ -10953,6 +11001,7 @@ class WebAppServer:
             try_next_profile = False
             for target_layer in layers:
                 sender = None
+                sent_on_layer = False
                 try:
                     conn = conn_cls(
                         server_addr,
@@ -10966,6 +11015,7 @@ class WebAppServer:
                     await asyncio.wait_for(sender.connect(conn), timeout=min(timeout, 8.0))
                     req_wrapped = _RawInvokeWithLayerInitRequest(target_layer, init_params, raw_req)
                     executed_any = True
+                    sent_on_layer = True
                     res_obj = sender.send(req_wrapped)
                     if inspect.isawaitable(res_obj):
                         res_obj = await asyncio.wait_for(res_obj, timeout=timeout)
@@ -11007,6 +11057,15 @@ class WebAppServer:
                     return True, None, exc_s
                 finally:
                     if sender is not None:
+                        if sent_on_layer and _TELETHON_LAYER > 0 and int(target_layer) != int(_TELETHON_LAYER):
+                            try:
+                                rst = sender.send(
+                                    _RawRestoreLayerRequest(_TELETHON_LAYER, orig_init_params)
+                                )
+                                if inspect.isawaitable(rst):
+                                    await asyncio.wait_for(rst, timeout=3.0)
+                            except Exception:
+                                pass
                         try:
                             await asyncio.wait_for(sender.disconnect(), timeout=2.0)
                         except Exception:
@@ -11030,10 +11089,11 @@ class WebAppServer:
         """
         has_proxy = bool(entry.meta.get("proxy"))
         is_wallet_req = type(raw_req).__name__.startswith("_RawWallet")
+        orig_init_params = self._build_raw_init_params(entry)
         init_params = (
             dict(_WALLET_CLIENT_PROFILES[0])
             if is_wallet_req
-            else self._build_raw_init_params(entry)
+            else orig_init_params
         )
         ordered_layers = tuple(layers)
         cached_layer = getattr(self, "_resolved_wallet_layer", None)
@@ -11165,7 +11225,7 @@ class WebAppServer:
                 if used_layer and _TELETHON_LAYER > 0:
                     try:
                         await asyncio.wait_for(
-                            entry.client(_RawRestoreLayerRequest(_TELETHON_LAYER, init_params)),
+                            entry.client(_RawRestoreLayerRequest(_TELETHON_LAYER, orig_init_params)),
                             timeout=4.0,
                         )
                     except Exception:
@@ -12251,36 +12311,76 @@ class WebAppServer:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                full_u = await _with_short_flood_retry(
-                    lambda: asyncio.wait_for(
-                        entry.client(GetFullUserRequest(InputUserSelf())), timeout=38
+                full_u = None
+                me = None
+                try:
+                    full_u = await _with_short_flood_retry(
+                        lambda: asyncio.wait_for(
+                            entry.client(GetFullUserRequest(InputUserSelf())), timeout=38
+                        )
                     )
-                )
-                me = next(
-                    (
-                        u_obj
-                        for u_obj in (getattr(full_u, "users", None) or [])
-                        if getattr(u_obj, "is_self", False)
-                        or (entry.me_id and int(getattr(u_obj, "id", 0) or 0) == int(entry.me_id))
-                    ),
-                    None,
-                ) or (entry.entities.get(entry.me_id) if entry.me_id else None)
+                except Exception as exc_fu:
+                    if self._is_type_not_found_error(exc_fu):
+                        logger.warning(
+                            "TypeNotFoundError on GetFullUserRequest (%s) — restoring Telethon layer and retrying",
+                            acc_id,
+                        )
+                        await self._restore_telethon_layer(entry, reconnect=True)
+                        try:
+                            full_u = await _with_short_flood_retry(
+                                lambda: asyncio.wait_for(
+                                    entry.client(GetFullUserRequest(InputUserSelf())), timeout=38
+                                )
+                            )
+                        except Exception as exc_fu2:
+                            if not self._is_type_not_found_error(exc_fu2):
+                                raise
+                            logger.warning(
+                                "GetFullUserRequest still hit TypeNotFoundError (%s); continuing with get_me fallback",
+                                acc_id,
+                            )
+                            full_u = None
+                    else:
+                        raise
+
+                if full_u is not None:
+                    me = next(
+                        (
+                            u_obj
+                            for u_obj in (getattr(full_u, "users", None) or [])
+                            if getattr(u_obj, "is_self", False)
+                            or (entry.me_id and int(getattr(u_obj, "id", 0) or 0) == int(entry.me_id))
+                        ),
+                        None,
+                    )
                 if me is None:
-                    me = await _with_short_flood_retry(
-                        lambda: asyncio.wait_for(entry.client.get_me(), timeout=38)
-                    )
+                    me = entry.entities.get(entry.me_id) if entry.me_id else None
+                if me is None:
+                    try:
+                        me = await _with_short_flood_retry(
+                            lambda: asyncio.wait_for(entry.client.get_me(), timeout=38)
+                        )
+                    except Exception as exc_me:
+                        if self._is_type_not_found_error(exc_me):
+                            await self._restore_telethon_layer(entry, reconnect=True)
+                            try:
+                                me = await _with_short_flood_retry(
+                                    lambda: asyncio.wait_for(entry.client.get_me(), timeout=38)
+                                )
+                            except Exception as exc_me2:
+                                if not self._is_type_not_found_error(exc_me2):
+                                    raise
+                                me = None
+                        else:
+                            raise
                 if me is not None and getattr(me, "id", None):
                     entry.me_id = int(me.id)
                     entry.entities[int(me.id)] = me
+                # Стандартные Telethon RPC выполняем ДО wallet.getState (который обращается к Layer 239)
                 stars_bal, tg_ton_bal = await self._fetch_account_stars_mtproto(entry)
-                money_wallet = await self._fetch_money_wallet_mtproto(entry)
                 bio = str(getattr(getattr(full_u, "full_user", None), "about", "") or "")
-                money_addr = str(money_wallet.get("address") or "").strip()
                 gifts_cnt, nft_gifts_cnt = await self._fetch_account_gifts_mtproto(entry, full_u)
                 is_prem, prem_until, prem_status_txt = await self._fetch_premium_details_mtproto(entry, me)
-                ton_addr, ton_src = await self._discover_ton_address(
-                    entry, acc_meta, bio=bio, money_addr=money_addr
-                )
                 web_auth_active = False
                 if GetWebAuthorizationsRequest is not None:
                     try:
@@ -12293,6 +12393,11 @@ class WebAppServer:
                                 break
                     except Exception as exc:
                         logger.debug("Batch GetWebAuthorizationsRequest skipped (%s): %s", entry.key[1], exc)
+                money_wallet = await self._fetch_money_wallet_mtproto(entry)
+                money_addr = str(money_wallet.get("address") or "").strip()
+                ton_addr, ton_src = await self._discover_ton_address(
+                    entry, acc_meta, bio=bio, money_addr=money_addr
+                )
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
