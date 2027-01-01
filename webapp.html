@@ -10448,7 +10448,7 @@
   <div class="modal-backdrop" id="anonSendConfirmModal">
     <div class="modal-sheet">
       <div class="modal-head">
-        <span>Подтверждение отправки GRAM</span>
+        <span>Подтверждение отправки TON</span>
         <button type="button" class="glass-icon-btn" id="closeAnonSendConfirmBtn" style="width:32px;height:32px;border-radius:10px"><svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
       <div class="modal-body" id="anonSendConfirmBody"></div>
@@ -18101,22 +18101,25 @@
             const cGifts = document.createElement("span"); cGifts.className = "mini-stat-chip";
             const gCnt = acc.gifts_count !== null && acc.gifts_count !== undefined ? Number(acc.gifts_count) : null;
             cGifts.textContent = "🎁 " + (gCnt !== null ? (formatNumCompact(gCnt, 0) + (acc.nft_gifts_count ? (" (" + acc.nft_gifts_count + " NFT)") : "")) : "—");
-            const cPrem = document.createElement("span"); cPrem.className = "mini-stat-chip";
-            cPrem.textContent = acc.is_premium ? ("💎 Premium" + (acc.premium_until ? " до " + acc.premium_until : "")) : "Без Premium";
+            const totalTonList = computeDisplayTonTotal(acc);
             const cWallet = document.createElement("span");
             cWallet.className = "mini-stat-chip";
             if (acc.money_wallet_active) {
-              const rawGram = acc.money_wallet_gram !== null && acc.money_wallet_gram !== undefined
-                ? acc.money_wallet_gram
-                : acc.money_wallet_balance;
-              const hasGram = rawGram !== null && rawGram !== undefined && rawGram !== "" && !Number.isNaN(Number(rawGram));
-              const gramFmt = hasGram ? Number(rawGram).toLocaleString("ru-RU", { maximumFractionDigits: 4 }) : "0";
+              const rawBal = totalTonList !== null
+                ? totalTonList
+                : (acc.money_wallet_gram !== null && acc.money_wallet_gram !== undefined
+                  ? acc.money_wallet_gram
+                  : acc.money_wallet_balance);
+              const hasBal = rawBal !== null && rawBal !== undefined && rawBal !== "" && !Number.isNaN(Number(rawBal));
+              const tonFmt = hasBal ? formatTonAmount(Number(rawBal)) : "0";
               cWallet.style.borderColor = "rgba(52, 211, 153, 0.48)";
               cWallet.style.color = "#6EE7B7";
-              cWallet.textContent = "GRAM: " + gramFmt;
+              cWallet.textContent = "💎 " + tonFmt + " TON";
+            } else if (totalTonList !== null) {
+              cWallet.textContent = "💎 " + formatTonAmount(totalTonList) + " TON";
             } else {
               cWallet.style.color = "var(--text-sec)";
-              cWallet.textContent = "GRAM: Нет";
+              cWallet.textContent = "💎 Нет";
             }
             chips.appendChild(cWallet);
             chips.appendChild(cSpb);
@@ -18128,13 +18131,11 @@
             }
             chips.appendChild(cStars);
             chips.appendChild(cGifts);
-            chips.appendChild(cPrem);
-            const totalTonList = computeDisplayTonTotal(acc);
-            if (totalTonList !== null) {
-              const cTon = document.createElement("span");
-              cTon.className = "mini-stat-chip";
-              cTon.textContent = "💎 " + formatTonAmount(totalTonList) + " TON";
-              chips.appendChild(cTon);
+            if (acc.is_premium) {
+              const cPrem = document.createElement("span");
+              cPrem.className = "mini-stat-chip";
+              cPrem.textContent = "💎 Premium" + (acc.premium_until ? " до " + acc.premium_until : "");
+              chips.appendChild(cPrem);
             }
             card.appendChild(chips);
 
@@ -26257,7 +26258,7 @@
                   renderAccountTab();
                 },
                 ico: ICONS.send,
-                title: "Анонимная отправка GRAM",
+                title: "Анонимная отправка TON",
                 subTxt: "Перевод через «Деньги» с автоочисткой чатов",
                 featured: true,
               },
@@ -26294,7 +26295,7 @@
           clear: "Очистка сообщений и контактов",
           export: "Экспорт аккаунта и данных",
           proxy: "VPN / Прокси аккаунта",
-          send_gram: "Анонимная отправка GRAM",
+          send_gram: "Анонимная отправка TON",
         };
         const subHeaderPkBadge = (acc && acc.has_passkey) ? buildPasskeyBadge(acc, true) : null;
         const subBar = makeSubHeader(subTitles[state.accountSub] || "Управление", () => {
@@ -26333,9 +26334,9 @@
             return (v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v))) ? Number(v) : 0;
           };
           const fmtGram = (a) => {
-            if (!a || !a.money_wallet_active) return "GRAM: Нет";
+            if (!a || !a.money_wallet_active) return "💎 Нет";
             const g = getGramVal(a);
-            return "GRAM: " + (g !== null ? g.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) : "0");
+            return "💎 " + (g !== null ? g.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) : "0") + " TON";
           };
           const dispName = (a) => ((a.first_name || "") + " " + (a.last_name || "")).trim() || (a.username ? "@" + a.username : (a.phone || a.account_id));
 
@@ -26451,7 +26452,7 @@
 
           const amtLbl = document.createElement("label");
           amtLbl.className = "field-lbl";
-          amtLbl.textContent = "Сумма (GRAM)";
+          amtLbl.textContent = "Сумма (TON)";
           const amtInp = document.createElement("input");
           amtInp.type = "number";
           amtInp.step = "0.001";
@@ -26476,7 +26477,7 @@
             const sender = allAccs.find((a) => a.account_id === fromSel.value);
             if (!sender || !sender.money_wallet_active) {
               balHint.style.color = "#FCA5A5";
-              balHint.textContent = "GRAM: Нет — активируйте кошелёк «Деньги» перед отправкой.";
+              balHint.textContent = "💎 Нет — активируйте кошелёк «Деньги» перед отправкой.";
               submitBtn.disabled = true;
               return;
             }
@@ -26484,11 +26485,11 @@
             const want = Number(amtInp.value || 0);
             if (want > 0 && want > g) {
               balHint.style.color = "#FCA5A5";
-              balHint.textContent = "Недостаточно средств. Доступно: " + g.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) + " GRAM";
+              balHint.textContent = "Недостаточно средств. Доступно: 💎 " + g.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) + " TON";
               submitBtn.disabled = true;
             } else {
               balHint.style.color = "#6EE7B7";
-              balHint.textContent = "Доступно: " + g.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) + " GRAM";
+              balHint.textContent = "Доступно: 💎 " + g.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) + " TON";
               submitBtn.disabled = false;
             }
           };
@@ -26516,7 +26517,7 @@
             }
             const senderBal = getGramVal(sender) || 0;
             if (!(amount > 0)) {
-              showToast("Введите корректную сумму GRAM");
+              showToast("Введите корректную сумму TON");
               return;
             }
             if (amount > senderBal) {
@@ -26544,7 +26545,7 @@
             mBody.textContent = "";
             const info = document.createElement("div");
             info.className = "wr-alert warn";
-            info.textContent = "Отправить " + amount.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) + " GRAM с «" + dispName(sender) + "» получателю «" + recipientTxt + "»? Сразу после отправки диалог с ботом «Деньги» и личная переписка будут удалены (revoke=True).";
+            info.textContent = "Отправить 💎 " + amount.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) + " TON с «" + dispName(sender) + "» получателю «" + recipientTxt + "»? Сразу после отправки диалог с ботом «Деньги» и личная переписка будут удалены (revoke=True).";
             const act = document.createElement("div");
             act.className = "modal-actions-row";
             const goBtn = document.createElement("button");
@@ -26582,7 +26583,7 @@
                 showToast(state._anonSendLastResult);
                 renderAccountTab({ preserveScroll: true });
               } catch (err) {
-                const errMsg = (err && err.message) || "Ошибка отправки GRAM";
+                const errMsg = (err && err.message) || "Ошибка отправки TON";
                 showResultBanner("err", errMsg);
                 showToast(errMsg);
                 submitBtn.disabled = false;
@@ -29944,7 +29945,7 @@
             panelDonor.style.gap = "8px";
             const dTitle = document.createElement("div");
             dTitle.className = "lg-section-title";
-            dTitle.textContent = "1. Аккаунт-донор (" + amountGram + " GRAM)";
+            dTitle.textContent = "1. Аккаунт-донор (💎 " + amountGram + " TON)";
             panelDonor.appendChild(dTitle);
 
             const donorList = document.createElement("div");
@@ -29991,7 +29992,7 @@
             const launchBtn = document.createElement("button");
             launchBtn.type = "button";
             launchBtn.className = "btn-glass primary";
-            launchBtn.textContent = "▶ Запустить кольцевую активацию (" + amountGram + " GRAM)";
+            launchBtn.textContent = "▶ Запустить кольцевую активацию (💎 " + amountGram + " TON)";
 
             const openProgressModal = (jobObj) => {
               const modal = el("walletRelayProgressModal");
@@ -30270,8 +30271,8 @@
               }
               relayAccounts.forEach((a) => {
                 const balText = a.gram_balance !== null && a.gram_balance !== undefined
-                  ? (Number(a.gram_balance).toFixed(2).replace(/\.00$/, "") + " GRAM")
-                  : "— GRAM";
+                  ? ("💎 " + Number(a.gram_balance).toFixed(2).replace(/\.00$/, "") + " TON")
+                  : "💎 Нет";
                 const subText = (a.username ? ("@" + a.username + " · ") : "")
                   + (a.phone || a.account_id)
                   + (a.money_wallet_active ? " · Кошелёк вкл." : " · Не активен");
