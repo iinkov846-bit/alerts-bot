@@ -11438,12 +11438,12 @@ class WebAppServer:
     async def _activate_wallet_via_temp_android_client(
         self, entry: _ManagedClient, twofa_password: Optional[str] = None
     ) -> dict[str, Any]:
-        """Изолированный резервный механизм активации GRAM Кошелька через временный
-        официальный Android-клиент (StringSession в памяти, тот же прокси).
+        """Изолированный резервный механизм активации GRAM Кошелька через временную
+        официальную Android-сессию (файловая сессия во временной папке + штатные методы tg_manager).
 
         Запускается ТОЛЬКО при получении WALLET_UNAVAILABLE на основной сессии.
         Не изменяет entry.client, entry.session_path и entry.meta; в finally всегда
-        завершает временную сессию через log_out() и disconnect().
+        выполняет log_out() (при signed_in=True), _safe_disconnect() и удаляет temp_dir.
         """
         result: dict[str, Any] = {
             "ok": False,
@@ -11464,54 +11464,34 @@ class WebAppServer:
         }
 
         try:
-            android_api_id = int(str(os.environ.get("WALLET_ANDROID_API_ID") or "4").strip())
+            api_id = int(str(os.environ.get("WALLET_ANDROID_API_ID") or "4").strip())
         except Exception:
-            android_api_id = 4
-        android_api_hash = str(
-            os.environ.get("WALLET_ANDROID_API_HASH") or "014b35b6184100b085b0d0572f9b5103"
-        ).strip() or "014b35b6184100b085b0d0572f9b5103"
-        api_id = int(android_api_id)
-        api_hash = str(android_api_hash).strip()
+            api_id = 4
+        api_hash = (
+            str(
+                os.environ.get("WALLET_ANDROID_API_HASH")
+                or "014b35b6184100b085b0d0572f9b5103"
+            ).strip()
+            or "014b35b6184100b085b0d0572f9b5103"
+        )
 
-        android_profile: dict[str, Any] = {
+        api_meta: dict[str, Any] = {
             "app_id": api_id,
+            "app_hash": api_hash,
             "device": "Samsung SM-S928B",
             "sdk": "SDK 34",
             "app_version": "11.9.0 (5822)",
+            "lang_code": "en",
             "system_lang_code": "en-US",
             "lang_pack": "android",
-            "lang_code": "en",
+            "platform": "android",
         }
+        raw_proxy = str(entry.meta.get("proxy") or "").strip()
+        if raw_proxy:
+            api_meta["proxy"] = raw_proxy
+        has_proxy = bool(raw_proxy)
 
-        entry_proxy = resolve_telethon_proxy(entry.meta.get("proxy"))
-        if entry_proxy is None:
-            entry_proxy = getattr(entry.client, "_proxy", None)
-        if isinstance(entry_proxy, dict):
-            norm_proxy: dict[str, Any] = dict(entry_proxy)
-            if norm_proxy.get("addr") is not None:
-                norm_proxy["addr"] = str(norm_proxy["addr"])
-            if norm_proxy.get("port") is not None:
-                norm_proxy["port"] = int(norm_proxy["port"])
-            for pkey in ("username", "password", "secret"):
-                if pkey in norm_proxy:
-                    norm_proxy[pkey] = str(norm_proxy[pkey]) if norm_proxy[pkey] is not None else None
-            entry_proxy = norm_proxy
-        elif isinstance(entry_proxy, (tuple, list)):
-            # Формат PySocks: (proxy_type, addr, port[, rdns[, username[, password]]])
-            pitems = list(entry_proxy)
-            if len(pitems) >= 2 and pitems[1] is not None:
-                pitems[1] = str(pitems[1])
-            if len(pitems) >= 3 and pitems[2] is not None:
-                pitems[2] = int(pitems[2])
-            if len(pitems) >= 5:
-                pitems[4] = str(pitems[4]) if pitems[4] is not None else None
-            if len(pitems) >= 6:
-                pitems[5] = str(pitems[5]) if pitems[5] is not None else None
-            entry_proxy = tuple(pitems)
-
-        has_proxy = bool(entry.meta.get("proxy"))
         uid = int(entry.key[0]) if isinstance(entry.key, tuple) and len(entry.key) >= 1 else 0
-
         eff_pwd = str(twofa_password or "").strip()
         if not eff_pwd:
             eff_pwd = self._extract_saved_2fa(entry.meta)
@@ -11523,7 +11503,7 @@ class WebAppServer:
             except Exception:
                 pass
 
-        # Нормализуем номер телефона из метаданных или get_me()
+        # Извлекаем и нормализуем номер телефона аккаунта
         phone_raw = str(entry.meta.get("phone") or "").strip()
         if not phone_raw:
             try:
@@ -11543,14 +11523,16 @@ class WebAppServer:
             return result
         phone_str = "+" + phone_digits
 
+        temp_dir = self._flows_root / f"w_{uuid.uuid4().hex[:12]}"
+        temp_session = temp_dir / "wallet_android.session"
         temp_client: Optional[TelegramClient] = None
         signed_in = False
         cached_temp_layer: Optional[int] = None
 
         unavailable_after_android_msg = (
             "Даже через новую официальную Android-сессию сервер Telegram отклонил создание кошелька "
-            "(WALLET_UNAVAILABLE). Для этого аккаунта или номера телефона создание кошелька без "
-            "входящего перевода ограничено на стороне Telegram."
+            "(WALLET_UNAVAILABLE). Для этого аккаунта или страны его номера телефона создание кошелька "
+            "без входящего перевода ограничено на стороне Telegram."
         )
 
         async def _temp_invoke_wallet(raw_req: TLRequest, timeout: float = 10.0) -> Any:
@@ -11567,6 +11549,10 @@ class WebAppServer:
             server_addr = getattr(sess, "server_address", None)
             port = getattr(sess, "port", None)
             dc_id = getattr(sess, "dc_id", None)
+            proxy_arg = getattr(temp_client, "_proxy", None)
+            if proxy_arg is None and raw_proxy:
+                proxy_arg = resolve_telethon_proxy(raw_proxy)
+
             last_exc: Optional[Exception] = None
             executed_any = False
 
@@ -11600,13 +11586,13 @@ class WebAppServer:
                                 int(port),
                                 int(dc_id or 2),
                                 loggers=loggers,
-                                proxy=entry_proxy,
+                                proxy=proxy_arg,
                                 local_addr=local_addr,
                             )
                             sender = MTProtoSender(auth_key, **sender_kwargs)
                             await asyncio.wait_for(sender.connect(conn), timeout=min(timeout, 8.0))
                             req_wrapped = _RawInvokeWithLayerInitRequest(
-                                target_layer, android_profile, raw_req
+                                target_layer, api_meta, raw_req
                             )
                             executed_any = True
                             res_obj = sender.send(req_wrapped)
@@ -11649,12 +11635,10 @@ class WebAppServer:
             if executed_any and last_exc is not None:
                 raise last_exc
 
-            # Резерв через сам temp_client, если MTProtoSender не смог открыть соединение
+            # Резервный вызов через temp_client, если MTProtoSender не смог установить соединение
             for target_layer in ordered_layers:
                 try:
-                    req_wrapped = _RawInvokeWithLayerInitRequest(
-                        target_layer, android_profile, raw_req
-                    )
+                    req_wrapped = _RawInvokeWithLayerInitRequest(target_layer, api_meta, raw_req)
                     res_fb = await asyncio.wait_for(temp_client(req_wrapped), timeout=timeout)
                     cached_temp_layer = int(target_layer)
                     return res_fb
@@ -11671,7 +11655,9 @@ class WebAppServer:
                     raise
             if last_exc is not None:
                 raise last_exc
-            raise RuntimeError("Не удалось выполнить запрос к кошельку через временную Android-сессию.")
+            raise RuntimeError(
+                "Не удалось выполнить запрос к кошельку через временную Android-сессию."
+            )
 
         async def _fill_temp_active(st: dict[str, Any], already: bool = False) -> dict[str, Any]:
             result["ok"] = True
@@ -11686,7 +11672,11 @@ class WebAppServer:
             try:
                 await _temp_invoke_wallet(_RawWalletGetGaslessInfoRequest(), timeout=5.0)
             except Exception as exc_gl:
-                logger.debug("Temp Android wallet.getGaslessInfo skipped (%s): %s", entry.account_id, exc_gl)
+                logger.debug(
+                    "Temp Android wallet.getGaslessInfo skipped (%s): %s",
+                    entry.account_id,
+                    exc_gl,
+                )
             try:
                 nfts_cnt = await _temp_invoke_wallet(_RawWalletGetNftsRequest(limit=50), timeout=5.0)
                 if isinstance(nfts_cnt, int) and nfts_cnt >= 0:
@@ -11701,43 +11691,40 @@ class WebAppServer:
             return result
 
         try:
+            temp_dir.mkdir(parents=True, exist_ok=True)
             logger.info(
-                "Starting isolated temp Android client wallet fallback (acc=%s, api_id=%s)",
+                "Starting isolated temp Android wallet fallback via tg_manager (acc=%s, api_id=%s)",
                 entry.account_id,
-                android_api_id,
-            )
-            temp_client = TelegramClient(
-                StringSession(),
                 api_id,
-                api_hash,
-                device_model="Samsung SM-S928B",
-                system_version="SDK 34",
-                app_version="11.9.0 (5822)",
-                lang_code="en",
-                system_lang_code="en-US",
-                proxy=entry_proxy,
-                receive_updates=False,
-                connection_retries=2,
-                request_retries=2,
-                timeout=15,
             )
-            await asyncio.wait_for(temp_client.connect(), timeout=15.0)
 
-            # Запоминаем последний ID сообщения от 777000 до отправки запроса кода
+            # 1) Запоминаем последний ID сообщения от 777000 до отправки запроса кода
             last_msg_id = 0
             try:
                 if not entry.client.is_connected():
                     await asyncio.wait_for(entry.client.connect(), timeout=8.0)
-                prev_msgs = await asyncio.wait_for(entry.client.get_messages(777000, limit=3), timeout=8.0)
+                prev_msgs = await asyncio.wait_for(
+                    entry.client.get_messages(777000, limit=3), timeout=8.0
+                )
                 for pm in prev_msgs or []:
                     pid = int(getattr(pm, "id", 0) or 0)
                     if pid > last_msg_id:
                         last_msg_id = pid
             except Exception as exc_prev:
-                logger.debug("Temp Android fallback: cannot read initial 777000 msgs (%s): %s", entry.account_id, exc_prev)
+                logger.debug(
+                    "Temp Android fallback: cannot read initial 777000 msgs (%s): %s",
+                    entry.account_id,
+                    exc_prev,
+                )
 
+            # 2) Открываем временный клиент и запрашиваем код штатным методом tg_manager
+            temp_client = build_client(temp_session, api_meta)
+            await asyncio.wait_for(temp_client.connect(), timeout=15.0)
             try:
-                sent = await asyncio.wait_for(temp_client.send_code_request(phone_str), timeout=15.0)
+                sent = await asyncio.wait_for(
+                    self.tg_manager._send_phone_code_req(temp_client, phone_str, api_meta),
+                    timeout=20.0,
+                )
             except FloodWaitError as exc_fw:
                 secs = int(getattr(exc_fw, "seconds", 0) or 0)
                 result["error"] = f"Слишком много запросов (FloodWait): подождите {secs} сек."
@@ -11747,26 +11734,35 @@ class WebAppServer:
                     raise
                 clean_sc = self._strip_telethon_caused_by(exc_sc)
                 logger.error(
-                    "Temp Android send_code_request failed (acc=%s, api_id=%r, api_hash_type=%s, phone_type=%s): %s: %s\n%s",
+                    "Temp Android _send_phone_code_req failed (acc=%s, api_id=%r): %s: %s\n%s",
                     entry.account_id,
                     api_id,
-                    type(api_hash).__name__,
-                    type(phone_str).__name__,
                     type(exc_sc).__name__,
                     clean_sc,
                     traceback.format_exc(),
                 )
                 result["error"] = (
-                    f"Не удалось запросить код входа для временной Android-сессии: {humanize_telegram_error(clean_sc or exc_sc)}"
+                    f"Не удалось запросить код входа для временной Android-сессии: "
+                    f"{humanize_telegram_error(clean_sc or exc_sc)}"
                 )
                 return result
 
-            # Ожидаем новый 5-значный код входа в сервисном чате 777000 (до 15 сек, опрос каждую 1 сек)
+            phone_code_hash = str(sent.phone_code_hash)
+            try:
+                temp_client.session.save()
+            except Exception:
+                pass
+            await self.tg_manager._safe_disconnect(temp_client)
+            temp_client = None
+
+            # 3) Ожидаем новый 5-значный код входа в чате 777000 (до 15 сек, опрос каждую 1.0 сек)
             login_code = ""
             for _ in range(15):
                 await asyncio.sleep(1.0)
                 try:
-                    msgs = await asyncio.wait_for(entry.client.get_messages(777000, limit=5), timeout=8.0)
+                    msgs = await asyncio.wait_for(
+                        entry.client.get_messages(777000, limit=5), timeout=8.0
+                    )
                     for msg in msgs or []:
                         mid = int(getattr(msg, "id", 0) or 0)
                         if mid <= last_msg_id:
@@ -11779,70 +11775,90 @@ class WebAppServer:
                     if login_code:
                         break
                 except Exception as exc_poll_code:
-                    logger.debug("Temp Android code poll failed (%s): %s", entry.account_id, exc_poll_code)
+                    logger.debug(
+                        "Temp Android code poll failed (%s): %s",
+                        entry.account_id,
+                        exc_poll_code,
+                    )
 
             if not login_code:
                 result["error"] = (
-                    "Не удалось получить код входа от Telegram (777000) за 15 секунд для активации кошелька через временную Android-сессию."
+                    "Не удалось получить код входа от Telegram (777000) за 15 секунд "
+                    "для активации кошелька через временную Android-сессию."
                 )
                 return result
 
+            # 4) Входим по коду и при необходимости по 2FA через штатные методы tg_manager
             try:
-                await asyncio.wait_for(
-                    temp_client.sign_in(
-                        phone=phone_str,
-                        code=str(login_code),
-                        phone_code_hash=sent.phone_code_hash,
+                res_si = await asyncio.wait_for(
+                    self.tg_manager.sign_in_with_code(
+                        temp_session,
+                        api_meta,
+                        phone_str,
+                        str(login_code),
+                        phone_code_hash,
+                        skip_spamblock=True,
                     ),
-                    timeout=15.0,
+                    timeout=25.0,
                 )
-                signed_in = True
             except Exception as exc_si:
-                is_need_2fa = (
-                    (SessionPasswordNeededError is not None and isinstance(exc_si, SessionPasswordNeededError))
-                    or type(exc_si).__name__ == "SessionPasswordNeededError"
-                    or "SESSION_PASSWORD_NEEDED" in self._strip_telethon_caused_by(exc_si).upper()
+                if _is_proxy_exception(exc_si, has_proxy=has_proxy):
+                    raise
+                clean_si = self._strip_telethon_caused_by(exc_si)
+                logger.warning(
+                    "Temp Android sign_in_with_code failed (%s): %s: %s",
+                    entry.account_id,
+                    type(exc_si).__name__,
+                    clean_si,
                 )
-                if is_need_2fa:
-                    if not eff_pwd:
+                result["error"] = (
+                    f"Не удалось войти во временную Android-сессию: "
+                    f"{humanize_telegram_error(clean_si or exc_si)}"
+                )
+                return result
+
+            if res_si.get("status") == "2fa_required":
+                if not eff_pwd:
+                    result["need_2fa"] = True
+                    result["error"] = "Для активации кошелька требуется облачный пароль (2FA)."
+                    return result
+                try:
+                    await asyncio.wait_for(
+                        self.tg_manager.sign_in_with_2fa(
+                            temp_session,
+                            api_meta,
+                            eff_pwd,
+                            skip_spamblock=True,
+                        ),
+                        timeout=25.0,
+                    )
+                except Exception as exc_2fa_si:
+                    if _is_proxy_exception(exc_2fa_si, has_proxy=has_proxy):
+                        raise
+                    clean_2fa_si = self._strip_telethon_caused_by(exc_2fa_si)
+                    msg_low = clean_2fa_si.lower()
+                    if (
+                        isinstance(exc_2fa_si, PasswordHashInvalidError)
+                        or "password_hash_invalid" in msg_low
+                        or "неверный облачный пароль" in msg_low
+                    ):
                         result["need_2fa"] = True
-                        result["error"] = "Для активации кошелька требуется облачный пароль (2FA)."
-                        return result
-                    try:
-                        await asyncio.wait_for(temp_client.sign_in(password=eff_pwd), timeout=15.0)
-                        signed_in = True
-                    except Exception as exc_pwd_si:
-                        clean_psi = self._strip_telethon_caused_by(exc_pwd_si)
-                        if (
-                            isinstance(exc_pwd_si, PasswordHashInvalidError)
-                            or "PASSWORD_HASH_INVALID" in clean_psi.upper()
-                        ):
-                            result["need_2fa"] = True
-                            result["error"] = (
-                                "Неверный облачный пароль (2FA). Введите актуальный пароль для создания кошелька."
-                            )
-                            return result
-                        if _is_proxy_exception(exc_pwd_si, has_proxy=has_proxy):
-                            raise
                         result["error"] = (
-                            f"Ошибка 2FA при входе временной Android-сессии: {humanize_telegram_error(clean_psi or exc_pwd_si)}"
+                            "Неверный облачный пароль (2FA). Введите актуальный пароль для создания кошелька."
                         )
                         return result
-                elif isinstance(exc_si, FloodWaitError):
-                    secs = int(getattr(exc_si, "seconds", 0) or 0)
-                    result["error"] = f"Слишком много запросов (FloodWait): подождите {secs} сек."
-                    return result
-                elif _is_proxy_exception(exc_si, has_proxy=has_proxy):
-                    raise
-                else:
-                    clean_si = self._strip_telethon_caused_by(exc_si)
-                    logger.warning("Temp Android sign_in failed (%s): %s: %s", entry.account_id, type(exc_si).__name__, clean_si)
                     result["error"] = (
-                        f"Не удалось войти во временную Android-сессию: {humanize_telegram_error(clean_si or exc_si)}"
+                        f"Ошибка 2FA при входе временной Android-сессии: "
+                        f"{humanize_telegram_error(clean_2fa_si or exc_2fa_si)}"
                     )
                     return result
 
-            # 1) Проверяем wallet.getState на новом официальном Android auth_key
+            signed_in = True
+
+            # 5) Подключаем авторизованную временную Android-сессию и активируем кошелёк
+            temp_client = build_client(temp_session, api_meta)
+            await asyncio.wait_for(temp_client.connect(), timeout=15.0)
+
             try:
                 cur = await _temp_invoke_wallet(_RawWalletGetStateRequest(), timeout=8.0)
                 if isinstance(cur, dict):
@@ -11862,19 +11878,24 @@ class WebAppServer:
                     self._strip_telethon_caused_by(exc_st),
                 )
 
-            # 2) Вызываем wallet.replaceWallet(inputWalletNew) на новом официальном Android auth_key
             res_state: Optional[dict[str, Any]] = None
             used_srp_first = False
             if not result["creating"]:
                 initial_srp = None
                 if eff_pwd and GetPasswordRequest is not None:
                     try:
-                        pwd_info = await asyncio.wait_for(temp_client(GetPasswordRequest()), timeout=10.0)
+                        pwd_info = await asyncio.wait_for(
+                            temp_client(GetPasswordRequest()), timeout=10.0
+                        )
                         if bool(getattr(pwd_info, "has_password", False)):
                             initial_srp = compute_check(pwd_info, eff_pwd)
                             used_srp_first = True
                     except Exception as exc_pwd_pre:
-                        logger.debug("Temp Android GetPasswordRequest pre-check skipped (%s): %s", entry.account_id, exc_pwd_pre)
+                        logger.debug(
+                            "Temp Android GetPasswordRequest pre-check skipped (%s): %s",
+                            entry.account_id,
+                            exc_pwd_pre,
+                        )
                         initial_srp = None
 
                 try:
@@ -11895,7 +11916,9 @@ class WebAppServer:
                     err_up = clean_rep.upper()
                     if "ALREADY" in err_up:
                         try:
-                            cur_retry = await _temp_invoke_wallet(_RawWalletGetStateRequest(), timeout=8.0)
+                            cur_retry = await _temp_invoke_wallet(
+                                _RawWalletGetStateRequest(), timeout=8.0
+                            )
                             if isinstance(cur_retry, dict):
                                 if cur_retry.get("active") and str(cur_retry.get("address") or "").strip():
                                     return await _fill_temp_active(cur_retry, already=True)
@@ -11929,7 +11952,8 @@ class WebAppServer:
                                         raise
                                     result["need_2fa"] = True
                                     result["error"] = (
-                                        f"Неверный или требуемый пароль 2FA: {humanize_telegram_error(exc_2fa)}"
+                                        f"Неверный или требуемый пароль 2FA: "
+                                        f"{humanize_telegram_error(exc_2fa)}"
                                     )
                                     return result
                             elif used_srp_first and "PASSWORD_HASH_INVALID" in err_up:
@@ -11940,7 +11964,9 @@ class WebAppServer:
                                 return result
                             else:
                                 result["need_2fa"] = True
-                                result["error"] = "Для активации кошелька требуется облачный пароль (2FA)."
+                                result["error"] = (
+                                    "Для активации кошелька требуется облачный пароль (2FA)."
+                                )
                                 return result
                         else:
                             logger.warning(
@@ -11951,9 +11977,13 @@ class WebAppServer:
                             )
                             if self._is_wallet_unavailable_error(exc_rep):
                                 result["error"] = unavailable_after_android_msg
-                            elif any(k in err_up for k in ("DISABLED", "FORBIDDEN", "RESTRICTED", "COUNTRY")):
+                            elif any(
+                                k in err_up
+                                for k in ("DISABLED", "FORBIDDEN", "RESTRICTED", "COUNTRY")
+                            ):
                                 result["error"] = (
-                                    f"GRAM Кошелёк (Деньги) недоступен для этого аккаунта: {humanize_telegram_error(exc_rep)}"
+                                    f"GRAM Кошелёк (Деньги) недоступен для этого аккаунта: "
+                                    f"{humanize_telegram_error(exc_rep)}"
                                 )
                             else:
                                 result["error"] = humanize_telegram_error(clean_rep or exc_rep)
@@ -11965,12 +11995,14 @@ class WebAppServer:
                 if res_state.get("creating"):
                     result["creating"] = True
 
-            # 3) Ожидание creating -> active через wallet.getState (до 8 попыток по 1.5 сек)
+            # Polling статуса creating -> active (до 8 попыток по 1.5 сек)
             if result["creating"]:
                 for _ in range(8):
                     await asyncio.sleep(1.5)
                     try:
-                        polled = await _temp_invoke_wallet(_RawWalletGetStateRequest(), timeout=8.0)
+                        polled = await _temp_invoke_wallet(
+                            _RawWalletGetStateRequest(), timeout=8.0
+                        )
                         if (
                             isinstance(polled, dict)
                             and polled.get("active")
@@ -11978,7 +12010,11 @@ class WebAppServer:
                         ):
                             return await _fill_temp_active(polled, already=False)
                     except Exception as exc_poll:
-                        logger.debug("Temp Android wallet.getState poll failed (%s): %s", entry.account_id, exc_poll)
+                        logger.debug(
+                            "Temp Android wallet.getState poll failed (%s): %s",
+                            entry.account_id,
+                            exc_poll,
+                        )
                         break
                 result["ok"] = True
                 result["message"] = (
@@ -11986,7 +12022,7 @@ class WebAppServer:
                 )
                 return result
 
-            # 4) Финальная проверка wallet.getState на случай мгновенного создания без флага creating
+            # Финальная проверка wallet.getState на случай мгновенного создания без флага creating
             try:
                 final_st = await _temp_invoke_wallet(_RawWalletGetStateRequest(), timeout=8.0)
                 if (
@@ -12010,11 +12046,12 @@ class WebAppServer:
             if _is_proxy_exception(exc_top, has_proxy=has_proxy):
                 raise
             clean_top = self._strip_telethon_caused_by(exc_top)
-            logger.warning(
-                "Temp Android wallet fallback failed (%s): %s: %s",
+            logger.error(
+                "Temp Android wallet fallback failed (%s): %s: %s\n%s",
                 entry.account_id,
                 type(exc_top).__name__,
                 clean_top,
+                traceback.format_exc(),
             )
             if self._is_wallet_unavailable_error(exc_top):
                 result["error"] = unavailable_after_android_msg
@@ -12022,20 +12059,25 @@ class WebAppServer:
                 result["error"] = humanize_telegram_error(clean_top or exc_top)
             return result
         finally:
-            if temp_client is not None:
-                if signed_in:
-                    try:
-                        await asyncio.wait_for(temp_client.log_out(), timeout=5.0)
-                    except Exception as exc_lo:
-                        logger.debug(
-                            "Temp Android wallet client log_out failed (%s): %s",
-                            entry.account_id,
-                            exc_lo,
-                        )
+            if signed_in:
                 try:
-                    await asyncio.wait_for(temp_client.disconnect(), timeout=3.0)
+                    if temp_client is None and temp_session.exists():
+                        temp_client = build_client(temp_session, api_meta)
+                        await asyncio.wait_for(temp_client.connect(), timeout=8.0)
+                    if temp_client is not None:
+                        await asyncio.wait_for(temp_client.log_out(), timeout=5.0)
+                except Exception as exc_lo:
+                    logger.debug(
+                        "Temp Android wallet client log_out failed (%s): %s",
+                        entry.account_id,
+                        exc_lo,
+                    )
+            if temp_client is not None:
+                try:
+                    await self.tg_manager._safe_disconnect(temp_client)
                 except Exception:
                     pass
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
     async def _activate_money_wallet_mtproto(
         self, entry: _ManagedClient, pwd_hint: str = ""
