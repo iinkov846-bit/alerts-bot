@@ -9353,7 +9353,97 @@
       opacity: 0.55;
       cursor: default;
     }
-  </style></head>
+    .mini-stat-chip.stars-chip {
+      color: #FDE68A;
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(251, 191, 36, 0.42);
+      font-weight: 600;
+    }
+    .lg-choice-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      margin-top: 12px;
+    }
+    .lg-choice-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 13px;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.03) 100%);
+      color: #F8FAFC;
+      text-align: left;
+      cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.18s ease, background 0.18s ease;
+    }
+    .lg-choice-item:hover {
+      border-color: rgba(42, 171, 238, 0.52);
+      background: linear-gradient(155deg, rgba(42, 171, 238, 0.18) 0%, rgba(255, 255, 255, 0.05) 100%);
+    }
+    .lg-choice-item:active {
+      transform: scale(0.985);
+    }
+    .lg-choice-item.is-primary {
+      border-color: rgba(42, 171, 238, 0.42);
+      background: linear-gradient(155deg, rgba(42, 171, 238, 0.22) 0%, rgba(16, 40, 62, 0.55) 100%);
+    }
+    .lg-choice-ico {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .lg-choice-text {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .lg-choice-title {
+      font-size: 14px;
+      font-weight: 680;
+      color: #F8FAFC;
+      line-height: 1.25;
+    }
+    .lg-choice-sub {
+      font-size: 12px;
+      color: rgba(203, 213, 225, 0.8);
+      line-height: 1.3;
+    }
+    .lg-choice-arrow {
+      font-size: 18px;
+      color: rgba(148, 163, 184, 0.85);
+      flex-shrink: 0;
+    }
+    .lg-choice-cancel {
+      width: 100%;
+      margin-top: 12px;
+      height: 40px;
+      border-radius: 13px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: #E2E8F0;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.18s ease, border-color 0.18s ease;
+    }
+    .lg-choice-cancel:hover {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+  </style>
+</head>
 <body>
   <div class="ambient-bg"></div>
 
@@ -9825,6 +9915,46 @@
       <div class="lg-check-actions">
         <button type="button" class="lg-check-cancel-btn" id="checkProgressCancelBtn">Отмена</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Liquid Glass Balances Action Choice Modal -->
+  <div class="lg-check-backdrop" id="balancesChoiceModal">
+    <div class="lg-check-card">
+      <div class="lg-check-head">
+        <span class="lg-check-orb" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;">⚡</span>
+        <div class="lg-check-title-wrap">
+          <div class="lg-check-title">Проверка балансов</div>
+          <div class="lg-check-acc">Выберите, что обновить по всем аккаунтам</div>
+        </div>
+      </div>
+      <div class="lg-choice-list">
+        <button type="button" class="lg-choice-item" data-bal-mode="stars_gifts">
+          <span class="lg-choice-ico">⭐</span>
+          <span class="lg-choice-text">
+            <span class="lg-choice-title">Подарки и звёзды</span>
+            <span class="lg-choice-sub">Быстро проверяет только подарки и звёзды</span>
+          </span>
+          <span class="lg-choice-arrow">›</span>
+        </button>
+        <button type="button" class="lg-choice-item" data-bal-mode="year_wallet">
+          <span class="lg-choice-ico">📅</span>
+          <span class="lg-choice-text">
+            <span class="lg-choice-title">Проверить год</span>
+            <span class="lg-choice-sub">Проверяет год регистрации и кошелёк</span>
+          </span>
+          <span class="lg-choice-arrow">›</span>
+        </button>
+        <button type="button" class="lg-choice-item is-primary" data-bal-mode="all">
+          <span class="lg-choice-ico">🔍</span>
+          <span class="lg-choice-text">
+            <span class="lg-choice-title">Проверить всё</span>
+            <span class="lg-choice-sub">Подарки, звёзды, кошелёк, год регистрации и Premium</span>
+          </span>
+          <span class="lg-choice-arrow">›</span>
+        </button>
+      </div>
+      <button type="button" class="lg-choice-cancel" id="balancesChoiceCancelBtn">Отмена</button>
     </div>
   </div>
 
@@ -12314,7 +12444,7 @@
       }
 
       function getAllModalIds() {
-        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "proxyErrorModal", "actionErrorModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "avatarCropModal", "batchTagTdataModal", "massActionsModal", "checkProgressModal", "lightbox"];
+        return ["accModal", "accQuickActionModal", "accDetailsModal", "fragmentModal", "infoModal", "msgActionModal", "forwardModal", "confirmModal", "proxyErrorModal", "actionErrorModal", "announcementModal", "reauthModal", "attachChoiceModal", "trollModal", "loginCodeModal", "avatarCropModal", "batchTagTdataModal", "massActionsModal", "checkProgressModal", "balancesChoiceModal", "lightbox"];
       }
 
       function openProgressOverlay(title, overlayOpts) {
@@ -15312,17 +15442,27 @@
         const cfg = opts || {};
         const signal = cfg.signal;
         const silent = !!cfg.silent;
+        const mode = (cfg.mode === "stars_gifts" || cfg.mode === "year_wallet" || cfg.mode === "all") ? cfg.mode : "all";
         if (!accId || state.metricsLoading.has(accId)) return { ok: false, busy: true };
         state.metricsLoading.add(accId);
         if (state.mainTab === "home") refreshHomeCardsInPlace(accId);
         try {
+          const qp = [];
+          if (forceRefresh) qp.push("refresh=1");
+          if (mode && mode !== "all") qp.push("mode=" + encodeURIComponent(mode));
+          else qp.push("mode=all");
+          const timeoutMs = mode === "stars_gifts" ? 20000 : (mode === "year_wallet" ? 25000 : 35000);
           const res = await apiFetch(
-            "/api/accounts/" + encodeURIComponent(accId) + "/wallet_metrics" + (forceRefresh ? "?refresh=1" : ""),
-            { timeoutMs: 65000, signal }
+            "/api/accounts/" + encodeURIComponent(accId) + "/wallet_metrics" + (qp.length ? "?" + qp.join("&") : ""),
+            { timeoutMs, signal }
           );
           const target = state.accounts.find((a) => a.account_id === accId);
           if (target && res) {
-            if ("stars_balance" in res) target.stars_balance = res.stars_balance;
+            if ("stars_balance" in res && res.stars_balance !== undefined) {
+              target.stars_balance = (res.stars_balance === null || res.stars_balance === "" || Number.isNaN(Number(res.stars_balance)))
+                ? null
+                : Number(res.stars_balance);
+            }
             if ("tg_ton_balance" in res) target.tg_ton_balance = res.tg_ton_balance;
             if ("gifts_count" in res) target.gifts_count = res.gifts_count;
             if ("nft_gifts_count" in res) target.nft_gifts_count = res.nft_gifts_count || 0;
@@ -15472,7 +15612,7 @@
             const accFresh = state.accounts.find((a) => a.account_id === accId) || {};
             const parts = [];
             if (accFresh.account_reg_year) parts.push("~" + accFresh.account_reg_year + " г.");
-            if (accFresh.stars_balance !== null && accFresh.stars_balance !== undefined) parts.push("⭐ " + formatNumCompact(accFresh.stars_balance, 0));
+            if (accFresh.stars_balance !== null && accFresh.stars_balance !== undefined && accFresh.stars_balance !== "" && !Number.isNaN(Number(accFresh.stars_balance))) parts.push("⭐ " + formatNumCompact(accFresh.stars_balance, 2));
             if (accFresh.gifts_count !== null && accFresh.gifts_count !== undefined) parts.push("🎁 " + formatNumCompact(accFresh.gifts_count, 0));
             updateCheckProgressModal(token, 100, "Готово" + (parts.length ? ": " + parts.join(" · ") : "!"));
             if (!cfg.silentToast) {
@@ -15551,7 +15691,7 @@
           if (isLoading && (acc.stars_balance === null || acc.stars_balance === undefined)) {
             starsVal.textContent = "···";
           } else {
-            starsVal.textContent = (acc.stars_balance !== null && acc.stars_balance !== undefined) ? formatNumCompact(acc.stars_balance, 0) : "—";
+            starsVal.textContent = (acc.stars_balance !== null && acc.stars_balance !== undefined && acc.stars_balance !== "" && !Number.isNaN(Number(acc.stars_balance))) ? formatNumCompact(acc.stars_balance, 2) : "—";
           }
         }
         if (tonVal) {
@@ -15575,8 +15715,59 @@
         }
       }
 
-      async function refreshAllVisibleMetrics() {
-        const list = (state.accounts || []).filter((a) => a && a.session_active !== false && !state.proxyErrors.has(a.account_id));
+      function closeBalancesChoiceModal() {
+        const modal = el("balancesChoiceModal");
+        if (modal) modal.classList.remove("visible");
+        updateBackButton();
+      }
+
+      function openBalancesChoiceModal() {
+        const modal = el("balancesChoiceModal");
+        if (!modal) {
+          refreshAllVisibleMetrics("all");
+          return;
+        }
+        const cancelBtn = el("balancesChoiceCancelBtn");
+        if (cancelBtn) {
+          cancelBtn.onclick = () => closeBalancesChoiceModal();
+        }
+        modal.onclick = (ev) => {
+          if (ev.target === modal) closeBalancesChoiceModal();
+        };
+        const modeBtns = modal.querySelectorAll("[data-bal-mode]");
+        modeBtns.forEach((btn) => {
+          btn.onclick = () => {
+            const chosenMode = btn.getAttribute("data-bal-mode") || "all";
+            closeBalancesChoiceModal();
+            refreshAllVisibleMetrics(chosenMode);
+          };
+        });
+        modal.classList.add("visible");
+        updateBackButton();
+      }
+
+      async function refreshAllVisibleMetrics(mode) {
+        const activeMode = (mode === "stars_gifts" || mode === "year_wallet" || mode === "all") ? mode : "all";
+        const modeMeta = {
+          stars_gifts: {
+            title: "Подарки и звёзды",
+            step: "Проверяю подарки и звёзды...",
+            donePrefix: "Подарки и звёзды обновлены",
+          },
+          year_wallet: {
+            title: "Год и кошелёк",
+            step: "Проверяю год регистрации и кошелёк...",
+            donePrefix: "Год и кошелёк обновлены",
+          },
+          all: {
+            title: "Полная проверка балансов",
+            step: "Проверяю подарки, звёзды, кошелёк, год и Premium...",
+            donePrefix: "Балансы обновлены",
+          },
+        }[activeMode];
+
+        // Не исключаем аккаунты со сбитым прокси из списка и не прерываем проверку — ошибки пропускаются.
+        const list = (state.accounts || []).filter((a) => a && a.session_active !== false);
         if (!list.length) {
           showToast("Нет доступных аккаунтов для проверки", "info");
           return;
@@ -15586,90 +15777,106 @@
           activeCheckProgressAbort = null;
         }
         let stopped = false;
-        let currentCtrl = null;
         let okCount = 0;
         let errCount = 0;
+        let doneCount = 0;
+        let nextIdx = 0;
         const total = list.length;
+        const activeCtrls = new Set();
+        const CONCURRENCY = Math.min(4, total);
 
         const token = openCheckProgressModal(
-          "Обновление балансов",
-          "Аккаунтов в очереди: " + total,
+          modeMeta.title,
+          "Аккаунтов в очереди: " + total + " · параллельно: " + CONCURRENCY,
           () => {
             stopped = true;
-            if (currentCtrl) {
-              try { currentCtrl.abort(); } catch (_) {}
-            }
+            activeCtrls.forEach((c) => {
+              try { c.abort(); } catch (_) {}
+            });
+            activeCtrls.clear();
             closeCheckProgressModal(token);
             showToast(
-              "Проверка остановлена (" + okCount + " из " + total + (errCount ? ", ошибок: " + errCount : "") + ")",
+              "Проверка остановлена (" + okCount + " из " + total + (errCount ? ", пропущено/ошибок: " + errCount : "") + ")",
               "info"
             );
           },
           "Остановить"
         );
 
-        try {
-          for (let idx = 0; idx < total; idx++) {
-            if (stopped || activeCheckProgressToken !== token) break;
-            const acc = list[idx];
-            const accLbl = getAccountDisplayLabel(acc.account_id);
-            const accEl = el("checkProgressAcc");
-            if (accEl) accEl.textContent = (idx + 1) + " / " + total + (accLbl ? (" · " + accLbl) : "");
-            const basePct = Math.round((idx / total) * 100);
-            updateCheckProgressModal(
-              token,
-              Math.max(4, basePct),
-              "Проверяю звёзды, подарки, Premium, год и кошелёк..."
-            );
-
-            currentCtrl = new AbortController();
-            activeCheckProgressAbort = currentCtrl;
-            const res = await loadAccountMetrics(acc.account_id, true, {
-              signal: currentCtrl.signal,
-              silent: true,
-            });
-            currentCtrl = null;
-            if (stopped || activeCheckProgressToken !== token || (res && res.aborted)) break;
-
-            if (res && res.ok) {
-              okCount += 1;
-            } else if (!res || !res.busy) {
-              errCount += 1;
-            }
-            const donePct = Math.round(((idx + 1) / total) * 100);
-            updateCheckProgressModal(
-              token,
-              donePct,
-              "Готово: " + (idx + 1) + " / " + total + (errCount ? (" (ошибок: " + errCount + ")") : "")
-            );
-
-            if (idx + 1 < total && !stopped) {
-              await new Promise((resolve) => {
-                const t = setTimeout(resolve, 650);
-                const checkStop = setInterval(() => {
-                  if (stopped || activeCheckProgressToken !== token) {
-                    clearTimeout(t);
-                    clearInterval(checkStop);
-                    resolve();
-                  }
-                }, 100);
-                setTimeout(() => clearInterval(checkStop), 700);
-              });
-            }
+        const updateProgressUi = (lastLabel) => {
+          if (stopped || activeCheckProgressToken !== token) return;
+          const accEl = el("checkProgressAcc");
+          if (accEl) {
+            accEl.textContent = doneCount + " / " + total + (lastLabel ? (" · " + lastLabel) : "");
           }
+          const pct = doneCount === 0 ? 5 : Math.round((doneCount / total) * 100);
+          updateCheckProgressModal(
+            token,
+            Math.max(5, pct),
+            doneCount < total
+              ? (modeMeta.step + " Успешно: " + okCount + (errCount ? " · Ошибок/прокси: " + errCount : ""))
+              : ("Готово: " + okCount + " из " + total + (errCount ? (" · Ошибок/прокси: " + errCount) : ""))
+          );
+        };
+
+        updateProgressUi("Запуск...");
+
+        const runWorker = async () => {
+          while (!stopped && activeCheckProgressToken === token) {
+            const myIdx = nextIdx;
+            if (myIdx >= total) break;
+            nextIdx += 1;
+            const acc = list[myIdx];
+            const accLbl = getAccountDisplayLabel(acc.account_id);
+            const ctrl = new AbortController();
+            activeCtrls.add(ctrl);
+            activeCheckProgressAbort = ctrl;
+            try {
+              const res = await loadAccountMetrics(acc.account_id, true, {
+                mode: activeMode,
+                signal: ctrl.signal,
+                silent: true,
+              });
+              if (stopped || activeCheckProgressToken !== token || (res && res.aborted)) {
+                break;
+              }
+              if (res && res.ok) {
+                okCount += 1;
+              } else {
+                errCount += 1;
+              }
+            } catch (_) {
+              if (stopped || activeCheckProgressToken !== token) break;
+              errCount += 1;
+            } finally {
+              activeCtrls.delete(ctrl);
+            }
+            doneCount += 1;
+            updateProgressUi(accLbl);
+          }
+        };
+
+        try {
+          const workers = [];
+          for (let w = 0; w < CONCURRENCY; w++) {
+            workers.push(runWorker());
+          }
+          await Promise.all(workers);
+
           if (!stopped && activeCheckProgressToken === token) {
             updateCheckProgressModal(
               token,
               100,
-              "Завершено: обновлено " + okCount + " из " + total + (errCount ? (", ошибок: " + errCount) : "")
+              "Завершено: " + okCount + " из " + total + (errCount ? (" · Пропущено/ошибок: " + errCount) : "")
             );
             showToast(
-              "Балансы обновлены: " + okCount + " из " + total + (errCount ? (", ошибок: " + errCount) : ""),
+              modeMeta.donePrefix + ": " + okCount + " из " + total + (errCount ? (", ошибок/прокси: " + errCount) : ""),
               errCount && !okCount ? "error" : "success"
             );
-            await new Promise((r) => setTimeout(r, 550));
+            await new Promise((r) => setTimeout(r, 520));
           }
         } finally {
+          activeCtrls.clear();
           closeCheckProgressModal(token);
         }
       }
@@ -17245,7 +17452,7 @@
           return b;
         };
 
-        acts.appendChild(makeHomeActBtn("Балансы", "Обновить все аккаунты: звёзды, подарки, Premium, год и кошелёк", "", refreshAllVisibleMetrics, ICONS.refresh));
+        acts.appendChild(makeHomeActBtn("Балансы", "Выбрать режим проверки балансов, звёзд, подарков, года и кошелька", "", openBalancesChoiceModal, ICONS.refresh));
         acts.appendChild(makeHomeActBtn("Массовые действия", "Массовые операции над аккаунтами", "", () => openMassActionsModal(), ICONS.zap));
 
         tbHead.appendChild(acts);
@@ -17548,8 +17755,9 @@
             cSpb.appendChild(document.createTextNode(sb.label));
 
             const regYrShort = formatRegYearShort(acc);
-            const cStars = document.createElement("span"); cStars.className = "mini-stat-chip";
-            cStars.textContent = "⭐ " + (acc.stars_balance !== null && acc.stars_balance !== undefined ? formatNumCompact(acc.stars_balance, 0) : "—");
+            const cStars = document.createElement("span"); cStars.className = "mini-stat-chip stars-chip";
+            const hasStarsList = acc.stars_balance !== null && acc.stars_balance !== undefined && acc.stars_balance !== "" && !Number.isNaN(Number(acc.stars_balance));
+            cStars.textContent = "⭐ " + (hasStarsList ? formatNumCompact(acc.stars_balance, 2) : "—");
             const cGifts = document.createElement("span"); cGifts.className = "mini-stat-chip";
             const gCnt = acc.gifts_count !== null && acc.gifts_count !== undefined ? Number(acc.gifts_count) : null;
             cGifts.textContent = "🎁 " + (gCnt !== null ? (formatNumCompact(gCnt, 0) + (acc.nft_gifts_count ? (" (" + acc.nft_gifts_count + " NFT)") : "")) : "—");
@@ -25505,8 +25713,8 @@
             {
               key: "stars",
               label: "Stars",
-              val: (acc.stars_balance !== null && acc.stars_balance !== undefined)
-                ? formatNumCompact(acc.stars_balance, 0)
+              val: (acc.stars_balance !== null && acc.stars_balance !== undefined && acc.stars_balance !== "" && !Number.isNaN(Number(acc.stars_balance)))
+                ? formatNumCompact(acc.stars_balance, 2)
                 : (isMLoading ? "···" : "—"),
               cls: "",
               onClick: () => openAccountDetailsModal(accId),

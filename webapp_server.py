@@ -422,10 +422,37 @@ class _RawGetStarsStatusRequest(TLRequest):
             amount = reader.read_long()
             kind = "ton"
             val = round(amount / 1_000_000_000.0, 6)
+        rest = b""
         try:
-            reader.read()
+            rest = reader.read() or b""
         except Exception:
             pass
+        if val is None and rest:
+            # Резервный поиск starsAmount / starsTonAmount в первых 128 байтах ответа
+            window = rest[:128]
+            s_pat = struct.pack("<I", _STARS_AMOUNT_CTOR)
+            idx_s = window.find(s_pat)
+            if idx_s >= 0 and idx_s + 16 <= len(window):
+                amt, nns = struct.unpack_from("<qi", window, idx_s + 4)
+                if 0 <= amt <= 10_000_000_000 and 0 <= nns < 1_000_000_000:
+                    kind = "stars"
+                    val = round(amt + nns / 1_000_000_000.0, 2) if nns else float(amt)
+            if val is None:
+                t_pat = struct.pack("<I", _STARS_TON_AMOUNT_CTOR)
+                idx_t = window.find(t_pat)
+                if idx_t >= 0 and idx_t + 12 <= len(window):
+                    (amt_t,) = struct.unpack_from("<q", window, idx_t + 4)
+                    if 0 <= amt_t <= 10**18:
+                        kind = "ton"
+                        val = round(amt_t / 1_000_000_000.0, 6)
+        if val is None:
+            logger.debug(
+                "Unparsed starsStatus response: ctor=0x%08x flags=0x%08x bal_ctor=0x%08x rest_len=%d",
+                _ctor,
+                _flags,
+                bal_ctor,
+                len(rest),
+            )
         return {"kind": kind, "value": val}
 
 
@@ -10751,6 +10778,18 @@ class WebAppServer:
     def _parse_stars_amount_obj(bal: Any, force_ton: bool = False) -> Optional[float]:
         if bal is None:
             return None
+        if isinstance(bal, (int, float)):
+            return round(float(bal) / 1_000_000_000.0, 6) if force_ton else float(bal)
+        if isinstance(bal, dict):
+            if bal.get("value") is not None:
+                return float(bal["value"])
+            t_nanos = bal.get("nanos")
+            t_amount = float(bal.get("amount") or 0)
+            if force_ton and t_nanos is None:
+                return round(t_amount / 1_000_000_000.0, 6)
+            if t_nanos is not None:
+                return round(t_amount + float(t_nanos) / 1_000_000_000.0, 2) if t_nanos else float(int(t_amount))
+            return float(t_amount)
         b_name = type(bal).__name__.lower()
         t_nanos = getattr(bal, "nanos", None)
         t_amount = float(getattr(bal, "amount", 0) or 0)
@@ -10939,6 +10978,7 @@ class WebAppServer:
         raw_req: TLRequest,
         layers: tuple[int, ...],
         timeout: float = 10.0,
+        max_profiles: Optional[int] = None,
     ) -> tuple[bool, Any, Optional[Exception]]:
         """Отправляет invokeWithLayer(initConnection(..., raw_req)) как буквально ПЕРВЫЙ запрос
         на чистом MTProtoSender без предварительного GetConfigRequest на старом слое Telethon.
@@ -10976,6 +11016,8 @@ class WebAppServer:
             cached_app_id = getattr(self, "_resolved_wallet_app_id", None)
             if isinstance(cached_app_id, int):
                 profiles_list.sort(key=lambda pr: 0 if int(pr["app_id"]) == cached_app_id else 1)
+            if isinstance(max_profiles, int) and max_profiles > 0:
+                profiles_list = profiles_list[:max_profiles]
         else:
             profiles_list = [self._build_raw_init_params(entry)]
 
@@ -11083,6 +11125,7 @@ class WebAppServer:
         timeout: float = 8.0,
         allow_downgrade: bool = False,
         skip_direct: bool = False,
+        max_profiles: Optional[int] = None,
     ) -> Any:
         """Выполняет raw MTProto-запрос; для skip_direct=True сначала пробует чистый MTProtoSender
         (где invokeWithLayer+initConnection идёт самым первым пакетом), затем fallback через entry.client.
@@ -11106,7 +11149,7 @@ class WebAppServer:
 
             if skip_direct:
                 fresh_ok, fresh_res, fresh_exc = await self._invoke_raw_via_fresh_sender(
-                    entry, raw_req, ordered_layers, timeout=timeout
+                    entry, raw_req, ordered_layers, timeout=timeout, max_profiles=max_profiles
                 )
                 if fresh_ok and fresh_exc is None:
                     return fresh_res
@@ -11235,12 +11278,14 @@ class WebAppServer:
             raise RuntimeError("Не удалось подобрать подходящий слой MTProto для запроса.")
 
     async def _fetch_account_stars_mtproto(
-        self, entry: _ManagedClient
+        self, entry: _ManagedClient, include_ton: bool = True
     ) -> tuple[Optional[float], Optional[float]]:
         """
-        Получение актуального баланса Telegram Stars и внутреннего баланса TON в Telegram.
-        Использует Telethon TL при наличии и layer-safe invokeWithLayer MTProto fallback (getStarsStatus + getStarsTransactions).
+        Быстрое получение актуального баланса Telegram Stars (и при include_ton=True — TG TON).
+        Сначала пробует штатный Telethon TL, затем мгновенные прямые raw-запросы (устойчивые к
+        TypeNotFoundError внутри history/subscriptions), и только в крайнем случае короткий layer-fallback.
         """
+        has_proxy = bool(entry.meta.get("proxy"))
         stars_bal: Optional[float] = None
         tg_ton_bal: Optional[float] = None
         last_stars_err: str = ""
@@ -11262,53 +11307,70 @@ class WebAppServer:
             req_cls = None
             tx_req_cls = None
 
-        # 1. Получаем баланс Stars
+        # 1. Быстрый запрос Telethon GetStarsStatusRequest
         if req_cls is not None:
             try:
                 st_res = await asyncio.wait_for(
-                    entry.client(req_cls(peer=InputPeerSelf())), timeout=8
+                    entry.client(req_cls(peer=InputPeerSelf())), timeout=4.5
                 )
                 stars_bal = self._parse_stars_amount_obj(getattr(st_res, "balance", None), force_ton=False)
             except Exception as exc:
+                if _is_proxy_exception(exc, has_proxy=has_proxy) or _is_session_invalid_exception(exc, has_proxy=has_proxy)[0]:
+                    raise
                 last_stars_err = f"Telethon GetStarsStatus: {exc}"
                 logger.debug("Telethon GetStarsStatusRequest stars fallback (%s): %s", entry.key[1], exc)
 
+        # 2. Прямые raw-запросы (обходят TypeNotFoundError внутри history/subscriptions и не переключают слой)
+        if stars_bal is None:
+            for raw_req in (
+                _RawGetStarsStatusRequest(use_ton=False, legacy=False),
+                _RawGetStarsStatusRequest(use_ton=False, legacy=True),
+                _RawGetStarsTransactionsRequest(use_ton=False, limit=1),
+            ):
+                try:
+                    raw_res = await asyncio.wait_for(entry.client(raw_req), timeout=4.0)
+                    if isinstance(raw_res, dict) and raw_res.get("value") is not None:
+                        stars_bal = float(raw_res["value"])
+                        break
+                except Exception as exc_d:
+                    if _is_proxy_exception(exc_d, has_proxy=has_proxy) or _is_session_invalid_exception(exc_d, has_proxy=has_proxy)[0]:
+                        raise
+                    last_stars_err = f"{type(exc_d).__name__}: {exc_d}"
+
+        # 3. Резерв через Telethon GetStarsTransactionsRequest
         if stars_bal is None and tx_req_cls is not None:
             try:
                 tx_res = await asyncio.wait_for(
                     entry.client(tx_req_cls(peer=InputPeerSelf(), offset="", limit=1)),
-                    timeout=8,
+                    timeout=4.0,
                 )
                 stars_bal = self._parse_stars_amount_obj(getattr(tx_res, "balance", None), force_ton=False)
             except Exception as exc_tx:
+                if _is_proxy_exception(exc_tx, has_proxy=has_proxy) or _is_session_invalid_exception(exc_tx, has_proxy=has_proxy)[0]:
+                    raise
                 last_stars_err = f"Telethon GetStarsTransactions: {exc_tx}"
-                logger.debug("Telethon GetStarsTransactionsRequest fallback (%s): %s", entry.key[1], exc_tx)
 
-        stars_layers = (225, 224, 219, 214, 209, 204, 200, 196, 191, 185, 236, 230)
+        # 4. Короткий layer-fallback (только 2 слоя вместо 12)
         if stars_bal is None:
             for req_factory, req_layers in (
-                (lambda: _RawGetStarsStatusRequest(use_ton=False, legacy=False), stars_layers),
-                (lambda: _RawGetStarsTransactionsRequest(use_ton=False, limit=1), stars_layers),
-                (lambda: _RawGetStarsStatusRequest(use_ton=False, legacy=True), (194, 191, 189, 185, 181)),
+                (lambda: _RawGetStarsStatusRequest(use_ton=False, legacy=False), (219, 204)),
+                (lambda: _RawGetStarsStatusRequest(use_ton=False, legacy=True), (191,)),
             ):
                 try:
                     raw_res = await self._invoke_raw_with_layer(
                         entry,
                         req_factory(),
                         layers=req_layers,
-                        timeout=8.0,
+                        timeout=4.0,
                         allow_downgrade=True,
                     )
                     if isinstance(raw_res, dict) and raw_res.get("value") is not None:
                         stars_bal = float(raw_res["value"])
                         break
                 except Exception as exc_raw:
+                    if _is_proxy_exception(exc_raw, has_proxy=has_proxy) or _is_session_invalid_exception(exc_raw, has_proxy=has_proxy)[0]:
+                        raise
                     last_stars_err = f"{type(exc_raw).__name__}: {exc_raw}"
-                    logger.debug(
-                        "Raw Stars fallback failed (%s): %s",
-                        entry.key[1],
-                        last_stars_err,
-                    )
 
         if stars_bal is None:
             logger.warning(
@@ -11317,41 +11379,39 @@ class WebAppServer:
                 last_stars_err or "empty balance",
             )
 
-        # 2. Получаем внутренний баланс TON в Telegram (ton=True)
-        if req_cls is not None and "ton" in sig_params:
-            try:
-                ton_res = await asyncio.wait_for(
-                    entry.client(req_cls(peer=InputPeerSelf(), ton=True)), timeout=6
-                )
-                tg_ton_bal = self._parse_stars_amount_obj(getattr(ton_res, "balance", None), force_ton=True)
-            except Exception as exc_ton:
-                logger.debug("Telethon GetStarsStatus(ton=True) fallback (%s): %s", entry.key[1], exc_ton)
-
-        if tg_ton_bal is None:
-            for req_factory in (
-                lambda: _RawGetStarsStatusRequest(use_ton=True, legacy=False),
-                lambda: _RawGetStarsTransactionsRequest(use_ton=True, limit=1),
-            ):
+        # 5. Быстрый запрос внутреннего TON (только если include_ton=True, без медленных циклов по слоям)
+        if include_ton:
+            if req_cls is not None and "ton" in sig_params:
                 try:
-                    raw_ton = await self._invoke_raw_with_layer(
-                        entry,
-                        req_factory(),
-                        layers=(225, 224, 219, 214, 209, 204, 236, 230),
-                        timeout=7.0,
-                        allow_downgrade=True,
+                    ton_res = await asyncio.wait_for(
+                        entry.client(req_cls(peer=InputPeerSelf(), ton=True)), timeout=3.5
+                    )
+                    tg_ton_bal = self._parse_stars_amount_obj(getattr(ton_res, "balance", None), force_ton=True)
+                except Exception as exc_ton:
+                    if _is_proxy_exception(exc_ton, has_proxy=has_proxy) or _is_session_invalid_exception(exc_ton, has_proxy=has_proxy)[0]:
+                        raise
+                    logger.debug("Telethon GetStarsStatus(ton=True) skipped (%s): %s", entry.key[1], exc_ton)
+
+            if tg_ton_bal is None:
+                try:
+                    raw_ton = await asyncio.wait_for(
+                        entry.client(_RawGetStarsStatusRequest(use_ton=True, legacy=False)),
+                        timeout=3.5,
                     )
                     if isinstance(raw_ton, dict) and raw_ton.get("value") is not None:
                         tg_ton_bal = float(raw_ton["value"])
-                        break
                 except Exception as exc_raw_ton:
-                    logger.debug("Raw GetStarsStatus(ton=True) skipped (%s): %s", entry.key[1], exc_raw_ton)
+                    if _is_proxy_exception(exc_raw_ton, has_proxy=has_proxy) or _is_session_invalid_exception(exc_raw_ton, has_proxy=has_proxy)[0]:
+                        raise
+                    logger.debug("Direct Raw GetStarsStatus(ton=True) skipped (%s): %s", entry.key[1], exc_raw_ton)
 
         return stars_bal, tg_ton_bal
 
     async def _fetch_account_gifts_mtproto(
         self, entry: _ManagedClient, full_u: Any
     ) -> tuple[Optional[int], int]:
-        """Получение количества подарков на аккаунте и числа коллекционных NFT-подарков."""
+        """Быстрое получение количества подарков на аккаунте и числа коллекционных NFT-подарков."""
+        has_proxy = bool(entry.meta.get("proxy"))
         full_obj = getattr(full_u, "full_user", None)
         base_cnt = getattr(full_obj, "stargifts_count", None)
         total_cnt: Optional[int] = int(base_cnt) if base_cnt is not None else None
@@ -11363,9 +11423,11 @@ class WebAppServer:
             try:
                 res = await asyncio.wait_for(
                     entry.client(GetSavedStarGiftsRequest(peer=InputPeerSelf(), offset="", limit=100)),
-                    timeout=8,
+                    timeout=5.0,
                 )
             except Exception as exc:
+                if _is_proxy_exception(exc, has_proxy=has_proxy) or _is_session_invalid_exception(exc, has_proxy=has_proxy)[0]:
+                    raise
                 logger.debug("GetSavedStarGiftsRequest fallback (%s): %s", entry.account_id, exc)
                 res = None
 
@@ -11389,24 +11451,24 @@ class WebAppServer:
 
         if not got_gifts_rpc:
             try:
-                raw_saved = await self._invoke_raw_with_layer(
-                    entry,
-                    _RawGetSavedStarGiftsRequest(limit=100),
-                    layers=(236, 225, 219, 209),
-                    timeout=8.0,
+                raw_saved = await asyncio.wait_for(
+                    entry.client(_RawGetSavedStarGiftsRequest(limit=100)),
+                    timeout=4.0,
                 )
                 if isinstance(raw_saved, dict):
                     got_gifts_rpc = True
                     total_cnt = max(int(raw_saved.get("count") or 0), total_cnt or 0)
                     nft_cnt = int(raw_saved.get("nft_count") or 0)
             except Exception as exc_raw_g:
-                logger.debug("Raw GetSavedStarGiftsRequest skipped (%s): %s", entry.account_id, exc_raw_g)
+                if _is_proxy_exception(exc_raw_g, has_proxy=has_proxy) or _is_session_invalid_exception(exc_raw_g, has_proxy=has_proxy)[0]:
+                    raise
+                logger.debug("Direct Raw GetSavedStarGiftsRequest skipped (%s): %s", entry.account_id, exc_raw_g)
 
         if not got_gifts_rpc and GetUserStarGiftsRequest is not None:
             try:
                 res_u = await asyncio.wait_for(
                     entry.client(GetUserStarGiftsRequest(user_id=InputUserSelf(), offset="", limit=100)),
-                    timeout=8,
+                    timeout=4.0,
                 )
                 got_gifts_rpc = True
                 api_cnt = getattr(res_u, "count", None)
@@ -11425,30 +11487,34 @@ class WebAppServer:
                         or getattr(gift_obj, "slug", None) is not None
                     ):
                         nft_cnt += 1
-            except Exception:
-                pass
+            except Exception as exc_u:
+                if _is_proxy_exception(exc_u, has_proxy=has_proxy) or _is_session_invalid_exception(exc_u, has_proxy=has_proxy)[0]:
+                    raise
 
         if not got_gifts_rpc:
             try:
-                raw_user_g = await self._invoke_raw_with_layer(
-                    entry,
-                    _RawGetUserStarGiftsRequest(limit=100),
-                    layers=(236, 225, 209, 195),
-                    timeout=8.0,
+                raw_user_g = await asyncio.wait_for(
+                    entry.client(_RawGetUserStarGiftsRequest(limit=100)),
+                    timeout=4.0,
                 )
                 if isinstance(raw_user_g, dict):
                     got_gifts_rpc = True
                     total_cnt = max(int(raw_user_g.get("count") or 0), total_cnt or 0)
                     nft_cnt = int(raw_user_g.get("nft_count") or 0)
             except Exception as exc_raw_ug:
-                logger.debug("Raw GetUserStarGiftsRequest skipped (%s): %s", entry.account_id, exc_raw_ug)
+                if _is_proxy_exception(exc_raw_ug, has_proxy=has_proxy) or _is_session_invalid_exception(exc_raw_ug, has_proxy=has_proxy)[0]:
+                    raise
+                logger.debug("Direct Raw GetUserStarGiftsRequest skipped (%s): %s", entry.account_id, exc_raw_ug)
 
         return total_cnt, nft_cnt
 
-    async def _fetch_money_wallet_mtproto(self, entry: _ManagedClient) -> dict[str, Any]:
+    async def _fetch_money_wallet_mtproto(
+        self, entry: _ManagedClient, fast: bool = False
+    ) -> dict[str, Any]:
         """
         Проверяет активацию и состояние встроенного некастодиального кошелька Telegram («Деньги»)
         через wallet.getState#ab83b33a (exteraGram / Layer 239).
+        При fast=True выполняет короткий запрос (1 профиль, макс. 2 слоя, timeout=4.0s).
         """
         state: dict[str, Any] = {
             "active": False,
@@ -11460,15 +11526,32 @@ class WebAppServer:
             "can_enable_backup": False,
             "nfts_count": 0,
         }
+        has_proxy = bool(entry.meta.get("proxy"))
+        cached_l = getattr(self, "_resolved_wallet_layer", None)
+        if fast:
+            check_layers: tuple[int, ...] = (
+                (int(cached_l), 239) if isinstance(cached_l, int) and cached_l != 239 else (239,)
+            )
+            req_timeout = 4.0
+            m_profiles: Optional[int] = 1
+        else:
+            check_layers = _WALLET_LAYERS
+            req_timeout = 8.0
+            m_profiles = None
+
+        wallet_unavailable = False
+        got_clean_state = False
         try:
             res = await self._invoke_raw_with_layer(
                 entry,
                 _RawWalletGetStateRequest(),
-                layers=_WALLET_LAYERS,
-                timeout=8.0,
+                layers=check_layers,
+                timeout=req_timeout,
                 allow_downgrade=True,
                 skip_direct=True,
+                max_profiles=m_profiles,
             )
+            got_clean_state = True
             if isinstance(res, dict) and res.get("active") and str(res.get("address") or "").strip():
                 state["active"] = True
                 state["address"] = str(res.get("address") or "").strip()
@@ -11481,10 +11564,11 @@ class WebAppServer:
                     nfts_cnt = await self._invoke_raw_with_layer(
                         entry,
                         _RawWalletGetNftsRequest(limit=50),
-                        layers=_WALLET_LAYERS,
-                        timeout=5.0,
+                        layers=(check_layers[0],) if fast else check_layers,
+                        timeout=3.5 if fast else 5.0,
                         allow_downgrade=True,
                         skip_direct=True,
+                        max_profiles=1 if fast else None,
                     )
                     if isinstance(nfts_cnt, int) and nfts_cnt >= 0:
                         state["nfts_count"] = nfts_cnt
@@ -11492,22 +11576,29 @@ class WebAppServer:
                     pass
                 return state
         except Exception as exc_w:
+            if _is_proxy_exception(exc_w, has_proxy=has_proxy) or _is_session_invalid_exception(exc_w, has_proxy=has_proxy)[0]:
+                raise
+            if self._is_wallet_unavailable_error(exc_w):
+                wallet_unavailable = True
             logger.debug("wallet.getState skipped (%s): %s", entry.account_id, exc_w)
 
-        # Доп. проверка на наличие существующего баланса (wallet.getExistingWaltBalance)
-        try:
-            ex_res = await self._invoke_raw_with_layer(
-                entry,
-                _RawWalletGetExistingBalanceRequest(),
-                layers=_WALLET_LAYERS,
-                timeout=5.0,
-                allow_downgrade=True,
-                skip_direct=True,
-            )
-            if isinstance(ex_res, dict) and ex_res.get("has_balance"):
-                state["active"] = True
-        except Exception:
-            pass
+        # Доп. проверка только если getState не дал чистый ответ и кошелёк не отклонён WALLET_UNAVAILABLE
+        if not got_clean_state and not wallet_unavailable:
+            try:
+                ex_res = await self._invoke_raw_with_layer(
+                    entry,
+                    _RawWalletGetExistingBalanceRequest(),
+                    layers=(check_layers[0],) if fast else check_layers,
+                    timeout=3.0 if fast else 5.0,
+                    allow_downgrade=True,
+                    skip_direct=True,
+                    max_profiles=1 if fast else None,
+                )
+                if isinstance(ex_res, dict) and ex_res.get("has_balance"):
+                    state["active"] = True
+            except Exception as exc_ex:
+                if _is_proxy_exception(exc_ex, has_proxy=has_proxy) or _is_session_invalid_exception(exc_ex, has_proxy=has_proxy)[0]:
+                    raise
         return state
 
     async def _activate_money_wallet_mtproto(
@@ -12240,8 +12331,12 @@ class WebAppServer:
 
     async def handle_wallet_metrics(self, request: web.Request) -> web.Response:
         """
-        Возвращает Stars, Premium (с датой окончания), подарки, TON/GRAM (вкл. TG TON) и статус Fragment.
-        Поддерживает ?refresh=1 для принудительного живого опроса MTProto + TonAPI.
+        Возвращает Stars, Premium (с датой окончания), подарки, TON/GRAM (вкл. TG TON), год регистрации и статус Fragment.
+        Поддерживает:
+          - ?refresh=1 (принудительный живой опрос)
+          - ?mode=stars_gifts (только звёзды и подарки — максимально быстро)
+          - ?mode=year_wallet (только год регистрации и кошелёк)
+          - ?mode=all (по умолчанию — всё, с короткими таймаутами и fast-режимом кошелька)
         """
         try:
             u = await self._require_user(request)
@@ -12252,6 +12347,13 @@ class WebAppServer:
         uid = int(u["user_id"])
         acc_id = request.match_info["account_id"]
         force = request.query.get("refresh") == "1"
+        mode = str(request.query.get("mode") or "all").strip().lower()
+        if mode not in ("all", "stars_gifts", "year_wallet"):
+            mode = "all"
+        do_stars_gifts = mode in ("all", "stars_gifts")
+        do_year_wallet = mode in ("all", "year_wallet")
+        do_full_extras = mode == "all"
+
         acc_meta = self.storage.get_account(uid, acc_id)
         if acc_meta is None:
             return web.json_response({"ok": False, "error": "Аккаунт не найден."}, status=404)
@@ -12263,7 +12365,7 @@ class WebAppServer:
             and acc_meta.get("stars_balance") is not None
             and acc_meta.get("gifts_count") is not None
         )
-        if not force and schema_ok and last_ts > 0 and (now_ts - last_ts) < _WALLET_METRICS_TTL_SECONDS:
+        if mode == "all" and not force and schema_ok and last_ts > 0 and (now_ts - last_ts) < _WALLET_METRICS_TTL_SECONDS:
             c_uid = int(acc_meta.get("user_id") or 0) if str(acc_meta.get("user_id") or "").lstrip("-").isdigit() else 0
             c_reg_y = acc_meta.get("account_reg_year")
             c_reg_m = acc_meta.get("account_reg_month")
@@ -12280,6 +12382,7 @@ class WebAppServer:
                 {
                     "ok": True,
                     "cached": True,
+                    "mode": mode,
                     "stars_balance": acc_meta.get("stars_balance"),
                     "tg_ton_balance": acc_meta.get("tg_ton_balance"),
                     "gifts_count": acc_meta.get("gifts_count"),
@@ -12307,65 +12410,95 @@ class WebAppServer:
                 }
             )
 
+        stars_bal: Optional[float] = None
+        tg_ton_bal: Optional[float] = None
+        gifts_cnt: Optional[int] = None
+        nft_gifts_cnt = int(acc_meta.get("nft_gifts_count") or 0)
+        is_prem = bool(acc_meta.get("is_premium", False))
+        prem_until = acc_meta.get("premium_until")
+        prem_status_txt = str(acc_meta.get("premium_status_text") or "")
+        money_wallet: dict[str, Any] = {
+            "active": bool(acc_meta.get("money_wallet_active", False)),
+            "address": str(acc_meta.get("money_wallet_address") or ""),
+            "balance": acc_meta.get("money_wallet_balance"),
+            "backup_enabled": bool(acc_meta.get("money_wallet_backup", False)),
+            "nfts_count": int(acc_meta.get("money_wallet_nfts_count") or 0),
+        }
+        ton_addr = str(acc_meta.get("ton_address") or "")
+        ton_src = str(acc_meta.get("ton_source") or "")
+        ton_res: dict[str, Any] = {
+            "ton_balance": acc_meta.get("ton_balance"),
+            "gram_balance": acc_meta.get("gram_balance"),
+            "nfts": [],
+            "error": "",
+        }
+        bio = ""
+        web_auth_active = False
+        me = None
+        full_u = None
+        resolved_uid = int(acc_meta.get("user_id") or 0) if str(acc_meta.get("user_id") or "").lstrip("-").isdigit() else 0
+
         try:
             entry = await self.pool.get_entry(uid, acc_id)
             async with entry.op_lock:
                 entry.last_used = time.monotonic()
-                full_u = None
-                me = None
-                try:
-                    full_u = await _with_short_flood_retry(
-                        lambda: asyncio.wait_for(
-                            entry.client(GetFullUserRequest(InputUserSelf())), timeout=38
-                        )
-                    )
-                except Exception as exc_fu:
-                    if self._is_type_not_found_error(exc_fu):
-                        logger.warning(
-                            "TypeNotFoundError on GetFullUserRequest (%s) — restoring Telethon layer and retrying",
-                            acc_id,
-                        )
-                        await self._restore_telethon_layer(entry, reconnect=True)
-                        try:
-                            full_u = await _with_short_flood_retry(
-                                lambda: asyncio.wait_for(
-                                    entry.client(GetFullUserRequest(InputUserSelf())), timeout=38
-                                )
+                if entry.me_id:
+                    resolved_uid = int(entry.me_id)
+
+                # GetFullUserRequest нужен только в режиме "all" (для bio, stargifts_count и premium)
+                if do_full_extras:
+                    try:
+                        full_u = await _with_short_flood_retry(
+                            lambda: asyncio.wait_for(
+                                entry.client(GetFullUserRequest(InputUserSelf())), timeout=10.0
                             )
-                        except Exception as exc_fu2:
-                            if not self._is_type_not_found_error(exc_fu2):
-                                raise
+                        )
+                    except Exception as exc_fu:
+                        if self._is_type_not_found_error(exc_fu):
                             logger.warning(
-                                "GetFullUserRequest still hit TypeNotFoundError (%s); continuing with get_me fallback",
+                                "TypeNotFoundError on GetFullUserRequest (%s) — restoring Telethon layer and retrying",
                                 acc_id,
                             )
-                            full_u = None
-                    else:
-                        raise
+                            await self._restore_telethon_layer(entry, reconnect=True)
+                            try:
+                                full_u = await _with_short_flood_retry(
+                                    lambda: asyncio.wait_for(
+                                        entry.client(GetFullUserRequest(InputUserSelf())), timeout=10.0
+                                    )
+                                )
+                            except Exception as exc_fu2:
+                                if not self._is_type_not_found_error(exc_fu2):
+                                    raise
+                                full_u = None
+                        else:
+                            raise
 
-                if full_u is not None:
-                    me = next(
-                        (
-                            u_obj
-                            for u_obj in (getattr(full_u, "users", None) or [])
-                            if getattr(u_obj, "is_self", False)
-                            or (entry.me_id and int(getattr(u_obj, "id", 0) or 0) == int(entry.me_id))
-                        ),
-                        None,
-                    )
-                if me is None:
-                    me = entry.entities.get(entry.me_id) if entry.me_id else None
-                if me is None:
+                    if full_u is not None:
+                        me = next(
+                            (
+                                u_obj
+                                for u_obj in (getattr(full_u, "users", None) or [])
+                                if getattr(u_obj, "is_self", False)
+                                or (entry.me_id and int(getattr(u_obj, "id", 0) or 0) == int(entry.me_id))
+                            ),
+                            None,
+                        )
+
+                if me is None and entry.me_id:
+                    me = entry.entities.get(entry.me_id)
+
+                # get_me() вызываем только если нет cached user_id (в year_wallet) или нужен объект me (в all)
+                if me is None and (do_full_extras or (do_year_wallet and resolved_uid <= 0)):
                     try:
                         me = await _with_short_flood_retry(
-                            lambda: asyncio.wait_for(entry.client.get_me(), timeout=38)
+                            lambda: asyncio.wait_for(entry.client.get_me(), timeout=8.0)
                         )
                     except Exception as exc_me:
                         if self._is_type_not_found_error(exc_me):
                             await self._restore_telethon_layer(entry, reconnect=True)
                             try:
                                 me = await _with_short_flood_retry(
-                                    lambda: asyncio.wait_for(entry.client.get_me(), timeout=38)
+                                    lambda: asyncio.wait_for(entry.client.get_me(), timeout=8.0)
                                 )
                             except Exception as exc_me2:
                                 if not self._is_type_not_found_error(exc_me2):
@@ -12373,100 +12506,121 @@ class WebAppServer:
                                 me = None
                         else:
                             raise
+
                 if me is not None and getattr(me, "id", None):
                     entry.me_id = int(me.id)
+                    resolved_uid = int(me.id)
                     entry.entities[int(me.id)] = me
-                # Стандартные Telethon RPC выполняем ДО wallet.getState (который обращается к Layer 239)
-                stars_bal, tg_ton_bal = await self._fetch_account_stars_mtproto(entry)
-                bio = str(getattr(getattr(full_u, "full_user", None), "about", "") or "")
-                gifts_cnt, nft_gifts_cnt = await self._fetch_account_gifts_mtproto(entry, full_u)
-                is_prem, prem_until, prem_status_txt = await self._fetch_premium_details_mtproto(entry, me)
-                web_auth_active = False
-                if GetWebAuthorizationsRequest is not None:
-                    try:
-                        wa_res = await asyncio.wait_for(
-                            entry.client(GetWebAuthorizationsRequest()), timeout=5
-                        )
-                        for auth in getattr(wa_res, "authorizations", None) or []:
-                            if "fragment.com" in str(getattr(auth, "domain", "") or "").lower():
-                                web_auth_active = True
-                                break
-                    except Exception as exc:
-                        logger.debug("Batch GetWebAuthorizationsRequest skipped (%s): %s", entry.key[1], exc)
-                money_wallet = await self._fetch_money_wallet_mtproto(entry)
-                money_addr = str(money_wallet.get("address") or "").strip()
-                ton_addr, ton_src = await self._discover_ton_address(
-                    entry, acc_meta, bio=bio, money_addr=money_addr
-                )
+
+                if do_stars_gifts:
+                    # Стандартные Telethon RPC выполняем ДО wallet.getState (который обращается к Layer 239)
+                    stars_bal, tg_ton_bal = await self._fetch_account_stars_mtproto(
+                        entry, include_ton=do_full_extras
+                    )
+                    gifts_cnt, nft_gifts_cnt = await self._fetch_account_gifts_mtproto(entry, full_u)
+
+                if do_full_extras:
+                    bio = str(getattr(getattr(full_u, "full_user", None), "about", "") or "")
+                    is_prem, prem_until, prem_status_txt = await self._fetch_premium_details_mtproto(entry, me)
+                    if GetWebAuthorizationsRequest is not None:
+                        try:
+                            wa_res = await asyncio.wait_for(
+                                entry.client(GetWebAuthorizationsRequest()), timeout=3.0
+                            )
+                            for auth in getattr(wa_res, "authorizations", None) or []:
+                                if "fragment.com" in str(getattr(auth, "domain", "") or "").lower():
+                                    web_auth_active = True
+                                    break
+                        except Exception as exc:
+                            logger.debug("Batch GetWebAuthorizationsRequest skipped (%s): %s", entry.key[1], exc)
+
+                if do_year_wallet:
+                    money_wallet = await self._fetch_money_wallet_mtproto(entry, fast=True)
+                    money_addr = str(money_wallet.get("address") or "").strip()
+                    ton_addr, ton_src = await self._discover_ton_address(
+                        entry, acc_meta, bio=bio, money_addr=money_addr
+                    )
         except Exception as exc:
             return self._rpc_error_response(exc, uid, acc_id)
 
-        ton_res = await self._fetch_ton_and_gram_balances(ton_addr)
         money_active = bool(money_wallet.get("active"))
+        money_addr = str(money_wallet.get("address") or "").strip()
         money_bal = money_wallet.get("balance")
-        money_gram: Optional[float] = None
+        money_gram: Optional[float] = acc_meta.get("money_wallet_gram")
         money_nfts_cnt = int(money_wallet.get("nfts_count") or 0)
-        if money_active and money_addr:
-            if money_addr == ton_addr:
-                if ton_res.get("ton_balance") is None and money_bal is not None:
-                    ton_res["ton_balance"] = money_bal
-                elif ton_res.get("ton_balance") is not None:
-                    money_bal = ton_res.get("ton_balance")
-                money_gram = ton_res.get("gram_balance")
-            else:
-                mw_res = await self._fetch_ton_and_gram_balances(money_addr)
-                if mw_res.get("ton_balance") is not None:
-                    money_bal = mw_res.get("ton_balance")
-                money_gram = mw_res.get("gram_balance")
-        elif tg_ton_bal is not None and float(tg_ton_bal or 0) > 0:
-            money_active = True
 
-        frag_info = await self._fetch_fragment_status(
-            entry,
-            me,
-            acc_meta,
-            wallet_nfts=ton_res.get("nfts"),
-            web_auth_active=web_auth_active,
-        )
+        if do_year_wallet:
+            ton_res = await self._fetch_ton_and_gram_balances(ton_addr)
+            money_gram = None
+            if money_active and money_addr:
+                if money_addr == ton_addr:
+                    if ton_res.get("ton_balance") is None and money_bal is not None:
+                        ton_res["ton_balance"] = money_bal
+                    elif ton_res.get("ton_balance") is not None:
+                        money_bal = ton_res.get("ton_balance")
+                    money_gram = ton_res.get("gram_balance")
+                else:
+                    mw_res = await self._fetch_ton_and_gram_balances(money_addr)
+                    if mw_res.get("ton_balance") is not None:
+                        money_bal = mw_res.get("ton_balance")
+                    money_gram = mw_res.get("gram_balance")
+            elif tg_ton_bal is not None and float(tg_ton_bal or 0) > 0:
+                money_active = True
 
-        resolved_uid = int(entry.me_id or 0) or (
-            int(acc_meta.get("user_id") or 0) if str(acc_meta.get("user_id") or "").lstrip("-").isdigit() else 0
-        )
-        reg_y, reg_m, age_lbl = _estimate_tg_account_age(resolved_uid) if resolved_uid > 0 else (None, None, "")
+        frag_info = dict(acc_meta.get("fragment_status") or {})
+        if do_full_extras:
+            frag_info = await self._fetch_fragment_status(
+                entry,
+                me,
+                acc_meta,
+                wallet_nfts=ton_res.get("nfts"),
+                web_auth_active=web_auth_active,
+            )
+
+        reg_y = acc_meta.get("account_reg_year")
+        reg_m = acc_meta.get("account_reg_month")
+        age_lbl = str(acc_meta.get("account_age_label") or "").strip()
+        if (do_year_wallet or not reg_y or not age_lbl) and resolved_uid > 0:
+            est_y, est_m, est_lbl = _estimate_tg_account_age(resolved_uid)
+            reg_y, reg_m, age_lbl = est_y, est_m, est_lbl
 
         updates: dict[str, Any] = {
-            "is_premium": is_prem,
-            "premium_until": prem_until,
-            "premium_status_text": prem_status_txt,
-            "nft_gifts_count": nft_gifts_cnt,
-            "ton_address": ton_addr,
-            "ton_source": ton_src,
-            "ton_balance": ton_res.get("ton_balance"),
-            "gram_balance": ton_res.get("gram_balance"),
-            "money_wallet_active": money_active,
-            "money_wallet_address": money_addr,
-            "money_wallet_balance": money_bal,
-            "money_wallet_gram": money_gram,
-            "money_wallet_backup": bool(money_wallet.get("backup_enabled")),
-            "money_wallet_nfts_count": money_nfts_cnt,
-            "fragment_status": frag_info,
             "metrics_updated_at": now_ts,
-            "metrics_schema_v": _WALLET_METRICS_SCHEMA_VERSION,
         }
+        if do_full_extras:
+            updates["metrics_schema_v"] = _WALLET_METRICS_SCHEMA_VERSION
+            updates["is_premium"] = is_prem
+            updates["premium_until"] = prem_until
+            updates["premium_status_text"] = prem_status_txt
+            updates["fragment_status"] = frag_info
+        if do_stars_gifts:
+            updates["nft_gifts_count"] = nft_gifts_cnt
+            if stars_bal is not None:
+                updates["stars_balance"] = stars_bal
+            if tg_ton_bal is not None:
+                updates["tg_ton_balance"] = tg_ton_bal
+            if gifts_cnt is not None:
+                updates["gifts_count"] = gifts_cnt
+        if do_year_wallet:
+            updates["ton_address"] = ton_addr
+            updates["ton_source"] = ton_src
+            updates["ton_balance"] = ton_res.get("ton_balance")
+            updates["gram_balance"] = ton_res.get("gram_balance")
+            updates["money_wallet_active"] = money_active
+            updates["money_wallet_address"] = money_addr
+            updates["money_wallet_balance"] = money_bal
+            updates["money_wallet_gram"] = money_gram
+            updates["money_wallet_backup"] = bool(money_wallet.get("backup_enabled"))
+            updates["money_wallet_nfts_count"] = money_nfts_cnt
+            if money_active:
+                updates["money_wallet_unavailable"] = False
         if reg_y:
             updates["account_reg_year"] = int(reg_y)
         if reg_m:
             updates["account_reg_month"] = int(reg_m)
         if age_lbl:
             updates["account_age_label"] = age_lbl
-        if money_active:
-            updates["money_wallet_unavailable"] = False
-        if stars_bal is not None:
-            updates["stars_balance"] = stars_bal
-        if tg_ton_bal is not None:
-            updates["tg_ton_balance"] = tg_ton_bal
-        if gifts_cnt is not None:
-            updates["gifts_count"] = gifts_cnt
+
         self.storage.update_account_metadata(uid, acc_id, updates)
 
         final_stars = updates.get("stars_balance", acc_meta.get("stars_balance"))
@@ -12477,6 +12631,7 @@ class WebAppServer:
             {
                 "ok": True,
                 "cached": False,
+                "mode": mode,
                 "stars_balance": final_stars,
                 "tg_ton_balance": final_tg_ton,
                 "gifts_count": final_gifts,
@@ -12501,7 +12656,7 @@ class WebAppServer:
                 "account_reg_month": int(reg_m) if reg_m else None,
                 "account_age_label": age_lbl or "",
                 "metrics_updated_at": now_ts,
-                "metrics_schema_v": _WALLET_METRICS_SCHEMA_VERSION,
+                "metrics_schema_v": int(updates.get("metrics_schema_v", acc_meta.get("metrics_schema_v") or 0)),
             }
         )
 
