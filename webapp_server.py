@@ -327,10 +327,16 @@ class _RawInvokeWithLayerInitRequest(TLRequest):
 
     def _bytes(self) -> bytes:
         p = extract_api_params(self.params)
+        app_id_int = int(p["app_id"])
         lp = str(p.get("lang_pack") or "").strip().lower()
-        lang_pack = lp if lp in ("android", "ios") else ""
+        if lp in ("android", "ios"):
+            lang_pack = lp
+        elif lp == "tdesktop" and app_id_int == 2040:
+            lang_pack = "tdesktop"
+        else:
+            lang_pack = ""
         init_bytes = (
-            struct.pack("<IIi", 0xC1CD5EA9, 0, int(p["app_id"]))
+            struct.pack("<IIi", 0xC1CD5EA9, 0, app_id_int)
             + TLObject.serialize_bytes(str(p.get("device") or "Desktop").encode("utf-8"))
             + TLObject.serialize_bytes(str(p.get("sdk") or "Windows 10").encode("utf-8"))
             + TLObject.serialize_bytes(str(p.get("app_version") or "4.16.6 x64").encode("utf-8"))
@@ -355,10 +361,16 @@ class _RawRestoreLayerRequest(TLRequest):
     def _bytes(self) -> bytes:
         if self.params:
             p = extract_api_params(self.params)
+            app_id_int = int(p["app_id"])
             lp = str(p.get("lang_pack") or "").strip().lower()
-            lang_pack = lp if lp in ("android", "ios") else ""
+            if lp in ("android", "ios"):
+                lang_pack = lp
+            elif lp == "tdesktop" and app_id_int == 2040:
+                lang_pack = "tdesktop"
+            else:
+                lang_pack = ""
             init_bytes = (
-                struct.pack("<IIi", 0xC1CD5EA9, 0, int(p["app_id"]))
+                struct.pack("<IIi", 0xC1CD5EA9, 0, app_id_int)
                 + TLObject.serialize_bytes(str(p.get("device") or "Desktop").encode("utf-8"))
                 + TLObject.serialize_bytes(str(p.get("sdk") or "Windows 10").encode("utf-8"))
                 + TLObject.serialize_bytes(str(p.get("app_version") or "4.16.6 x64").encode("utf-8"))
@@ -642,7 +654,7 @@ class _RawWalletReplaceNewRequest(TLRequest):
         return _RawWalletGetStateRequest.read_result(reader)
 
 
-_WALLET_LAYERS: tuple[int, ...] = (236, 234, 232, 230, 228, 225)
+_WALLET_LAYERS: tuple[int, ...] = (236, 234, 232, 230, 228, 226, 225, 224, 222, 220)
 
 
 class ProxyUnavailableError(RuntimeError):
@@ -10715,6 +10727,28 @@ class WebAppServer:
         )
 
     @staticmethod
+    def _build_raw_init_params(entry: _ManagedClient) -> dict[str, Any]:
+        p = extract_api_params(entry.meta)
+        init_req = getattr(entry.client, "_init_request", None)
+        if init_req is not None:
+            if getattr(init_req, "api_id", None):
+                p["app_id"] = int(init_req.api_id)
+            if getattr(init_req, "device_model", None):
+                p["device"] = str(init_req.device_model)
+            if getattr(init_req, "system_version", None):
+                p["sdk"] = str(init_req.system_version)
+            if getattr(init_req, "app_version", None):
+                p["app_version"] = str(init_req.app_version)
+            if getattr(init_req, "system_lang_code", None):
+                p["system_lang_code"] = str(init_req.system_lang_code)
+            if getattr(init_req, "lang_code", None):
+                p["lang_code"] = str(init_req.lang_code)
+            lp = str(getattr(init_req, "lang_pack", "") or "").strip().lower()
+            if lp:
+                p["lang_pack"] = lp
+        return p
+
+    @staticmethod
     async def _ensure_client_layer_ready(
         entry: _ManagedClient, reconnect: bool = False
     ) -> None:
@@ -10731,6 +10765,109 @@ class WebAppServer:
             except Exception:
                 pass
 
+    async def _invoke_raw_via_fresh_sender(
+        self,
+        entry: _ManagedClient,
+        raw_req: TLRequest,
+        layers: tuple[int, ...],
+        timeout: float = 10.0,
+    ) -> tuple[bool, Any, Optional[Exception]]:
+        """Отправляет invokeWithLayer(initConnection(..., raw_req)) как буквально ПЕРВЫЙ запрос
+        на чистом MTProtoSender без предварительного GetConfigRequest на старом слое Telethon.
+        Возвращает (executed_any_rpc, result, last_exc).
+        """
+        has_proxy = bool(entry.meta.get("proxy"))
+        sess = getattr(entry.client, "session", None)
+        auth_key = getattr(sess, "auth_key", None)
+        server_addr = getattr(sess, "server_address", None)
+        port = getattr(sess, "port", None)
+        dc_id = getattr(sess, "dc_id", None)
+        if not auth_key or not getattr(auth_key, "key", None) or not server_addr or not port:
+            return False, None, None
+        try:
+            from telethon.network import MTProtoSender  # type: ignore
+            from telethon.network.connection import ConnectionTcpFull  # type: ignore
+        except Exception as imp_exc:
+            logger.debug("MTProtoSender unavailable for fresh wallet request: %s", imp_exc)
+            return False, None, None
+
+        conn_cls = getattr(entry.client, "_connection", None) or ConnectionTcpFull
+        loggers = getattr(entry.client, "_log", None)
+        if loggers is None:
+            loggers = {}
+        proxy_arg = getattr(entry.client, "_proxy", None)
+        if proxy_arg is None:
+            proxy_arg = resolve_telethon_proxy(entry.meta.get("proxy"))
+        local_addr = getattr(entry.client, "_local_addr", None)
+        init_params = self._build_raw_init_params(entry)
+
+        sender_kwargs: dict[str, Any] = {"loggers": loggers}
+        try:
+            sig = inspect.signature(MTProtoSender.__init__).parameters
+            if "retries" in sig:
+                sender_kwargs["retries"] = 0
+            if "auto_reconnect" in sig:
+                sender_kwargs["auto_reconnect"] = False
+            if "connection_retries" in sig:
+                sender_kwargs["connection_retries"] = 0
+        except Exception:
+            pass
+
+        last_exc: Optional[Exception] = None
+        executed_any = False
+
+        for target_layer in layers:
+            sender = None
+            try:
+                conn = conn_cls(
+                    server_addr,
+                    int(port),
+                    int(dc_id or 2),
+                    loggers=loggers,
+                    proxy=proxy_arg,
+                    local_addr=local_addr,
+                )
+                sender = MTProtoSender(auth_key, **sender_kwargs)
+                await asyncio.wait_for(sender.connect(conn), timeout=min(timeout, 8.0))
+                req_wrapped = _RawInvokeWithLayerInitRequest(target_layer, init_params, raw_req)
+                executed_any = True
+                res_obj = sender.send(req_wrapped)
+                if inspect.isawaitable(res_obj):
+                    res_obj = await asyncio.wait_for(res_obj, timeout=timeout)
+                if inspect.isawaitable(res_obj):
+                    res_obj = await asyncio.wait_for(res_obj, timeout=timeout)
+                self._resolved_wallet_layer = int(target_layer)
+                return True, res_obj, None
+            except Exception as exc_s:
+                if isinstance(exc_s, FloodWaitError):
+                    raise
+                if _is_proxy_exception(exc_s, has_proxy=has_proxy):
+                    raise
+                if _is_session_invalid_exception(exc_s, has_proxy=has_proxy)[0]:
+                    raise
+                last_exc = exc_s
+                logger.warning(
+                    "Fresh MTProtoSender %s failed on layer=%s (acc=%s): %s: %s",
+                    type(raw_req).__name__,
+                    target_layer,
+                    entry.account_id,
+                    type(exc_s).__name__,
+                    exc_s,
+                )
+                if not executed_any:
+                    # Не удалось даже установить соединение через MTProtoSender — откатываемся на entry.client
+                    return False, None, last_exc
+                if self._is_layer_retryable_error(exc_s):
+                    continue
+                return True, None, exc_s
+            finally:
+                if sender is not None:
+                    try:
+                        await asyncio.wait_for(sender.disconnect(), timeout=2.0)
+                    except Exception:
+                        pass
+        return executed_any, None, last_exc
+
     async def _invoke_raw_with_layer(
         self,
         entry: _ManagedClient,
@@ -10740,14 +10877,32 @@ class WebAppServer:
         allow_downgrade: bool = False,
         skip_direct: bool = False,
     ) -> Any:
-        """Выполняет raw MTProto-запрос; сериализует invokeWithLayer(initConnection(...)) через entry.layer_lock
-        и восстанавливает слой Telethon. При skip_direct=True сразу оборачивает запрос в invokeWithLayer+initConnection.
+        """Выполняет raw MTProto-запрос; для skip_direct=True сначала пробует чистый MTProtoSender
+        (где invokeWithLayer+initConnection идёт самым первым пакетом), затем fallback через entry.client.
         """
         has_proxy = bool(entry.meta.get("proxy"))
+        init_params = self._build_raw_init_params(entry)
+        ordered_layers = tuple(layers)
+        cached_layer = getattr(self, "_resolved_wallet_layer", None)
+        if skip_direct and isinstance(cached_layer, int) and cached_layer in ordered_layers:
+            ordered_layers = (cached_layer,) + tuple(l for l in ordered_layers if l != cached_layer)
+
         async with entry.layer_lock:
-            await self._ensure_client_layer_ready(entry, reconnect=False)
             last_exc: Optional[Exception] = None
             prefer_init = bool(skip_direct)
+
+            if skip_direct:
+                fresh_ok, fresh_res, fresh_exc = await self._invoke_raw_via_fresh_sender(
+                    entry, raw_req, ordered_layers, timeout=timeout
+                )
+                if fresh_ok and fresh_exc is None:
+                    return fresh_res
+                if fresh_exc is not None:
+                    last_exc = fresh_exc
+                    if fresh_ok and not self._is_layer_retryable_error(fresh_exc):
+                        raise fresh_exc
+
+            await self._ensure_client_layer_ready(entry, reconnect=False)
 
             if not skip_direct:
                 try:
@@ -10766,21 +10921,24 @@ class WebAppServer:
             used_layer = False
             did_reconnect = False
             try:
-                for target_layer in layers:
+                for target_layer in ordered_layers:
                     if not allow_downgrade and _TELETHON_LAYER and target_layer <= _TELETHON_LAYER:
                         continue
                     used_layer = True
                     attempt_init_first = prefer_init
                     try:
                         req_wrapped = (
-                            _RawInvokeWithLayerInitRequest(target_layer, entry.meta, raw_req)
+                            _RawInvokeWithLayerInitRequest(target_layer, init_params, raw_req)
                             if attempt_init_first
                             else _RawInvokeWithLayerRequest(target_layer, raw_req)
                         )
-                        return await asyncio.wait_for(
+                        res_val = await asyncio.wait_for(
                             entry.client(req_wrapped),
                             timeout=timeout,
                         )
+                        if skip_direct:
+                            self._resolved_wallet_layer = int(target_layer)
+                        return res_val
                     except Exception as exc_l:
                         if isinstance(exc_l, FloodWaitError):
                             raise
@@ -10789,38 +10947,53 @@ class WebAppServer:
                         if _is_session_invalid_exception(exc_l, has_proxy=has_proxy)[0]:
                             raise
                         last_exc = exc_l
+                        if skip_direct:
+                            logger.warning(
+                                "Pooled client %s failed on layer=%s init=%s (acc=%s): %s: %s",
+                                type(raw_req).__name__,
+                                target_layer,
+                                attempt_init_first,
+                                entry.account_id,
+                                type(exc_l).__name__,
+                                exc_l,
+                            )
                         if self._is_conn_init_error(exc_l):
-                            prefer_init = True
-                            if not attempt_init_first:
-                                try:
-                                    return await asyncio.wait_for(
-                                        entry.client(
-                                            _RawInvokeWithLayerInitRequest(
-                                                target_layer, entry.meta, raw_req
-                                            )
-                                        ),
-                                        timeout=timeout,
-                                    )
-                                except Exception as exc_init:
-                                    if isinstance(exc_init, FloodWaitError):
-                                        raise
-                                    if _is_proxy_exception(exc_init, has_proxy=has_proxy):
-                                        raise
-                                    if _is_session_invalid_exception(exc_init, has_proxy=has_proxy)[0]:
-                                        raise
-                                    last_exc = exc_init
+                            alt_req = (
+                                _RawInvokeWithLayerRequest(target_layer, raw_req)
+                                if attempt_init_first
+                                else _RawInvokeWithLayerInitRequest(target_layer, init_params, raw_req)
+                            )
+                            try:
+                                res_alt = await asyncio.wait_for(
+                                    entry.client(alt_req),
+                                    timeout=timeout,
+                                )
+                                if skip_direct:
+                                    self._resolved_wallet_layer = int(target_layer)
+                                return res_alt
+                            except Exception as exc_alt:
+                                if isinstance(exc_alt, FloodWaitError):
+                                    raise
+                                if _is_proxy_exception(exc_alt, has_proxy=has_proxy):
+                                    raise
+                                if _is_session_invalid_exception(exc_alt, has_proxy=has_proxy)[0]:
+                                    raise
+                                last_exc = exc_alt
                             if self._is_conn_init_error(last_exc) and not did_reconnect:
                                 did_reconnect = True
                                 try:
                                     await self._ensure_client_layer_ready(entry, reconnect=True)
-                                    return await asyncio.wait_for(
+                                    res_rec = await asyncio.wait_for(
                                         entry.client(
                                             _RawInvokeWithLayerInitRequest(
-                                                target_layer, entry.meta, raw_req
+                                                target_layer, init_params, raw_req
                                             )
                                         ),
                                         timeout=timeout,
                                     )
+                                    if skip_direct:
+                                        self._resolved_wallet_layer = int(target_layer)
+                                    return res_rec
                                 except Exception as exc_rec:
                                     if isinstance(exc_rec, FloodWaitError):
                                         raise
@@ -10836,7 +11009,7 @@ class WebAppServer:
                 if used_layer and _TELETHON_LAYER > 0:
                     try:
                         await asyncio.wait_for(
-                            entry.client(_RawRestoreLayerRequest(_TELETHON_LAYER, entry.meta)),
+                            entry.client(_RawRestoreLayerRequest(_TELETHON_LAYER, init_params)),
                             timeout=4.0,
                         )
                     except Exception:
@@ -11185,7 +11358,12 @@ class WebAppServer:
             result["error"] = f"Слишком много запросов (FloodWait): подождите {secs} сек."
             return result
         except Exception as exc_st:
-            logger.debug("wallet.getState before activate (%s): %s", entry.account_id, exc_st)
+            logger.warning(
+                "wallet.getState before activate failed (%s): %s: %s",
+                entry.account_id,
+                type(exc_st).__name__,
+                exc_st,
+            )
 
         # 2. Если создание не запущено — вызываем wallet.replaceWallet(inputWalletNew)
         res_state: Optional[dict[str, Any]] = None
@@ -11251,10 +11429,17 @@ class WebAppServer:
                             result["error"] = "Для активации кошелька требуется облачный пароль (2FA) этого аккаунта."
                             return result
                     else:
+                        logger.warning(
+                            "wallet.replaceWallet failed (%s): %s: %s",
+                            entry.account_id,
+                            type(exc_rep).__name__,
+                            exc_rep,
+                        )
                         if self._is_conn_init_error(exc_rep):
                             result["error"] = (
-                                "Не удалось согласовать MTProto-слой с сервером Telegram для активации кошелька. "
-                                "Проверьте соединение/прокси и нажмите «Продолжить работу»."
+                                f"Сервер Telegram отклонил запрос слоя ({type(exc_rep).__name__}: {exc_rep}). "
+                                "Поддерживаемый слой для wallet.replaceWallet не найден среди слоёв 220–236 "
+                                "либо метод ещё не включён на стороне Telegram для этого аккаунта."
                             )
                         elif any(k in err_up for k in ("METHOD_INVALID", "CONSTRUCTOR_INVALID", "TYPE NOT FOUND", "LAYER_INVALID")):
                             result["error"] = (
