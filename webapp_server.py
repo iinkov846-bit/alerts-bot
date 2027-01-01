@@ -11512,13 +11512,11 @@ class WebAppServer:
                     entry.account_id,
                     self._strip_telethon_caused_by(exc_me),
                 )
-        phone_digits = re.sub(r"\D+", "", phone_raw)
+        phone_digits = re.sub(r"\D", "", str(phone_raw or ""))
         if not phone_digits:
-            result["error"] = (
-                "Не удалось определить номер телефона аккаунта для временной Android-авторизации."
-            )
+            result["error"] = "Не найден номер телефона аккаунта"
             return result
-        phone = f"+{phone_digits}"
+        phone_str = "+" + phone_digits
 
         temp_client: Optional[TelegramClient] = None
         signed_in = False
@@ -11714,7 +11712,7 @@ class WebAppServer:
                 logger.debug("Temp Android fallback: cannot read initial 777000 msgs (%s): %s", entry.account_id, exc_prev)
 
             try:
-                sent = await asyncio.wait_for(temp_client.send_code_request(phone), timeout=15.0)
+                sent = await asyncio.wait_for(temp_client.send_code_request(phone_str), timeout=15.0)
             except FloodWaitError as exc_fw:
                 secs = int(getattr(exc_fw, "seconds", 0) or 0)
                 result["error"] = f"Слишком много запросов (FloodWait): подождите {secs} сек."
@@ -11758,8 +11756,8 @@ class WebAppServer:
             try:
                 await asyncio.wait_for(
                     temp_client.sign_in(
-                        phone=phone,
-                        code=login_code,
+                        phone=phone_str,
+                        code=str(login_code),
                         phone_code_hash=sent.phone_code_hash,
                     ),
                     timeout=15.0,
