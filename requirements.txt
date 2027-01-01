@@ -1,8 +1,8 @@
 aiogram>=3.34.0,<4.0.0
 telethon>=1.46.0
-opentele==1.15.1
+opentele-kugua>=1.15.2
 PyQt5>=5.15.11,<5.16.0
 cryptg>=0.6.1
-python-dotenv>=1.0.1
-python-socks[asyncio]>=2.4.0
-qrcode[pil]>=7.4.2
+python-dotenv>=1.2.1
+python-socks[asyncio]>=2.7.1
+qrcode[pil]>=8.0
