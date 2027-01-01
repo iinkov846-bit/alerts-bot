@@ -258,7 +258,7 @@ WEBAPP_HTML_CANDIDATES = (
     WEBAPP_HTML_PATH,
     _BASE_DIR / "webapp" / "index.html",
 )
-DEFAULT_WEBAPP_URL = "https://alerts-bot-oorh.onrender.com"
+DEFAULT_WEBAPP_URL = "https://alerts-bot-production-50dead39.up.railway.app"
 _TOKEN_TTL_SECONDS = 12 * 3600
 _INIT_DATA_TTL_SECONDS = 24 * 3600
 _CLIENT_IDLE_TTL_SECONDS = 600
@@ -317,6 +317,20 @@ class _RawInvokeWithLayerRequest(TLRequest):
         return self.query.read_result(reader)
 
 
+def _resolve_wallet_lang_pack(params: dict[str, Any]) -> str:
+    app_id_int = int(params["app_id"])
+    lp = str(params.get("lang_pack") or "").strip().lower()
+    if lp in ("android", "ios"):
+        return lp
+    if lp == "tdesktop" and app_id_int == 2040:
+        return "tdesktop"
+    if app_id_int in (4, 6, 21724):
+        return "android"
+    if app_id_int == 2040:
+        return "tdesktop"
+    return ""
+
+
 class _RawInvokeWithLayerInitRequest(TLRequest):
     """Оборачивает raw TLRequest в invokeWithLayer#da9b0d0d(initConnection#c1cd5ea9(...))."""
 
@@ -328,13 +342,7 @@ class _RawInvokeWithLayerInitRequest(TLRequest):
     def _bytes(self) -> bytes:
         p = extract_api_params(self.params)
         app_id_int = int(p["app_id"])
-        lp = str(p.get("lang_pack") or "").strip().lower()
-        if lp in ("android", "ios"):
-            lang_pack = lp
-        elif lp == "tdesktop" and app_id_int == 2040:
-            lang_pack = "tdesktop"
-        else:
-            lang_pack = ""
+        lang_pack = _resolve_wallet_lang_pack(p)
         init_bytes = (
             struct.pack("<IIi", 0xC1CD5EA9, 0, app_id_int)
             + TLObject.serialize_bytes(str(p.get("device") or "Desktop").encode("utf-8"))
@@ -362,13 +370,7 @@ class _RawRestoreLayerRequest(TLRequest):
         if self.params:
             p = extract_api_params(self.params)
             app_id_int = int(p["app_id"])
-            lp = str(p.get("lang_pack") or "").strip().lower()
-            if lp in ("android", "ios"):
-                lang_pack = lp
-            elif lp == "tdesktop" and app_id_int == 2040:
-                lang_pack = "tdesktop"
-            else:
-                lang_pack = ""
+            lang_pack = _resolve_wallet_lang_pack(p)
             init_bytes = (
                 struct.pack("<IIi", 0xC1CD5EA9, 0, app_id_int)
                 + TLObject.serialize_bytes(str(p.get("device") or "Desktop").encode("utf-8"))
@@ -553,32 +555,47 @@ class _RawWalletGetStateRequest(TLRequest):
                 "active": False,
                 "creating": bool(flags & 1),
                 "address": "",
+                "public_key": "",
                 "balance": None,
+                "balance_raw": None,
                 "backup_enabled": False,
                 "can_export_phrase": False,
+                "can_enable_backup": False,
             }
         if ctor == 0x95C5346B:  # walletState
             address = str(reader.tgread_string() or "").strip()
-            _pub = reader.tgread_bytes()
+            pub_bytes = reader.tgread_bytes() or b""
             balance_raw = int(reader.read_long())
             try:
                 reader.read()
             except Exception:
                 pass
             return {
-                "active": bool(address) or balance_raw >= 0,
+                "active": bool(address),
                 "creating": False,
                 "address": address,
+                "public_key": pub_bytes.hex() if pub_bytes else "",
                 "balance": round(float(balance_raw) / 1_000_000_000.0, 6),
                 "balance_raw": balance_raw,
                 "backup_enabled": bool(flags & 1),
                 "can_export_phrase": bool(flags & 2),
+                "can_enable_backup": bool(flags & 4),
             }
         try:
             reader.read()
         except Exception:
             pass
-        return {"active": False, "creating": False, "address": "", "balance": None, "backup_enabled": False}
+        return {
+            "active": False,
+            "creating": False,
+            "address": "",
+            "public_key": "",
+            "balance": None,
+            "balance_raw": None,
+            "backup_enabled": False,
+            "can_export_phrase": False,
+            "can_enable_backup": False,
+        }
 
 
 class _RawWalletGetExistingBalanceRequest(TLRequest):
@@ -654,7 +671,60 @@ class _RawWalletReplaceNewRequest(TLRequest):
         return _RawWalletGetStateRequest.read_result(reader)
 
 
-_WALLET_LAYERS: tuple[int, ...] = (236, 234, 232, 230, 228, 226, 225, 224, 222, 220)
+class _RawWalletGetGaslessInfoRequest(TLRequest):
+    """wallet.getGaslessInfo#742df0a1 = Updates;
+    Вызывается после успешной активации/получения walletState (как в exteraGram GramWallet.createNewWallet).
+    """
+
+    def _bytes(self) -> bytes:
+        return struct.pack("<I", 0x742DF0A1)
+
+    @staticmethod
+    def read_result(reader: Any) -> bool:
+        try:
+            reader.read()
+        except Exception:
+            pass
+        return True
+
+
+_WALLET_LAYERS: tuple[int, ...] = (239, 238, 237, 236, 235, 234, 233, 232, 231, 230)
+
+_WALLET_CLIENT_PROFILES: tuple[dict[str, Any], ...] = (
+    {
+        "app_id": 4,
+        "device": "Samsung SM-S928B",
+        "sdk": "SDK 34",
+        "app_version": "11.9.0 (5822)",
+        "system_lang_code": "en-US",
+        "lang_pack": "android",
+        "lang_code": "en",
+    },
+    {
+        "app_id": 21724,
+        "device": "Samsung SM-S928B",
+        "sdk": "SDK 34",
+        "app_version": "11.9.0 (5822)",
+        "system_lang_code": "en-US",
+        "lang_pack": "android",
+        "lang_code": "en",
+    },
+    {
+        "app_id": 2040,
+        "device": "Desktop",
+        "sdk": "Windows 11",
+        "app_version": "7.6.0 x64",
+        "system_lang_code": "en-US",
+        "lang_pack": "tdesktop",
+        "lang_code": "en",
+    },
+)
+
+_WALLET_UNAVAILABLE_MSG = (
+    "Сервер Telegram отклонил создание кошелька (WALLET_UNAVAILABLE): "
+    "функция встроенного GRAM Кошелька отключена на стороне Telegram для данного аккаунта "
+    "или страны его номера телефона."
+)
 
 
 class ProxyUnavailableError(RuntimeError):
@@ -10674,7 +10744,31 @@ class WebAppServer:
         return float(t_amount)
 
     @staticmethod
-    def _is_conn_init_error(exc: BaseException) -> bool:
+    def _strip_telethon_caused_by(exc: BaseException) -> str:
+        raw = str(exc or "")
+        return re.sub(r"\s*\(caused by [^)]+\)\s*$", "", raw, flags=re.IGNORECASE).strip()
+
+    @classmethod
+    def _is_wallet_unavailable_error(cls, exc: BaseException) -> bool:
+        msg_up = cls._strip_telethon_caused_by(exc).upper()
+        return "WALLET_UNAVAILABLE" in msg_up
+
+    @classmethod
+    def _is_conn_init_error(cls, exc: BaseException) -> bool:
+        msg = cls._strip_telethon_caused_by(exc).lower()
+        # Бизнес-ошибки кошелька/авторизации никогда не являются ошибками инициализации слоя
+        if any(
+            b in msg
+            for b in (
+                "wallet_unavailable",
+                "wallet_disabled",
+                "wallet_already",
+                "session_password_needed",
+                "password_hash_invalid",
+                "srp_id_invalid",
+            )
+        ):
+            return False
         cname = type(exc).__name__.lower()
         if cname in (
             "connectionlayerinvaliderror",
@@ -10682,7 +10776,6 @@ class WebAppServer:
             "layerinvaliderror",
         ):
             return True
-        msg = str(exc).lower()
         return any(
             k in msg
             for k in (
@@ -10698,6 +10791,19 @@ class WebAppServer:
 
     @classmethod
     def _is_layer_retryable_error(cls, exc: BaseException) -> bool:
+        msg = cls._strip_telethon_caused_by(exc).lower()
+        if any(
+            b in msg
+            for b in (
+                "wallet_unavailable",
+                "wallet_disabled",
+                "wallet_already",
+                "session_password_needed",
+                "password_hash_invalid",
+                "srp_id_invalid",
+            )
+        ):
+            return False
         if cls._is_conn_init_error(exc):
             return True
         if TypeNotFoundError is not None and isinstance(exc, TypeNotFoundError):
@@ -10711,7 +10817,6 @@ class WebAppServer:
             "constructorinvaliderror",
         ):
             return True
-        msg = str(exc).lower()
         return any(
             k in msg
             for k in (
@@ -10774,6 +10879,8 @@ class WebAppServer:
     ) -> tuple[bool, Any, Optional[Exception]]:
         """Отправляет invokeWithLayer(initConnection(..., raw_req)) как буквально ПЕРВЫЙ запрос
         на чистом MTProtoSender без предварительного GetConfigRequest на старом слое Telethon.
+        Для _RawWallet* использует официальные профили exteraGram (Android 4 -> 21724 -> Desktop 2040)
+        и автоматически переключается на следующий профиль при получении WALLET_UNAVAILABLE.
         Возвращает (executed_any_rpc, result, last_exc).
         """
         has_proxy = bool(entry.meta.get("proxy"))
@@ -10799,7 +10906,15 @@ class WebAppServer:
         if proxy_arg is None:
             proxy_arg = resolve_telethon_proxy(entry.meta.get("proxy"))
         local_addr = getattr(entry.client, "_local_addr", None)
-        init_params = self._build_raw_init_params(entry)
+
+        is_wallet_req = type(raw_req).__name__.startswith("_RawWallet")
+        if is_wallet_req:
+            profiles_list = list(_WALLET_CLIENT_PROFILES)
+            cached_app_id = getattr(self, "_resolved_wallet_app_id", None)
+            if isinstance(cached_app_id, int):
+                profiles_list.sort(key=lambda pr: 0 if int(pr["app_id"]) == cached_app_id else 1)
+        else:
+            profiles_list = [self._build_raw_init_params(entry)]
 
         sender_kwargs: dict[str, Any] = {"loggers": loggers}
         try:
@@ -10816,56 +10931,73 @@ class WebAppServer:
         last_exc: Optional[Exception] = None
         executed_any = False
 
-        for target_layer in layers:
-            sender = None
-            try:
-                conn = conn_cls(
-                    server_addr,
-                    int(port),
-                    int(dc_id or 2),
-                    loggers=loggers,
-                    proxy=proxy_arg,
-                    local_addr=local_addr,
-                )
-                sender = MTProtoSender(auth_key, **sender_kwargs)
-                await asyncio.wait_for(sender.connect(conn), timeout=min(timeout, 8.0))
-                req_wrapped = _RawInvokeWithLayerInitRequest(target_layer, init_params, raw_req)
-                executed_any = True
-                res_obj = sender.send(req_wrapped)
-                if inspect.isawaitable(res_obj):
-                    res_obj = await asyncio.wait_for(res_obj, timeout=timeout)
-                if inspect.isawaitable(res_obj):
-                    res_obj = await asyncio.wait_for(res_obj, timeout=timeout)
-                self._resolved_wallet_layer = int(target_layer)
-                return True, res_obj, None
-            except Exception as exc_s:
-                if isinstance(exc_s, FloodWaitError):
-                    raise
-                if _is_proxy_exception(exc_s, has_proxy=has_proxy):
-                    raise
-                if _is_session_invalid_exception(exc_s, has_proxy=has_proxy)[0]:
-                    raise
-                last_exc = exc_s
-                logger.warning(
-                    "Fresh MTProtoSender %s failed on layer=%s (acc=%s): %s: %s",
-                    type(raw_req).__name__,
-                    target_layer,
-                    entry.account_id,
-                    type(exc_s).__name__,
-                    exc_s,
-                )
-                if not executed_any:
-                    # Не удалось даже установить соединение через MTProtoSender — откатываемся на entry.client
-                    return False, None, last_exc
-                if self._is_layer_retryable_error(exc_s):
-                    continue
-                return True, None, exc_s
-            finally:
-                if sender is not None:
-                    try:
-                        await asyncio.wait_for(sender.disconnect(), timeout=2.0)
-                    except Exception:
-                        pass
+        for prof_idx, init_params in enumerate(profiles_list):
+            prof_app_id = int(init_params.get("app_id") or 0)
+            prof_lp = str(init_params.get("lang_pack") or "")
+            try_next_profile = False
+            for target_layer in layers:
+                sender = None
+                try:
+                    conn = conn_cls(
+                        server_addr,
+                        int(port),
+                        int(dc_id or 2),
+                        loggers=loggers,
+                        proxy=proxy_arg,
+                        local_addr=local_addr,
+                    )
+                    sender = MTProtoSender(auth_key, **sender_kwargs)
+                    await asyncio.wait_for(sender.connect(conn), timeout=min(timeout, 8.0))
+                    req_wrapped = _RawInvokeWithLayerInitRequest(target_layer, init_params, raw_req)
+                    executed_any = True
+                    res_obj = sender.send(req_wrapped)
+                    if inspect.isawaitable(res_obj):
+                        res_obj = await asyncio.wait_for(res_obj, timeout=timeout)
+                    if inspect.isawaitable(res_obj):
+                        res_obj = await asyncio.wait_for(res_obj, timeout=timeout)
+                    if is_wallet_req:
+                        self._resolved_wallet_layer = int(target_layer)
+                        self._resolved_wallet_app_id = prof_app_id
+                    return True, res_obj, None
+                except Exception as exc_s:
+                    if isinstance(exc_s, FloodWaitError):
+                        raise
+                    if _is_proxy_exception(exc_s, has_proxy=has_proxy):
+                        raise
+                    if _is_session_invalid_exception(exc_s, has_proxy=has_proxy)[0]:
+                        raise
+                    last_exc = exc_s
+                    clean_err = self._strip_telethon_caused_by(exc_s)
+                    logger.warning(
+                        "Fresh MTProtoSender %s failed on layer=%s app_id=%s lang_pack=%s (acc=%s): %s: %s",
+                        type(raw_req).__name__,
+                        target_layer,
+                        prof_app_id,
+                        prof_lp,
+                        entry.account_id,
+                        type(exc_s).__name__,
+                        clean_err,
+                    )
+                    if not executed_any:
+                        # Не удалось даже установить соединение через MTProtoSender — откатываемся на entry.client
+                        return False, None, last_exc
+                    if is_wallet_req and self._is_wallet_unavailable_error(exc_s):
+                        if prof_idx + 1 < len(profiles_list):
+                            try_next_profile = True
+                            break
+                        return True, None, exc_s
+                    if self._is_layer_retryable_error(exc_s):
+                        continue
+                    return True, None, exc_s
+                finally:
+                    if sender is not None:
+                        try:
+                            await asyncio.wait_for(sender.disconnect(), timeout=2.0)
+                        except Exception:
+                            pass
+            if try_next_profile:
+                continue
+            break
         return executed_any, None, last_exc
 
     async def _invoke_raw_with_layer(
@@ -10881,7 +11013,12 @@ class WebAppServer:
         (где invokeWithLayer+initConnection идёт самым первым пакетом), затем fallback через entry.client.
         """
         has_proxy = bool(entry.meta.get("proxy"))
-        init_params = self._build_raw_init_params(entry)
+        is_wallet_req = type(raw_req).__name__.startswith("_RawWallet")
+        init_params = (
+            dict(_WALLET_CLIENT_PROFILES[0])
+            if is_wallet_req
+            else self._build_raw_init_params(entry)
+        )
         ordered_layers = tuple(layers)
         cached_layer = getattr(self, "_resolved_wallet_layer", None)
         if skip_direct and isinstance(cached_layer, int) and cached_layer in ordered_layers:
@@ -10899,7 +11036,10 @@ class WebAppServer:
                     return fresh_res
                 if fresh_exc is not None:
                     last_exc = fresh_exc
-                    if fresh_ok and not self._is_layer_retryable_error(fresh_exc):
+                    if fresh_ok and (
+                        self._is_wallet_unavailable_error(fresh_exc)
+                        or not self._is_layer_retryable_error(fresh_exc)
+                    ):
                         raise fresh_exc
 
             await self._ensure_client_layer_ready(entry, reconnect=False)
@@ -11232,13 +11372,16 @@ class WebAppServer:
     async def _fetch_money_wallet_mtproto(self, entry: _ManagedClient) -> dict[str, Any]:
         """
         Проверяет активацию и состояние встроенного некастодиального кошелька Telegram («Деньги»)
-        через wallet.getState#ab83b33a (tdesktop 7.5.2+ / Layer 230+).
+        через wallet.getState#ab83b33a (exteraGram / Layer 239).
         """
         state: dict[str, Any] = {
             "active": False,
             "address": "",
+            "public_key": "",
             "balance": None,
             "backup_enabled": False,
+            "can_export_phrase": False,
+            "can_enable_backup": False,
             "nfts_count": 0,
         }
         try:
@@ -11246,15 +11389,18 @@ class WebAppServer:
                 entry,
                 _RawWalletGetStateRequest(),
                 layers=_WALLET_LAYERS,
-                timeout=7.0,
+                timeout=8.0,
                 allow_downgrade=True,
                 skip_direct=True,
             )
-            if isinstance(res, dict) and res.get("active"):
+            if isinstance(res, dict) and res.get("active") and str(res.get("address") or "").strip():
                 state["active"] = True
                 state["address"] = str(res.get("address") or "").strip()
+                state["public_key"] = str(res.get("public_key") or "").strip()
                 state["balance"] = res.get("balance")
                 state["backup_enabled"] = bool(res.get("backup_enabled"))
+                state["can_export_phrase"] = bool(res.get("can_export_phrase"))
+                state["can_enable_backup"] = bool(res.get("can_enable_backup"))
                 try:
                     nfts_cnt = await self._invoke_raw_with_layer(
                         entry,
@@ -11292,10 +11438,11 @@ class WebAppServer:
         self, entry: _ManagedClient, pwd_hint: str = ""
     ) -> dict[str, Any]:
         """Активирует встроенный некастодиальный GRAM Кошелёк Telegram («Деньги» / Money)
-        тем же MTProto-вызовом, что и exteraGram / tdesktop (Layer 230+):
+        в 100% соответствии с GramWallet.createNewWallet из exteraGram (Layer 239, без переводов):
         1) wallet.getState#ab83b33a — проверка, не активен ли кошелёк уже.
-        2) wallet.replaceWallet#d8c72eec(wallet=inputWalletNew#63a440dc) — инициализация.
-        3) При статусе creating — короткий опрос wallet.getState.
+        2) wallet.replaceWallet#d8c72eec(wallet=inputWalletNew#63a440dc, password=flags.0?InputCheckPasswordSRP).
+        3) При статусе creating — polling wallet.getState (до 8 попыток по 1.5 сек).
+        4) После получения walletState с address — вызов wallet.getGaslessInfo#742df0a1 и wallet.getNfts#8c12f3a4.
         """
         result: dict[str, Any] = {
             "ok": False,
@@ -11304,8 +11451,11 @@ class WebAppServer:
             "already_active": False,
             "need_2fa": False,
             "address": "",
+            "public_key": "",
             "balance": None,
             "backup_enabled": False,
+            "can_export_phrase": False,
+            "can_enable_backup": False,
             "nfts_count": 0,
             "message": "",
             "error": "",
@@ -11316,8 +11466,22 @@ class WebAppServer:
             result["active"] = True
             result["already_active"] = already
             result["address"] = str(st.get("address") or "").strip()
+            result["public_key"] = str(st.get("public_key") or "").strip()
             result["balance"] = st.get("balance")
             result["backup_enabled"] = bool(st.get("backup_enabled"))
+            result["can_export_phrase"] = bool(st.get("can_export_phrase"))
+            result["can_enable_backup"] = bool(st.get("can_enable_backup"))
+            try:
+                await self._invoke_raw_with_layer(
+                    entry,
+                    _RawWalletGetGaslessInfoRequest(),
+                    layers=_WALLET_LAYERS,
+                    timeout=5.0,
+                    allow_downgrade=True,
+                    skip_direct=True,
+                )
+            except Exception as exc_gl:
+                logger.debug("wallet.getGaslessInfo skipped (%s): %s", entry.account_id, exc_gl)
             try:
                 nfts_cnt = await self._invoke_raw_with_layer(
                     entry,
@@ -11349,7 +11513,7 @@ class WebAppServer:
                 skip_direct=True,
             )
             if isinstance(cur, dict):
-                if cur.get("active"):
+                if cur.get("active") and str(cur.get("address") or "").strip():
                     return await _fill_active(cur, already=True)
                 if cur.get("creating"):
                     result["creating"] = True
@@ -11362,16 +11526,31 @@ class WebAppServer:
                 "wallet.getState before activate failed (%s): %s: %s",
                 entry.account_id,
                 type(exc_st).__name__,
-                exc_st,
+                self._strip_telethon_caused_by(exc_st),
             )
 
-        # 2. Если создание не запущено — вызываем wallet.replaceWallet(inputWalletNew)
+        # 2. Если создание ещё не запущено — вызываем wallet.replaceWallet(inputWalletNew)
         res_state: Optional[dict[str, Any]] = None
+        clean_pwd = str(pwd_hint or "").strip()
+        used_srp_first = False
         if not result["creating"]:
+            initial_srp = None
+            if clean_pwd and GetPasswordRequest is not None:
+                try:
+                    pwd_info = await asyncio.wait_for(
+                        entry.client(GetPasswordRequest()), timeout=10
+                    )
+                    if bool(getattr(pwd_info, "has_password", False)):
+                        initial_srp = compute_check(pwd_info, clean_pwd)
+                        used_srp_first = True
+                except Exception as exc_pwd_pre:
+                    logger.debug("GetPasswordRequest pre-check skipped (%s): %s", entry.account_id, exc_pwd_pre)
+                    initial_srp = None
+
             try:
                 raw_out = await self._invoke_raw_with_layer(
                     entry,
-                    _RawWalletReplaceNewRequest(),
+                    _RawWalletReplaceNewRequest(password=initial_srp),
                     layers=_WALLET_LAYERS,
                     timeout=12.0,
                     allow_downgrade=True,
@@ -11384,7 +11563,8 @@ class WebAppServer:
                 result["error"] = f"Слишком много запросов (FloodWait): подождите {secs} сек."
                 return result
             except Exception as exc_rep:
-                err_up = str(exc_rep).upper()
+                clean_rep = self._strip_telethon_caused_by(exc_rep)
+                err_up = clean_rep.upper()
                 if "ALREADY" in err_up:
                     try:
                         cur_retry = await self._invoke_raw_with_layer(
@@ -11395,16 +11575,16 @@ class WebAppServer:
                             allow_downgrade=True,
                             skip_direct=True,
                         )
-                        if isinstance(cur_retry, dict) and cur_retry.get("active"):
-                            return await _fill_active(cur_retry, already=True)
-                        if isinstance(cur_retry, dict) and cur_retry.get("creating"):
-                            result["creating"] = True
+                        if isinstance(cur_retry, dict):
+                            if cur_retry.get("active") and str(cur_retry.get("address") or "").strip():
+                                return await _fill_active(cur_retry, already=True)
+                            if cur_retry.get("creating"):
+                                result["creating"] = True
                     except Exception:
                         pass
                 if not result["creating"]:
                     if "SESSION_PASSWORD_NEEDED" in err_up or "PASSWORD_HASH_INVALID" in err_up or "SRP" in err_up:
-                        clean_pwd = str(pwd_hint or "").strip()
-                        if clean_pwd and GetPasswordRequest is not None:
+                        if clean_pwd and not used_srp_first and GetPasswordRequest is not None:
                             try:
                                 pwd_info = await asyncio.wait_for(
                                     entry.client(GetPasswordRequest()), timeout=10
@@ -11421,59 +11601,67 @@ class WebAppServer:
                                 if isinstance(raw_out, dict):
                                     res_state = raw_out
                             except Exception as exc_2fa:
+                                if self._is_wallet_unavailable_error(exc_2fa):
+                                    result["error"] = _WALLET_UNAVAILABLE_MSG
+                                    return result
                                 result["need_2fa"] = True
                                 result["error"] = f"Неверный или требуемый пароль 2FA: {humanize_telegram_error(exc_2fa)}"
                                 return result
+                        elif used_srp_first and "PASSWORD_HASH_INVALID" in err_up:
+                            result["need_2fa"] = True
+                            result["error"] = "Неверный облачный пароль (2FA). Введите актуальный пароль для создания кошелька."
+                            return result
                         else:
                             result["need_2fa"] = True
-                            result["error"] = "Для активации кошелька требуется облачный пароль (2FA) этого аккаунта."
+                            result["error"] = "Для создания кошелька введите облачный пароль (2FA)."
                             return result
                     else:
                         logger.warning(
                             "wallet.replaceWallet failed (%s): %s: %s",
                             entry.account_id,
                             type(exc_rep).__name__,
-                            exc_rep,
+                            clean_rep,
                         )
-                        if self._is_conn_init_error(exc_rep):
+                        if self._is_wallet_unavailable_error(exc_rep):
+                            result["error"] = _WALLET_UNAVAILABLE_MSG
+                        elif self._is_conn_init_error(exc_rep):
                             result["error"] = (
-                                f"Сервер Telegram отклонил запрос слоя ({type(exc_rep).__name__}: {exc_rep}). "
-                                "Поддерживаемый слой для wallet.replaceWallet не найден среди слоёв 220–236 "
-                                "либо метод ещё не включён на стороне Telegram для этого аккаунта."
+                                f"Сервер Telegram отклонил запрос слоя ({type(exc_rep).__name__}: {clean_rep}). "
+                                "Не удалось согласовать Layer 230–239 для wallet.replaceWallet."
                             )
                         elif any(k in err_up for k in ("METHOD_INVALID", "CONSTRUCTOR_INVALID", "TYPE NOT FOUND", "LAYER_INVALID")):
                             result["error"] = (
-                                "Сервер Telegram не позволил активировать кошелёк через этот запрос "
-                                "(может требоваться входящий микроперевод GRAM в exteraGram/Telegram или функция недоступна для региона аккаунта)."
+                                f"Сервер Telegram не поддержал метод wallet.replaceWallet ({clean_rep})."
                             )
-                        elif any(k in err_up for k in ("DISABLED", "UNAVAILABLE", "FORBIDDEN", "RESTRICTED", "COUNTRY")):
+                        elif any(k in err_up for k in ("DISABLED", "FORBIDDEN", "RESTRICTED", "COUNTRY")):
                             result["error"] = f"GRAM Кошелёк (Деньги) недоступен для этого аккаунта: {humanize_telegram_error(exc_rep)}"
                         else:
-                            result["error"] = humanize_telegram_error(exc_rep)
+                            result["error"] = humanize_telegram_error(clean_rep or exc_rep)
                         return result
 
         if isinstance(res_state, dict):
-            if res_state.get("active"):
+            if res_state.get("active") and str(res_state.get("address") or "").strip():
                 return await _fill_active(res_state, already=False)
             if res_state.get("creating"):
                 result["creating"] = True
 
-        # 3. Если кошелёк в статусе creating — делаем до 4 быстрых проверок состояния
+        # 3. Если кошелёк в статусе creating — выполняем polling wallet.getState (до 8 попыток по 1.5 сек)
         if result["creating"]:
-            for _ in range(4):
-                await asyncio.sleep(1.2)
+            for _ in range(8):
+                await asyncio.sleep(1.5)
                 try:
                     polled = await self._invoke_raw_with_layer(
                         entry,
                         _RawWalletGetStateRequest(),
                         layers=_WALLET_LAYERS,
-                        timeout=7.0,
+                        timeout=8.0,
                         allow_downgrade=True,
                         skip_direct=True,
                     )
-                    if isinstance(polled, dict) and polled.get("active"):
+                    if isinstance(polled, dict) and polled.get("active") and str(polled.get("address") or "").strip():
                         return await _fill_active(polled, already=False)
-                except Exception:
+                except Exception as exc_poll:
+                    logger.debug("wallet.getState poll failed (%s): %s", entry.account_id, exc_poll)
                     break
             result["ok"] = True
             result["message"] = "Активация GRAM Кошелька запущена на сервере Telegram. Обновите данные через пару секунд."
@@ -11498,8 +11686,7 @@ class WebAppServer:
             pass
 
         result["error"] = (
-            "Кошелёк пока не активировался автоматически. Telegram может требовать "
-            "подтверждение в клиенте exteraGram/Telegram или входящий микроперевод GRAM."
+            "Кошелёк пока не активировался автоматически. Telegram не вернул готовый адрес кошелька."
         )
         return result
 
@@ -11525,10 +11712,14 @@ class WebAppServer:
             updates: dict[str, Any] = {
                 "money_wallet_active": True,
                 "money_wallet_backup": bool(res.get("backup_enabled")),
+                "money_wallet_can_export_phrase": bool(res.get("can_export_phrase")),
+                "money_wallet_can_enable_backup": bool(res.get("can_enable_backup")),
                 "money_wallet_nfts_count": int(res.get("nfts_count") or 0),
             }
             if res.get("address"):
                 updates["money_wallet_address"] = str(res["address"])
+            if res.get("public_key"):
+                updates["money_wallet_public_key"] = str(res["public_key"])
             if res.get("balance") is not None:
                 updates["money_wallet_balance"] = res["balance"]
                 updates["money_wallet_gram"] = res["balance"]
