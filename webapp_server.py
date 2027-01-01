@@ -18,6 +18,7 @@ import shutil
 import struct
 import tempfile
 import time
+import traceback
 import uuid
 import zipfile
 from collections import OrderedDict
@@ -11469,9 +11470,11 @@ class WebAppServer:
         android_api_hash = str(
             os.environ.get("WALLET_ANDROID_API_HASH") or "014b35b6184100b085b0d0572f9b5103"
         ).strip() or "014b35b6184100b085b0d0572f9b5103"
+        api_id = int(android_api_id)
+        api_hash = str(android_api_hash).strip()
 
         android_profile: dict[str, Any] = {
-            "app_id": android_api_id,
+            "app_id": api_id,
             "device": "Samsung SM-S928B",
             "sdk": "SDK 34",
             "app_version": "11.9.0 (5822)",
@@ -11483,6 +11486,28 @@ class WebAppServer:
         entry_proxy = resolve_telethon_proxy(entry.meta.get("proxy"))
         if entry_proxy is None:
             entry_proxy = getattr(entry.client, "_proxy", None)
+        if isinstance(entry_proxy, dict):
+            norm_proxy: dict[str, Any] = dict(entry_proxy)
+            if norm_proxy.get("addr") is not None:
+                norm_proxy["addr"] = str(norm_proxy["addr"])
+            if norm_proxy.get("port") is not None:
+                norm_proxy["port"] = int(norm_proxy["port"])
+            for pkey in ("username", "password", "secret"):
+                if pkey in norm_proxy:
+                    norm_proxy[pkey] = str(norm_proxy[pkey]) if norm_proxy[pkey] is not None else None
+            entry_proxy = norm_proxy
+        elif isinstance(entry_proxy, (tuple, list)):
+            # Формат PySocks: (proxy_type, addr, port[, rdns[, username[, password]]])
+            pitems = list(entry_proxy)
+            if len(pitems) >= 2 and pitems[1] is not None:
+                pitems[1] = str(pitems[1])
+            if len(pitems) >= 3 and pitems[2] is not None:
+                pitems[2] = int(pitems[2])
+            if len(pitems) >= 5:
+                pitems[4] = str(pitems[4]) if pitems[4] is not None else None
+            if len(pitems) >= 6:
+                pitems[5] = str(pitems[5]) if pitems[5] is not None else None
+            entry_proxy = tuple(pitems)
 
         has_proxy = bool(entry.meta.get("proxy"))
         uid = int(entry.key[0]) if isinstance(entry.key, tuple) and len(entry.key) >= 1 else 0
@@ -11683,8 +11708,8 @@ class WebAppServer:
             )
             temp_client = TelegramClient(
                 StringSession(),
-                android_api_id,
-                android_api_hash,
+                api_id,
+                api_hash,
                 device_model="Samsung SM-S928B",
                 system_version="SDK 34",
                 app_version="11.9.0 (5822)",
@@ -11721,7 +11746,16 @@ class WebAppServer:
                 if _is_proxy_exception(exc_sc, has_proxy=has_proxy):
                     raise
                 clean_sc = self._strip_telethon_caused_by(exc_sc)
-                logger.warning("Temp Android send_code_request failed (%s): %s: %s", entry.account_id, type(exc_sc).__name__, clean_sc)
+                logger.error(
+                    "Temp Android send_code_request failed (acc=%s, api_id=%r, api_hash_type=%s, phone_type=%s): %s: %s\n%s",
+                    entry.account_id,
+                    api_id,
+                    type(api_hash).__name__,
+                    type(phone_str).__name__,
+                    type(exc_sc).__name__,
+                    clean_sc,
+                    traceback.format_exc(),
+                )
                 result["error"] = (
                     f"Не удалось запросить код входа для временной Android-сессии: {humanize_telegram_error(clean_sc or exc_sc)}"
                 )
