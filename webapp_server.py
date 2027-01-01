@@ -12602,21 +12602,24 @@ class WebAppServer:
         money_nfts_cnt = int(money_wallet.get("nfts_count") or 0)
 
         if do_year_wallet:
-            ton_res = await self._fetch_ton_and_gram_balances(ton_addr)
             money_gram = None
-            if money_active and money_addr:
-                if money_addr == ton_addr:
+            if money_active and money_addr and money_addr != ton_addr:
+                ton_res, mw_res = await asyncio.gather(
+                    self._fetch_ton_and_gram_balances(ton_addr),
+                    self._fetch_ton_and_gram_balances(money_addr),
+                )
+                if mw_res.get("ton_balance") is not None:
+                    money_bal = mw_res.get("ton_balance")
+                money_gram = mw_res.get("gram_balance")
+            else:
+                ton_res = await self._fetch_ton_and_gram_balances(ton_addr)
+                if money_active and money_addr and money_addr == ton_addr:
                     if ton_res.get("ton_balance") is None and money_bal is not None:
                         ton_res["ton_balance"] = money_bal
                     elif ton_res.get("ton_balance") is not None:
                         money_bal = ton_res.get("ton_balance")
                     money_gram = ton_res.get("gram_balance")
-                else:
-                    mw_res = await self._fetch_ton_and_gram_balances(money_addr)
-                    if mw_res.get("ton_balance") is not None:
-                        money_bal = mw_res.get("ton_balance")
-                    money_gram = mw_res.get("gram_balance")
-            elif tg_ton_bal is not None and float(tg_ton_bal or 0) > 0:
+            if not money_active and tg_ton_bal is not None and float(tg_ton_bal or 0) > 0:
                 money_active = True
 
         frag_info = dict(acc_meta.get("fragment_status") or {})
@@ -20326,7 +20329,7 @@ class WebAppServer:
         else:
             targets = all_accounts
 
-        sem = asyncio.Semaphore(4)
+        sem = asyncio.Semaphore(6)
         checked = 0
         active_count = 0
         errors: list[str] = []

@@ -16150,7 +16150,7 @@
         let nextIdx = 0;
         const total = list.length;
         const activeCtrls = new Set();
-        const CONCURRENCY = Math.min(4, total);
+        const CONCURRENCY = Math.min(6, total);
 
         const token = openCheckProgressModal(
           modeMeta.title,
@@ -18735,74 +18735,87 @@
               syncDynamicIslandMass();
               showToast("Удалено аккаунтов: " + okCount + (failCount ? (" · Ошибок: " + failCount) : ""), okCount > 0 ? "success" : "warning");
             } else {
-              for (let idx = 0; idx < ids.length; idx++) {
-                const aid = ids[idx];
-                const accObj = state.accounts.find((a) => a.account_id === aid);
-                const accName = accObj ? ((accObj.first_name + " " + (accObj.last_name || "")).trim() || aid) : aid;
-                state.accModalMassProgress = {
-                  done: idx,
-                  current: idx + 1,
-                  total: ids.length,
-                  pct: Math.round(((idx + 0.35) / ids.length) * 100),
-                  label: accName,
-                  action,
-                };
-                syncDynamicIslandMass();
-                if (el("accModal").classList.contains("visible")) renderAccountModal();
-
-                try {
-                  if (action === "clear_all") {
-                    await apiFetch("/api/accounts/" + encodeURIComponent(aid) + "/clear_all", {
-                      method: "POST",
-                      timeoutMs: 65000,
-                    });
-                    okCount += 1;
-                  } else if (action === "spamblock") {
-                    const res = await apiFetch("/api/accounts/" + encodeURIComponent(aid) + "/check", {
-                      method: "POST",
-                      timeoutMs: 65000,
-                    });
-                    if (accObj && res) {
-                      accObj.session_active = res.session_active !== false;
-                      accObj.spamblock_status = res.spamblock || "";
-                      accObj.spamblock_state = res.spamblock_state || "unknown";
-                      accObj.spamblock_has = res.spamblock_state === "clean"
-                        ? false
-                        : ((res.spamblock_state === "temp" || res.spamblock_state === "perm") ? true : null);
-                    }
-                    okCount += 1;
-                  } else if (action === "spb_appeal") {
-                    const res = await apiFetch("/api/accounts/" + encodeURIComponent(aid) + "/spb_appeal", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({}),
-                      timeoutMs: 65000,
-                    });
-                    if (accObj && res && res.clean) {
-                      accObj.spamblock_status = "🟡 Чистый";
-                      accObj.spamblock_state = "clean";
-                      accObj.spamblock_has = false;
-                    }
-                    okCount += 1;
+              const MASS_CONCURRENCY = Math.min(3, ids.length);
+              let nextIdx = 0;
+              let doneCount = 0;
+              const runMassWorker = async () => {
+                while (true) {
+                  const myIdx = nextIdx;
+                  if (myIdx >= ids.length) break;
+                  nextIdx += 1;
+                  const aid = ids[myIdx];
+                  const accObj = state.accounts.find((a) => a.account_id === aid);
+                  const accName = accObj ? ((accObj.first_name + " " + (accObj.last_name || "")).trim() || aid) : aid;
+                  if (doneCount === 0) {
+                    state.accModalMassProgress = {
+                      done: 0,
+                      current: Math.min(MASS_CONCURRENCY, ids.length),
+                      total: ids.length,
+                      pct: Math.round((0.35 / ids.length) * 100),
+                      label: accName + " (×" + MASS_CONCURRENCY + ")",
+                      action,
+                    };
+                    syncDynamicIslandMass();
+                    if (el("accModal").classList.contains("visible")) renderAccountModal();
                   }
-                } catch (err) {
-                  failCount += 1;
-                  if (err && err.isAccountInvalid) invalidCount += 1;
+
+                  try {
+                    if (action === "clear_all") {
+                      await apiFetch("/api/accounts/" + encodeURIComponent(aid) + "/clear_all", {
+                        method: "POST",
+                        timeoutMs: 65000,
+                      });
+                      okCount += 1;
+                    } else if (action === "spamblock") {
+                      const res = await apiFetch("/api/accounts/" + encodeURIComponent(aid) + "/check", {
+                        method: "POST",
+                        timeoutMs: 65000,
+                      });
+                      if (accObj && res) {
+                        accObj.session_active = res.session_active !== false;
+                        accObj.spamblock_status = res.spamblock || "";
+                        accObj.spamblock_state = res.spamblock_state || "unknown";
+                        accObj.spamblock_has = res.spamblock_state === "clean"
+                          ? false
+                          : ((res.spamblock_state === "temp" || res.spamblock_state === "perm") ? true : null);
+                      }
+                      okCount += 1;
+                    } else if (action === "spb_appeal") {
+                      const res = await apiFetch("/api/accounts/" + encodeURIComponent(aid) + "/spb_appeal", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({}),
+                        timeoutMs: 65000,
+                      });
+                      if (accObj && res && res.clean) {
+                        accObj.spamblock_status = "🟡 Чистый";
+                        accObj.spamblock_state = "clean";
+                        accObj.spamblock_has = false;
+                      }
+                      okCount += 1;
+                    }
+                  } catch (err) {
+                    failCount += 1;
+                    if (err && err.isAccountInvalid) invalidCount += 1;
+                  }
+                  doneCount += 1;
+                  state.accModalMassProgress = {
+                    done: doneCount,
+                    current: doneCount,
+                    total: ids.length,
+                    pct: Math.round((doneCount / ids.length) * 100),
+                    label: accName,
+                    action,
+                  };
+                  syncDynamicIslandMass();
+                  if (el("accModal").classList.contains("visible")) renderAccountModal();
                 }
-                state.accModalMassProgress = {
-                  done: idx + 1,
-                  current: idx + 1,
-                  total: ids.length,
-                  pct: Math.round(((idx + 1) / ids.length) * 100),
-                  label: accName,
-                  action,
-                };
-                syncDynamicIslandMass();
-                if (el("accModal").classList.contains("visible")) renderAccountModal();
-                if (idx + 1 < ids.length) {
-                  await new Promise((r) => setTimeout(r, 1500));
-                }
+              };
+              const massWorkers = [];
+              for (let w = 0; w < MASS_CONCURRENCY; w++) {
+                massWorkers.push(runMassWorker());
               }
+              await Promise.all(massWorkers);
               const verb = action === "clear_all" ? "Очищено" : (action === "spb_appeal" ? "Обжаловано" : "Проверено");
               const extraInv = invalidCount ? (" · Невалидных: " + invalidCount) : "";
               const extraErr = (failCount - invalidCount) > 0 ? (" · Ошибок: " + (failCount - invalidCount)) : "";
