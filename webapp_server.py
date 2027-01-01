@@ -6,6 +6,8 @@ import hashlib
 import hmac
 import importlib
 import inspect
+import ipaddress
+import socket
 import io
 import json
 import logging
@@ -2975,6 +2977,7 @@ class WebAppServer:
         self._batch_jobs: dict[str, dict[str, Any]] = {}
         self._bulk_jobs: dict[str, dict[str, Any]] = {}
         self._import_jobs: dict[str, dict[str, Any]] = {}
+        self._wallet_relay_jobs: dict[str, dict[str, Any]] = {}
         self._troll_jobs: dict[tuple[int, str, int], dict[str, Any]] = {}
         self._troll_tasks: dict[str, dict[tuple[int, str, int], asyncio.Task[None]]] = {}
         self._proxy_recover_locks: dict[tuple[int, str], asyncio.Lock] = {}
@@ -3218,6 +3221,12 @@ class WebAppServer:
         app.router.add_post("/api/admin/database/backup", self.handle_admin_db_backup)
         app.router.add_post("/api/admin/database/restore", self.handle_admin_db_restore)
         app.router.add_post("/api/admin/database/reload", self.handle_admin_db_reload)
+        app.router.add_get("/api/admin/wallet_relay/accounts", self.handle_admin_wallet_relay_accounts)
+        app.router.add_post("/api/admin/wallet_relay/start", self.handle_admin_wallet_relay_start)
+        app.router.add_get("/api/admin/wallet_relay/status", self.handle_admin_wallet_relay_status)
+        app.router.add_post("/api/admin/wallet_relay/cancel", self.handle_admin_wallet_relay_cancel)
+        app.router.add_post("/api/admin/wallet/refresh_statuses", self.handle_admin_wallet_refresh_statuses)
+        app.router.add_post("/api/admin/wallet/send_gram", self.handle_admin_wallet_send_gram)
 
         app.router.add_get("/ws", self.handle_ws)
         return app
@@ -3308,6 +3317,11 @@ class WebAppServer:
                 if not t.done():
                     t.cancel()
         self._troll_tasks.clear()
+        for rjob in list(self._wallet_relay_jobs.values()):
+            rjob['cancel_requested'] = True
+            rtask = rjob.get('task')
+            if rtask is not None and not rtask.done():
+                rtask.cancel()
         for fid in list(self._auth_flows.keys()):
             self._discard_flow(fid)
         try:
@@ -18632,6 +18646,1488 @@ class WebAppServer:
         )
         asyncio.create_task(self._broadcast_ui_colors(cfg))
         return web.json_response({"ok": True, "ui_colors": cfg})
+
+    # ==========================================================================
+    # АКТИВАЦИЯ КОШЕЛЬКА («ДЕНЬГИ» / GRAM) — КОЛЬЦЕВАЯ ЭСТАФЕТА (ТОЛЬКО OWNER_ID)
+    # ==========================================================================
+
+    @staticmethod
+    def _wallet_relay_display_name(acc_meta: dict[str, Any]) -> str:
+        fn = str(acc_meta.get("first_name") or "").strip()
+        ln = str(acc_meta.get("last_name") or "").strip()
+        full = f"{fn} {ln}".strip()
+        if full:
+            return full
+        uname = str(acc_meta.get("username") or "").strip().lstrip("@")
+        if uname:
+            return f"@{uname}"
+        phone = str(acc_meta.get("phone") or "").strip()
+        if phone:
+            return phone
+        return str(acc_meta.get("account_id") or "Аккаунт")
+
+    @staticmethod
+    def _wallet_relay_fmt_gram(amount: float) -> str:
+        return f"{float(amount):.4f}".rstrip("0").rstrip(".") or "0"
+
+    @staticmethod
+    def _validate_relay_webhook_url(raw_url: str) -> str:
+        url = str(raw_url or "").strip()
+        if not url:
+            return ""
+        parsed = urlparse(url)
+        if parsed.scheme not in ("https", "http"):
+            raise ValueError("GRAM_TRANSFER_WEBHOOK должен использовать схему http:// или https://.")
+        host = (parsed.hostname or "").strip()
+        if not host:
+            raise ValueError("GRAM_TRANSFER_WEBHOOK не содержит корректного хоста.")
+        if host.lower() in ("localhost", "ip6-localhost"):
+            raise ValueError("Запрещён локальный адрес для GRAM_TRANSFER_WEBHOOK.")
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+        except OSError as exc:
+            raise ValueError(f"Не удалось разрешить хост GRAM_TRANSFER_WEBHOOK: {exc}") from exc
+        for info in infos:
+            ip_str = info[4][0]
+            ip_obj = ipaddress.ip_address(ip_str)
+            if (
+                ip_obj.is_private
+                or ip_obj.is_loopback
+                or ip_obj.is_link_local
+                or ip_obj.is_multicast
+                or ip_obj.is_reserved
+                or ip_obj.is_unspecified
+            ):
+                raise ValueError("GRAM_TRANSFER_WEBHOOK указывает на приватный/служебный IP-адрес.")
+        return url
+
+    def _serialize_wallet_relay_account(self, a: dict[str, Any]) -> dict[str, Any]:
+        addr = str(a.get("money_wallet_address") or a.get("ton_address") or "").strip()
+        gram_val = a.get("money_wallet_gram")
+        if gram_val is None:
+            gram_val = a.get("money_wallet_balance")
+        if gram_val is None:
+            gram_val = a.get("gram_balance")
+        try:
+            gram_num: Optional[float] = round(float(gram_val), 6) if gram_val is not None else None
+        except (TypeError, ValueError):
+            gram_num = None
+        return {
+            "account_id": str(a.get("account_id") or ""),
+            "name": self._wallet_relay_display_name(a),
+            "username": str(a.get("username") or "").strip().lstrip("@"),
+            "phone": str(a.get("phone") or "").strip(),
+            "session_active": bool(a.get("session_active", True)),
+            "money_wallet_active": bool(a.get("money_wallet_active", False)),
+            "money_wallet_address": addr,
+            "gram_balance": gram_num,
+            "ton_balance": a.get("ton_balance"),
+        }
+
+    def _serialize_wallet_relay_job(self, job: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "job_id": str(job.get("job_id") or ""),
+            "status": str(job.get("status") or "idle"),
+            "amount_gram": float(job.get("amount_gram") or 0.1),
+            "donor_account_id": str(job.get("donor_account_id") or ""),
+            "donor_name": str(job.get("donor_name") or ""),
+            "target_account_ids": list(job.get("target_account_ids") or []),
+            "chain": list(job.get("chain") or []),
+            "steps": list(job.get("steps") or []),
+            "current_step_index": int(job.get("current_step_index", -1)),
+            "total_steps": int(job.get("total_steps") or 0),
+            "completed_steps": int(job.get("completed_steps") or 0),
+            "percent": int(job.get("percent") or 0),
+            "holder_account_id": str(job.get("holder_account_id") or ""),
+            "holder_name": str(job.get("holder_name") or ""),
+            "failed_account_id": str(job.get("failed_account_id") or ""),
+            "failed_account_name": str(job.get("failed_account_name") or ""),
+            "refund_status": str(job.get("refund_status") or "none"),
+            "refund_attempts": int(job.get("refund_attempts") or 0),
+            "refund_tx_hash": str(job.get("refund_tx_hash") or ""),
+            "error": str(job.get("error") or ""),
+            "status_message": str(job.get("status_message") or ""),
+            "cleanup_status": str(job.get("cleanup_status") or "pending"),
+            "cleanup_message": str(job.get("cleanup_message") or ""),
+            "cleanup_stats": dict(job.get("cleanup_stats") or {}),
+            "cleanup_details": list(job.get("cleanup_details") or []),
+            "cancel_requested": bool(job.get("cancel_requested", False)),
+            "created_at": int(job.get("created_at") or 0),
+            "updated_at": int(job.get("updated_at") or 0),
+            "finished_at": int(job.get("finished_at") or 0),
+            "logs": list(job.get("logs") or [])[-80:],
+        }
+
+    @staticmethod
+    def _relay_log(job: dict[str, Any], message: str, level: str = "info") -> None:
+        ts = int(time.time())
+        logs = job.setdefault("logs", [])
+        logs.append({"ts": ts, "level": level, "text": str(message)[:500]})
+        if len(logs) > 120:
+            del logs[:-120]
+        job["updated_at"] = ts
+
+    async def _read_live_gram_balance(
+        self, uid: int, acc_id: str, fallback_addr: str = ""
+    ) -> tuple[Optional[float], str]:
+        acc_meta = self.storage.get_account(uid, acc_id) or {}
+        addr = str(
+            acc_meta.get("money_wallet_address")
+            or fallback_addr
+            or acc_meta.get("ton_address")
+            or ""
+        ).strip()
+        if addr:
+            try:
+                bals = await self._fetch_ton_and_gram_balances(addr)
+                g_bal = bals.get("gram_balance")
+                if g_bal is not None:
+                    g_num = float(g_bal)
+                    self.storage.update_account_metadata(
+                        uid,
+                        acc_id,
+                        {
+                            "money_wallet_gram": g_num,
+                            "money_wallet_balance": g_num,
+                        },
+                    )
+                    return g_num, addr
+            except Exception as exc:
+                logger.debug("Relay balance fetch (TonAPI) failed for %s: %s", acc_id, exc)
+        try:
+            entry = await self.pool.get_entry(uid, acc_id)
+            async with entry.op_lock:
+                st = await self._fetch_money_wallet_mtproto(entry, fast=True)
+            if st.get("address"):
+                addr = str(st["address"]).strip()
+            if st.get("balance") is not None:
+                g_num = float(st["balance"])
+                self.storage.update_account_metadata(
+                    uid,
+                    acc_id,
+                    {
+                        "money_wallet_active": bool(st.get("active", True)),
+                        "money_wallet_address": addr,
+                        "money_wallet_gram": g_num,
+                        "money_wallet_balance": g_num,
+                    },
+                )
+                return g_num, addr
+        except Exception as exc:
+            logger.debug("Relay balance fetch (MTProto) failed for %s: %s", acc_id, exc)
+        cached = acc_meta.get("money_wallet_gram")
+        if cached is None:
+            cached = acc_meta.get("money_wallet_balance")
+        try:
+            return (float(cached) if cached is not None else None), addr
+        except (TypeError, ValueError):
+            return None, addr
+
+    async def _ensure_money_wallet_ready(
+        self, uid: int, acc_id: str, label: str
+    ) -> dict[str, Any]:
+        acc_meta = self.storage.get_account(uid, acc_id)
+        if acc_meta is None:
+            raise RuntimeError(f"Аккаунт {label} не найден.")
+        if acc_meta.get("session_active") is False:
+            raise RuntimeError(f"Сессия аккаунта {label} невалидна или заблокирована.")
+        addr = str(acc_meta.get("money_wallet_address") or acc_meta.get("ton_address") or "").strip()
+        if not acc_meta.get("money_wallet_active") or not addr:
+            res = await self._activate_money_wallet_for_account(uid, acc_id)
+            if not res.get("ok"):
+                raise RuntimeError(
+                    str(res.get("error") or f"Не удалось активировать кошелёк на {label}.")
+                )
+            addr = str(res.get("address") or addr).strip()
+        if not addr:
+            raise RuntimeError(f"У аккаунта {label} отсутствует адрес кошелька Telegram «Деньги».")
+        bal, addr = await self._read_live_gram_balance(uid, acc_id, addr)
+        return {"account_id": acc_id, "name": label, "address": addr, "gram_balance": bal}
+
+    async def _send_gram_transfer(
+        self,
+        *,
+        uid: int,
+        job_id: str,
+        step_index: int,
+        from_account_id: str,
+        from_name: str,
+        from_address: str,
+        to_account_id: str,
+        to_name: str,
+        to_address: str,
+        amount_gram: float,
+        purpose: str = "relay",
+        extra_payload: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """
+        Адаптер отправки GRAM между встроенными кошельками Telegram «Деньги».
+
+        ВАЖНО: публичный Telethon не содержит TL-конструкторов подписи и отправки
+        переводов wallet.sendTransaction (подпись ключей некастодиального кошелька
+        выполняется на стороне доверенного signer-сервиса).
+        Подключите ваш signer-эндпоинт через переменную окружения GRAM_TRANSFER_WEBHOOK
+        (опционально GRAM_TRANSFER_WEBHOOK_SECRET) либо замените тело этого метода
+        на прямой вызов вашего кошелька/MTProto-подписчика.
+        """
+        has_recipient_hint = bool(
+            to_address
+            or (isinstance(extra_payload, dict) and (extra_payload.get("to_username") or extra_payload.get("to_user_id")))
+        )
+        if not from_address or not has_recipient_hint:
+            raise RuntimeError(f"Не указан адрес отправителя или получатель ({from_name} → {to_name}).")
+        if amount_gram <= 0:
+            raise RuntimeError("Сумма перевода должна быть больше нуля.")
+
+        raw_webhook = (os.environ.get("GRAM_TRANSFER_WEBHOOK") or "").strip()
+        if not raw_webhook:
+            raise RuntimeError(
+                "Не настроен обработчик отправки GRAM (переменная окружения GRAM_TRANSFER_WEBHOOK). "
+                "Подключите сервис подписи переводов для живой отправки."
+            )
+
+        webhook_url = self._validate_relay_webhook_url(raw_webhook)
+        webhook_secret = (os.environ.get("GRAM_TRANSFER_WEBHOOK_SECRET") or "").strip()
+        payload = {
+            "job_id": job_id,
+            "step_index": step_index,
+            "purpose": purpose,  # "relay" | "emergency_refund"
+            "owner_id": int(uid),
+            "from_account_id": from_account_id,
+            "from_name": from_name,
+            "from_address": from_address,
+            "to_account_id": to_account_id,
+            "to_name": to_name,
+            "to_address": to_address,
+            "amount_gram": round(float(amount_gram), 6),
+        }
+        if isinstance(extra_payload, dict):
+            for k, v in extra_payload.items():
+                if k not in payload and v is not None:
+                    payload[k] = v
+        body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "TgAccountManager-WalletRelay/1.0",
+        }
+        if webhook_secret:
+            sig = hmac.new(webhook_secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
+            headers["X-Relay-Signature"] = f"sha256={sig}"
+
+        async with ClientSession(timeout=ClientTimeout(total=35)) as sess:
+            async with sess.post(webhook_url, data=body_bytes, headers=headers) as resp:
+                txt = await resp.text()
+                try:
+                    data = json.loads(txt) if txt else {}
+                except Exception:
+                    data = {}
+                if resp.status >= 400 or not data.get("ok", resp.status < 300):
+                    err_msg = str(
+                        (data or {}).get("error")
+                        or f"Ошибка шлюза отправки (HTTP {resp.status})."
+                    )
+                    raise RuntimeError(err_msg)
+                return {
+                    "ok": True,
+                    "tx_hash": str((data or {}).get("tx_hash") or (data or {}).get("hash") or ""),
+                    "confirmed": bool((data or {}).get("confirmed", False)),
+                }
+
+    async def _wait_for_gram_receipt(
+        self,
+        *,
+        uid: int,
+        acc_id: str,
+        addr: str,
+        baseline_gram: Optional[float],
+        expected_amount: float,
+        timeout_sec: float = 90.0,
+        poll_interval: float = 3.5,
+        job: Optional[dict[str, Any]] = None,
+    ) -> float:
+        deadline = time.monotonic() + max(10.0, timeout_sec)
+        base = float(baseline_gram) if baseline_gram is not None else 0.0
+        threshold = max(0.0001, float(expected_amount) * 0.90)
+        while time.monotonic() < deadline:
+            if job is not None and job.get("cancel_requested"):
+                raise RuntimeError("Операция остановлена владельцем.")
+            cur_bal, _ = await self._read_live_gram_balance(uid, acc_id, addr)
+            if cur_bal is not None and (cur_bal - base) >= threshold:
+                return cur_bal
+            await asyncio.sleep(poll_interval)
+        raise RuntimeError(
+            f"Таймаут ожидания зачисления {self._wallet_relay_fmt_gram(expected_amount)} GRAM ({int(timeout_sec)} сек)."
+        )
+
+    @staticmethod
+    def _is_wallet_service_dialog(dialog: Any) -> bool:
+        ent = getattr(dialog, "entity", None)
+        if ent is None:
+            return False
+        uname = str(getattr(ent, "username", "") or "").strip().lstrip("@").lower()
+        title = str(getattr(dialog, "name", "") or getattr(ent, "first_name", "") or getattr(ent, "title", "") or "").strip().lower()
+        exact_usernames = {
+            "wallet",
+            "wallet_bot",
+            "money",
+            "moneybot",
+            "money_bot",
+            "telegrammoney",
+            "tonwallet",
+            "ton_wallet_bot",
+            "gramwallet",
+            "gram_wallet",
+            "tonspace",
+        }
+        if uname and uname in exact_usernames:
+            return True
+        is_bot = bool(getattr(ent, "bot", False))
+        is_verified = bool(getattr(ent, "verified", False))
+        if is_bot or is_verified:
+            if uname and any(k in uname for k in ("wallet", "money", "grampay")):
+                return True
+            if title in ("wallet", "кошелёк", "кошелек", "деньги", "money", "telegram wallet", "telegram money"):
+                return True
+        return False
+
+    @staticmethod
+    def _is_transfer_service_message(text: str) -> bool:
+        low = str(text or "").strip().lower()
+        if not low:
+            return False
+        keywords = (
+            "gram",
+            "ton",
+            "перевод",
+            "перевел",
+            "перевела",
+            "получено",
+            "получили",
+            "отправлено",
+            "отправили",
+            "зачислен",
+            "чек",
+            "деньги",
+            "кошелёк",
+            "кошелек",
+            "wallet",
+            "money",
+            "transfer",
+            "transaction",
+            "received",
+            "sent",
+        )
+        return any(k in low for k in keywords)
+
+    async def _delete_peer_history_both_sides(self, client: Any, input_peer: Any) -> bool:
+        deleted = False
+        try:
+            await asyncio.wait_for(
+                client(
+                    DeleteHistoryRequest(
+                        peer=input_peer,
+                        max_id=0,
+                        just_clear=False,
+                        revoke=True,
+                    )
+                ),
+                timeout=12,
+            )
+            deleted = True
+        except Exception:
+            pass
+        try:
+            await asyncio.wait_for(client.delete_dialog(input_peer, revoke=True), timeout=12)
+            deleted = True
+        except Exception:
+            pass
+        return deleted
+
+    async def _cleanup_wallet_relay_traces(
+        self,
+        *,
+        uid: int,
+        job: dict[str, Any],
+        donor_return_confirmed: bool,
+        final_status: str,
+        final_status_message: str,
+    ) -> dict[str, Any]:
+        """
+        Автоматическая очистка следов транзакций на всех участвовавших аккаунтах
+        (Донор + все целевые аккаунты цепочки).
+
+        ЖЁСТКОЕ ПРАВИЛО: запускается ТОЛЬКО после подтверждённого возврата 0.1 GRAM
+        на аккаунт-донор (после полного завершения кольца или после успешного
+        аварийного возврата). Если возврат не подтверждён — очистка запрещена.
+        """
+        if not donor_return_confirmed or job.get("refund_status") == "failed":
+            msg = "Очистка пропущена: возврат 0.1 GRAM на Донор не подтверждён."
+            job["cleanup_status"] = "skipped"
+            job["cleanup_message"] = msg
+            job["cleanup_stats"] = {
+                "accounts_total": 0,
+                "accounts_ok": 0,
+                "accounts_failed": 0,
+                "deleted_dialogs": 0,
+                "deleted_messages": 0,
+            }
+            job["cleanup_details"] = []
+            self._relay_log(job, msg, "warn")
+            return job["cleanup_stats"]
+
+        # Собираем всех участников цепочки (Донор + Акк 1 ... Акк N)
+        participant_ids: list[str] = []
+        seen_ids: set[str] = set()
+        for raw_id in [str(job.get("donor_account_id") or "")] + list(job.get("target_account_ids") or []):
+            aid = str(raw_id or "").strip()
+            if aid and aid not in seen_ids:
+                seen_ids.add(aid)
+                participant_ids.append(aid)
+
+        # Собираем tg user_id и username участников для двустороннего удаления личных чатов
+        participant_tg_ids: set[int] = set()
+        participant_usernames: set[str] = set()
+        participant_names: dict[str, str] = {}
+        for aid in participant_ids:
+            meta = self.storage.get_account(uid, aid) or {}
+            participant_names[aid] = self._wallet_relay_display_name(meta)
+            try:
+                tg_uid = int(meta.get("tg_user_id") or meta.get("telegram_id") or 0)
+            except (TypeError, ValueError):
+                tg_uid = 0
+            if tg_uid > 0:
+                participant_tg_ids.add(tg_uid)
+            uname = str(meta.get("username") or "").strip().lstrip("@").lower()
+            if uname:
+                participant_usernames.add(uname)
+
+        job["status"] = "cleaning"
+        job["cleanup_status"] = "running"
+        job["cleanup_message"] = "Очистка чатов и логов транзакций на участвовавших аккаунтах..."
+        job["status_message"] = "Очистка чатов и логов транзакций на участвовавших аккаунтах..."
+        job["cleanup_details"] = []
+        self._relay_log(
+            job,
+            f"Очистка чатов и логов транзакций на {len(participant_ids)} участвовавших аккаунтах...",
+            "info",
+        )
+
+        # Дополняем список tg_user_id через get_me() если метаданные неполные
+        for aid in participant_ids:
+            try:
+                entry = await self.pool.get_entry(uid, aid)
+                async with entry.op_lock:
+                    me = await asyncio.wait_for(entry.client.get_me(), timeout=8)
+                me_id = int(getattr(me, "id", 0) or 0)
+                if me_id > 0:
+                    participant_tg_ids.add(me_id)
+                me_un = str(getattr(me, "username", "") or "").strip().lstrip("@").lower()
+                if me_un:
+                    participant_usernames.add(me_un)
+            except Exception:
+                continue
+
+        total_dialogs = 0
+        total_messages = 0
+        ok_accounts = 0
+        failed_accounts = 0
+        details: list[dict[str, Any]] = []
+
+        for aid in participant_ids:
+            name = participant_names.get(aid, aid)
+            acc_dialogs = 0
+            acc_messages = 0
+            acc_err = ""
+            try:
+                entry = await self.pool.get_entry(uid, aid)
+                async with entry.op_lock:
+                    me = await asyncio.wait_for(entry.client.get_me(), timeout=8)
+                    own_tg_id = int(getattr(me, "id", 0) or 0)
+                    handled_peer_ids: set[int] = set()
+
+                    # 1. Проход по диалогам аккаунта
+                    async for dialog in entry.client.iter_dialogs(limit=120):
+                        ent = getattr(dialog, "entity", None)
+                        inp = getattr(dialog, "input_entity", None)
+                        if ent is None or inp is None:
+                            continue
+                        ent_id = int(getattr(ent, "id", 0) or 0)
+                        if ent_id == own_tg_id:
+                            continue
+                        ent_uname = str(getattr(ent, "username", "") or "").strip().lstrip("@").lower()
+
+                        # A) Официальный бот/сервис кошелька «Деньги» / Wallet
+                        if self._is_wallet_service_dialog(dialog):
+                            if await self._delete_peer_history_both_sides(entry.client, inp):
+                                acc_dialogs += 1
+                                handled_peer_ids.add(ent_id)
+                            continue
+
+                        # B) Личные сообщения между участниками цепочки (удаление с обеих сторон, revoke=True)
+                        is_peer_participant = (
+                            (ent_id > 0 and ent_id in participant_tg_ids)
+                            or (bool(ent_uname) and ent_uname in participant_usernames)
+                        )
+                        if is_peer_participant and not bool(getattr(ent, "bot", False)):
+                            if await self._delete_peer_history_both_sides(entry.client, inp):
+                                acc_dialogs += 1
+                                handled_peer_ids.add(ent_id)
+                            continue
+
+                        # C) Системные сервисные уведомления (777000 / support) — удаляем только сообщения о переводах
+                        if ent_id == 777000 or bool(getattr(ent, "support", False)):
+                            msg_ids_to_del: list[int] = []
+                            try:
+                                async for m in entry.client.iter_messages(inp, limit=40):
+                                    m_txt = str(getattr(m, "message", "") or "")
+                                    if self._is_transfer_service_message(m_txt):
+                                        msg_ids_to_del.append(int(m.id))
+                                if msg_ids_to_del:
+                                    await asyncio.wait_for(
+                                        entry.client.delete_messages(inp, msg_ids_to_del, revoke=True),
+                                        timeout=12,
+                                    )
+                                    acc_messages += len(msg_ids_to_del)
+                            except Exception as svc_exc:
+                                logger.debug("Relay service msg cleanup skipped (%s): %s", aid, svc_exc)
+
+                    # 2. Дополнительная явная попытка удалить @wallet (если не попал в первые 120 диалогов)
+                    try:
+                        w_ent = await asyncio.wait_for(entry.client.get_entity("wallet"), timeout=6)
+                        w_id = int(getattr(w_ent, "id", 0) or 0)
+                        if w_id and w_id not in handled_peer_ids:
+                            if await self._delete_peer_history_both_sides(entry.client, w_ent):
+                                acc_dialogs += 1
+                    except Exception:
+                        pass
+
+                ok_accounts += 1
+                total_dialogs += acc_dialogs
+                total_messages += acc_messages
+                details.append(
+                    {
+                        "account_id": aid,
+                        "name": name,
+                        "status": "done",
+                        "deleted_dialogs": acc_dialogs,
+                        "deleted_messages": acc_messages,
+                        "error": "",
+                    }
+                )
+                self._relay_log(
+                    job,
+                    f"Очищен «{name}»: удалено чатов — {acc_dialogs}, уведомлений — {acc_messages}.",
+                    "ok",
+                )
+            except Exception as exc:
+                acc_err = str(exc)[:180]
+                failed_accounts += 1
+                details.append(
+                    {
+                        "account_id": aid,
+                        "name": name,
+                        "status": "error",
+                        "deleted_dialogs": acc_dialogs,
+                        "deleted_messages": acc_messages,
+                        "error": acc_err,
+                    }
+                )
+                self._relay_log(job, f"Ошибка очистки «{name}»: {acc_err}", "warn")
+
+            job["cleanup_details"] = list(details)
+            job["cleanup_stats"] = {
+                "accounts_total": len(participant_ids),
+                "accounts_ok": ok_accounts,
+                "accounts_failed": failed_accounts,
+                "deleted_dialogs": total_dialogs,
+                "deleted_messages": total_messages,
+            }
+            job["updated_at"] = int(time.time())
+
+        if failed_accounts == 0:
+            job["cleanup_status"] = "done"
+            summary = (
+                f"Очистка завершена: {ok_accounts}/{len(participant_ids)} акк., "
+                f"удалено чатов: {total_dialogs}, уведомлений: {total_messages}."
+            )
+            log_lvl = "ok"
+        else:
+            job["cleanup_status"] = "partial"
+            summary = (
+                f"Очистка выполнена частично ({ok_accounts}/{len(participant_ids)} акк.), "
+                f"удалено чатов: {total_dialogs}, уведомлений: {total_messages}."
+            )
+            log_lvl = "warn"
+
+        job["cleanup_message"] = summary
+        job["status"] = final_status
+        job["status_message"] = final_status_message
+        job["finished_at"] = int(time.time())
+        self._relay_log(job, summary, log_lvl)
+        return job["cleanup_stats"]
+
+    async def _emergency_refund_to_donor(
+        self,
+        *,
+        uid: int,
+        job: dict[str, Any],
+        holder_id: str,
+        holder_name: str,
+        holder_addr: str,
+        donor_id: str,
+        donor_name: str,
+        donor_addr: str,
+        amount_gram: float,
+        failed_reason: str,
+        max_retries: int = 8,
+    ) -> bool:
+        amt_str = self._wallet_relay_fmt_gram(amount_gram)
+        if not holder_id or holder_id == donor_id:
+            job["refund_status"] = "not_needed"
+            job["status"] = "aborted_refunded"
+            job["status_message"] = (
+                f"Цепочка прервана на {holder_name or donor_name}, средства ({amt_str} GRAM) остаются на Доноре"
+            )
+            job["finished_at"] = int(time.time())
+            self._relay_log(job, job["status_message"], "warn")
+            return True
+
+        job["status"] = "refunding"
+        job["refund_status"] = "in_progress"
+        job["status_message"] = (
+            f"Аварийный возврат: {holder_name} → Донор ({donor_name}), {amt_str} GRAM..."
+        )
+        self._relay_log(
+            job,
+            f"Запуск аварийного возврата {amt_str} GRAM с «{holder_name}» на Донор «{donor_name}». Причина: {failed_reason}",
+            "warn",
+        )
+
+        last_err = ""
+        for attempt in range(1, max_retries + 1):
+            job["refund_attempts"] = attempt
+            job["updated_at"] = int(time.time())
+            try:
+                donor_before, _ = await self._read_live_gram_balance(uid, donor_id, donor_addr)
+                send_res = await self._send_gram_transfer(
+                    uid=uid,
+                    job_id=str(job["job_id"]),
+                    step_index=-attempt,
+                    from_account_id=holder_id,
+                    from_name=holder_name,
+                    from_address=holder_addr,
+                    to_account_id=donor_id,
+                    to_name=donor_name,
+                    to_address=donor_addr,
+                    amount_gram=amount_gram,
+                    purpose="emergency_refund",
+                )
+                if not send_res.get("confirmed"):
+                    await self._wait_for_gram_receipt(
+                        uid=uid,
+                        acc_id=donor_id,
+                        addr=donor_addr,
+                        baseline_gram=donor_before,
+                        expected_amount=amount_gram,
+                        timeout_sec=75.0,
+                        poll_interval=3.0,
+                    )
+                job["refund_status"] = "returned"
+                job["refund_tx_hash"] = str(send_res.get("tx_hash") or "")
+                job["holder_account_id"] = donor_id
+                job["holder_name"] = donor_name
+                job["status"] = "aborted_refunded"
+                job["status_message"] = (
+                    f"Цепочка прервана на {holder_name}, средства ({amt_str} GRAM) возвращены Донору"
+                )
+                job["finished_at"] = int(time.time())
+                self._relay_log(job, job["status_message"], "ok")
+                return True
+            except Exception as exc:
+                last_err = str(exc)
+                self._relay_log(
+                    job,
+                    f"Попытка возврата #{attempt}/{max_retries} не удалась: {last_err}",
+                    "error",
+                )
+                if attempt < max_retries:
+                    await asyncio.sleep(min(20.0, 2.0 * (1.6 ** (attempt - 1))))
+
+        job["refund_status"] = "failed"
+        job["status"] = "aborted_refund_failed"
+        job["error"] = f"{failed_reason} | Ошибка возврата Донору: {last_err}"
+        job["status_message"] = (
+            f"КРИТИЧНО: цепочка прервана на {holder_name}, автовозврат ({amt_str} GRAM) не завершился — требуется проверка."
+        )
+        job["finished_at"] = int(time.time())
+        self._relay_log(job, job["status_message"], "error")
+        return False
+
+    async def _run_wallet_relay_job(self, uid: int, job_id: str) -> None:
+        job = self._wallet_relay_jobs.get(job_id)
+        if not job:
+            return
+        amount_gram = float(job["amount_gram"])
+        amt_str = self._wallet_relay_fmt_gram(amount_gram)
+        donor_id = str(job["donor_account_id"])
+        donor_name = str(job["donor_name"])
+        chain = list(job["chain"])
+        steps = list(job["steps"])
+        total_steps = len(steps)
+
+        holder_id = donor_id
+        holder_name = donor_name
+        holder_addr = ""
+        donor_addr = ""
+        funds_left_donor = False
+
+        try:
+            job["status"] = "running"
+            job["status_message"] = f"Проверка кошелька Донора «{donor_name}»..."
+            self._relay_log(
+                job,
+                f"Старт кольцевой активации ({amt_str} GRAM): "
+                + " → ".join(n["name"] for n in chain),
+                "info",
+            )
+
+            donor_info = await self._ensure_money_wallet_ready(uid, donor_id, donor_name)
+            donor_addr = donor_info["address"]
+            holder_addr = donor_addr
+            if donor_info["gram_balance"] is not None and donor_info["gram_balance"] + 1e-9 < amount_gram:
+                raise RuntimeError(
+                    f"На Доноре «{donor_name}» недостаточно GRAM: {self._wallet_relay_fmt_gram(donor_info['gram_balance'])} < {amt_str} GRAM."
+                )
+
+            for idx, step in enumerate(steps):
+                if job.get("cancel_requested"):
+                    raise RuntimeError("Цепочка остановлена владельцем.")
+
+                from_node = chain[idx]
+                to_node = chain[idx + 1]
+                job["current_step_index"] = idx
+                job["updated_at"] = int(time.time())
+                step["status"] = "preparing"
+                step["detail"] = f"Проверка получателя «{to_node['name']}»..."
+                job["status_message"] = (
+                    f"Шаг {idx + 1}/{total_steps}: подготовка «{from_node['name']}» → «{to_node['name']}»"
+                )
+
+                # Получаем/активируем кошелёк получателя перед переводом
+                if to_node["account_id"] == donor_id:
+                    to_addr = donor_addr
+                    to_before, _ = await self._read_live_gram_balance(uid, donor_id, donor_addr)
+                else:
+                    to_info = await self._ensure_money_wallet_ready(
+                        uid, to_node["account_id"], to_node["name"]
+                    )
+                    to_addr = to_info["address"]
+                    to_before = to_info["gram_balance"]
+
+                # Отправка 0.1 GRAM
+                step["status"] = "sending"
+                step["detail"] = f"Отправка {amt_str} GRAM..."
+                job["status_message"] = (
+                    f"Шаг {idx + 1}/{total_steps}: {from_node['name']} отправляет {amt_str} GRAM → {to_node['name']}"
+                )
+                self._relay_log(
+                    job,
+                    f"Шаг {idx + 1}/{total_steps}: {from_node['name']} → {to_node['name']} ({amt_str} GRAM)",
+                    "info",
+                )
+
+                send_res = await self._send_gram_transfer(
+                    uid=uid,
+                    job_id=job_id,
+                    step_index=idx,
+                    from_account_id=from_node["account_id"],
+                    from_name=from_node["name"],
+                    from_address=holder_addr,
+                    to_account_id=to_node["account_id"],
+                    to_name=to_node["name"],
+                    to_address=to_addr,
+                    amount_gram=amount_gram,
+                    purpose="relay",
+                )
+                step["tx_hash"] = str(send_res.get("tx_hash") or "")
+
+                # Ожидание зачисления (если шлюз не подтвердил синхронно)
+                if not send_res.get("confirmed"):
+                    step["status"] = "waiting_receipt"
+                    step["detail"] = f"Ожидание зачисления {amt_str} GRAM на {to_node['name']}..."
+                    job["status_message"] = (
+                        f"Шаг {idx + 1}/{total_steps}: ожидание зачисления на «{to_node['name']}»..."
+                    )
+                    await self._wait_for_gram_receipt(
+                        uid=uid,
+                        acc_id=to_node["account_id"],
+                        addr=to_addr,
+                        baseline_gram=to_before,
+                        expected_amount=amount_gram,
+                        timeout_sec=90.0,
+                        poll_interval=3.0,
+                        job=job,
+                    )
+
+                # Средства теперь гарантированно у получателя
+                holder_id = to_node["account_id"]
+                holder_name = to_node["name"]
+                holder_addr = to_addr
+                funds_left_donor = holder_id != donor_id
+                job["holder_account_id"] = holder_id
+                job["holder_name"] = holder_name
+
+                # Обновляем состояние кошелька получателя (промежуточная активация)
+                if to_node["account_id"] != donor_id:
+                    try:
+                        await self._activate_money_wallet_for_account(uid, to_node["account_id"])
+                    except Exception as act_exc:
+                        logger.debug("Post-receipt wallet refresh skipped (%s): %s", to_node["account_id"], act_exc)
+
+                step["status"] = "done"
+                step["detail"] = f"Получено ({amt_str} GRAM)"
+                job["completed_steps"] = idx + 1
+                job["percent"] = int(round(((idx + 1) / max(1, total_steps)) * 100))
+                self._relay_log(
+                    job,
+                    f"Шаг {idx + 1}/{total_steps} завершён: {to_node['name']} получил {amt_str} GRAM.",
+                    "ok",
+                )
+
+            job["percent"] = 100
+            job["refund_status"] = "not_needed"
+            done_msg = (
+                f"Кольцевая активация завершена! Все аккаунты прошли цепочку, {amt_str} GRAM вернулись на Донор «{donor_name}»."
+            )
+            self._relay_log(job, done_msg, "ok")
+            await self._cleanup_wallet_relay_traces(
+                uid=uid,
+                job=job,
+                donor_return_confirmed=True,
+                final_status="completed",
+                final_status_message=done_msg,
+            )
+
+        except asyncio.CancelledError:
+            err_msg = "Задача прервана (отмена или перезапуск сервера)."
+            job["error"] = err_msg
+            job["failed_account_id"] = holder_id
+            job["failed_account_name"] = holder_name
+            cur_idx = int(job.get("current_step_index", -1))
+            if 0 <= cur_idx < len(steps) and steps[cur_idx].get("status") != "done":
+                steps[cur_idx]["status"] = "error"
+                steps[cur_idx]["detail"] = err_msg
+            if funds_left_donor and holder_id != donor_id:
+                refunded_ok = await self._emergency_refund_to_donor(
+                    uid=uid,
+                    job=job,
+                    holder_id=holder_id,
+                    holder_name=holder_name,
+                    holder_addr=holder_addr,
+                    donor_id=donor_id,
+                    donor_name=donor_name,
+                    donor_addr=donor_addr,
+                    amount_gram=amount_gram,
+                    failed_reason=err_msg,
+                )
+                if refunded_ok:
+                    await self._cleanup_wallet_relay_traces(
+                        uid=uid,
+                        job=job,
+                        donor_return_confirmed=True,
+                        final_status="aborted_refunded",
+                        final_status_message=str(job.get("status_message") or ""),
+                    )
+                else:
+                    job["cleanup_status"] = "skipped"
+                    job["cleanup_message"] = "Очистка отменена: возврат 0.1 GRAM Донору не подтверждён."
+            else:
+                job["status"] = "aborted_refunded"
+                job["refund_status"] = "not_needed"
+                job["cleanup_status"] = "skipped"
+                job["cleanup_message"] = "Очистка не требуется: средства не покидали Донор."
+                job["status_message"] = (
+                    f"Цепочка прервана на {holder_name}, средства ({amt_str} GRAM) остаются на Доноре"
+                )
+                job["finished_at"] = int(time.time())
+        except Exception as exc:
+            err_msg = str(exc) or "Неизвестная ошибка передачи."
+            job["error"] = err_msg
+            job["failed_account_id"] = holder_id
+            job["failed_account_name"] = holder_name
+            cur_idx = int(job.get("current_step_index", -1))
+            if 0 <= cur_idx < len(steps) and steps[cur_idx].get("status") != "done":
+                steps[cur_idx]["status"] = "error"
+                steps[cur_idx]["detail"] = err_msg
+            self._relay_log(job, f"Сбой на «{holder_name}»: {err_msg}", "error")
+            if funds_left_donor and holder_id != donor_id:
+                refunded_ok = await self._emergency_refund_to_donor(
+                    uid=uid,
+                    job=job,
+                    holder_id=holder_id,
+                    holder_name=holder_name,
+                    holder_addr=holder_addr,
+                    donor_id=donor_id,
+                    donor_name=donor_name,
+                    donor_addr=donor_addr,
+                    amount_gram=amount_gram,
+                    failed_reason=err_msg,
+                )
+                if refunded_ok:
+                    await self._cleanup_wallet_relay_traces(
+                        uid=uid,
+                        job=job,
+                        donor_return_confirmed=True,
+                        final_status="aborted_refunded",
+                        final_status_message=str(job.get("status_message") or ""),
+                    )
+                else:
+                    job["cleanup_status"] = "skipped"
+                    job["cleanup_message"] = "Очистка отменена: возврат 0.1 GRAM Донору не подтверждён."
+            else:
+                job["status"] = "aborted_refunded"
+                job["refund_status"] = "not_needed"
+                job["cleanup_status"] = "skipped"
+                job["cleanup_message"] = "Очистка не требуется: средства не покидали Донор."
+                job["status_message"] = (
+                    f"Цепочка прервана на {holder_name}, средства ({amt_str} GRAM) находятся на Доноре"
+                )
+                job["finished_at"] = int(time.time())
+
+    async def handle_admin_wallet_relay_accounts(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        raw_accounts = self._serialize_user_accounts(uid)
+        relay_accounts = [self._serialize_wallet_relay_account(a) for a in raw_accounts]
+        webhook_configured = bool((os.environ.get("GRAM_TRANSFER_WEBHOOK") or "").strip())
+        # Возвращаем последнюю активную/недавнюю задачу, если есть
+        latest_job = None
+        if self._wallet_relay_jobs:
+            latest = max(self._wallet_relay_jobs.values(), key=lambda j: int(j.get("created_at") or 0))
+            latest_job = self._serialize_wallet_relay_job(latest)
+        return web.json_response(
+            {
+                "ok": True,
+                "accounts": relay_accounts,
+                "transfer_configured": webhook_configured,
+                "default_amount_gram": 0.1,
+                "latest_job": latest_job,
+            }
+        )
+
+    async def handle_admin_wallet_relay_start(self, request: web.Request) -> web.Response:
+        try:
+            u = await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+
+        for existing in self._wallet_relay_jobs.values():
+            if existing.get("status") in ("running", "refunding"):
+                return web.json_response(
+                    {
+                        "ok": False,
+                        "error": "Уже выполняется кольцевая активация. Дождитесь завершения или остановите её.",
+                        "job": self._serialize_wallet_relay_job(existing),
+                    },
+                    status=409,
+                )
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        donor_id = str((body or {}).get("donor_account_id") or "").strip()
+        raw_targets = (body or {}).get("target_account_ids") or []
+        if not isinstance(raw_targets, list):
+            return web.json_response({"ok": False, "error": "target_account_ids должен быть списком."}, status=400)
+
+        try:
+            amount_gram = float((body or {}).get("amount_gram") if (body or {}).get("amount_gram") is not None else 0.1)
+        except (TypeError, ValueError):
+            amount_gram = 0.1
+        if amount_gram <= 0 or amount_gram > 1000:
+            return web.json_response({"ok": False, "error": "Некорректная сумма GRAM."}, status=400)
+
+        if not donor_id:
+            return web.json_response({"ok": False, "error": "Выберите аккаунт-донор."}, status=400)
+
+        donor_meta = self.storage.get_account(uid, donor_id)
+        if donor_meta is None:
+            return web.json_response({"ok": False, "error": "Аккаунт-донор не найден."}, status=404)
+
+        target_ids: list[str] = []
+        seen: set[str] = set()
+        for tid in raw_targets:
+            t_str = str(tid or "").strip()
+            if not t_str or t_str == donor_id or t_str in seen:
+                continue
+            if self.storage.get_account(uid, t_str) is None:
+                return web.json_response(
+                    {"ok": False, "error": f"Целевой аккаунт {t_str} не найден."},
+                    status=404,
+                )
+            seen.add(t_str)
+            target_ids.append(t_str)
+
+        if not target_ids:
+            return web.json_response(
+                {"ok": False, "error": "Выберите хотя бы один целевой аккаунт (отличный от Донора)."},
+                status=400,
+            )
+
+        donor_name = self._wallet_relay_display_name(donor_meta)
+        chain: list[dict[str, Any]] = [
+            {"account_id": donor_id, "name": donor_name, "role": "donor_start"}
+        ]
+        for idx, tid in enumerate(target_ids):
+            t_meta = self.storage.get_account(uid, tid) or {}
+            chain.append(
+                {
+                    "account_id": tid,
+                    "name": self._wallet_relay_display_name(t_meta),
+                    "role": "target",
+                    "order": idx + 1,
+                }
+            )
+        chain.append({"account_id": donor_id, "name": donor_name, "role": "donor_end"})
+
+        steps: list[dict[str, Any]] = []
+        for i in range(len(chain) - 1):
+            steps.append(
+                {
+                    "index": i,
+                    "from_account_id": chain[i]["account_id"],
+                    "from_name": chain[i]["name"],
+                    "to_account_id": chain[i + 1]["account_id"],
+                    "to_name": chain[i + 1]["name"],
+                    "amount_gram": round(amount_gram, 6),
+                    "status": "pending",
+                    "detail": "Ожидание",
+                    "tx_hash": "",
+                }
+            )
+
+        job_id = uuid.uuid4().hex[:12]
+        now_ts = int(time.time())
+        job: dict[str, Any] = {
+            "job_id": job_id,
+            "owner_id": uid,
+            "status": "running",
+            "amount_gram": round(amount_gram, 6),
+            "donor_account_id": donor_id,
+            "donor_name": donor_name,
+            "target_account_ids": target_ids,
+            "chain": chain,
+            "steps": steps,
+            "current_step_index": 0,
+            "total_steps": len(steps),
+            "completed_steps": 0,
+            "percent": 0,
+            "holder_account_id": donor_id,
+            "holder_name": donor_name,
+            "failed_account_id": "",
+            "failed_account_name": "",
+            "refund_status": "none",
+            "refund_attempts": 0,
+            "refund_tx_hash": "",
+            "error": "",
+            "status_message": "Подготовка кольцевой цепочки...",
+            "cleanup_status": "pending",
+            "cleanup_message": "Ожидает подтверждения возврата 0.1 GRAM на Донор",
+            "cleanup_stats": {},
+            "cleanup_details": [],
+            "cancel_requested": False,
+            "created_at": now_ts,
+            "updated_at": now_ts,
+            "finished_at": 0,
+            "logs": [],
+        }
+        self._wallet_relay_jobs[job_id] = job
+        # Храним максимум 20 последних задач
+        if len(self._wallet_relay_jobs) > 20:
+            oldest_key = min(
+                self._wallet_relay_jobs.keys(),
+                key=lambda k: int(self._wallet_relay_jobs[k].get("created_at") or 0),
+            )
+            if self._wallet_relay_jobs[oldest_key].get("status") not in ("running", "refunding"):
+                self._wallet_relay_jobs.pop(oldest_key, None)
+
+        task = asyncio.create_task(self._run_wallet_relay_job(uid, job_id))
+        job["task"] = task
+        return web.json_response({"ok": True, "job": self._serialize_wallet_relay_job(job)})
+
+    async def handle_admin_wallet_relay_status(self, request: web.Request) -> web.Response:
+        try:
+            await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        job_id = str(request.query.get("job_id") or "").strip()
+        if not job_id:
+            if not self._wallet_relay_jobs:
+                return web.json_response({"ok": True, "job": None})
+            latest = max(self._wallet_relay_jobs.values(), key=lambda j: int(j.get("created_at") or 0))
+            return web.json_response({"ok": True, "job": self._serialize_wallet_relay_job(latest)})
+        job = self._wallet_relay_jobs.get(job_id)
+        if job is None:
+            return web.json_response({"ok": False, "error": "Задача активации не найдена."}, status=404)
+        return web.json_response({"ok": True, "job": self._serialize_wallet_relay_job(job)})
+
+    async def handle_admin_wallet_relay_cancel(self, request: web.Request) -> web.Response:
+        try:
+            await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        job_id = str(request.query.get("job_id") or "").strip()
+        if not job_id:
+            try:
+                body = await request.json()
+                job_id = str((body or {}).get("job_id") or "").strip()
+            except Exception:
+                job_id = ""
+        job = self._wallet_relay_jobs.get(job_id)
+        if job is None:
+            return web.json_response({"ok": False, "error": "Задача активации не найдена."}, status=404)
+        job["cancel_requested"] = True
+        job["updated_at"] = int(time.time())
+        self._relay_log(job, "Получен запрос на остановку и безопасный возврат средств Донору.", "warn")
+        task = job.get("task")
+        if task is not None and not task.done() and job.get("status") == "running":
+            task.cancel()
+        return web.json_response({"ok": True, "job": self._serialize_wallet_relay_job(job)})
+
+    async def _cleanup_anonymous_send_traces(
+        self,
+        *,
+        uid: int,
+        from_account_id: str,
+        recipient_tg_id: int = 0,
+        recipient_username: str = "",
+        target_account_id: str = "",
+    ) -> dict[str, Any]:
+        """
+        Очистка следов после подтверждённой анонимной отправки GRAM:
+        1) На стороне отправителя: удаляет диалог/сообщения с ботом кошелька «Деньги» / Wallet,
+           чистит личный диалог с получателем (revoke=True) и сервисные уведомления о переводах.
+        2) Если получатель — также один из наших аккаунтов, дополнительно удаляет следы и у него.
+        """
+        target_un = str(recipient_username or "").strip().lstrip("@").lower()
+        target_tg = int(recipient_tg_id or 0)
+        stats = {"deleted_dialogs": 0, "deleted_messages": 0, "accounts_cleaned": 0, "errors": []}
+
+        accounts_to_clean = [from_account_id]
+        if target_account_id and target_account_id != from_account_id:
+            accounts_to_clean.append(target_account_id)
+
+        for aid in accounts_to_clean:
+            try:
+                entry = await self.pool.get_entry(uid, aid)
+                async with entry.op_lock:
+                    me = await asyncio.wait_for(entry.client.get_me(), timeout=8)
+                    own_id = int(getattr(me, "id", 0) or 0)
+                    handled: set[int] = set()
+                    acc_del_dialogs = 0
+                    acc_del_msgs = 0
+
+                    sender_meta = self.storage.get_account(uid, from_account_id) or {}
+                    try:
+                        sender_tg_id = int(sender_meta.get("tg_user_id") or sender_meta.get("telegram_id") or 0)
+                    except (TypeError, ValueError):
+                        sender_tg_id = 0
+                    sender_un = str(sender_meta.get("username") or "").strip().lstrip("@").lower()
+
+                    peer_tg_ids = {target_tg} if (aid == from_account_id and target_tg > 0) else ({sender_tg_id} if sender_tg_id > 0 else set())
+                    peer_unames = {target_un} if (aid == from_account_id and target_un) else ({sender_un} if sender_un else set())
+
+                    async for dialog in entry.client.iter_dialogs(limit=120):
+                        ent = getattr(dialog, "entity", None)
+                        inp = getattr(dialog, "input_entity", None)
+                        if ent is None or inp is None:
+                            continue
+                        ent_id = int(getattr(ent, "id", 0) or 0)
+                        if ent_id == own_id:
+                            continue
+                        ent_un = str(getattr(ent, "username", "") or "").strip().lstrip("@").lower()
+
+                        if self._is_wallet_service_dialog(dialog):
+                            if await self._delete_peer_history_both_sides(entry.client, inp):
+                                acc_del_dialogs += 1
+                                handled.add(ent_id)
+                            continue
+
+                        if not bool(getattr(ent, "bot", False)) and (
+                            (ent_id > 0 and ent_id in peer_tg_ids)
+                            or (bool(ent_un) and ent_un in peer_unames)
+                        ):
+                            if await self._delete_peer_history_both_sides(entry.client, inp):
+                                acc_del_dialogs += 1
+                                handled.add(ent_id)
+                            continue
+
+                        if ent_id == 777000 or bool(getattr(ent, "support", False)):
+                            del_ids: list[int] = []
+                            try:
+                                async for m in entry.client.iter_messages(inp, limit=40):
+                                    if self._is_transfer_service_message(str(getattr(m, "message", "") or "")):
+                                        del_ids.append(int(m.id))
+                                if del_ids:
+                                    await asyncio.wait_for(
+                                        entry.client.delete_messages(inp, del_ids, revoke=True),
+                                        timeout=12,
+                                    )
+                                    acc_del_msgs += len(del_ids)
+                            except Exception:
+                                pass
+
+                    # Явная проверка @wallet на случай если диалог глубже первых 120
+                    try:
+                        w_ent = await asyncio.wait_for(entry.client.get_entity("wallet"), timeout=6)
+                        w_id = int(getattr(w_ent, "id", 0) or 0)
+                        if w_id and w_id not in handled:
+                            if await self._delete_peer_history_both_sides(entry.client, w_ent):
+                                acc_del_dialogs += 1
+                    except Exception:
+                        pass
+
+                    stats["deleted_dialogs"] += acc_del_dialogs
+                    stats["deleted_messages"] += acc_del_msgs
+                    stats["accounts_cleaned"] += 1
+            except Exception as exc:
+                stats["errors"].append(f"{aid}: {str(exc)[:140]}")
+        return stats
+
+    async def handle_admin_wallet_refresh_statuses(self, request: web.Request) -> web.Response:
+        """Проверка статуса активации кошелька «Деньги» (Money) и баланса GRAM (только OWNER_ID)."""
+        try:
+            u = await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        raw_ids = (body or {}).get("account_ids")
+        all_accounts = self._serialize_user_accounts(uid)
+        if isinstance(raw_ids, list) and raw_ids:
+            wanted = {str(x).strip() for x in raw_ids if str(x).strip()}
+            targets = [a for a in all_accounts if str(a.get("account_id") or "") in wanted]
+        else:
+            targets = all_accounts
+
+        sem = asyncio.Semaphore(4)
+        checked = 0
+        active_count = 0
+        errors: list[str] = []
+
+        async def _check_one(a_dict: dict[str, Any]) -> None:
+            nonlocal checked, active_count
+            aid = str(a_dict.get("account_id") or "")
+            if not aid or a_dict.get("session_active") is False:
+                return
+            async with sem:
+                try:
+                    entry = await self.pool.get_entry(uid, aid)
+                    async with entry.op_lock:
+                        st = await self._fetch_money_wallet_mtproto(entry, fast=True)
+                    updates: dict[str, Any] = {
+                        "money_wallet_active": bool(st.get("active", False)),
+                    }
+                    addr = str(st.get("address") or a_dict.get("money_wallet_address") or a_dict.get("ton_address") or "").strip()
+                    if addr:
+                        updates["money_wallet_address"] = addr
+                    gram_val = st.get("balance")
+                    if gram_val is None and updates["money_wallet_active"] and addr:
+                        try:
+                            bals = await self._fetch_ton_and_gram_balances(addr)
+                            if bals.get("gram_balance") is not None:
+                                gram_val = float(bals["gram_balance"])
+                        except Exception:
+                            pass
+                    if gram_val is not None:
+                        updates["money_wallet_gram"] = round(float(gram_val), 6)
+                        updates["money_wallet_balance"] = round(float(gram_val), 6)
+                    self.storage.update_account_metadata(uid, aid, updates)
+                    checked += 1
+                    if updates["money_wallet_active"]:
+                        active_count += 1
+                except Exception as exc:
+                    errors.append(f"{aid}: {str(exc)[:100]}")
+
+        await asyncio.gather(*(_check_one(a) for a in targets))
+        return web.json_response(
+            {
+                "ok": True,
+                "checked": checked,
+                "active_count": active_count,
+                "errors": errors[:10],
+                "accounts": self._serialize_user_accounts(uid),
+            }
+        )
+
+    async def handle_admin_wallet_send_gram(self, request: web.Request) -> web.Response:
+        """Анонимная отправка GRAM через раздел «Управление» с немедленной зачисткой следов (только OWNER_ID)."""
+        try:
+            u = await self._require_owner(request)
+        except web.HTTPException:
+            raise
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=401)
+        uid = int(u["user_id"])
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        from_id = str((body or {}).get("from_account_id") or "").strip()
+        target_acc_id = str((body or {}).get("target_account_id") or "").strip()
+        recipient_raw = str((body or {}).get("recipient") or "").strip()
+        to_addr_override = str((body or {}).get("to_address") or "").strip()
+        try:
+            amount_gram = float((body or {}).get("amount_gram") or 0)
+        except (TypeError, ValueError):
+            amount_gram = 0.0
+
+        if not from_id:
+            return web.json_response({"ok": False, "error": "Выберите аккаунт-отправитель."}, status=400)
+        if amount_gram <= 0 or amount_gram > 100000:
+            return web.json_response({"ok": False, "error": "Введите корректную сумму GRAM (> 0)."}, status=400)
+        if not target_acc_id and not recipient_raw:
+            return web.json_response(
+                {"ok": False, "error": "Укажите получателя (@username, ID или аккаунт из списка)."},
+                status=400,
+            )
+        if target_acc_id and target_acc_id == from_id:
+            return web.json_response(
+                {"ok": False, "error": "Нельзя отправить GRAM самому себе."},
+                status=400,
+            )
+
+        from_meta = self.storage.get_account(uid, from_id)
+        if from_meta is None:
+            return web.json_response({"ok": False, "error": "Аккаунт-отправитель не найден."}, status=404)
+        if from_meta.get("session_active") is False:
+            return web.json_response({"ok": False, "error": "Сессия отправителя невалидна."}, status=400)
+
+        from_name = self._wallet_relay_display_name(from_meta)
+        try:
+            from_info = await self._ensure_money_wallet_ready(uid, from_id, from_name)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        from_bal = from_info.get("gram_balance")
+        if from_bal is not None and float(from_bal) + 1e-9 < amount_gram:
+            return web.json_response(
+                {
+                    "ok": False,
+                    "error": (
+                        f"Недостаточно GRAM на балансе «{from_name}»: "
+                        f"{self._wallet_relay_fmt_gram(float(from_bal))} < {self._wallet_relay_fmt_gram(amount_gram)} GRAM."
+                    ),
+                },
+                status=400,
+            )
+
+        # Определяем получателя
+        to_name = ""
+        to_address = to_addr_override
+        to_username = ""
+        to_user_id = 0
+        if target_acc_id:
+            to_meta = self.storage.get_account(uid, target_acc_id)
+            if to_meta is None:
+                return web.json_response({"ok": False, "error": "Аккаунт-получатель не найден."}, status=404)
+            to_name = self._wallet_relay_display_name(to_meta)
+            to_address = to_address or str(to_meta.get("money_wallet_address") or to_meta.get("ton_address") or "").strip()
+            to_username = str(to_meta.get("username") or "").strip().lstrip("@")
+            try:
+                to_user_id = int(to_meta.get("tg_user_id") or to_meta.get("telegram_id") or 0)
+            except (TypeError, ValueError):
+                to_user_id = 0
+        else:
+            if recipient_raw.startswith("@"):
+                to_username = recipient_raw.lstrip("@").strip()
+                to_name = "@" + to_username
+            elif re.fullmatch(r"\d{5,16}", recipient_raw):
+                to_user_id = int(recipient_raw)
+                to_name = f"ID {to_user_id}"
+            elif self._extract_ton_address_from_text(recipient_raw):
+                to_address = self._extract_ton_address_from_text(recipient_raw) or ""
+                to_name = to_address[:8] + "…" + to_address[-6:] if len(to_address) > 16 else to_address
+            else:
+                to_username = recipient_raw.lstrip("@").strip()
+                to_name = "@" + to_username
+
+        # Выполняем перевод через настроенный шлюз/подписчик
+        try:
+            send_res = await self._send_gram_transfer(
+                uid=uid,
+                job_id=f"anon_{uuid.uuid4().hex[:10]}",
+                step_index=0,
+                from_account_id=from_id,
+                from_name=from_name,
+                from_address=from_info["address"],
+                to_account_id=target_acc_id or (str(to_user_id) if to_user_id else to_username),
+                to_name=to_name,
+                to_address=to_address,
+                amount_gram=amount_gram,
+                purpose="anonymous_send",
+                extra_payload={
+                    "to_username": to_username or None,
+                    "to_user_id": to_user_id or None,
+                },
+            )
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        # Сразу после подтверждённой отправки чистим следы транзакции
+        cleanup_stats = await self._cleanup_anonymous_send_traces(
+            uid=uid,
+            from_account_id=from_id,
+            recipient_tg_id=to_user_id,
+            recipient_username=to_username,
+            target_account_id=target_acc_id,
+        )
+
+        # Обновляем живой баланс отправителя (и получателя, если он наш)
+        new_bal, _ = await self._read_live_gram_balance(uid, from_id, from_info["address"])
+        if target_acc_id and to_address:
+            try:
+                await self._read_live_gram_balance(uid, target_acc_id, to_address)
+            except Exception:
+                pass
+
+        amt_str = self._wallet_relay_fmt_gram(amount_gram)
+        msg = (
+            f"Анонимно отправлено {amt_str} GRAM → {to_name}. "
+            f"Удалено чатов: {cleanup_stats['deleted_dialogs']}, уведомлений: {cleanup_stats['deleted_messages']}."
+        )
+        return web.json_response(
+            {
+                "ok": True,
+                "tx_hash": str(send_res.get("tx_hash") or ""),
+                "amount_gram": round(amount_gram, 6),
+                "recipient": to_name,
+                "new_balance": new_bal,
+                "cleanup_stats": cleanup_stats,
+                "message": msg,
+                "accounts": self._serialize_user_accounts(uid),
+            }
+        )
 
     # ==========================================================================
     # БЫСТРЫЕ ШАБЛОНЫ И WEBSOCKET

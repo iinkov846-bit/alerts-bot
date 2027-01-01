@@ -9442,6 +9442,292 @@
       background: rgba(255, 255, 255, 0.12);
       border-color: rgba(255, 255, 255, 0.24);
     }
+
+    /* === Compact fixed-geometry account cards === */
+    .acc-list-card {
+      padding: 9px 10px !important;
+      gap: 6px !important;
+      border-radius: 14px !important;
+      min-height: 108px !important;
+      max-height: 108px !important;
+      height: 108px !important;
+      overflow: hidden !important;
+      justify-content: space-between !important;
+      box-sizing: border-box !important;
+    }
+    .acc-list-card .acc-card-head {
+      display: flex !important;
+      align-items: center !important;
+      gap: 9px !important;
+      min-width: 0 !important;
+      flex-shrink: 0 !important;
+    }
+    .acc-list-card .avatar.md {
+      width: 38px !important;
+      height: 38px !important;
+      min-width: 38px !important;
+      min-height: 38px !important;
+      border-radius: 11px !important;
+      font-size: 13px !important;
+      flex-shrink: 0 !important;
+    }
+    .acc-list-card .lg-card-body {
+      flex: 1 1 auto !important;
+      min-width: 0 !important;
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 2px !important;
+    }
+    .acc-list-card .lg-card-head {
+      display: flex !important;
+      align-items: center !important;
+      gap: 6px !important;
+      min-width: 0 !important;
+      height: 19px !important;
+    }
+    .acc-list-card .lg-card-title {
+      flex: 1 1 auto !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      font-size: 13.5px !important;
+      font-weight: 700 !important;
+      line-height: 19px !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+      white-space: nowrap !important;
+    }
+    .acc-list-card .lg-card-sub {
+      font-size: 11.5px !important;
+      line-height: 15px !important;
+      height: 15px !important;
+      margin-top: 0 !important;
+      white-space: nowrap !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+      display: block !important;
+      -webkit-line-clamp: unset !important;
+    }
+    .acc-list-card .acc-status-badges-row {
+      display: flex !important;
+      align-items: center !important;
+      gap: 4px !important;
+      min-width: 0 !important;
+      height: 19px !important;
+      overflow: hidden !important;
+      flex-wrap: nowrap !important;
+    }
+    .acc-list-card .acc-status-badges-row > * {
+      flex-shrink: 0 !important;
+      height: 18px !important;
+      line-height: 16px !important;
+      font-size: 10px !important;
+      padding: 0 6px !important;
+      box-sizing: border-box !important;
+      white-space: nowrap !important;
+    }
+    .acc-list-card .acc-mini-badges {
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      align-items: center !important;
+      gap: 4px !important;
+      height: 22px !important;
+      overflow-x: auto !important;
+      overflow-y: hidden !important;
+      scrollbar-width: none !important;
+      -ms-overflow-style: none !important;
+      padding-bottom: 0 !important;
+      flex-shrink: 0 !important;
+    }
+    .acc-list-card .acc-mini-badges::-webkit-scrollbar {
+      display: none !important;
+    }
+    .acc-list-card .mini-stat-chip {
+      padding: 2px 6px !important;
+      height: 20px !important;
+      line-height: 14px !important;
+      font-size: 10.5px !important;
+      border-radius: 7px !important;
+      flex-shrink: 0 !important;
+      white-space: nowrap !important;
+    }
+    .acc-list-card .acc-row-more-btn {
+      width: 28px !important;
+      height: 28px !important;
+      min-width: 28px !important;
+      border-radius: 9px !important;
+      flex-shrink: 0 !important;
+    }
+
+    /* === OWNER-only Wallet Ring Relay UI === */
+    .wr-section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .wr-acc-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 240px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .wr-acc-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: rgba(23, 33, 43, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      cursor: pointer;
+      transition: border-color 0.16s ease, background 0.16s ease;
+    }
+    .wr-acc-row:hover {
+      border-color: rgba(42, 171, 238, 0.45);
+    }
+    .wr-acc-row.selected {
+      background: rgba(34, 52, 70, 0.92);
+      border-color: #2AABEE;
+    }
+    .wr-acc-row.disabled {
+      opacity: 0.45;
+      pointer-events: none;
+    }
+    .wr-acc-meta {
+      flex: 1;
+      min-width: 0;
+    }
+    .wr-acc-name {
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .wr-acc-sub {
+      font-size: 11px;
+      color: var(--text-sec);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .wr-bal {
+      font-size: 11.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: #6EE7B7;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .wr-chain-preview {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 10px;
+      border-radius: 12px;
+      background: rgba(14, 22, 33, 0.82);
+      border: 1px solid rgba(42, 171, 238, 0.25);
+      font-size: 12px;
+    }
+    .wr-chain-pill {
+      padding: 3px 8px;
+      border-radius: 8px;
+      background: rgba(42, 171, 238, 0.14);
+      border: 1px solid rgba(42, 171, 238, 0.35);
+      color: #E0F2FE;
+      max-width: 150px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 600;
+    }
+    .wr-chain-pill.donor {
+      background: rgba(245, 158, 11, 0.18);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #FEF3C7;
+    }
+    .wr-chain-arrow {
+      color: var(--text-sec);
+      font-weight: 700;
+    }
+    .wr-progress-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .wr-progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #2AABEE, #34D399);
+      transition: width 0.28s ease;
+    }
+    .wr-progress-fill.error {
+      background: linear-gradient(90deg, #F59E0B, #EF4444);
+    }
+    .wr-step-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .wr-step-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: rgba(23, 33, 43, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+    }
+    .wr-step-row.done { border-color: rgba(52, 211, 153, 0.45); }
+    .wr-step-row.active { border-color: rgba(42, 171, 238, 0.7); background: rgba(34, 52, 70, 0.9); }
+    .wr-step-row.error { border-color: rgba(239, 68, 68, 0.65); background: rgba(127, 29, 29, 0.28); }
+    .wr-alert {
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.4;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(23, 33, 43, 0.9);
+      color: var(--text);
+    }
+    .wr-alert.ok {
+      border-color: rgba(52, 211, 153, 0.55);
+      background: rgba(16, 185, 129, 0.14);
+      color: #D1FAE5;
+    }
+    .wr-alert.warn {
+      border-color: rgba(245, 158, 11, 0.55);
+      background: rgba(245, 158, 11, 0.14);
+      color: #FEF3C7;
+    }
+    .wr-alert.err {
+      border-color: rgba(239, 68, 68, 0.6);
+      background: rgba(239, 68, 68, 0.15);
+      color: #FEE2E2;
+    }
+    .wr-log-box {
+      max-height: 120px;
+      overflow-y: auto;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(10, 16, 24, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
   </style>
 </head>
 <body>
@@ -10153,6 +10439,28 @@
         <button type="button" class="glass-icon-btn" id="closeAccDetailsBtn" style="width:32px;height:32px;border-radius:10px"><svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
       <div class="modal-body" id="accDetailsBody"></div>
+    </div>
+  </div>
+
+  <!-- OWNER-only Anonymous GRAM Send Confirm Modal -->
+  <div class="modal-backdrop" id="anonSendConfirmModal">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <span>Подтверждение отправки GRAM</span>
+        <button type="button" class="glass-icon-btn" id="closeAnonSendConfirmBtn" style="width:32px;height:32px;border-radius:10px"><svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <div class="modal-body" id="anonSendConfirmBody"></div>
+    </div>
+  </div>
+
+  <!-- OWNER-only Wallet Ring Relay Progress Modal -->
+  <div class="modal-backdrop" id="walletRelayProgressModal">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <span><svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8M13 8l4 4-4 4"/></svg><span>Кольцевая активация кошелька</span></span>
+        <button type="button" class="glass-icon-btn" id="closeWalletRelayModalBtn" style="width:32px;height:32px;border-radius:10px"><svg class="ui-svg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <div class="modal-body" id="walletRelayModalBody"></div>
     </div>
   </div>
 
@@ -12662,6 +12970,10 @@
       function closeModal(id) {
         if (!id) return;
         if (id === "reauthModal") cancelPendingReauthFlow();
+        if (id === "walletRelayProgressModal" && state._wrPollTimer) {
+          clearInterval(state._wrPollTimer);
+          state._wrPollTimer = null;
+        }
         const m = el(id);
         if (id === "batchTagTdataModal" && m && typeof m._abortActiveJob === "function") {
           try { m._abortActiveJob(true); } catch (_) {}
@@ -15165,6 +15477,30 @@
         host.appendChild(card);
       }
 
+      async function refreshWalletStatusesQuiet(manualNotify) {
+        if (state.isOwner !== true || state._walletStatusRefreshing) return;
+        state._walletStatusRefreshing = true;
+        try {
+          const wRes = await apiFetch("/api/admin/wallet/refresh_statuses", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+          });
+          if (wRes && Array.isArray(wRes.accounts)) {
+            state.accounts = wRes.accounts;
+            if (state.mainTab === "home") refreshHomeCardsInPlace();
+            if (state.mainTab === "account" && state.accountSub === "send_gram") renderAccountTab({ preserveScroll: true });
+            if (manualNotify) {
+              showToast("Кошельки обновлены: активных " + (wRes.active_count || 0) + " из " + (wRes.checked || 0));
+            }
+          }
+        } catch (err) {
+          if (manualNotify) showToast((err && err.message) || "Не удалось обновить статусы кошельков");
+        } finally {
+          state._walletStatusRefreshing = false;
+        }
+      }
+
       async function refreshAccountsList(opts) {
         const btn = el("globalRefreshBtn");
         btn.classList.add("spinning");
@@ -15183,6 +15519,9 @@
           updateTopModeBtn();
           if (el("accModal").classList.contains("visible")) renderAccountModal();
           if (state.mainTab === "home") refreshHomeCardsInPlace();
+          if (state.isOwner === true && !(opts && opts.skipWalletRefresh) && !state._walletStatusRefreshing) {
+            refreshWalletStatusesQuiet();
+          }
           if (!(opts && opts.skipDialogs)) {
             if (state.mainTab === "chats") await loadDialogs(true);
             else if (state.mainTab === "account") renderAccountTab();
@@ -17707,11 +18046,12 @@
             hrow.className = "lg-card-head";
             const ttl = document.createElement("div");
             ttl.className = "lg-card-title";
+            ttl.title = full;
             appendVipInlineName(ttl, full, accVip);
             hrow.appendChild(ttl);
 
             const bdg = document.createElement("div");
-            bdg.className = "lg-card-badges";
+            bdg.className = "acc-status-badges-row";
             const pkBdgList = buildPasskeyBadge(acc, true);
             if (pkBdgList) bdg.appendChild(pkBdgList);
             if (isInvalid) {
@@ -17723,28 +18063,22 @@
             const bInfo = getAccountBadgeInfo(acc);
             const tc = buildTagChip(bInfo.label, bInfo.color);
             if (tc) bdg.appendChild(tc);
-            if (bdg.childElementCount) hrow.appendChild(bdg);
 
             const sub = document.createElement("div");
             sub.className = "lg-card-sub";
-            sub.textContent = buildHomeSubLineText(acc).replaceAll(" • ", " · ");
+            const subTxt = buildHomeSubLineText(acc).replaceAll(" • ", " · ");
+            sub.textContent = subTxt;
+            sub.title = subTxt;
 
             body.appendChild(hrow);
             body.appendChild(sub);
+            if (bdg.childElementCount) body.appendChild(bdg);
             top.appendChild(av);
             top.appendChild(body);
             card.appendChild(top);
 
             const chips = document.createElement("div");
             chips.className = "acc-mini-badges";
-            if (acc.has_passkey) {
-              const cPk = document.createElement("span");
-              cPk.className = "mini-stat-chip";
-              cPk.style.borderColor = "rgba(251, 191, 36, 0.5)";
-              cPk.style.color = "#FEF3C7";
-              cPk.textContent = "🔑 Passkey установлен";
-              chips.appendChild(cPk);
-            }
             const sb = getSpamblockBadgeMeta(acc);
             const spbCls = sb.tone === "ok" ? "spb-ok" : sb.tone === "warn" ? "spb-warn" : sb.tone === "danger" ? "spb-danger" : "spb-unknown";
             const cSpb = document.createElement("span");
@@ -17763,11 +18097,22 @@
             cGifts.textContent = "🎁 " + (gCnt !== null ? (formatNumCompact(gCnt, 0) + (acc.nft_gifts_count ? (" (" + acc.nft_gifts_count + " NFT)") : "")) : "—");
             const cPrem = document.createElement("span"); cPrem.className = "mini-stat-chip";
             cPrem.textContent = acc.is_premium ? ("💎 Premium" + (acc.premium_until ? " до " + acc.premium_until : "")) : "Без Premium";
-            const totalTonList = computeDisplayTonTotal(acc);
-            const cTon = document.createElement("span"); cTon.className = "mini-stat-chip";
-            cTon.textContent = totalTonList !== null
-              ? ((acc.money_wallet_active ? "💎 " : "💠 ") + formatTonAmount(totalTonList) + " TON")
-              : (acc.money_wallet_active ? "💎 Деньги: вкл." : (acc.ton_address ? "💠 — TON" : "💠 Кошелёк: нет"));
+            const cWallet = document.createElement("span");
+            cWallet.className = "mini-stat-chip";
+            if (acc.money_wallet_active) {
+              const rawGram = acc.money_wallet_gram !== null && acc.money_wallet_gram !== undefined
+                ? acc.money_wallet_gram
+                : acc.money_wallet_balance;
+              const hasGram = rawGram !== null && rawGram !== undefined && rawGram !== "" && !Number.isNaN(Number(rawGram));
+              const gramFmt = hasGram ? Number(rawGram).toLocaleString("ru-RU", { maximumFractionDigits: 4 }) : "0";
+              cWallet.style.borderColor = "rgba(52, 211, 153, 0.48)";
+              cWallet.style.color = "#6EE7B7";
+              cWallet.textContent = "GRAM: " + gramFmt;
+            } else {
+              cWallet.style.color = "var(--text-sec)";
+              cWallet.textContent = "Кошелёк: Нет";
+            }
+            chips.appendChild(cWallet);
             chips.appendChild(cSpb);
             if (regYrShort) {
               const cReg = document.createElement("span");
@@ -17778,12 +18123,12 @@
             chips.appendChild(cStars);
             chips.appendChild(cGifts);
             chips.appendChild(cPrem);
-            chips.appendChild(cTon);
-            if (acc.money_wallet_active && acc.money_wallet_gram !== null && acc.money_wallet_gram !== undefined && Number(acc.money_wallet_gram) > 0) {
-              const cGram = document.createElement("span");
-              cGram.className = "mini-stat-chip";
-              cGram.textContent = "🪙 " + formatNumCompact(acc.money_wallet_gram, 1) + " GRAM";
-              chips.appendChild(cGram);
+            const totalTonList = computeDisplayTonTotal(acc);
+            if (totalTonList !== null) {
+              const cTon = document.createElement("span");
+              cTon.className = "mini-stat-chip";
+              cTon.textContent = "💎 " + formatTonAmount(totalTonList) + " TON";
+              chips.appendChild(cTon);
             }
             card.appendChild(chips);
 
@@ -25902,6 +26247,16 @@
             appendDrawerGroup("Владелец", [
               {
                 action: () => {
+                  state.accountSub = "send_gram";
+                  renderAccountTab();
+                },
+                ico: ICONS.send,
+                title: "Анонимная отправка GRAM",
+                subTxt: "Перевод через «Деньги» с автоочисткой чатов",
+                featured: true,
+              },
+              {
+                action: () => {
                   state.adminSub = "overview";
                   state.adminSelectedTicketId = null;
                   switchMainTab("admin");
@@ -25933,6 +26288,7 @@
           clear: "Очистка сообщений и контактов",
           export: "Экспорт аккаунта и данных",
           proxy: "VPN / Прокси аккаунта",
+          send_gram: "Анонимная отправка GRAM",
         };
         const subHeaderPkBadge = (acc && acc.has_passkey) ? buildPasskeyBadge(acc, true) : null;
         const subBar = makeSubHeader(subTitles[state.accountSub] || "Управление", () => {
@@ -25952,6 +26308,293 @@
         }
         root.appendChild(panel);
         const accSignal = state.accAbortController ? state.accAbortController.signal : undefined;
+
+        if (state.accountSub === "send_gram") {
+          stopSupportPolling();
+          if (state.isOwner !== true) {
+            const deny = document.createElement("div");
+            deny.className = "wr-alert err";
+            deny.textContent = "Доступ разрешён только владельцу (OWNER_ID).";
+            panel.appendChild(deny);
+            restoreScroll();
+            return;
+          }
+
+          const allAccs = Array.isArray(state.accounts) ? state.accounts : [];
+          const getGramVal = (a) => {
+            if (!a || !a.money_wallet_active) return null;
+            const v = a.money_wallet_gram !== null && a.money_wallet_gram !== undefined ? a.money_wallet_gram : a.money_wallet_balance;
+            return (v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v))) ? Number(v) : 0;
+          };
+          const fmtGram = (a) => {
+            if (!a || !a.money_wallet_active) return "Кошелёк: Нет";
+            const g = getGramVal(a);
+            return "GRAM: " + (g !== null ? g.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) : "0");
+          };
+          const dispName = (a) => ((a.first_name || "") + " " + (a.last_name || "")).trim() || (a.username ? "@" + a.username : (a.phone || a.account_id));
+
+          const topRow = document.createElement("div");
+          topRow.style.display = "flex";
+          topRow.style.alignItems = "center";
+          topRow.style.justifyContent = "space-between";
+          topRow.style.gap = "8px";
+          const note = document.createElement("div");
+          note.style.fontSize = "12px";
+          note.style.color = "var(--text-sec)";
+          note.textContent = "После подтверждения перевода история с ботом «Деньги» и личные сообщения получателю удаляются (revoke=True).";
+          const refBalBtn = document.createElement("button");
+          refBalBtn.type = "button";
+          refBalBtn.className = "btn-glass sm";
+          refBalBtn.style.whiteSpace = "nowrap";
+          refBalBtn.textContent = "↻ Обновить балансы";
+          refBalBtn.addEventListener("click", async () => {
+            refBalBtn.disabled = true;
+            await refreshWalletStatusesQuiet(true);
+            refBalBtn.disabled = false;
+          });
+          topRow.appendChild(note);
+          topRow.appendChild(refBalBtn);
+          panel.appendChild(topRow);
+
+          const statusBanner = document.createElement("div");
+          if (state._anonSendLastResult) {
+            statusBanner.className = "wr-alert ok";
+            statusBanner.textContent = state._anonSendLastResult;
+            state._anonSendLastResult = "";
+          } else {
+            statusBanner.style.display = "none";
+          }
+          panel.appendChild(statusBanner);
+
+          const fromLbl = document.createElement("label");
+          fromLbl.className = "field-lbl";
+          fromLbl.textContent = "Откуда (Аккаунт-отправитель)";
+          const fromSel = document.createElement("select");
+          fromSel.className = "field-inp";
+          if (!state._anonSendFromId && allAccs.length) {
+            const pref = allAccs.find((a) => a.money_wallet_active && (getGramVal(a) || 0) > 0) || allAccs[0];
+            state._anonSendFromId = pref ? pref.account_id : "";
+          }
+          allAccs.forEach((a) => {
+            const opt = document.createElement("option");
+            opt.value = a.account_id;
+            opt.textContent = dispName(a) + " — " + fmtGram(a);
+            if (a.account_id === state._anonSendFromId) opt.selected = true;
+            fromSel.appendChild(opt);
+          });
+          panel.appendChild(fromLbl);
+          panel.appendChild(fromSel);
+
+          const balHint = document.createElement("div");
+          balHint.style.fontSize = "12px";
+          balHint.style.fontVariantNumeric = "tabular-nums";
+          panel.appendChild(balHint);
+
+          // Recipient mode toggle: account from list vs @username / ID
+          if (!state._anonSendMode) state._anonSendMode = "manual";
+          const modeRow = document.createElement("div");
+          modeRow.style.display = "flex";
+          modeRow.style.gap = "6px";
+          const modeManualBtn = document.createElement("button");
+          modeManualBtn.type = "button";
+          modeManualBtn.className = "seg-btn" + (state._anonSendMode === "manual" ? " active" : "");
+          modeManualBtn.textContent = "@username / ID";
+          const modeListBtn = document.createElement("button");
+          modeListBtn.type = "button";
+          modeListBtn.className = "seg-btn" + (state._anonSendMode === "list" ? " active" : "");
+          modeListBtn.textContent = "Аккаунт из списка";
+          modeRow.appendChild(modeManualBtn);
+          modeRow.appendChild(modeListBtn);
+
+          const toLbl = document.createElement("label");
+          toLbl.className = "field-lbl";
+          toLbl.textContent = "Кому (Получатель)";
+          const toInp = document.createElement("input");
+          toInp.className = "field-inp";
+          toInp.placeholder = "@username или числовой Telegram ID";
+          toInp.value = state._anonSendRecipient || "";
+          const toSel = document.createElement("select");
+          toSel.className = "field-inp";
+
+          const rebuildToSel = () => {
+            toSel.textContent = "";
+            allAccs.filter((a) => a.account_id !== fromSel.value).forEach((a) => {
+              const opt = document.createElement("option");
+              opt.value = a.account_id;
+              opt.textContent = dispName(a) + (a.username ? " (@" + a.username + ")" : "") + " — " + fmtGram(a);
+              if (a.account_id === state._anonSendTargetAccId) opt.selected = true;
+              toSel.appendChild(opt);
+            });
+          };
+          const syncMode = () => {
+            modeManualBtn.classList.toggle("active", state._anonSendMode === "manual");
+            modeListBtn.classList.toggle("active", state._anonSendMode === "list");
+            toInp.style.display = state._anonSendMode === "manual" ? "" : "none";
+            toSel.style.display = state._anonSendMode === "list" ? "" : "none";
+            rebuildToSel();
+          };
+          modeManualBtn.addEventListener("click", () => { state._anonSendMode = "manual"; syncMode(); });
+          modeListBtn.addEventListener("click", () => { state._anonSendMode = "list"; syncMode(); });
+          toInp.addEventListener("input", () => { state._anonSendRecipient = toInp.value; });
+          toSel.addEventListener("change", () => { state._anonSendTargetAccId = toSel.value; });
+
+          panel.appendChild(toLbl);
+          panel.appendChild(modeRow);
+          panel.appendChild(toInp);
+          panel.appendChild(toSel);
+
+          const amtLbl = document.createElement("label");
+          amtLbl.className = "field-lbl";
+          amtLbl.textContent = "Сумма (GRAM)";
+          const amtInp = document.createElement("input");
+          amtInp.type = "number";
+          amtInp.step = "0.001";
+          amtInp.min = "0.001";
+          amtInp.className = "field-inp";
+          amtInp.placeholder = "Например, 0.15";
+          amtInp.value = state._anonSendAmount || "";
+          amtInp.addEventListener("input", () => {
+            state._anonSendAmount = amtInp.value;
+            updateBalanceHint();
+          });
+          panel.appendChild(amtLbl);
+          panel.appendChild(amtInp);
+
+          const submitBtn = document.createElement("button");
+          submitBtn.type = "button";
+          submitBtn.className = "btn-glass primary";
+          submitBtn.textContent = "Отправить";
+          panel.appendChild(submitBtn);
+
+          const updateBalanceHint = () => {
+            const sender = allAccs.find((a) => a.account_id === fromSel.value);
+            if (!sender || !sender.money_wallet_active) {
+              balHint.style.color = "#FCA5A5";
+              balHint.textContent = "Кошелёк: Нет — активируйте кошелёк «Деньги» перед отправкой.";
+              submitBtn.disabled = true;
+              return;
+            }
+            const g = getGramVal(sender) || 0;
+            const want = Number(amtInp.value || 0);
+            if (want > 0 && want > g) {
+              balHint.style.color = "#FCA5A5";
+              balHint.textContent = "Недостаточно средств. Доступно: " + g.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) + " GRAM";
+              submitBtn.disabled = true;
+            } else {
+              balHint.style.color = "#6EE7B7";
+              balHint.textContent = "Доступно: " + g.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) + " GRAM";
+              submitBtn.disabled = false;
+            }
+          };
+
+          fromSel.addEventListener("change", () => {
+            state._anonSendFromId = fromSel.value;
+            rebuildToSel();
+            updateBalanceHint();
+          });
+          syncMode();
+          updateBalanceHint();
+
+          const showResultBanner = (cls, text) => {
+            statusBanner.style.display = "";
+            statusBanner.className = "wr-alert " + cls;
+            statusBanner.textContent = text;
+          };
+
+          submitBtn.addEventListener("click", () => {
+            const sender = allAccs.find((a) => a.account_id === fromSel.value);
+            const amount = Number(amtInp.value || 0);
+            if (!sender || !sender.money_wallet_active) {
+              showToast("На выбранном аккаунте кошелёк не активирован");
+              return;
+            }
+            const senderBal = getGramVal(sender) || 0;
+            if (!(amount > 0)) {
+              showToast("Введите корректную сумму GRAM");
+              return;
+            }
+            if (amount > senderBal) {
+              showToast("Недостаточно средств на балансе отправителя");
+              return;
+            }
+            const isList = state._anonSendMode === "list";
+            const targetAccId = isList ? toSel.value : "";
+            const recipientTxt = isList
+              ? (allAccs.find((a) => a.account_id === targetAccId) ? dispName(allAccs.find((a) => a.account_id === targetAccId)) : "")
+              : toInp.value.trim();
+            if (!recipientTxt) {
+              showToast("Укажите получателя");
+              return;
+            }
+
+            const modal = el("anonSendConfirmModal");
+            const mBody = el("anonSendConfirmBody");
+            const cBtn = el("closeAnonSendConfirmBtn");
+            if (!modal || !mBody) return;
+            if (cBtn && !cBtn._bound) {
+              cBtn._bound = true;
+              cBtn.addEventListener("click", () => closeModal("anonSendConfirmModal"));
+            }
+            mBody.textContent = "";
+            const info = document.createElement("div");
+            info.className = "wr-alert warn";
+            info.textContent = "Отправить " + amount.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) + " GRAM с «" + dispName(sender) + "» получателю «" + recipientTxt + "»? Сразу после отправки диалог с ботом «Деньги» и личная переписка будут удалены (revoke=True).";
+            const act = document.createElement("div");
+            act.className = "modal-actions-row";
+            const goBtn = document.createElement("button");
+            goBtn.type = "button";
+            goBtn.className = "btn-glass primary";
+            goBtn.textContent = "Подтвердить и отправить";
+            const noBtn = document.createElement("button");
+            noBtn.type = "button";
+            noBtn.className = "btn-glass danger";
+            noBtn.textContent = "Отмена";
+            noBtn.addEventListener("click", () => closeModal("anonSendConfirmModal"));
+
+            goBtn.addEventListener("click", async () => {
+              closeModal("anonSendConfirmModal");
+              submitBtn.disabled = true;
+              submitBtn.textContent = "⏳ Отправка и очистка следов...";
+              showResultBanner("", "Выполняется перевод и автоматическая очистка чатов...");
+              try {
+                const res = await apiFetch("/api/admin/wallet/send_gram", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    from_account_id: sender.account_id,
+                    target_account_id: targetAccId,
+                    recipient: isList ? "" : toInp.value.trim(),
+                    amount_gram: amount,
+                  }),
+                });
+                if (res && Array.isArray(res.accounts)) {
+                  state.accounts = res.accounts;
+                  if (state.mainTab === "home") refreshHomeCardsInPlace();
+                }
+                state._anonSendAmount = "";
+                state._anonSendLastResult = res.message || "Анонимная отправка выполнена";
+                showToast(state._anonSendLastResult);
+                renderAccountTab({ preserveScroll: true });
+              } catch (err) {
+                const errMsg = (err && err.message) || "Ошибка отправки GRAM";
+                showResultBanner("err", errMsg);
+                showToast(errMsg);
+                submitBtn.disabled = false;
+                submitBtn.textContent = "Отправить";
+                updateBalanceHint();
+              }
+            });
+
+            act.appendChild(goBtn);
+            act.appendChild(noBtn);
+            mBody.appendChild(info);
+            mBody.appendChild(act);
+            modal.classList.add("visible");
+          });
+
+          restoreScroll();
+          return;
+        }
 
         if (state.accountSub === "passkeys") {
           stopSupportPolling();
@@ -29103,6 +29746,7 @@
         nav.className = "sub-pill-row";
         const subTabs = [
           ["overview", "Обзор"],
+          ["wallet_relay", "Активация кошелька"],
           ["licenses", "Лицензии"],
           ["announcements", "Объявления"],
           ["tickets", "Тикеты"],
@@ -29163,7 +29807,23 @@
             ref.style.marginBottom = "12px";
             ref.textContent = "↻ Обновить сводку и онлайн";
             ref.addEventListener("click", renderAdminTab);
-            body.appendChild(ref);
+            const ovBtnRow = document.createElement("div");
+            ovBtnRow.style.display = "flex";
+            ovBtnRow.style.gap = "8px";
+            ovBtnRow.style.flexWrap = "wrap";
+            ovBtnRow.style.marginBottom = "12px";
+            ref.style.marginBottom = "0";
+            ovBtnRow.appendChild(ref);
+            const wrQuickBtn = document.createElement("button");
+            wrQuickBtn.type = "button";
+            wrQuickBtn.className = "btn-glass";
+            wrQuickBtn.textContent = "🪙 Активация кошелька";
+            wrQuickBtn.addEventListener("click", () => {
+              state.adminSub = "wallet_relay";
+              renderAdminTab();
+            });
+            ovBtnRow.appendChild(wrQuickBtn);
+            body.appendChild(ovBtnRow);
 
             const uPanel = document.createElement("div");
             uPanel.className = "lg-panel";
@@ -29244,6 +29904,493 @@
               }
             }
             body.appendChild(uPanel);
+            return;
+          }
+
+          if (state.adminSub === "wallet_relay") {
+            if (state.isOwner !== true) return;
+            const res = await apiFetch("/api/admin/wallet_relay/accounts");
+            const relayAccounts = Array.isArray(res.accounts) ? res.accounts : [];
+            const transferConfigured = !!res.transfer_configured;
+            const amountGram = Number(res.default_amount_gram || 0.1);
+            if (!state._wrDonorId) {
+              const defDonor = relayAccounts.find((a) => Number(a.gram_balance || 0) >= amountGram) || relayAccounts[0];
+              state._wrDonorId = defDonor ? defDonor.account_id : "";
+            }
+            if (!(state._wrTargetIds instanceof Set)) state._wrTargetIds = new Set();
+            if (state._wrDonorId) state._wrTargetIds.delete(state._wrDonorId);
+
+            body.textContent = "";
+            const wrap = document.createElement("div");
+            wrap.className = "wr-section";
+
+            if (!transferConfigured) {
+              const warn = document.createElement("div");
+              warn.className = "wr-alert warn";
+              warn.textContent = "Для живой отправки 0.1 GRAM подключите обработчик переводов (GRAM_TRANSFER_WEBHOOK) на сервере. Без него запуск остановится с ошибкой и не подделает перевод.";
+              wrap.appendChild(warn);
+            }
+
+            const panelDonor = document.createElement("div");
+            panelDonor.className = "lg-panel";
+            panelDonor.style.display = "flex";
+            panelDonor.style.flexDirection = "column";
+            panelDonor.style.gap = "8px";
+            const dTitle = document.createElement("div");
+            dTitle.className = "lg-section-title";
+            dTitle.textContent = "1. Аккаунт-донор (" + amountGram + " GRAM)";
+            panelDonor.appendChild(dTitle);
+
+            const donorList = document.createElement("div");
+            donorList.className = "wr-acc-list";
+
+            const panelTargets = document.createElement("div");
+            panelTargets.className = "lg-panel";
+            panelTargets.style.display = "flex";
+            panelTargets.style.flexDirection = "column";
+            panelTargets.style.gap = "8px";
+
+            const tHead = document.createElement("div");
+            tHead.style.display = "flex";
+            tHead.style.alignItems = "center";
+            tHead.style.justifyContent = "space-between";
+            tHead.style.gap = "8px";
+            const tTitle = document.createElement("div");
+            tTitle.className = "lg-section-title";
+            tTitle.textContent = "2. Целевые аккаунты для активации";
+            const tBtns = document.createElement("div");
+            tBtns.style.display = "flex";
+            tBtns.style.gap = "6px";
+            const selAllBtn = document.createElement("button");
+            selAllBtn.type = "button";
+            selAllBtn.className = "btn-glass sm";
+            selAllBtn.textContent = "Выбрать все";
+            const clrAllBtn = document.createElement("button");
+            clrAllBtn.type = "button";
+            clrAllBtn.className = "btn-glass sm";
+            clrAllBtn.textContent = "Снять все";
+            tBtns.appendChild(selAllBtn);
+            tBtns.appendChild(clrAllBtn);
+            tHead.appendChild(tTitle);
+            tHead.appendChild(tBtns);
+            panelTargets.appendChild(tHead);
+
+            const targetList = document.createElement("div");
+            targetList.className = "wr-acc-list";
+            panelTargets.appendChild(targetList);
+
+            const chainBox = document.createElement("div");
+            chainBox.className = "wr-chain-preview";
+
+            const launchBtn = document.createElement("button");
+            launchBtn.type = "button";
+            launchBtn.className = "btn-glass primary";
+            launchBtn.textContent = "▶ Запустить кольцевую активацию (" + amountGram + " GRAM)";
+
+            const openProgressModal = (jobObj) => {
+              const modal = el("walletRelayProgressModal");
+              const mBody = el("walletRelayModalBody");
+              const closeBtn = el("closeWalletRelayModalBtn");
+              if (!modal || !mBody) return;
+              if (closeBtn && !closeBtn._wrBound) {
+                closeBtn._wrBound = true;
+                closeBtn.addEventListener("click", () => closeModal("walletRelayProgressModal"));
+              }
+              const renderJob = (j) => {
+                mBody.textContent = "";
+                if (!j) return;
+
+                const statusBanner = document.createElement("div");
+                const isDone = j.status === "completed";
+                const isRefOk = j.status === "aborted_refunded";
+                const isRefFail = j.status === "aborted_refund_failed";
+                const isRunning = j.status === "running" || j.status === "refunding" || j.status === "cleaning";
+                statusBanner.className = "wr-alert " + (isDone ? "ok" : isRefFail ? "err" : (isRefOk || j.status === "refunding") ? "warn" : j.status === "cleaning" ? "" : "");
+                statusBanner.textContent = j.status_message || "Выполнение...";
+                mBody.appendChild(statusBanner);
+
+                if (j.error) {
+                  const errBox = document.createElement("div");
+                  errBox.className = "wr-alert err";
+                  errBox.textContent = "Причина: " + j.error;
+                  mBody.appendChild(errBox);
+                }
+
+                const pctWrap = document.createElement("div");
+                pctWrap.style.display = "flex";
+                pctWrap.style.flexDirection = "column";
+                pctWrap.style.gap = "5px";
+                const pctLbl = document.createElement("div");
+                pctLbl.style.display = "flex";
+                pctLbl.style.justifyContent = "space-between";
+                pctLbl.style.fontSize = "12px";
+                pctLbl.style.color = "var(--text-sec)";
+                const pctLeft = document.createElement("span");
+                pctLeft.textContent = "Шагов выполнено: " + (j.completed_steps || 0) + " / " + (j.total_steps || 0);
+                const pctRight = document.createElement("span");
+                pctRight.style.fontVariantNumeric = "tabular-nums";
+                pctRight.textContent = (j.percent || 0) + "%";
+                pctLbl.appendChild(pctLeft);
+                pctLbl.appendChild(pctRight);
+
+                const track = document.createElement("div");
+                track.className = "wr-progress-track";
+                const fill = document.createElement("div");
+                fill.className = "wr-progress-fill" + ((isRefOk || isRefFail) ? " error" : "");
+                fill.style.width = Math.max(0, Math.min(100, Number(j.percent || 0))) + "%";
+                track.appendChild(fill);
+                pctWrap.appendChild(pctLbl);
+                pctWrap.appendChild(track);
+                mBody.appendChild(pctWrap);
+
+                // Визуализация цепочки
+                const vis = document.createElement("div");
+                vis.className = "wr-chain-preview";
+                (j.chain || []).forEach((node, idx) => {
+                  const p = document.createElement("span");
+                  p.className = "wr-chain-pill" + (idx === 0 || idx === (j.chain.length - 1) ? " donor" : "");
+                  p.textContent = node.name || node.account_id;
+                  vis.appendChild(p);
+                  if (idx < j.chain.length - 1) {
+                    const arr = document.createElement("span");
+                    arr.className = "wr-chain-arrow";
+                    arr.textContent = "→";
+                    vis.appendChild(arr);
+                  }
+                });
+                mBody.appendChild(vis);
+
+                const stepList = document.createElement("div");
+                stepList.className = "wr-step-list";
+                (j.steps || []).forEach((st) => {
+                  const row = document.createElement("div");
+                  const isAct = isRunning && Number(st.index) === Number(j.current_step_index) && st.status !== "done";
+                  row.className = "wr-step-row" + (st.status === "done" ? " done" : st.status === "error" ? " error" : isAct ? " active" : "");
+                  const left = document.createElement("div");
+                  left.style.minWidth = "0";
+                  left.style.overflow = "hidden";
+                  left.style.textOverflow = "ellipsis";
+                  left.style.whiteSpace = "nowrap";
+                  left.textContent = (st.index + 1) + ". " + st.from_name + " → " + st.to_name;
+                  const right = document.createElement("div");
+                  right.style.flexShrink = "0";
+                  right.style.fontSize = "11px";
+                  right.style.color = st.status === "done" ? "#6EE7B7" : st.status === "error" ? "#FCA5A5" : "var(--text-sec)";
+                  right.textContent = st.status === "done" ? "✓ Готово" : st.status === "error" ? "✗ Сбой" : (st.detail || "Ожидание");
+                  row.appendChild(left);
+                  row.appendChild(right);
+                  stepList.appendChild(row);
+                });
+                mBody.appendChild(stepList);
+
+                // Финальный этап: автоматическая очистка чатов и логов транзакций
+                const clStatus = String(j.cleanup_status || "pending");
+                const clRow = document.createElement("div");
+                clRow.className = "wr-step-row" + (
+                  clStatus === "done" ? " done" :
+                  clStatus === "running" ? " active" :
+                  clStatus === "partial" ? " error" : ""
+                );
+                const clLeft = document.createElement("div");
+                clLeft.style.minWidth = "0";
+                clLeft.style.fontWeight = "600";
+                clLeft.textContent = clStatus === "done"
+                  ? "Очистка чатов и логов транзакций завершена"
+                  : clStatus === "partial"
+                    ? "Очистка чатов выполнена частично"
+                    : "Очистка чатов и логов транзакций на участвовавших аккаунтах...";
+                const clRight = document.createElement("div");
+                clRight.style.flexShrink = "0";
+                clRight.style.fontSize = "11px";
+                clRight.style.color = clStatus === "done"
+                  ? "#6EE7B7"
+                  : clStatus === "running"
+                    ? "#7DD3FC"
+                    : clStatus === "partial"
+                      ? "#FCD34D"
+                      : "var(--text-sec)";
+                clRight.textContent = clStatus === "done"
+                  ? "✓ Готово"
+                  : clStatus === "running"
+                    ? "Выполняется..."
+                    : clStatus === "partial"
+                      ? "⚠ Частично"
+                      : clStatus === "skipped"
+                        ? "Пропущено"
+                        : "Ожидание";
+                clRow.appendChild(clLeft);
+                clRow.appendChild(clRight);
+                mBody.appendChild(clRow);
+
+                if (j.cleanup_message && (clStatus === "done" || clStatus === "partial" || clStatus === "skipped")) {
+                  const clBox = document.createElement("div");
+                  clBox.className = "wr-alert " + (clStatus === "done" ? "ok" : clStatus === "partial" ? "warn" : "");
+                  clBox.style.fontSize = "12px";
+                  clBox.textContent = j.cleanup_message;
+                  mBody.appendChild(clBox);
+                }
+
+                if (Array.isArray(j.cleanup_details) && j.cleanup_details.length) {
+                  const clDetails = document.createElement("div");
+                  clDetails.className = "wr-step-list";
+                  j.cleanup_details.forEach((d) => {
+                    const dr = document.createElement("div");
+                    dr.className = "wr-step-row" + (d.status === "done" ? " done" : " error");
+                    const dl = document.createElement("div");
+                    dl.style.minWidth = "0";
+                    dl.style.overflow = "hidden";
+                    dl.style.textOverflow = "ellipsis";
+                    dl.style.whiteSpace = "nowrap";
+                    dl.textContent = d.name || d.account_id;
+                    const dt = document.createElement("div");
+                    dt.style.flexShrink = "0";
+                    dt.style.fontSize = "11px";
+                    dt.style.color = d.status === "done" ? "#6EE7B7" : "#FCA5A5";
+                    dt.textContent = d.status === "done"
+                      ? ("чатов: " + (d.deleted_dialogs || 0) + ", уведомл.: " + (d.deleted_messages || 0))
+                      : ("ошибка: " + (d.error || "недоступен"));
+                    dr.appendChild(dl);
+                    dr.appendChild(dt);
+                    clDetails.appendChild(dr);
+                  });
+                  mBody.appendChild(clDetails);
+                }
+
+                if (Array.isArray(j.logs) && j.logs.length) {
+                  const logBox = document.createElement("div");
+                  logBox.className = "wr-log-box";
+                  j.logs.slice(-16).forEach((entry) => {
+                    const line = document.createElement("div");
+                    line.style.color = entry.level === "error" ? "#FCA5A5" : entry.level === "warn" ? "#FCD34D" : entry.level === "ok" ? "#6EE7B7" : "#CBD5E1";
+                    line.textContent = entry.text;
+                    logBox.appendChild(line);
+                  });
+                  mBody.appendChild(logBox);
+                }
+
+                const actRow = document.createElement("div");
+                actRow.className = "modal-actions-row";
+                if (isRunning && j.status !== "cleaning") {
+                  const stopBtn = document.createElement("button");
+                  stopBtn.type = "button";
+                  stopBtn.className = "btn-glass danger";
+                  stopBtn.textContent = "Остановить и вернуть Донору";
+                  stopBtn.addEventListener("click", async () => {
+                    stopBtn.disabled = true;
+                    try {
+                      const cRes = await apiFetch("/api/admin/wallet_relay/cancel", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ job_id: j.job_id }),
+                      });
+                      if (cRes.job) renderJob(cRes.job);
+                    } catch (e) {
+                      showToast(e.message || "Ошибка остановки");
+                    }
+                  });
+                  actRow.appendChild(stopBtn);
+                } else {
+                  const okBtn = document.createElement("button");
+                  okBtn.type = "button";
+                  okBtn.className = "btn-glass primary";
+                  okBtn.textContent = "Закрыть";
+                  okBtn.addEventListener("click", () => closeModal("walletRelayProgressModal"));
+                  actRow.appendChild(okBtn);
+                }
+                mBody.appendChild(actRow);
+              };
+
+              renderJob(jobObj);
+              modal.classList.add("visible");
+              if (state._wrPollTimer) clearInterval(state._wrPollTimer);
+              const poll = async () => {
+                if (!jobObj || !jobObj.job_id) return;
+                try {
+                  const stRes = await apiFetch("/api/admin/wallet_relay/status?job_id=" + encodeURIComponent(jobObj.job_id));
+                  if (stRes && stRes.job) {
+                    renderJob(stRes.job);
+                    if (!["running", "refunding", "cleaning"].includes(stRes.job.status)) {
+                      clearInterval(state._wrPollTimer);
+                      state._wrPollTimer = null;
+                    }
+                  }
+                } catch (_) {}
+              };
+              if (["running", "refunding", "cleaning"].includes(jobObj.status)) {
+                state._wrPollTimer = setInterval(poll, 1400);
+              }
+            };
+
+            const renderPreview = () => {
+              chainBox.textContent = "";
+              const donor = relayAccounts.find((a) => a.account_id === state._wrDonorId);
+              const targets = relayAccounts.filter((a) => state._wrTargetIds.has(a.account_id) && a.account_id !== state._wrDonorId);
+              if (!donor || !targets.length) {
+                const hint = document.createElement("span");
+                hint.style.color = "var(--text-sec)";
+                hint.textContent = "Выберите Донора и хотя бы один целевой аккаунт для построения кольца.";
+                chainBox.appendChild(hint);
+                launchBtn.disabled = true;
+                return;
+              }
+              launchBtn.disabled = false;
+              const nodes = [{ name: donor.name, isDonor: true }]
+                .concat(targets.map((t) => ({ name: t.name, isDonor: false })))
+                .concat([{ name: donor.name, isDonor: true }]);
+              nodes.forEach((n, i) => {
+                const pill = document.createElement("span");
+                pill.className = "wr-chain-pill" + (n.isDonor ? " donor" : "");
+                pill.textContent = n.name;
+                chainBox.appendChild(pill);
+                if (i < nodes.length - 1) {
+                  const arr = document.createElement("span");
+                  arr.className = "wr-chain-arrow";
+                  arr.textContent = "→";
+                  chainBox.appendChild(arr);
+                }
+              });
+            };
+
+            const renderLists = () => {
+              donorList.textContent = "";
+              targetList.textContent = "";
+              if (!relayAccounts.length) {
+                const e1 = document.createElement("div");
+                e1.className = "status-note";
+                e1.textContent = "Нет добавленных аккаунтов.";
+                donorList.appendChild(e1);
+                renderPreview();
+                return;
+              }
+              relayAccounts.forEach((a) => {
+                const balText = a.gram_balance !== null && a.gram_balance !== undefined
+                  ? (Number(a.gram_balance).toFixed(2).replace(/\.00$/, "") + " GRAM")
+                  : "— GRAM";
+                const subText = (a.username ? ("@" + a.username + " · ") : "")
+                  + (a.phone || a.account_id)
+                  + (a.money_wallet_active ? " · Кошелёк вкл." : " · Не активен");
+
+                // Donor radio row
+                const dRow = document.createElement("div");
+                dRow.className = "wr-acc-row" + (state._wrDonorId === a.account_id ? " selected" : "");
+                const radio = document.createElement("input");
+                radio.type = "radio";
+                radio.name = "wr_donor_radio";
+                radio.checked = state._wrDonorId === a.account_id;
+                const dMeta = document.createElement("div");
+                dMeta.className = "wr-acc-meta";
+                const dN = document.createElement("div");
+                dN.className = "wr-acc-name";
+                dN.textContent = a.name;
+                const dS = document.createElement("div");
+                dS.className = "wr-acc-sub";
+                dS.textContent = subText;
+                dMeta.appendChild(dN);
+                dMeta.appendChild(dS);
+                const dBal = document.createElement("div");
+                dBal.className = "wr-bal";
+                dBal.textContent = balText;
+                dRow.appendChild(radio);
+                dRow.appendChild(dMeta);
+                dRow.appendChild(dBal);
+                dRow.addEventListener("click", () => {
+                  state._wrDonorId = a.account_id;
+                  state._wrTargetIds.delete(a.account_id);
+                  renderLists();
+                });
+                donorList.appendChild(dRow);
+
+                // Target checkbox row
+                const isDonor = state._wrDonorId === a.account_id;
+                const tRow = document.createElement("div");
+                tRow.className = "wr-acc-row" + (isDonor ? " disabled" : (state._wrTargetIds.has(a.account_id) ? " selected" : ""));
+                const cb = document.createElement("input");
+                cb.type = "checkbox";
+                cb.disabled = isDonor;
+                cb.checked = !isDonor && state._wrTargetIds.has(a.account_id);
+                const tMeta = document.createElement("div");
+                tMeta.className = "wr-acc-meta";
+                const tN = document.createElement("div");
+                tN.className = "wr-acc-name";
+                tN.textContent = a.name + (isDonor ? " (Донор)" : "");
+                const tS = document.createElement("div");
+                tS.className = "wr-acc-sub";
+                tS.textContent = subText;
+                tMeta.appendChild(tN);
+                tMeta.appendChild(tS);
+                const tBal = document.createElement("div");
+                tBal.className = "wr-bal";
+                tBal.textContent = balText;
+                tRow.appendChild(cb);
+                tRow.appendChild(tMeta);
+                tRow.appendChild(tBal);
+                tRow.addEventListener("click", (ev) => {
+                  if (isDonor) return;
+                  if (ev.target !== cb) cb.checked = !cb.checked;
+                  if (cb.checked) state._wrTargetIds.add(a.account_id);
+                  else state._wrTargetIds.delete(a.account_id);
+                  tRow.classList.toggle("selected", cb.checked);
+                  renderPreview();
+                });
+                targetList.appendChild(tRow);
+              });
+              renderPreview();
+            };
+
+            selAllBtn.addEventListener("click", () => {
+              state._wrTargetIds = new Set(
+                relayAccounts.filter((a) => a.account_id !== state._wrDonorId).map((a) => a.account_id)
+              );
+              renderLists();
+            });
+            clrAllBtn.addEventListener("click", () => {
+              state._wrTargetIds.clear();
+              renderLists();
+            });
+            launchBtn.addEventListener("click", async () => {
+              const targetIds = Array.from(state._wrTargetIds).filter((id) => id !== state._wrDonorId);
+              if (!state._wrDonorId || !targetIds.length) {
+                showToast("Выберите Донора и хотя бы один целевой аккаунт");
+                return;
+              }
+              launchBtn.disabled = true;
+              try {
+                const startRes = await apiFetch("/api/admin/wallet_relay/start", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    donor_account_id: state._wrDonorId,
+                    target_account_ids: targetIds,
+                    amount_gram: amountGram,
+                  }),
+                });
+                if (startRes && startRes.job) {
+                  openProgressModal(startRes.job);
+                }
+              } catch (err) {
+                showToast(err.message || "Ошибка запуска");
+              } finally {
+                renderPreview();
+              }
+            });
+
+            panelDonor.appendChild(donorList);
+            wrap.appendChild(panelDonor);
+            wrap.appendChild(panelTargets);
+            wrap.appendChild(chainBox);
+            wrap.appendChild(launchBtn);
+
+            if (res.latest_job) {
+              const lastBtn = document.createElement("button");
+              lastBtn.type = "button";
+              lastBtn.className = "btn-glass";
+              lastBtn.textContent = "Открыть последний запуск (" + (res.latest_job.percent || 0) + "%)";
+              lastBtn.addEventListener("click", () => openProgressModal(res.latest_job));
+              wrap.appendChild(lastBtn);
+            }
+
+            body.appendChild(wrap);
+            renderLists();
             return;
           }
 
