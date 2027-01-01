@@ -9445,12 +9445,12 @@
 
     /* === Compact fixed-geometry account cards === */
     .acc-list-card {
-      padding: 9px 10px !important;
-      gap: 6px !important;
+      padding: 8px 10px !important;
+      gap: 5px !important;
       border-radius: 14px !important;
-      min-height: 108px !important;
-      max-height: 108px !important;
-      height: 108px !important;
+      min-height: 120px !important;
+      max-height: 120px !important;
+      height: 120px !important;
       overflow: hidden !important;
       justify-content: space-between !important;
       box-sizing: border-box !important;
@@ -9527,14 +9527,14 @@
     }
     .acc-list-card .acc-mini-badges {
       display: flex !important;
-      flex-wrap: nowrap !important;
+      flex-wrap: wrap !important;
       align-items: center !important;
-      gap: 4px !important;
-      height: 22px !important;
-      overflow-x: auto !important;
-      overflow-y: hidden !important;
-      scrollbar-width: none !important;
-      -ms-overflow-style: none !important;
+      align-content: flex-start !important;
+      gap: 3px 4px !important;
+      height: auto !important;
+      min-height: 19px !important;
+      max-height: 44px !important;
+      overflow: hidden !important;
       padding-bottom: 0 !important;
       flex-shrink: 0 !important;
     }
@@ -9542,13 +9542,15 @@
       display: none !important;
     }
     .acc-list-card .mini-stat-chip {
-      padding: 2px 6px !important;
-      height: 20px !important;
-      line-height: 14px !important;
-      font-size: 10.5px !important;
-      border-radius: 7px !important;
+      padding: 1px 5px !important;
+      height: 19px !important;
+      line-height: 15px !important;
+      font-size: 10px !important;
+      border-radius: 6px !important;
+      gap: 3px !important;
       flex-shrink: 0 !important;
       white-space: nowrap !important;
+      box-sizing: border-box !important;
     }
     .acc-list-card .acc-row-more-btn {
       width: 28px !important;
@@ -18110,7 +18112,7 @@
               cWallet.textContent = "GRAM: " + gramFmt;
             } else {
               cWallet.style.color = "var(--text-sec)";
-              cWallet.textContent = "Кошелёк: Нет";
+              cWallet.textContent = "GRAM: Нет";
             }
             chips.appendChild(cWallet);
             chips.appendChild(cSpb);
@@ -26327,7 +26329,7 @@
             return (v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v))) ? Number(v) : 0;
           };
           const fmtGram = (a) => {
-            if (!a || !a.money_wallet_active) return "Кошелёк: Нет";
+            if (!a || !a.money_wallet_active) return "GRAM: Нет";
             const g = getGramVal(a);
             return "GRAM: " + (g !== null ? g.toLocaleString("ru-RU", { maximumFractionDigits: 4 }) : "0");
           };
@@ -26470,7 +26472,7 @@
             const sender = allAccs.find((a) => a.account_id === fromSel.value);
             if (!sender || !sender.money_wallet_active) {
               balHint.style.color = "#FCA5A5";
-              balHint.textContent = "Кошелёк: Нет — активируйте кошелёк «Деньги» перед отправкой.";
+              balHint.textContent = "GRAM: Нет — активируйте кошелёк «Деньги» перед отправкой.";
               submitBtn.disabled = true;
               return;
             }
