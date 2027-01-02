@@ -10243,7 +10243,7 @@
           <span class="lg-choice-ico">📅</span>
           <span class="lg-choice-text">
             <span class="lg-choice-title">Проверить год</span>
-            <span class="lg-choice-sub">Проверяет год регистрации и кошелёк</span>
+            <span class="lg-choice-sub">Проверяет год регистрации, кошелёк и кол-во сессий</span>
           </span>
           <span class="lg-choice-arrow">›</span>
         </button>
@@ -15810,7 +15810,7 @@
           if (forceRefresh) qp.push("refresh=1");
           if (mode && mode !== "all") qp.push("mode=" + encodeURIComponent(mode));
           else qp.push("mode=all");
-          const timeoutMs = mode === "stars_gifts" ? 20000 : (mode === "year_wallet" ? 25000 : 35000);
+          const timeoutMs = mode === "stars_gifts" ? 20000 : (mode === "year_wallet" ? 30000 : 35000);
           const res = await apiFetch(
             "/api/accounts/" + encodeURIComponent(accId) + "/wallet_metrics" + (qp.length ? "?" + qp.join("&") : ""),
             { timeoutMs, signal }
@@ -15826,7 +15826,7 @@
             if ("gifts_count" in res) target.gifts_count = res.gifts_count;
             if ("nft_gifts_count" in res) target.nft_gifts_count = res.nft_gifts_count || 0;
             if ("gifts_total_stars" in res) target.gifts_total_stars = res.gifts_total_stars;
-            if ("sessions_count" in res && res.sessions_count !== null && res.sessions_count !== undefined) target.sessions_count = Number(res.sessions_count);
+            if ("sessions_count" in res && res.sessions_count !== null && res.sessions_count !== undefined && res.sessions_count !== "" && !Number.isNaN(Number(res.sessions_count))) target.sessions_count = Number(res.sessions_count);
             if ("is_premium" in res) target.is_premium = !!res.is_premium;
             if ("premium_until" in res) target.premium_until = res.premium_until;
             if ("premium_status_text" in res) target.premium_status_text = res.premium_status_text || "";
@@ -16123,9 +16123,9 @@
             donePrefix: "Подарки и звёзды обновлены",
           },
           year_wallet: {
-            title: "Год и кошелёк",
-            step: "Проверяю год регистрации и кошелёк...",
-            donePrefix: "Год и кошелёк обновлены",
+            title: "Год, кошелёк и сессии",
+            step: "Проверяю год регистрации, кошелёк и кол-во сессий...",
+            donePrefix: "Год, кошелёк и сессии обновлены",
           },
           all: {
             title: "Полная проверка балансов",

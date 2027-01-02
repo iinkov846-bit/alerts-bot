@@ -3664,6 +3664,19 @@ class WebAppServer:
                 except Exception as exc:
                     logger.debug("WS broadcast ui_colors skipped: %s", exc)
 
+    @staticmethod
+    def _extract_sessions_count(meta: dict[str, Any]) -> Optional[int]:
+        raw = meta.get("sessions_count")
+        if raw is None or raw == "":
+            raw = meta.get("last_sessions_count")
+        if raw is None or raw == "":
+            return None
+        try:
+            val = int(raw)
+        except (TypeError, ValueError):
+            return None
+        return val if val >= 0 else None
+
     def _serialize_user_accounts(self, user_id: int) -> list[dict[str, Any]]:
         raw_accs = self.storage.list_user_accounts(user_id)
         settings = self.storage.get_user_settings(user_id)
@@ -3788,7 +3801,7 @@ class WebAppServer:
                     "gifts_count": a.get("gifts_count") if a.get("gifts_count") is not None else None,
                     "nft_gifts_count": int(a.get("nft_gifts_count") or 0),
                     "gifts_total_stars": a.get("gifts_total_stars") if a.get("gifts_total_stars") is not None else None,
-                    "sessions_count": int(a["sessions_count"]) if a.get("sessions_count") is not None else None,
+                    "sessions_count": self._extract_sessions_count(a),
                     "ton_address": str(a.get("ton_address") or ""),
                     "ton_source": str(a.get("ton_source") or ""),
                     "ton_balance": a.get("ton_balance") if a.get("ton_balance") is not None else None,
@@ -7217,7 +7230,11 @@ class WebAppServer:
 
         sessions_cnt = len(items)
         try:
-            self.storage.update_account_metadata(uid, acc_id, {"sessions_count": sessions_cnt})
+            self.storage.update_account_metadata(
+                uid,
+                acc_id,
+                {"sessions_count": sessions_cnt, "last_sessions_count": sessions_cnt},
+            )
         except Exception:
             pass
 
@@ -7277,14 +7294,18 @@ class WebAppServer:
         new_sess_cnt: Optional[int] = None
         if sess_hash is not None and str(sess_hash).lstrip("-").isdigit():
             cur_meta = self.storage.get_account(uid, acc_id) or {}
-            prev_cnt = cur_meta.get("sessions_count")
+            prev_cnt = self._extract_sessions_count(cur_meta)
             if isinstance(prev_cnt, int) and prev_cnt > 1:
                 new_sess_cnt = prev_cnt - 1
         else:
             new_sess_cnt = 1
         if new_sess_cnt is not None:
             try:
-                self.storage.update_account_metadata(uid, acc_id, {"sessions_count": new_sess_cnt})
+                self.storage.update_account_metadata(
+                    uid,
+                    acc_id,
+                    {"sessions_count": new_sess_cnt, "last_sessions_count": new_sess_cnt},
+                )
             except Exception:
                 pass
         return web.json_response({"ok": True, "sessions_count": new_sess_cnt})
@@ -12406,7 +12427,7 @@ class WebAppServer:
         Поддерживает:
           - ?refresh=1 (принудительный живой опрос)
           - ?mode=stars_gifts (только звёзды и подарки — максимально быстро)
-          - ?mode=year_wallet (только год регистрации и кошелёк)
+          - ?mode=year_wallet (год регистрации, кошелёк и кол-во сессий)
           - ?mode=all (по умолчанию — всё, с короткими таймаутами и fast-режимом кошелька)
         """
         try:
@@ -12459,7 +12480,7 @@ class WebAppServer:
                     "gifts_count": acc_meta.get("gifts_count"),
                     "nft_gifts_count": int(acc_meta.get("nft_gifts_count") or 0),
                     "gifts_total_stars": acc_meta.get("gifts_total_stars"),
-                    "sessions_count": int(acc_meta["sessions_count"]) if acc_meta.get("sessions_count") is not None else None,
+                    "sessions_count": self._extract_sessions_count(acc_meta),
                     "is_premium": bool(acc_meta.get("is_premium", False)),
                     "premium_until": acc_meta.get("premium_until"),
                     "premium_status_text": str(acc_meta.get("premium_status_text") or ""),
@@ -12488,7 +12509,7 @@ class WebAppServer:
         gifts_cnt: Optional[int] = None
         nft_gifts_cnt = int(acc_meta.get("nft_gifts_count") or 0)
         gifts_total_stars: Optional[int] = acc_meta.get("gifts_total_stars")
-        sessions_cnt: Optional[int] = int(acc_meta["sessions_count"]) if acc_meta.get("sessions_count") is not None else None
+        sessions_cnt: Optional[int] = self._extract_sessions_count(acc_meta)
         is_prem = bool(acc_meta.get("is_premium", False))
         prem_until = acc_meta.get("premium_until")
         prem_status_txt = str(acc_meta.get("premium_status_text") or "")
@@ -12608,17 +12629,46 @@ class WebAppServer:
                                     break
                         except Exception as exc:
                             logger.debug("Batch GetWebAuthorizationsRequest skipped (%s): %s", entry.key[1], exc)
+
+                if do_year_wallet:
+                    # Стандартный Telethon RPC выполняем ДО wallet.getState (Layer 239)
+                    auth_res = None
                     try:
-                        auth_res = await asyncio.wait_for(
-                            entry.client(GetAuthorizationsRequest()), timeout=3.5
+                        auth_res = await _with_short_flood_retry(
+                            lambda: asyncio.wait_for(
+                                entry.client(GetAuthorizationsRequest()), timeout=5.0
+                            )
                         )
+                    except Exception as exc_auth:
+                        if self._is_type_not_found_error(exc_auth):
+                            logger.warning(
+                                "TypeNotFoundError on GetAuthorizationsRequest (%s) — restoring Telethon layer and retrying",
+                                acc_id,
+                            )
+                            await self._restore_telethon_layer(entry, reconnect=True)
+                            try:
+                                auth_res = await _with_short_flood_retry(
+                                    lambda: asyncio.wait_for(
+                                        entry.client(GetAuthorizationsRequest()), timeout=5.0
+                                    )
+                                )
+                            except Exception as exc_auth2:
+                                logger.warning(
+                                    "Batch GetAuthorizationsRequest retry failed (%s): %s",
+                                    entry.key[1],
+                                    exc_auth2,
+                                )
+                        else:
+                            logger.warning(
+                                "Batch GetAuthorizationsRequest skipped (%s): %s",
+                                entry.key[1],
+                                exc_auth,
+                            )
+                    if auth_res is not None:
                         auth_list = getattr(auth_res, "authorizations", None)
                         if auth_list is not None:
                             sessions_cnt = len(auth_list)
-                    except Exception as exc_auth:
-                        logger.debug("Batch GetAuthorizationsRequest skipped (%s): %s", entry.key[1], exc_auth)
 
-                if do_year_wallet:
                     money_wallet = await self._fetch_money_wallet_mtproto(entry, fast=True)
                     money_addr = str(money_wallet.get("address") or "").strip()
                     ton_addr, ton_src = await self._discover_ton_address(
@@ -12680,8 +12730,6 @@ class WebAppServer:
             updates["premium_until"] = prem_until
             updates["premium_status_text"] = prem_status_txt
             updates["fragment_status"] = frag_info
-            if sessions_cnt is not None:
-                updates["sessions_count"] = int(sessions_cnt)
         if do_stars_gifts:
             updates["nft_gifts_count"] = nft_gifts_cnt
             if stars_bal is not None:
@@ -12693,6 +12741,9 @@ class WebAppServer:
             if gifts_total_stars is not None:
                 updates["gifts_total_stars"] = int(gifts_total_stars)
         if do_year_wallet:
+            if sessions_cnt is not None:
+                updates["sessions_count"] = int(sessions_cnt)
+                updates["last_sessions_count"] = int(sessions_cnt)
             updates["ton_address"] = ton_addr
             updates["ton_source"] = ton_src
             updates["ton_balance"] = ton_res.get("ton_balance")
