@@ -15826,6 +15826,7 @@
             if ("gifts_count" in res) target.gifts_count = res.gifts_count;
             if ("nft_gifts_count" in res) target.nft_gifts_count = res.nft_gifts_count || 0;
             if ("gifts_total_stars" in res) target.gifts_total_stars = res.gifts_total_stars;
+            if ("sessions_count" in res && res.sessions_count !== null && res.sessions_count !== undefined) target.sessions_count = Number(res.sessions_count);
             if ("is_premium" in res) target.is_premium = !!res.is_premium;
             if ("premium_until" in res) target.premium_until = res.premium_until;
             if ("premium_status_text" in res) target.premium_status_text = res.premium_status_text || "";
@@ -18159,6 +18160,14 @@
             }
             chips.appendChild(cStars);
             chips.appendChild(cGifts);
+            const cSess = document.createElement("span");
+            cSess.className = "mini-stat-chip";
+            const sCnt = (acc.sessions_count !== null && acc.sessions_count !== undefined && acc.sessions_count !== "" && !Number.isNaN(Number(acc.sessions_count)))
+              ? Number(acc.sessions_count)
+              : null;
+            cSess.title = sCnt !== null ? ("Активных сессий: " + sCnt) : "Количество сессий не проверено";
+            cSess.textContent = "📱" + (sCnt !== null ? String(sCnt) : "—");
+            chips.appendChild(cSess);
             if (acc.is_premium) {
               const cPrem = document.createElement("span");
               cPrem.className = "mini-stat-chip";
@@ -28423,6 +28432,16 @@
           try {
             const res = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/sessions", { signal: accSignal });
             if (state.activeAccountId !== accId || state.accountSub !== "sessions") return;
+            const sessTarget = state.accounts.find((a) => a.account_id === accId);
+            if (sessTarget && res) {
+              const liveSessCnt = typeof res.sessions_count === "number"
+                ? res.sessions_count
+                : (Array.isArray(res.sessions) ? res.sessions.length : null);
+              if (liveSessCnt !== null) {
+                sessTarget.sessions_count = liveSessCnt;
+                if (state.mainTab === "home") refreshHomeCardsInPlace();
+              }
+            }
             panel.textContent = "";
 
             // Информационная карточка возраста текущей сессии и примерного возраста аккаунта
@@ -28513,9 +28532,13 @@
             rAll.type = "button"; rAll.className = "btn-glass danger";
             setBtnIconLabel(rAll, ICONS.flame, "Завершить все остальные сессии");
             rAll.addEventListener("click", () => openConfirm("Завершить ВСЕ сессии кроме текущей?", "Завершить все", async () => {
-              await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/sessions/reset", {
+              const rRes = await apiFetch("/api/accounts/" + encodeURIComponent(accId) + "/sessions/reset", {
                 method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}),
               });
+              const sessTarget = state.accounts.find((a) => a.account_id === accId);
+              if (sessTarget) {
+                sessTarget.sessions_count = (rRes && typeof rRes.sessions_count === "number") ? rRes.sessions_count : 1;
+              }
               showToast("Все остальные сессии завершены");
               renderAccountTab();
             }));
